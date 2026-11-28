@@ -95,8 +95,6 @@ pipeline:
     mip_gap: 0.001
     time_limit_s: 600
     objective: mean
-    shrinkage: 0.0
-    risk_lambda: 0.0
   policy:
     max_hits: 1
     hit_min_gain: 4.0
