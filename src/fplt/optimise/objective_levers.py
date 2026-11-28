@@ -13,8 +13,6 @@ from typing import TYPE_CHECKING, Literal
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
-from fplt.backtest.error_attribution import price_band
-
 if TYPE_CHECKING:
     from fplt.models.pipeline_spec import PlannerSpec
 
@@ -154,6 +152,9 @@ def apply_objective_levers(
     joined = scored.join(meta, on="player_key", how="inner")
     if joined.is_empty():
         return base
+
+    # Lazy import: error_attribution → points_scores → store → optimise → here.
+    from fplt.backtest.error_attribution import price_band
 
     bands = [price_band(int(price)) for price in joined["price"].to_list()]
     working = joined.with_columns(

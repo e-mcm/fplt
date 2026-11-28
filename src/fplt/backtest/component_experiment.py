@@ -16,11 +16,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import polars as pl
 
+from fplt.backtest.experiment_speed import (
+    n_sims_for_screening_stage,
+    production_n_sims_from_params,
+    reuse_fitted_component,
+    upstream_fit_fp,
+    write_experiment_timing,
+)
 from fplt.backtest.forecast_scores import compute_forecast_scores
 from fplt.backtest.measure import (
     empty_measure_metrics,
@@ -37,6 +44,7 @@ from fplt.models.component_cache import (
     component_hashes_for_spec,
     fit_or_load_component,
     reusable_slots,
+    upstream_component_hashes,
 )
 from fplt.models.composite import CompositePredictor
 from fplt.models.distributions import MinutesDist
@@ -68,6 +76,8 @@ from fplt.utils.frames import require_dataframe
 from fplt.utils.timing import timed_phase, timing_session
 
 logger = logging.getLogger(__name__)
+
+ScreeningStageArg = Literal["stage1", "stage2"]
 
 _WINDOW_RE = re.compile(
     r"^(?P<season>\d{4}-\d{2})(?::(?P<from_gw>\d{1,2})-(?P<to_gw>\d{1,2}))?$"
@@ -101,11 +111,18 @@ class CacheStats:
 
     hits: dict[str, int] = field(default_factory=dict[str, int])
     misses: dict[str, int] = field(default_factory=dict[str, int])
+    # Slots reused via fit_fp (toolkit §4) without calling the component fit.
+    reused_fit_fps: dict[str, str] = field(default_factory=dict[str, str])
 
     def record(self, slot: str, *, hit: bool) -> None:
         """Increment hit or miss for ``slot``."""
         bucket = self.hits if hit else self.misses
         bucket[slot] = bucket.get(slot, 0) + 1
+
+    def record_reuse(self, slot: str, fit_fp: str) -> None:
+        """Record a fit_fp-addressed upstream reuse (no refit)."""
+        self.reused_fit_fps[slot] = fit_fp
+        self.record(slot, hit=True)
 
 
 @dataclass(frozen=True)
@@ -119,6 +136,9 @@ class ComponentExperimentResult:
     phases: Mapping[str, float]
     window: ParsedWindow
     arms: tuple[str, ...]
+    stage1_n_sims: int | None = None
+    production_n_sims: int | None = None
+    timing_path: Path | None = None
 
 
 def parse_component_window(raw: str) -> ParsedWindow:
@@ -320,6 +340,8 @@ def run_component_experiment(
     submitted_by: str = "exp-component",
     host: str | None = None,
     n_sims_override: int | None = None,
+    screening_stage: ScreeningStageArg | None = None,
+    stage1_n_sims: int | None = None,
 ) -> ComponentExperimentResult:
     """Run a component A/B with cached upstream fits and Measure scoring.
 
@@ -336,7 +358,11 @@ def run_component_experiment(
         experiment_id: Optional explicit experiment id (tests).
         submitted_by: Manifest author label.
         host: Host label; default ``detect_host()``.
-        n_sims_override: Optional cheap sim count (tests / screening).
+        n_sims_override: Optional absolute sim count (tests). Wins over
+            screening-stage resolution when set.
+        screening_stage: When ``stage1`` / ``stage2``, resolve ``n_sims`` via
+            toolkit §4 fidelity rules and record both counts on the manifest.
+        stage1_n_sims: Reduced stage-1 sim count (ignored for stage 2).
 
     Returns:
         Experiment id, Measure + arm_metrics tables, and cache stats.
@@ -354,12 +380,22 @@ def run_component_experiment(
     )
     base_pipeline = base if isinstance(base, PipelineSpec) else load_base_pipeline(base)
     specs = load_model_specs()
+    base_model = model_for_pipeline(base_pipeline)
+    production_n_sims = production_n_sims_from_params(base_model.params)
+    effective_sims = n_sims_override
+    recorded_stage1 = stage1_n_sims
+    if screening_stage is not None and n_sims_override is None:
+        effective_sims = n_sims_for_screening_stage(
+            screening_stage,
+            production_n_sims=production_n_sims,
+            stage1_n_sims=stage1_n_sims,
+        )
     resolved_arms = _resolve_arms(
         base_pipeline,
         component=component,
         arms=arms,
         specs=specs,
-        n_sims_override=n_sims_override,
+        n_sims_override=effective_sims,
     )
     sha = code_sha if code_sha is not None else git_sha()
     lock_hash = lockfile_hash if lockfile_hash is not None else uv_lock_sha256()
@@ -378,48 +414,23 @@ def run_component_experiment(
             for as_of in parsed.as_ofs():
                 view = pit.view(as_of)
                 control_spec = resolved_arms[0].model
-                control_fitted = _fit_layered_cached(
-                    data_dir,
-                    spec=control_spec,
-                    view=view,
-                    as_of=as_of,
-                    code_sha=sha,
-                    lockfile_hash=lock_hash,
-                    build_id=build_id,
-                    cache=cache,
-                )
-                control_model = CompositePredictor(control_spec)
-                control_model.fit(view, precomputed=control_fitted)
-                _score_arm(
-                    arm_label=CONTROL_ARM,
-                    model=control_model,
-                    view=view,
-                    as_of=as_of,
-                    store=store,
-                    outcomes=outcomes,
-                    component=component,
-                    component_summaries=component_summaries,
-                    forecast_scores=forecast_scores,
-                )
-                for arm in resolved_arms[1:]:
-                    reuse = reusable_slots(control_spec, arm.model)
-                    arm_fitted = _fit_layered_cached(
+                with timed_phase("fit"):
+                    control_fitted = _fit_layered_cached(
                         data_dir,
-                        spec=arm.model,
+                        spec=control_spec,
                         view=view,
                         as_of=as_of,
                         code_sha=sha,
                         lockfile_hash=lock_hash,
                         build_id=build_id,
                         cache=cache,
-                        precomputed_prefer=control_fitted,
-                        reusable=reuse,
                     )
-                    treatment = CompositePredictor(arm.model)
-                    treatment.fit(view, precomputed=arm_fitted)
+                    control_model = CompositePredictor(control_spec)
+                    control_model.fit(view, precomputed=control_fitted)
+                with timed_phase("predict"):
                     _score_arm(
-                        arm_label=arm.label,
-                        model=treatment,
+                        arm_label=CONTROL_ARM,
+                        model=control_model,
                         view=view,
                         as_of=as_of,
                         store=store,
@@ -428,69 +439,115 @@ def run_component_experiment(
                         component_summaries=component_summaries,
                         forecast_scores=forecast_scores,
                     )
+                for arm in resolved_arms[1:]:
+                    reuse = reusable_slots(control_spec, arm.model)
+                    with timed_phase("fit"):
+                        arm_fitted = _fit_layered_cached(
+                            data_dir,
+                            spec=arm.model,
+                            view=view,
+                            as_of=as_of,
+                            code_sha=sha,
+                            lockfile_hash=lock_hash,
+                            build_id=build_id,
+                            cache=cache,
+                            precomputed_prefer=control_fitted,
+                            reusable=reuse,
+                        )
+                        treatment = CompositePredictor(arm.model)
+                        treatment.fit(view, precomputed=arm_fitted)
+                    with timed_phase("predict"):
+                        _score_arm(
+                            arm_label=arm.label,
+                            model=treatment,
+                            view=view,
+                            as_of=as_of,
+                            store=store,
+                            outcomes=outcomes,
+                            component=component,
+                            component_summaries=component_summaries,
+                            forecast_scores=forecast_scores,
+                        )
+
+        with timed_phase("write"):
+            measure_rows = _score_measures(
+                component_summaries=component_summaries,
+                forecast_scores=forecast_scores,
+                window_label=window_label,
+            )
+            arm_metrics = measure_to_arm_metrics(measure_rows)
+
+            exp_arms = [
+                ExperimentArm(
+                    arm=CONTROL_ARM,
+                    role="control",
+                    spec_hash=pipeline_hash(resolved_arms[0].pipeline, specs=specs),
+                    spec_label=resolved_arms[0].label,
+                )
+            ]
+            for arm in resolved_arms[1:]:
+                exp_arms.append(
+                    ExperimentArm(
+                        arm=arm.label,
+                        role="treatment",
+                        spec_hash=arm.pipeline_hash,
+                        spec_label=arm.label,
+                    )
+                )
+            manifest = submit_experiment(
+                data_dir,
+                flavour="comparison",
+                question=(
+                    f"Component A/B on {component} over {window_label} "
+                    f"(base={_base_label(base_pipeline)})"
+                ),
+                arms=exp_arms,
+                windows=[
+                    ExperimentWindow(
+                        role="primary",
+                        seasons=[parsed.season],
+                        from_gw=parsed.from_gw,
+                        to_gw=parsed.to_gw,
+                    )
+                ],
+                horizon=1,
+                code_sha=sha,
+                lockfile_hash=lock_hash,
+                gates={},
+                metrics=["brier_played", "brier_60", "mean_rps", "mean_log_score"],
+                build_id=build_id,
+                submitted_by=submitted_by,
+                host=host_label,
+                experiment_id=experiment_id,
+                stage1_n_sims=recorded_stage1,
+                production_n_sims=production_n_sims,
+            )
+            write_experiment_results(
+                data_dir,
+                manifest.experiment_id,
+                arm_metrics=arm_metrics if not arm_metrics.is_empty() else None,
+            )
+            append_experiment_event(
+                data_dir,
+                manifest.experiment_id,
+                ExperimentEvent(event="analysed", at=datetime.now(UTC)),
+            )
 
         phases = dict(session.phases())
-
-    measure_rows = _score_measures(
-        component_summaries=component_summaries,
-        forecast_scores=forecast_scores,
-        window_label=window_label,
-    )
-    arm_metrics = measure_to_arm_metrics(measure_rows)
-
-    exp_arms = [
-        ExperimentArm(
-            arm=CONTROL_ARM,
-            role="control",
-            spec_hash=pipeline_hash(resolved_arms[0].pipeline, specs=specs),
-            spec_label=resolved_arms[0].label,
+        timing_path = write_experiment_timing(
+            data_dir,
+            manifest.experiment_id,
+            session,
+            meta={
+                "component": component,
+                "window": window_label,
+                "stage1_n_sims": recorded_stage1,
+                "production_n_sims": production_n_sims,
+                "screening_stage": screening_stage,
+                "n_sims": effective_sims,
+            },
         )
-    ]
-    for arm in resolved_arms[1:]:
-        exp_arms.append(
-            ExperimentArm(
-                arm=arm.label,
-                role="treatment",
-                spec_hash=arm.pipeline_hash,
-                spec_label=arm.label,
-            )
-        )
-    manifest = submit_experiment(
-        data_dir,
-        flavour="comparison",
-        question=(
-            f"Component A/B on {component} over {window_label} "
-            f"(base={_base_label(base_pipeline)})"
-        ),
-        arms=exp_arms,
-        windows=[
-            ExperimentWindow(
-                role="primary",
-                seasons=[parsed.season],
-                from_gw=parsed.from_gw,
-                to_gw=parsed.to_gw,
-            )
-        ],
-        horizon=1,
-        code_sha=sha,
-        lockfile_hash=lock_hash,
-        gates={},
-        metrics=["brier_played", "brier_60", "mean_rps", "mean_log_score"],
-        build_id=build_id,
-        submitted_by=submitted_by,
-        host=host_label,
-        experiment_id=experiment_id,
-    )
-    write_experiment_results(
-        data_dir,
-        manifest.experiment_id,
-        arm_metrics=arm_metrics if not arm_metrics.is_empty() else None,
-    )
-    append_experiment_event(
-        data_dir,
-        manifest.experiment_id,
-        ExperimentEvent(event="analysed", at=datetime.now(UTC)),
-    )
+
     logger.info(
         "component experiment %s arms=%s window=%s cache_hits=%s",
         manifest.experiment_id,
@@ -506,6 +563,9 @@ def run_component_experiment(
         phases=phases,
         window=parsed,
         arms=tuple(a.arm for a in exp_arms),
+        stage1_n_sims=recorded_stage1,
+        production_n_sims=production_n_sims,
+        timing_path=timing_path,
     )
 
 
@@ -643,30 +703,51 @@ def _fit_layered_cached(
     precomputed_prefer: Mapping[str, Any] | None = None,
     reusable: frozenset[str] | None = None,
 ) -> dict[str, Any]:
-    """Fit or load every layered slot; reuse preferred fits for reusable slots."""
+    """Fit or load every layered slot; reuse preferred fits for reusable slots.
+
+    Reusable upstream slots (toolkit §4) are injected via ``fit_fp`` without
+    calling the component ``fit`` — a minutes arm never refits Dixon–Coles.
+    """
     hashes = component_hashes_for_spec(spec)
     fitted: dict[str, Any] = {}
     prefer = dict(precomputed_prefer or {})
     reuse: frozenset[str] = reusable if reusable is not None else frozenset()
     for slot in LAYERED_COMPONENT_SLOTS:
         if slot in reuse and slot in prefer:
-            # Still go through the cache so a second experiment run hits disk.
-            def _reuse(cached: Any = prefer[slot]) -> Any:
-                return cached
+            slot_name = slot
 
-            component, _key, hit = fit_or_load_component(
+            def _refit_forbidden(name: str = slot_name) -> Any:
+                # Guard only — reuse_fitted_component never calls fit.
+                raise AssertionError(  # pragma: no cover
+                    f"upstream slot {name!r} must not refit when fit_fp reuse applies"
+                )
+
+            component, _reused = reuse_fitted_component(
+                precomputed=prefer[slot_name],
+                fit=_refit_forbidden,
+            )
+            fit_fp = upstream_fit_fp(
+                component_spec_hash=hashes[slot_name],
+                upstream_hashes=upstream_component_hashes(slot_name, hashes),
+                code_sha=code_sha,
+                lockfile_hash=lockfile_hash,
+                build_id=build_id,
+                deadline=as_of,
+            )
+            # Persist under the fit_fp address so a later run hits disk.
+            fit_or_load_component(
                 data_dir,
-                slot=slot,
-                component_spec=spec.components[slot],
+                slot=slot_name,
+                component_spec=spec.components[slot_name],
                 component_hashes=hashes,
                 code_sha=code_sha,
                 lockfile_hash=lockfile_hash,
                 build_id=build_id,
                 deadline=as_of,
-                fit=_reuse,
+                fit=lambda cached=component: cached,
             )
-            cache.record(slot, hit=hit)
-            fitted[slot] = component
+            cache.record_reuse(slot_name, fit_fp)
+            fitted[slot_name] = component
             continue
 
         def _fit(slot_name: str = slot) -> Any:
@@ -997,6 +1078,7 @@ __all__ = [
     "CacheStats",
     "ComponentExperimentResult",
     "ParsedWindow",
+    "ScreeningStageArg",
     "load_base_pipeline",
     "measure_to_arm_metrics",
     "model_for_pipeline",

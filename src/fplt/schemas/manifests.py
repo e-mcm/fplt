@@ -297,6 +297,10 @@ class ExperimentManifest(BaseModel):
     seeds: dict[str, int] = Field(default_factory=dict)
     metrics: list[str] = Field(default_factory=list)
     gates: dict[str, Any] = Field(default_factory=dict)
+    # Toolkit §4 screening fidelity: stage 1 may use a reduced n_sims; stage 2
+    # always uses production. Both are frozen here when a screening run submits.
+    stage1_n_sims: int | None = Field(default=None, ge=1)
+    production_n_sims: int | None = Field(default=None, ge=1)
     code_sha: str = Field(min_length=1)
     lockfile_hash: str = Field(min_length=1)
     submitted_by: str = Field(min_length=1)

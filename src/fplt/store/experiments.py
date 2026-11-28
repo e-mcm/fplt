@@ -385,11 +385,14 @@ def submit_experiment(
     host: str | None = None,
     experiment_id: str | None = None,
     submitted_at: datetime | None = None,
+    stage1_n_sims: int | None = None,
+    production_n_sims: int | None = None,
 ) -> ExperimentManifest:
     """Mint an experiment, write the frozen manifest, and emit ``submitted``.
 
     Gates and ``eval_spec_hash`` are snapshotted here; later YAML edits do not
-    change the on-disk contract.
+    change the on-disk contract. Optional ``stage1_n_sims`` /
+    ``production_n_sims`` freeze screening fidelity (toolkit §4).
     """
     when = _aware(submitted_at if submitted_at is not None else datetime.now(UTC))
     exp_id = (
@@ -410,6 +413,8 @@ def submit_experiment(
         seeds=dict(seeds or {}),
         metrics=list(metrics or []),
         gates=dict(gates),
+        stage1_n_sims=stage1_n_sims,
+        production_n_sims=production_n_sims,
         code_sha=code_sha,
         lockfile_hash=lockfile_hash,
         submitted_by=submitted_by,

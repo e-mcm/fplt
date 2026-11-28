@@ -35,7 +35,13 @@ STAGE2_MEASURE_STAGES: tuple[str, ...] = ("decision", "season")
 
 
 class ScreeningConfig(BaseModel):
-    """Per-batch two-stage screening configuration."""
+    """Per-batch two-stage screening configuration.
+
+    ``stage1_n_sims`` is the optional cheap Monte Carlo count for stage 1
+    (toolkit §4). Stage 2 always uses production ``n_sims`` from the ModelSpec;
+    both values are recorded on the experiment manifest when a screening run
+    submits.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -45,6 +51,7 @@ class ScreeningConfig(BaseModel):
     control_arm: str = "control"
     stage1_stages: tuple[str, ...] = STAGE1_MEASURE_STAGES
     stage2_stages: tuple[str, ...] = STAGE2_MEASURE_STAGES
+    stage1_n_sims: int | None = Field(default=None, ge=1)
 
 
 @dataclass(frozen=True)
