@@ -1,12 +1,13 @@
 """CI governance for production model and ops config changes (ops-09).
 
 Fails a PR that retargets the live slate in ``configs/ops/production.yaml``
-(``models`` / ``plan_horizon`` / ``pipeline`` / ``lines``) or a ModelSpec
-listed in it unless the PR body links a promote-eval result
+(``models`` / ``plan_horizon`` / ``pipeline`` / **primary** ``lines``) or a
+ModelSpec listed in it unless the PR body links a promote-eval result
 (``promote-eval-run: <run_id>``) whose verdict is passing (``keep``).
-Additive ops keys (e.g. ``min_prior_seasons``) do not require a promote-eval.
-Production ModelSpecs are immutable: an in-place edit of a listed YAML
-always fails — bump the name.
+Adding ``candidate`` / ``shadow_predict`` lines alone does not gate
+(#389 / #391). Additive ops keys (e.g. ``min_prior_seasons``) do not require
+a promote-eval. Production ModelSpecs are immutable: an in-place edit of a
+listed YAML always fails — bump the name.
 """
 
 from __future__ import annotations
@@ -318,8 +319,9 @@ _LIVE_SLATE_KEYS = frozenset({"models", "plan_horizon", "pipeline", "lines"})
 def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
     """True when decision-slate keys differ between base and head production YAML.
 
-    ``shadow_predict`` line additions/edits (#389) do not retarget what we play,
-    so they alone do not require a promote-eval gate.
+    Only the **primary** line retargets what we play. ``candidate`` and
+    ``shadow_predict`` additions/edits (#389 / #391) alone do not require a
+    promote-eval gate.
     """
     if base_yaml is None and head_yaml is None:
         return False
@@ -333,8 +335,8 @@ def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
     head_map = cast(dict[str, Any], head_raw)
     for key in _LIVE_SLATE_KEYS:
         if key == "lines":
-            base_lines = _decision_lines_payload(base_map.get("lines"))
-            head_lines = _decision_lines_payload(head_map.get("lines"))
+            base_lines = _primary_lines_payload(base_map.get("lines"))
+            head_lines = _primary_lines_payload(head_map.get("lines"))
             if base_lines != head_lines:
                 return True
             continue
@@ -343,20 +345,28 @@ def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
     return False
 
 
-def _decision_lines_payload(raw: object) -> object:
-    """Return ``lines`` with ``shadow_predict`` entries stripped for gating."""
+def _primary_lines_payload(raw: object) -> object:
+    """Return ``lines`` keeping only ``primary`` entries for promote-eval gating.
+
+    ``candidate`` / ``shadow_predict`` rows are ignored: adding a baseline or
+    challenger virtual line does not change the applied primary (#391).
+    """
     if not isinstance(raw, list):
         return raw
     kept: list[Any] = []
     for item in cast(list[Any], raw):
         if isinstance(item, dict):
             entry = cast(dict[str, Any], item)
-            if entry.get("role") == "shadow_predict":
+            if entry.get("role") != "primary":
                 continue
             kept.append(entry)
         else:
             kept.append(item)
     return kept
+
+
+# Back-compat alias used by older unit tests / imports.
+_decision_lines_payload = _primary_lines_payload
 
 
 def _require_passing_promote_eval(

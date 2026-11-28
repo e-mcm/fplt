@@ -7,6 +7,7 @@ import yaml
 from pydantic import ValidationError
 
 from fplt.automation.production import (
+    MAX_CANDIDATE_LINES,
     OfficialLine,
     ProductionOps,
     default_production_path,
@@ -28,6 +29,7 @@ def test_committed_production_yaml_defaults() -> None:
         "v4_h5",
         "v4_h7",
         "v4_h9",
+        "ep_next_h3",
     ]
     assert [entry.line for entry in ops.shadow_predict_lines()] == [
         "ep_next_h1",
@@ -42,7 +44,15 @@ def test_committed_production_yaml_defaults() -> None:
     assert primary.role == "primary"
     assert primary.squad_mode == "real"
     assert primary.horizon == 3
-    assert ops.predict_groups() == {"dc_layered_v4_native": 9}
+    baseline = next(entry for entry in ops.lines if entry.line == "ep_next_h3")
+    assert baseline.role == "candidate"
+    assert baseline.spec == "ep_next_v1"
+    assert baseline.horizon == 3
+    assert baseline.squad_mode == "virtual"
+    assert ops.predict_groups() == {
+        "dc_layered_v4_native": 9,
+        "ep_next_v1": 3,
+    }
     assert ops.shadow_predict_groups() == {
         "ep_next_v1": 1,
         "openfpl_v1": 1,
@@ -52,6 +62,8 @@ def test_committed_production_yaml_defaults() -> None:
         "lgbm_probs_v1": 1,
         "forecast_combine_probs_v1": 1,
     }
+    n_candidates = sum(1 for entry in ops.lines if entry.role == "candidate")
+    assert n_candidates <= MAX_CANDIDATE_LINES
     for entry in ops.lines:
         if entry.role in ("candidate", "shadow_predict"):
             assert entry.squad_mode == "virtual"
@@ -344,6 +356,45 @@ def test_shadow_predict_must_not_extend_shared_decision_horizon() -> None:
                 ),
             ],
         )
+
+
+def test_candidate_lines_capped_at_six() -> None:
+    """#391: at most 6 candidate (virtual) shadow decision lines."""
+    pipeline = live_pipeline_defaults(model="dc_layered_v4", horizon=3)
+    lines = [
+        OfficialLine(
+            line="primary",
+            spec="dc_layered_v4",
+            horizon=3,
+            role="primary",
+        ),
+        *[
+            OfficialLine(
+                line=f"cand_{i}",
+                spec="dc_layered_v4",
+                horizon=3 + i,
+                role="candidate",
+            )
+            for i in range(MAX_CANDIDATE_LINES + 1)
+        ],
+    ]
+    with pytest.raises(ValidationError, match="at most 6 candidate"):
+        ProductionOps(
+            models=["dc_layered_v4"],
+            plan_horizon=3,
+            pipeline=pipeline,
+            lines=lines,
+        )
+    # Exactly six candidates is allowed.
+    ok = ProductionOps(
+        models=["dc_layered_v4"],
+        plan_horizon=3,
+        pipeline=pipeline,
+        lines=lines[: 1 + MAX_CANDIDATE_LINES],
+    )
+    assert sum(1 for entry in ok.lines if entry.role == "candidate") == (
+        MAX_CANDIDATE_LINES
+    )
 
 
 def test_yaml_shadow_predict_line_loads(tmp_path: Path) -> None:

@@ -29,6 +29,10 @@
 # #389: `shadow_predict` lines are predict-only (no plan / PMF / pointer).
 # They run after T−90m pointers are written and never fail the decision
 # slate. Horizons are predict-only (do not lengthen decision predicts).
+#
+# #391: at most 6 `role: candidate` virtual lines (validator). Baseline
+# `ep_next_h3`; challenger slot empty until an experiment is approved.
+# Candidate additions do not change the primary → no promote-eval gate.
 
 models:
   - dc_layered_v4_native
@@ -61,6 +65,11 @@ lines:
   - {line: v4_h5, spec: dc_layered_v4_native, horizon: 5, role: candidate, squad_mode: virtual}
   - {line: v4_h7, spec: dc_layered_v4_native, horizon: 7, role: candidate, squad_mode: virtual}
   - {line: v4_h9, spec: dc_layered_v4_native, horizon: 9, role: candidate, squad_mode: virtual}
+  # Baseline shadow decision line (#391 / weekly-lines §1.1): FPL ep_next
+  # through our optimiser at h3. Virtual squad; chips independent per line.
+  - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, squad_mode: virtual}
+  # Challenger slot (#391): leave empty until an experiment is approved;
+  # at most 6 candidate (virtual) lines total (validator).
   # Prediction-only weekly lines (#389 / weekly-lines §1.2).
   - {line: ep_next_h1, spec: ep_next_v1, horizon: 1, role: shadow_predict}
   - {line: openfpl_h1, spec: openfpl_v1, horizon: 1, role: shadow_predict}

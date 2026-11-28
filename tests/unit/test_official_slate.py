@@ -389,12 +389,81 @@ def test_official_predict_writes_run(
     )
 
 
+def test_official_predict_skips_pmf_for_non_sampled_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#391: ep_next / rolling_mean decision lines skip points_pmf."""
+    from fplt.automation.official_slate import _slate_predict
+    from fplt.models.predictions import empty_predictions
+    from fplt.models.spec import load_model_specs
+    from tests.builders import build_league
+
+    build_league(DataStore(tmp_path))
+    key = GWKey("2024-25", 2)
+    spec = load_model_specs()["ep_next_v1"]
+
+    class _Baseline:
+        """PointsPredictor without sample() — not SampledPointsPredictor."""
+
+        def predict(self, view: object, horizon: object) -> pl.DataFrame:
+            return empty_predictions()
+
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.fit_or_load_predictor",
+        lambda *a, **k: _Baseline(),
+    )
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.write_predictions",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.ledger_rows",
+        lambda *a, **k: empty_predictions(),
+    )
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.component_builder_for",
+        lambda *a, **k: None,
+    )
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("_pmf_builder must not run for non-sampled models")
+
+    monkeypatch.setattr("fplt.automation.official_slate._pmf_builder", boom)
+
+    def fake_write(*_a: Any, **kwargs: Any) -> Any:
+        assert kwargs["points_pmf_for_run_id"] is None
+        return type("M", (), {"run_id": "pred-ep"})()
+
+    monkeypatch.setattr("fplt.automation.official_slate.write_predict_run", fake_write)
+    assert (
+        _slate_predict(
+            tmp_path,
+            spec.name,
+            key=key,
+            horizon=3,
+            checkpoint="T-90m",
+            build_id="build1",
+            fp="e" * 64,
+            prod_tag=None,
+            build=_stub_build_for("ep_next_v1"),
+            kind="official",
+            purpose=None,
+            write_pmf=True,
+        )
+        == "pred-ep"
+    )
+
+
 def _stub_build() -> Any:
+    return _stub_build_for("rolling_mean_v1")
+
+
+def _stub_build_for(spec_name: str) -> Any:
     from fplt.models.spec import load_model_specs
     from fplt.schemas.manifests import BuildManifest, BuildTableEntry
     from fplt.store.fingerprint import required_tables
 
-    needed = required_tables(load_model_specs()["rolling_mean_v1"])
+    needed = required_tables(load_model_specs()[spec_name])
     return BuildManifest(
         build_id="b" * 64,
         created_at=_DEADLINE,
@@ -666,11 +735,10 @@ def test_pmf_builder_paths(tmp_path: Path) -> None:
     class _Opaque:
         pass
 
-    opaque = _pmf_builder(
-        _Opaque(), view, as_of=key, deadline_utc=deadline, horizon=1, n_sims=2
-    )
-    with pytest.raises(ValueError, match="SampledPointsPredictor"):
-        opaque("run-x")
+    with pytest.raises(TypeError, match="SampledPointsPredictor"):
+        _pmf_builder(
+            _Opaque(), view, as_of=key, deadline_utc=deadline, horizon=1, n_sims=2
+        )
 
     class _Empty:
         spec = load_model_specs()["rolling_mean_v1"]

@@ -154,8 +154,34 @@ def test_shadow_predict_line_additions_do_not_gate_promote_eval() -> None:
     assert result.reasons == ()
 
 
-def test_decision_line_change_still_gates_when_shadow_also_present() -> None:
-    """#389: changing a primary/candidate line still requires promote-eval."""
+def test_candidate_line_additions_do_not_gate_promote_eval() -> None:
+    """#391: baseline/challenger candidate lines do not retarget primary."""
+    base_with_lines = (
+        _PROD
+        + "lines:\n"
+        + "  - {line: primary, spec: dc_prod_v1, horizon: 3, role: primary}\n"
+        + "  - {line: v4_h5, spec: dc_prod_v1, horizon: 5, role: candidate}\n"
+    )
+    head = (
+        base_with_lines
+        + "  - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, "
+        + "squad_mode: virtual}\n"
+    )
+    result = check_production_governance(
+        changed_paths=[PRODUCTION_RELPATH],
+        base_production_yaml=base_with_lines,
+        head_production_yaml=head,
+        base_model_specs={model_spec_relpath("dc_prod_v1"): _SPEC_V1},
+        head_model_specs={model_spec_relpath("dc_prod_v1"): _SPEC_V1},
+        pr_body="Add ep_next_h3 baseline virtual line (#391).",
+    )
+    assert result.passed
+    assert result.gated_paths == ()
+    assert result.reasons == ()
+
+
+def test_primary_line_change_still_gates_when_candidates_also_present() -> None:
+    """#389 / #391: changing the primary still requires promote-eval."""
     from fplt.automation.governance import _live_slate_changed
 
     base = (
@@ -179,6 +205,7 @@ def test_decision_lines_payload_keeps_non_mapping_entries() -> None:
     raw = [
         {"line": "p", "role": "primary"},
         "not-a-mapping",
+        {"line": "c", "role": "candidate"},
         {"line": "s", "role": "shadow_predict"},
     ]
     assert _decision_lines_payload(raw) == [
