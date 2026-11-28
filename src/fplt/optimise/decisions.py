@@ -47,6 +47,7 @@ from fplt.optimise.chip_windows import (
     rules_label,
 )
 from fplt.optimise.highs_options import HighsSolveOptions
+from fplt.optimise.objective_levers import PlannerObjectiveName
 from fplt.optimise.plan import (
     GameweekPlan,
     next_free_transfers,
@@ -242,13 +243,17 @@ def points_from_ledger(
         gameweeks: Target gameweeks, in horizon order.
 
     Returns:
-        ``player_key``, ``step``, and ``xpts``. Players with no row are absent.
+        ``player_key``, ``step``, and ``xpts``. When the ledger has
+        ``xpts_sd``, also ``xpts_sd`` (RSS across fixtures). Players with
+        no row are absent.
     """
-    empty = pl.DataFrame(
-        schema={"player_key": pl.Int64(), "step": pl.Int64(), "xpts": pl.Float64()}
-    )
+    empty_schema: dict[str, pl.DataType] = {
+        "player_key": pl.Int64(),
+        "step": pl.Int64(),
+        "xpts": pl.Float64(),
+    }
     if ledger.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     chosen = ledger.filter(
         (pl.col("model_id") == model_id)
         & (pl.col("as_of_season") == season)
@@ -257,7 +262,7 @@ def points_from_ledger(
         & pl.col("target_gw").is_in(gameweeks)
     )
     if chosen.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     # Re-running backtest appends the same fixture; sum only distinct fixtures
     # so DGWs still accumulate while duplicate ledger rows do not inflate xpts.
     if "fixture_id" in chosen.columns:
@@ -266,11 +271,18 @@ def points_from_ledger(
             keep="last",
         )
     step_of = {gameweek: step for step, gameweek in enumerate(gameweeks)}
+    aggs: list[pl.Expr] = [pl.col("xpts").sum()]
+    keep = ["player_key", "step", "xpts"]
+    if "xpts_sd" in chosen.columns:
+        aggs.append(
+            pl.col("xpts_sd").fill_null(0.0).pow(2).sum().sqrt().alias("xpts_sd")
+        )
+        keep.append("xpts_sd")
     return (
         chosen.group_by("player_key", "target_gw")
-        .agg(pl.col("xpts").sum())
+        .agg(aggs)
         .with_columns(pl.col("target_gw").replace_strict(step_of).alias("step"))
-        .select("player_key", "step", "xpts")
+        .select(keep)
     )
 
 
@@ -296,12 +308,16 @@ def simulate_decisions(
     highs_options: HighsSolveOptions | None = None,
     step_weights: Sequence[float] | None = None,
     scenario_for_gw: Callable[[int], ScenarioBundle] | None = None,
+    shrinkage: float = 0.0,
+    objective: PlannerObjectiveName = "mean",
+    risk_lambda: float = 0.0,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
     Args:
         candidates: ``gw``, ``player_key``, ``position``, ``team_key``, ``price``.
-        predictions: ``as_of_gw``, ``target_gw``, ``player_key``, ``xpts``.
+        predictions: ``as_of_gw``, ``target_gw``, ``player_key``, ``xpts``;
+            optional ``xpts_sd`` for toolkit §3 objective levers.
         actuals: ``gw``, ``player_key``, ``actual_pts``, and optional
             ``actual_minutes``. A sold player scores nothing.
         state: Starting bank, free transfers, and owned players.
@@ -336,6 +352,9 @@ def simulate_decisions(
         scenario_for_gw: Optional ``gw -> ScenarioBundle`` for step-0 lineup
             SAA (FDB-241). When set, ``plan_squad`` receives joint samples
             instead of EV-only reopt on the actionable week.
+        shrinkage: EB prior strength κ from ``PlannerSpec.shrinkage``.
+        objective: ``mean`` or ``mean_minus_sd`` from ``PlannerSpec.objective``.
+        risk_lambda: λ for mean − λ·sd from ``PlannerSpec.risk_lambda``.
 
     Returns:
         A frame matching ``DecisionSchema``.
@@ -426,6 +445,9 @@ def simulate_decisions(
             price_forecast=forecast,
             highs_options=highs_options,
             step_weights=None if step_weights is None else step_weights[: len(window)],
+            shrinkage=shrinkage,
+            objective=objective,
+            risk_lambda=risk_lambda,
         )
         logger.info(
             "simulate gw=%s arm=%s horizon=%s pool=%s elapsed=%.2fs points=%.1f",
@@ -706,6 +728,9 @@ def run_plan(
     step_weights: Sequence[float] | None = None,
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
+    shrinkage: float = 0.0,
+    objective: PlannerObjectiveName = "mean",
+    risk_lambda: float = 0.0,
     run_kind: str = "adhoc",
     checkpoint: str | None = None,
     line: str | None = None,
@@ -756,6 +781,9 @@ def run_plan(
         joint_scenarios: When true, fit the model and pass joint MC samples
             into step-0 lineup SAA (FDB-241; opt-in until a keep flip).
         n_scenario_sims: Draw count for joint SAA.
+        shrinkage: EB prior strength κ (``PlannerSpec.shrinkage``).
+        objective: ``mean`` or ``mean_minus_sd`` (``PlannerSpec.objective``).
+        risk_lambda: λ for mean − λ·sd (``PlannerSpec.risk_lambda``).
         run_kind: Dual-write run kind (``adhoc`` or ``official``).
         checkpoint: Ops checkpoint label for official runs.
         line: Official line name when ``run_kind="official"``.
@@ -925,6 +953,9 @@ def run_plan(
             scenarios=scenarios,
             price_forecast=forecast,
             step_weights=None if step_weights is None else step_weights[: len(window)],
+            shrinkage=shrinkage,
+            objective=objective,
+            risk_lambda=risk_lambda,
         )
         with timed_phase("plan/write"):
             table = plan_table(solved, spec.model_id, season, gameweek, window)
@@ -1656,23 +1687,21 @@ def actual_rows_from_ledger(
 
 
 def _prediction_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.DataFrame:
-    empty = pl.DataFrame(
-        schema={
-            "as_of_gw": pl.Int64(),
-            "target_gw": pl.Int64(),
-            "player_key": pl.Int64(),
-            "xpts": pl.Float64(),
-        }
-    )
+    empty_schema: dict[str, pl.DataType] = {
+        "as_of_gw": pl.Int64(),
+        "target_gw": pl.Int64(),
+        "player_key": pl.Int64(),
+        "xpts": pl.Float64(),
+    }
     if ledger.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     chosen = ledger.filter(
         (pl.col("model_id") == model_id)
         & (pl.col("as_of_season") == season)
         & (pl.col("target_season") == season)
     )
     if chosen.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     # Same fixture may appear under every backtest append; keep one row per
     # fixture before summing so DGWs add and re-runs do not double xpts.
     if "fixture_id" in chosen.columns:
@@ -1680,9 +1709,12 @@ def _prediction_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.Dat
             subset=["as_of_gw", "target_gw", "player_key", "fixture_id"],
             keep="last",
         )
-    return chosen.group_by("as_of_gw", "target_gw", "player_key").agg(
-        pl.col("xpts").sum()
-    )
+    aggs: list[pl.Expr] = [pl.col("xpts").sum()]
+    if "xpts_sd" in chosen.columns:
+        aggs.append(
+            pl.col("xpts_sd").fill_null(0.0).pow(2).sum().sqrt().alias("xpts_sd")
+        )
+    return chosen.group_by("as_of_gw", "target_gw", "player_key").agg(aggs)
 
 
 def _actual_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.DataFrame:
@@ -1736,20 +1768,25 @@ def _actual_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.DataFra
 def _window_points(
     predictions: pl.DataFrame, as_of: int, window: list[int]
 ) -> pl.DataFrame:
-    empty = pl.DataFrame(
-        schema={"player_key": pl.Int64(), "step": pl.Int64(), "xpts": pl.Float64()}
-    )
+    empty_schema: dict[str, pl.DataType] = {
+        "player_key": pl.Int64(),
+        "step": pl.Int64(),
+        "xpts": pl.Float64(),
+    }
     if predictions.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     chosen = predictions.filter(
         (pl.col("as_of_gw") == as_of) & pl.col("target_gw").is_in(window)
     )
     if chosen.is_empty():
-        return empty
+        return pl.DataFrame(schema=empty_schema)
     step_of = {gameweek: step for step, gameweek in enumerate(window)}
+    keep = ["player_key", "step", "xpts"]
+    if "xpts_sd" in chosen.columns:
+        keep.append("xpts_sd")
     return chosen.with_columns(
         pl.col("target_gw").replace_strict(step_of).alias("step")
-    ).select("player_key", "step", "xpts")
+    ).select(keep)
 
 
 def _decision_rows(
