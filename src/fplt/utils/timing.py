@@ -64,6 +64,8 @@ KIND_TOP_LEVEL: Mapping[str, tuple[str, ...]] = {
     "eval_board": ("board/core", "board/openfpl"),
     "ingest": ("ingest",),
     "remote": ("remote/pull", "remote/push", "remote/check"),
+    # Toolkit §4 / §2.4: component experiment phases (bench tracks exp_component).
+    "experiment": ("fit", "predict", "write", "exp_component"),
 }
 
 # Nested names shared with walk-forward / plan; excluded from ops ``total_s``.
