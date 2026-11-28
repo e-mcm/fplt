@@ -500,7 +500,8 @@ def test_pmf_percentile_from_official_pointer(tmp_path: Path) -> None:
     assert 0.0 <= float(score["pmf_percentile"][0]) <= 1.0
 
 
-def test_freehit_ex_chips_null(tmp_path: Path) -> None:
+def test_freehit_ex_chips_relines_pre_squad(tmp_path: Path) -> None:
+    """Free Hit with no buys: ex-chips re-lines the same fifteen (#392)."""
     _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
     result = run_post_gw(
         tmp_path,
@@ -508,6 +509,87 @@ def test_freehit_ex_chips_null(tmp_path: Path) -> None:
         build=_build(),
         ops=_ops(),
         decisions=_decisions_for(gw=1, chip="freehit"),
+        notify=False,
+        push=False,
+        rank_snapshot=None,
+        n_fixtures=10,
+    )
+    score = pl.read_parquet(run_dir(tmp_path, result.run_id) / "scorecard.parquet")
+    assert score["chip"][0] == "freehit"
+    assert score["realised_ex_chips"][0] is not None
+    cmp = pl.read_parquet(run_dir(tmp_path, result.run_id) / "line_comparison.parquet")
+    assert not cmp.is_empty()
+    assert set(cmp["chip_adjusted"].to_list()) == {True, False}
+
+
+def test_line_comparison_shadow_diff(tmp_path: Path) -> None:
+    from fplt.automation.post_gw import (
+        _best_line_ntfy,
+        _line_comparison_summary_lines,
+        format_post_gw_ntfy,
+    )
+
+    _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
+    primary = _decisions_for(gw=1, xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 6])
+    shadow = _decisions_for(
+        gw=1, xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 8]
+    ).with_columns(pl.lit("shadow_model").alias("model_id"))
+    empty = primary.clear()
+    future_only = shadow.with_columns(pl.lit(9).cast(pl.Int64).alias("gw"))
+    result = run_post_gw(
+        tmp_path,
+        GWKey(_SEASON, 1),
+        build=_build(),
+        ops=_ops(),
+        decisions=primary,
+        line_decisions={
+            "shadow": shadow,
+            "primary": primary,  # skipped (same as primary_line)
+            "empty": empty,
+            "future": future_only,  # filtered out by through_gw
+        },
+        notify=False,
+        push=False,
+        rank_snapshot=None,
+        n_fixtures=10,
+    )
+    cmp = pl.read_parquet(run_dir(tmp_path, result.run_id) / "line_comparison.parquet")
+    shadow_row = cmp.filter(
+        (pl.col("line") == "shadow") & (~pl.col("chip_adjusted"))
+    ).row(0, named=True)
+    assert int(shadow_row["weekly_diff"]) == 4
+    assert int(shadow_row["cumulative_diff"]) == 4
+    body = (run_dir(tmp_path, result.run_id) / "summary.md").read_text(encoding="utf-8")
+    assert "## Lines (chips / ex-chips)" in body
+    assert "shadow" in body
+    ntfy = format_post_gw_ntfy(
+        pl.read_parquet(run_dir(tmp_path, result.run_id) / "scorecard.parquet"),
+        pl.read_parquet(run_dir(tmp_path, result.run_id) / "season_to_date.parquet"),
+        line_comparison=cmp,
+    )
+    assert "best line shadow +4" in ntfy
+    assert _best_line_ntfy(None, gw=1) is None
+    assert _best_line_ntfy(cmp.clear(), gw=1) is None
+    assert _best_line_ntfy(cmp, gw=99) is None
+    primary_only = cmp.filter(pl.col("line") == "primary")
+    assert _best_line_ntfy(primary_only, gw=1) is None
+    assert _line_comparison_summary_lines(cmp.clear(), gw=1) == [
+        "_No line comparison rows._"
+    ]
+
+
+def test_freehit_ex_chips_incomplete_ledger_null(tmp_path: Path) -> None:
+    """All-bought FH frame cannot recover a pre-FH fifteen → null ex-chips."""
+    _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
+    picks = _decisions_for(gw=1, chip="freehit").with_columns(
+        pl.lit(True).alias("bought")
+    )
+    result = run_post_gw(
+        tmp_path,
+        GWKey(_SEASON, 1),
+        build=_build(),
+        ops=_ops(),
+        decisions=picks,
         notify=False,
         push=False,
         rank_snapshot=None,

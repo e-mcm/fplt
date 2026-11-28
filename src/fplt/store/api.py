@@ -77,6 +77,7 @@ _LOAD_TABLES: dict[str, str] = {
     "biggest_misses": "biggest_misses.parquet",
     "forecast_scores": "forecast_scores.parquet",
     "forecast_score_agg": "forecast_score_agg.parquet",
+    "line_comparison": "line_comparison.parquet",
 }
 
 
