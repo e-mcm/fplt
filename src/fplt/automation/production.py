@@ -12,6 +12,8 @@ Stage B12 adds ``lines:`` — named official lines (primary + candidates) that
 share one predict per distinct spec and one plan per line
 (``fplt-data-model.md`` §4.1 / step 6). ``shadow_predict`` lines (#389) are
 predict-only (no plan / PMF / pointer) and do not join the decision slate.
+Candidate (virtual) shadow decision lines are capped at
+``MAX_CANDIDATE_LINES`` (#391 / weekly-lines §1.1).
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ _DEFAULT_PATH = (
 )
 _MODELS_ENV = "FPLT_PRODUCTION_MODELS"
 _HORIZON_ENV = "FPLT_PLAN_HORIZON"
+# Shadow decision lines (role=candidate): v4 h5/h7/h9, baseline, challenger…
+MAX_CANDIDATE_LINES = 6
 
 
 class OfficialLine(BaseModel):
@@ -135,6 +139,12 @@ class ProductionOps(BaseModel):
             raise ValueError(
                 f"primary line horizon {primary.horizon} must equal "
                 f"plan_horizon {self.plan_horizon}"
+            )
+        candidates = [entry for entry in self.lines if entry.role == "candidate"]
+        if len(candidates) > MAX_CANDIDATE_LINES:
+            raise ValueError(
+                f"at most {MAX_CANDIDATE_LINES} candidate (virtual) lines, "
+                f"got {len(candidates)}"
             )
         # shadow_predict horizons are predict-only (#389); they must not
         # lengthen the decision slate's shared predict for a shared spec.

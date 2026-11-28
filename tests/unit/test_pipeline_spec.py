@@ -243,8 +243,11 @@ def test_production_ops_requires_pipeline_field() -> None:
 
 
 def test_committed_production_lines_slate() -> None:
-    """B12: committed slate is v4_h3 primary + h5/h7/h9 candidates."""
+    """B12 / #391: primary + h5/h7/h9 + ep_next_h3 baseline candidates."""
     ops = load_production_ops()
     assert ops.primary_line().line == "v4_h3"
-    assert ops.predict_groups() == {"dc_layered_v4_native": 9}
+    assert ops.predict_groups() == {
+        "dc_layered_v4_native": 9,
+        "ep_next_v1": 3,
+    }
     assert load_production_pipeline().planner.horizon == 3

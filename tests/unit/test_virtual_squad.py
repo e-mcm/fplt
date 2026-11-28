@@ -71,8 +71,12 @@ def _plan_sell_buy(*, chip: str | None = None) -> GameweekPlan:
 
 
 def test_round_trip_and_midseason_init(tmp_path: Path) -> None:
+    """#391: a new virtual line initialises from the real squad (null prev)."""
     real = _squad(bank=80, ft=2)
     assert resolve_virtual_squad(tmp_path, prev_run_id=None, real_squad=real) == real
+    # Chips inventory is copied from the real squad at first GW; later GWs
+    # chain via prev_run_id so each line plays chips independently.
+    assert chip_remaining(real, "bboost") == 1
     frame = squad_state_to_frame(real, run_id="r_x", as_of=_AS_OF, deadline_utc=_TS)
     assert frame_to_squad_state(frame).bank == 80
 
