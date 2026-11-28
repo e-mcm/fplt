@@ -1,7 +1,8 @@
-"""Post-GW analysis run for ops-tick (#393 / #394 / #395).
+"""Post-GW analysis run for ops-tick (#393 / #394 / #395 / #392).
 
 ``data_checked`` → write-once ``run_type=eval`` / ``purpose=post_gw`` run,
 fingerprinted on outcomes shas + official pointers; done = ``by_fp`` exists.
+Line comparison (chips + ex-chips paired diffs / cumulative CI) is #392.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ from typing import Any, cast
 import numpy as np
 import polars as pl
 
+from fplt.analysis.line_comparison import (
+    compare_lines,
+    empty_line_comparison,
+    score_ex_chips,
+    score_line_weeks,
+)
 from fplt.automation.biggest_misses import (
     compute_biggest_misses,
     empty_biggest_misses,
@@ -46,7 +53,6 @@ from fplt.optimise.decision_scoring import (
     score_gameweeks,
 )
 from fplt.optimise.decisions import read_decisions
-from fplt.optimise.realised import score_gameweek
 from fplt.optimise.weekly_report import rollup_season_to_date
 from fplt.schemas.manifests import AsOfDeadline, BuildManifest
 from fplt.schemas.post_gw import PostGwAttributionSchema, PostGwScorecardSchema
@@ -204,6 +210,7 @@ def run_post_gw(
     settings: Settings | None = None,
     notify: bool = True,
     decisions: pl.DataFrame | None = None,
+    line_decisions: Mapping[str, pl.DataFrame] | None = None,
     n_fixtures: int | None = None,
     rank_snapshot: OverallRankSnapshot | None = None,
     specs: Mapping[str, ModelSpec] | None = None,
@@ -215,6 +222,11 @@ def run_post_gw(
     rank_change: float | None = None,
 ) -> PostGwResult:
     """Write one post_gw analysis run (skip when ``by_fp`` already has ``fp``).
+
+    Args:
+        line_decisions: Optional map of line name → decision rows (season
+            history through ``key.gw``) for shadow comparison (#392). The
+            primary line is always scored from ``decisions`` / ledger.
 
     Raises:
         ValueError: Unchecked GW or missing decisions for the primary model.
@@ -272,6 +284,14 @@ def run_post_gw(
         rank_change=rank_change,
         entry_history=entry_history,
     )
+    line_cmp = _line_comparison(
+        primary_line=primary.line,
+        primary_decisions=model_frame.filter(pl.col("gw") <= key.gw),
+        primary_model_id=model_id,
+        line_decisions=line_decisions,
+        through_gw=key.gw,
+        n_fixtures_by_gw={key.gw: fixtures_n} if fixtures_n is not None else None,
+    )
     deadline = gw_row["deadline_time"][0]
     if not isinstance(deadline, datetime):
         deadline = datetime.now(UTC)
@@ -292,7 +312,12 @@ def run_post_gw(
         decisions=model_frame,
     )
     summary = format_post_gw_summary(
-        scorecard, std, attribution, misses, forecast_agg=forecast_agg
+        scorecard,
+        std,
+        attribution,
+        misses,
+        forecast_agg=forecast_agg,
+        line_comparison=line_cmp,
     )
     with RunWriter(
         data_dir,
@@ -319,6 +344,7 @@ def run_post_gw(
         writer.write_parquet("biggest_misses.parquet", misses)
         writer.write_parquet("forecast_scores.parquet", forecast_scores)
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
+        writer.write_parquet("line_comparison.parquet", line_cmp)
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".md", delete=False, encoding="utf-8"
         ) as handle:
@@ -337,7 +363,13 @@ def run_post_gw(
             notify_recommendation(
                 cfg,
                 f"fplt post_gw {key.season} GW{key.gw}",
-                format_post_gw_ntfy(scorecard, std, misses, forecast_agg=forecast_agg),
+                format_post_gw_ntfy(
+                    scorecard,
+                    std,
+                    misses,
+                    forecast_agg=forecast_agg,
+                    line_comparison=line_cmp,
+                ),
                 post=post,
             )
         )
@@ -392,6 +424,7 @@ def format_post_gw_summary(
     attribution: pl.DataFrame,
     biggest_misses: pl.DataFrame | None = None,
     forecast_agg: pl.DataFrame | None = None,
+    line_comparison: pl.DataFrame | None = None,
 ) -> str:
     """Render ``summary.md`` with season-to-date first, then this GW."""
     if scorecard.is_empty():
@@ -407,6 +440,10 @@ def format_post_gw_summary(
             f"{int(r['season_points'])} pts "
             f"(plan EV Σ {float(r['plan_ev_sum']):.1f})"
         )
+    cmp = line_comparison if line_comparison is not None else empty_line_comparison()
+    if not cmp.is_empty():
+        lines.extend(["", "## Lines (chips / ex-chips)", ""])
+        lines.extend(_line_comparison_summary_lines(cmp, gw=gw))
     lines.extend(["", "## This gameweek", ""])
     for r in scorecard.iter_rows(named=True):
         pmf = r.get("pmf_percentile")
@@ -456,6 +493,7 @@ def format_post_gw_ntfy(
     season_to_date: pl.DataFrame,
     biggest_misses: pl.DataFrame | None = None,
     forecast_agg: pl.DataFrame | None = None,
+    line_comparison: pl.DataFrame | None = None,
 ) -> str:
     """Return one ntfy line for a post_gw run."""
     if scorecard.is_empty():
@@ -470,6 +508,9 @@ def format_post_gw_ntfy(
         f"(exp {float(r['plan_ev']):.0f}, "
         f"{'-' if pmf is None else f'{float(pmf):.0%}'} PMF); season {std}"
     )
+    best = _best_line_ntfy(line_comparison, gw=int(r["gw"]))
+    if best is not None:
+        line += f"; {best}"
     misses = biggest_misses if biggest_misses is not None else empty_biggest_misses()
     if not misses.is_empty():
         m = misses.row(0, named=True)
@@ -482,6 +523,80 @@ def format_post_gw_ntfy(
     if not rps.is_empty():
         line += f"; RPS {float(rps['value'][0]):.3f}"
     return line
+
+
+def _line_comparison(
+    *,
+    primary_line: str,
+    primary_decisions: pl.DataFrame,
+    primary_model_id: str,
+    line_decisions: Mapping[str, pl.DataFrame] | None,
+    through_gw: int,
+    n_fixtures_by_gw: Mapping[int, int] | None,
+) -> pl.DataFrame:
+    """Score primary (+ optional shadow lines) into ``line_comparison``."""
+    weeks = score_line_weeks(
+        primary_decisions,
+        line=primary_line,
+        model_id=primary_model_id,
+        n_fixtures_by_gw=n_fixtures_by_gw,
+    )
+    if line_decisions:
+        frames = [weeks]
+        for name, frame in sorted(line_decisions.items()):
+            if name == primary_line or frame.is_empty():
+                continue
+            part = frame.filter(pl.col("gw") <= through_gw)
+            if part.is_empty():
+                continue
+            frames.append(
+                score_line_weeks(
+                    part,
+                    line=name,
+                    n_fixtures_by_gw=n_fixtures_by_gw,
+                )
+            )
+        weeks = pl.concat(frames, how="diagonal_relaxed")
+    return compare_lines(weeks, primary_line=primary_line, through_gw=through_gw)
+
+
+def _line_comparison_summary_lines(cmp: pl.DataFrame, *, gw: int) -> list[str]:
+    """Format with-chips / ex-chips weekly + cumulative diffs for ``gw``."""
+    week = cmp.filter(pl.col("gw") == gw)
+    if week.is_empty():
+        return ["_No line comparison rows._"]
+    out: list[str] = []
+    for adjusted, label in ((False, "chips"), (True, "ex-chips")):
+        part = week.filter(pl.col("chip_adjusted") == adjusted).sort("weekly_diff")
+        for r in part.iter_rows(named=True):
+            lo, hi = r.get("ci_lo"), r.get("ci_hi")
+            ci = (
+                "-"
+                if lo is None or hi is None
+                else f"[{float(lo):+.1f}, {float(hi):+.1f}]"
+            )
+            flag = " WC" if bool(r["wildcard_active"]) else ""
+            out.append(
+                f"- **{r['line']}** ({label}{flag}): "
+                f"{int(r['realised_points'])} pts, "
+                f"Δ {int(r['weekly_diff']):+d} / "
+                f"STD {int(r['cumulative_diff']):+d} {ci}"
+            )
+    return out
+
+
+def _best_line_ntfy(line_comparison: pl.DataFrame | None, *, gw: int) -> str | None:
+    """Return ``best line X +N`` from with-chips weekly diffs, if any."""
+    if line_comparison is None or line_comparison.is_empty():
+        return None
+    week = line_comparison.filter((pl.col("gw") == gw) & (~pl.col("chip_adjusted")))
+    if week.is_empty():
+        return None
+    # Skip the primary (diff 0) when a challenger is ahead.
+    best = week.sort("weekly_diff", descending=True).row(0, named=True)
+    if int(best["weekly_diff"]) <= 0:
+        return None
+    return f"best line {best['line']} {int(best['weekly_diff']):+d}"
 
 
 def _model_frame(
@@ -514,15 +629,22 @@ def _tables(
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     chip = _chip(picks)
     hit = float(picks["hit"][0])
-    ex = None if chip in (None, "freehit") else score_gameweek(picks, hit=hit, chip="")
+    ex: int | None
+    try:
+        ex = (
+            None
+            if picks.filter(pl.col("in_xi")).is_empty()
+            else score_ex_chips(picks, hit=hit)
+        )
+    except ValueError:
+        # Free Hit without a recoverable pre-FH fifteen (incomplete ledger).
+        ex = None
     regret = (
         None if picks.filter(pl.col("in_xi")).is_empty() else component_regret(picks)
     )
     chip_value = None
-    if chip is not None and chip not in {"wildcard", "freehit"}:
-        chip_value = float(score.realised_points) - float(
-            score_gameweek(picks, hit=hit, chip="")
-        )
+    if chip is not None and chip != "wildcard" and ex is not None:
+        chip_value = float(score.realised_points) - float(ex)
     avg, highest = fpl_average, fpl_highest
     if avg is None or highest is None:
         boot_avg, boot_hi = bootstrap_event_scores(data_dir / "raw", key.season, key.gw)
