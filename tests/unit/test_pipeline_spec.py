@@ -99,6 +99,9 @@ def test_committed_production_pipeline_matches_live_ops() -> None:
     assert pipeline.planner.time_limit_s == pytest.approx(
         float(DEFAULT_HIGHS_OPTIONS.time_limit or 0.0)
     )
+    assert pipeline.planner.objective == "mean"
+    assert pipeline.planner.shrinkage == pytest.approx(0.0)
+    assert pipeline.planner.risk_lambda == pytest.approx(0.0)
     assert pipeline.policy.chips.arm == DEFAULT_LIVE_CHIP_ARM
     assert pipeline.policy.chips.force_play is True
     assert pipeline.policy.lineup_reopt is True

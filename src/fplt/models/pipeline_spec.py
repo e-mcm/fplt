@@ -29,7 +29,7 @@ from fplt.optimise.highs_options import DEFAULT_HIGHS_OPTIONS
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 
 CaptureCheckpoint = Literal["T-90m"]
-PlannerObjective = Literal["mean"]
+PlannerObjective = Literal["mean", "mean_minus_sd"]
 ChipScheduler = Literal["season_v1"]
 ChipArmName = Literal["off", "rule_based", "optimised"]
 CaptainPolicy = Literal["max_xpts"]
@@ -65,7 +65,12 @@ class PlannerPool(BaseModel):
 
 
 class PlannerSpec(BaseModel):
-    """Planner stage: horizon, decay, pool, and HiGHS solve knobs."""
+    """Planner stage: horizon, decay, pool, HiGHS, and objective levers.
+
+    ``shrinkage`` / ``objective`` / ``risk_lambda`` are toolkit §3 optimiser
+    levers (EB shrink toward position × price prior; mean − λ·sd). Defaults
+    leave the MILP on raw μ̂. Patchable for sweeps.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -75,6 +80,8 @@ class PlannerSpec(BaseModel):
     mip_gap: float = Field(default=DEFAULT_HIGHS_OPTIONS.mip_rel_gap, ge=0.0)
     time_limit_s: float = Field(default=600.0, gt=0.0)
     objective: PlannerObjective = "mean"
+    shrinkage: float = Field(default=0.0, ge=0.0)
+    risk_lambda: float = Field(default=0.0, ge=0.0)
 
 
 class PolicyChips(BaseModel):

@@ -59,6 +59,11 @@ from fplt.optimise.long_horizon import (
     coarsen_steps,
     shift_horizon_picks,
 )
+from fplt.optimise.objective_levers import (
+    ObjectiveLevers,
+    PlannerObjectiveName,
+    apply_objective_levers,
+)
 from fplt.optimise.prices import list_price_matrix, sell_price_matrix
 from fplt.optimise.scenarios import ScenarioBundle
 from fplt.optimise.squad import (
@@ -159,6 +164,9 @@ def plan_squad(
     haul_weight: float = DEFAULT_HAUL_WEIGHT,
     price_forecast: pl.DataFrame | None = None,
     step_weights: Sequence[float] | None = None,
+    shrinkage: float = 0.0,
+    objective: PlannerObjectiveName = "mean",
+    risk_lambda: float = 0.0,
 ) -> GameweekPlan:
     """Solve one squad over ``horizon`` gameweeks.
 
@@ -167,7 +175,8 @@ def plan_squad(
         points: ``HorizonPointsSchema``. A missing step is zero points.
             Rows for ``player_key`` values absent from ``players`` are
             ignored (common for mid-season additions that appear in the
-            prediction universe before they have a PIT price).
+            prediction universe before they have a PIT price). Optional
+            ``xpts_sd`` feeds toolkit §3 objective levers only.
         state: Bank, free transfers, owned selling prices, and chip
             inventory.
         initial: The owned list is empty and the first week is a draft.
@@ -217,9 +226,15 @@ def plan_squad(
             ``None`` keeps geometric ``state.decay ** step`` (live
             control). Skill-by-horizon treatment passes measured weights
             from ``fplt.optimise.horizon_decay`` (FDB-242).
+        shrinkage: EB prior strength κ (``PlannerSpec.shrinkage``). Zero
+            keeps raw μ̂ in the objective.
+        objective: ``mean`` or ``mean_minus_sd`` (``PlannerSpec.objective``).
+        risk_lambda: λ for mean − λ·sd when ``objective`` is
+            ``mean_minus_sd``.
 
     Returns:
-        Squad members and sales at every step.
+        Squad members and sales at every step. Pick ``xpts`` remain the
+        raw forecast means; levers rewrite MILP coefficients only.
 
     Raises:
         ValueError: The inputs disagree, no squad meets the rules, or the
@@ -235,8 +250,14 @@ def plan_squad(
         raise ValueError("chip_windows requires season and gameweeks")
     rules = ChipRules.for_season(rules_season) if rules_season is not None else None
     pool = _frame(players.sort("player_key"), CandidateSchema)
-    # HorizonPointsSchema is strict; optional p_60 is only for prune fillers.
-    scored = _frame(points.select("player_key", "step", "xpts"), HorizonPointsSchema)
+    # HorizonPointsSchema is strict; optional p_60 / xpts_sd peel off first.
+    point_cols = ["player_key", "step", "xpts"]
+    if "xpts_sd" in points.columns:
+        point_cols.append("xpts_sd")
+    points_full = points.select(point_cols)
+    scored = _frame(
+        points_full.select("player_key", "step", "xpts"), HorizonPointsSchema
+    )
     owned = _owned(state, initial)
     policy = DEFAULT_PRUNE_POLICY if prune_policy is None else prune_policy
     do_prune = policy.should_auto_apply(horizon) if prune is None else prune
@@ -271,6 +292,22 @@ def plan_squad(
         raise ValueError(f"owned players are not in the pool: {missing}")
     count = pool.height
     expected = _expected(scored, index, count, horizon)
+    levers = ObjectiveLevers(
+        shrinkage=shrinkage, objective=objective, risk_lambda=risk_lambda
+    )
+    if levers.active():
+        objective_points = apply_objective_levers(
+            points_full,
+            pool,
+            shrinkage=levers.shrinkage,
+            objective=levers.objective,
+            risk_lambda=levers.risk_lambda,
+        )
+        objective_expected = _expected(
+            _frame(objective_points, HorizonPointsSchema), index, count, horizon
+        )
+    else:
+        objective_expected = expected
     as_of_prices = {
         int(key): int(price)
         for key, price in pool.select("player_key", "price").iter_rows()
@@ -302,14 +339,17 @@ def plan_squad(
     _assert_owned_locked_fifteen(pool, owned, initial=initial)
     _log.info(
         "plan_squad long_horizon raf=%s integral_steps=%s coarsen_steps=%s "
-        "lineup_reopt=%s",
+        "lineup_reopt=%s shrinkage=%s objective=%s risk_lambda=%s",
         _raf_active(lh_policy, horizon),
         locked_steps,
         sorted(coarse_steps),
         lineup_reopt,
+        levers.shrinkage,
+        levers.objective,
+        levers.risk_lambda,
     )
     columns = _columns(
-        expected,
+        objective_expected,
         state,
         horizon,
         initial,
