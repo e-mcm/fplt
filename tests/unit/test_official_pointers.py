@@ -59,8 +59,14 @@ def test_official_slate_from_committed_production() -> None:
     ops = load_production_ops()
     horizons, lines, checkpoint = ops.official_slate()
     assert checkpoint == "T-90m"
-    assert horizons == {"dc_layered_v4_native": 9}
-    assert [line.line for line in lines] == ["v4_h3", "v4_h5", "v4_h7", "v4_h9"]
+    assert horizons == {"dc_layered_v4_native": 9, "ep_next_v1": 3}
+    assert [line.line for line in lines] == [
+        "v4_h3",
+        "v4_h5",
+        "v4_h7",
+        "v4_h9",
+        "ep_next_h3",
+    ]
     assert all(line.role != "shadow_predict" for line in lines)
 
 

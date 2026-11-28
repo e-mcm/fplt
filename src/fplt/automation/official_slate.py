@@ -584,7 +584,9 @@ def _slate_predict(
         rows = ledger_rows(predicted, view, key, "live")
         deadline_utc = store.deadline(key)
         pmf_builder = None
-        if write_pmf:
+        # Baseline decision lines (e.g. ep_next_h3, #391) are not
+        # SampledPointsPredictor — skip PMF rather than fail the slate.
+        if write_pmf and isinstance(model, SampledPointsPredictor):
             n_sims = n_sims_of(spec) or 100
             pmf_builder = _pmf_builder(
                 model,
@@ -718,15 +720,19 @@ def _pmf_builder(
     horizon: int,
     n_sims: int,
 ):
-    """Return ``run_id -> (points_pmf, points_pmf_gw)`` streaming per GW (#372)."""
+    """Return ``run_id -> (points_pmf, points_pmf_gw)`` streaming per GW (#372).
+
+    Callers must only pass a ``SampledPointsPredictor`` (non-sampled baselines
+    skip PMF in ``_slate_predict``, #391).
+    """
+    if not isinstance(model, SampledPointsPredictor):
+        raise TypeError(
+            "points_pmf builder requires SampledPointsPredictor.sample(); "
+            f"got {type(model).__name__}"
+        )
+    sampled: SampledPointsPredictor = model
 
     def _build(run_id: str) -> tuple[pl.DataFrame, pl.DataFrame]:
-        if not isinstance(model, SampledPointsPredictor):
-            raise ValueError(
-                "official predict requires SampledPointsPredictor.sample() "
-                f"for points PMFs; got {type(model).__name__}"
-            )
-        sampled: SampledPointsPredictor = model
         keys = horizon_for(as_of, horizon)
         players: pl.DataFrame = (
             view.latest("players", by=["season", "player_key"])
