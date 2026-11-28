@@ -349,6 +349,7 @@ class ModelSpec(BaseModel):
 - **Component output cache** (`fplt.models.component_cache`, experiments §9 step 4 / toolkit §2.2): `run_type=component` on `RunManifest` / `RunType`. Cache key = `(component spec hash, upstream component hashes, code_sha, lockfile_hash, build_id, deadline)`. Explicit `LAYERED_COMPONENT_UPSTREAM` graph (involvement team-normalises internally; lineup multipliers that read minutes must list `minutes` as upstream). `CompositePredictor.fit(..., precomputed={slot: fitted})` injects cached fits so a minutes arm reuses control score/involvement/other.
 - **Component experiment command** (`fplt exp component` / `fplt.backtest.component_experiment`, toolkit §2.4): patch arms on a base `PipelineSpec`, reuse cached upstream fits, score via Measure at the component stage then player-fixture stage, write `experiments/…/results/arm_metrics.parquet`. Bench phase `exp_component` (≤10 min/season target on GHA).
 - **Decision engine** (`fplt.backtest.decision_engine`, toolkit §2.5 / experiments §9 step 5): superiority / non-inferiority / equivalence on paired per-GW diffs via existing HAC/DM + stationary-bootstrap intervals; gates frozen at submit; clear component-stage failure short-circuits downstream; holdout (latest complete season) re-tested only for the selected arm.
+- **Two-stage screening** (`fplt.backtest.two_stage_screening`, toolkit §2.6): stage 1 scores many arms on component/forecast measures and keeps those that beat control by a pre-declared margin with Benjamini–Hochberg q < 0.1; stage 2 runs decision/season measures only for survivors, capped per batch (`stage2_cap`). Each arm records `stop_stage` / `stop_reason` (`TwoStageScreenSchema`).
 - **Never edit a released production ModelSpec in place.** A keep that changes compose bumps the versioned YAML (`dc_layered_v3`, `v4`, then `v5`, …) and retargets `configs/ops/production.yaml` / opt-out forks. Decision boards label arms as `name (model_id)` so a stable name alone cannot hide a hash change. **Note:** boards run before `4d715b5` under the name `dc_layered_v2` used model_id `b12aad1575ff0d34` (mean wire). Commit `4d715b5` edited that YAML in place to the rate wire (hash `12152f0e53162d2f`). FDB-226 froze mean-wire `dc_layered_v2` back to `b12aad1575ff0d34` and moved production to `dc_layered_v3` (rate wire; `model_id` includes later param bumps such as `logistic_blend`). FDB-267 moved production to `dc_layered_v4` (`market_cs_strength=0.5`; frozen pre-CS `dc_layered_v3` = `30367a901721a5d6`).
 - Implementing classes register with `@register_model("kind")`.
 - Artifacts are written to `artifacts/<model_id>/as_of=<...>/` with `spec.json` and `git_sha.txt` alongside. Nothing is ever overwritten.
@@ -769,7 +770,7 @@ fplt/
 │   │   ├── direct/              # all-in-one predictors
 │   │   ├── baselines/
 │   │   └── external/openfpl.py
-│   ├── backtest/                # walk-forward, ledger, metrics, Measure, component_experiment (§2.4), decision_engine (§2.5)
+│   ├── backtest/                # walk-forward, ledger, metrics, Measure, component_experiment (§2.4), decision_engine (§2.5), two_stage_screening (§2.6)
 │   ├── optimise/
 │   └── cli.py                   # `fplt backtest`, `fplt compare`, `fplt predict`, ...
 ├── apps/leaderboard.py
