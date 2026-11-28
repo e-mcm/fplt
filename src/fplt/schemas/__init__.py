@@ -10,5 +10,6 @@ points PMFs live in ``fplt.store.points_pmf``. Ops-06 quarantine rows:
 ``catalog.CatalogRunSchema`` (Stage C / step 8). Ops-10 health document:
 ``status.StatusDocument``. Timing JSON: ``timing.TimingRecord``. This-week
 timing panel tables: ``run_timing``. Residual signal screen (#402):
-``signal_screen.SignalScreenSchema``.
+``signal_screen.SignalScreenSchema``. Two-stage screening (#408):
+``two_stage_screening.TwoStageScreenSchema``.
 """
