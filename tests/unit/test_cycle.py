@@ -196,7 +196,7 @@ def test_catch_up_never_resolves_live_squad_for_past_gw(
 ) -> None:
     """#381 regression: catch-up must not call live/public squad for last_finished."""
     monkeypatch.setenv("FPLT_ENTRY_ID", "42")
-    monkeypatch.setenv("FPLT_FPL_SESSION", "cookie")
+    monkeypatch.setenv("FPLT_FPL_API_TOKEN", "eyJcookie")
     get_settings.cache_clear()
 
     def boom_team(**_: object) -> CurrentTeam:
@@ -225,7 +225,7 @@ def test_catch_up_without_entry_id_still_predict_only(
 ) -> None:
     """#381: without entry id, catch-up still skips plan / squad resolve."""
     monkeypatch.delenv("FPLT_ENTRY_ID", raising=False)
-    monkeypatch.delenv("FPLT_FPL_SESSION", raising=False)
+    monkeypatch.delenv("FPLT_FPL_API_TOKEN", raising=False)
     get_settings.cache_clear()
     monkeypatch.setattr("fplt.automation.cycle.resolve_squad_state", _boom_squad)
     monkeypatch.setattr("fplt.automation.cycle.run_plan", _boom_plan)

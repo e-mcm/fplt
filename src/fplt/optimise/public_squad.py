@@ -27,7 +27,7 @@ from fplt.data.pit import PITView
 from fplt.optimise.prices import fpl_selling_price
 from fplt.optimise.state import ChipInventory, ChipPlay, SquadState
 from fplt.scoring.chips import ChipName, ChipRules, empty_remaining
-from fplt.settings import Settings, get_settings, secret_value
+from fplt.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +74,8 @@ def public_squad_state(
         view: Point-in-time view for the planning deadline (prices + element
             map). Purchase prices for never-transferred-in players use
             ``player_status.price`` as of the entry's first GW deadline.
-        settings: Process settings (token ignored; used for HTTP client setup
-            when ``api`` is omitted). Defaults to ``get_settings()``.
+        settings: Unused; kept for call-site compatibility with
+            ``resolve_squad_state``.
         client: Optional shared ``httpx.Client`` (tests).
         api: Optional pre-built ``FPLClient`` (tests).
 
@@ -89,11 +89,10 @@ def public_squad_state(
             ``view``.
         ValueError: Chip or FT derivation is inconsistent with configs.
     """
-    cfg = settings if settings is not None else get_settings()
+    _ = settings  # call-site compatibility; public path ignores credentials
     owns_api = api is None
     fpl = api or FPLClient(
         client,
-        session=secret_value(cfg.fpl_session),
         api_token=None,  # public path never sends a Bearer token
     )
     try:

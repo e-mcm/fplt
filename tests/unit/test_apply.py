@@ -537,11 +537,9 @@ def test_apply_plan_builds_client_from_secret_settings(
             self,
             client: object = None,
             *,
-            session: str | None = None,
             api_token: str | None = None,
             base_url: str = _API,
         ) -> None:
-            created["session"] = session
             created["api_token"] = api_token
 
         def current_team(
@@ -562,7 +560,6 @@ def test_apply_plan_builds_client_from_secret_settings(
     settings = Settings(
         entry_id=42,
         fpl_api_token="eyJfrom-settings",
-        fpl_session="cookie-value",
     )
     dry = apply_plan(
         tmp_path,
@@ -577,7 +574,6 @@ def test_apply_plan_builds_client_from_secret_settings(
     )
     assert dry.mode == "dry_run"
     assert created["api_token"] == "eyJfrom-settings"
-    assert created["session"] == "cookie-value"
 
     created.clear()
     confirmed = apply_plan(
@@ -593,7 +589,6 @@ def test_apply_plan_builds_client_from_secret_settings(
     )
     assert confirmed.mode == "confirmed"
     assert created["api_token"] == "eyJfrom-settings"
-    assert created["session"] == "cookie-value"
 
 
 def test_apply_plan_guardrails(tmp_path: Path) -> None:

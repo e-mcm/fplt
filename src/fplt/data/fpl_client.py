@@ -7,8 +7,7 @@ is preferred when ``FPLT_FPL_API_TOKEN`` works; on 401/403 the client falls
 back to finished-GW public picks (and ``resolve_squad_state`` rebuilds
 selling prices / FTs via the public path). Writes (``POST /transfers/``,
 lineup / ``fplt apply``) still need a valid Bearer token. The live API
-expects ``x-api-authorization: Bearer`` from ``FPLT_FPL_API_TOKEN`` (the
-``pl_profile`` cookie in ``FPLT_FPL_SESSION`` is legacy). Set
+expects ``x-api-authorization: Bearer`` from ``FPLT_FPL_API_TOKEN``. Set
 ``FPLT_ENTRY_ID`` as well.
 """
 
@@ -187,7 +186,6 @@ class FPLClient:
     Args:
         client: Optional shared ``httpx.Client``. When omitted, one is created
             with a 30s timeout and closed by ``close`` / context manager.
-        session: Legacy ``pl_profile`` cookie value. Sent when set.
         api_token: Bearer token for ``x-api-authorization``. Required for
             ``my-team`` reads and for transfer / lineup writes. A leading
             ``Bearer `` prefix is stripped.
@@ -198,24 +196,18 @@ class FPLClient:
         self,
         client: httpx.Client | None = None,
         *,
-        session: str | None = None,
         api_token: str | None = None,
         base_url: str = API_ROOT,
     ) -> None:
         self._owns_client = client is None
-        self._session = session or None
         self._api_token = bearer_token(api_token)
         headers = {"User-Agent": "fplt"}
         if self._api_token:
             headers["x-api-authorization"] = f"Bearer {self._api_token}"
-        cookies = {"pl_profile": session} if session else None
         self._client = client or httpx.Client(
             timeout=30.0,
             headers=headers,
-            cookies=cookies,
         )
-        if client is not None and session:
-            self._client.cookies.set("pl_profile", session)
         if client is not None and self._api_token:
             self._client.headers["x-api-authorization"] = f"Bearer {self._api_token}"
         self._base_url = base_url.rstrip("/")
@@ -348,16 +340,16 @@ class FPLClient:
         """Fetch the authenticated live squad for ``entry_id``.
 
         Args:
-            entry_id: FPL manager entry id (must match the session).
+            entry_id: FPL manager entry id (must match the token).
 
         Returns:
             Parsed JSON object with ``picks``, ``transfers``, and ``chips``.
 
         Raises:
-            FPLAPIError: No API token or legacy session was configured, or the
-                API refused the request.
+            FPLAPIError: No API token was configured, or the API refused the
+                request.
         """
-        if not self._api_token and not self._session:
+        if not self._api_token:
             raise FPLAPIError(
                 "my-team needs FPLT_FPL_API_TOKEN (Bearer token from the "
                 "x-api-authorization header on fantasy.premierleague.com)"
@@ -373,18 +365,17 @@ class FPLClient:
     ) -> CurrentTeam:
         """Load the current (or historical) team for an entry.
 
-        Prefers authenticated ``my-team`` when an API token or legacy session
-        cookie is set. On 401/403 (expired / invalid token) falls back to
-        public ``entry/.../picks`` for a finished ``event``. Callers that need
-        selling prices without a token should use
-        ``fplt.optimise.public_squad.public_squad_state`` instead of raw
-        ``entry_picks``.
+        Prefers authenticated ``my-team`` when an API token is set. On 401/403
+        (expired / invalid token) falls back to public ``entry/.../picks`` for
+        a finished ``event``. Callers that need selling prices without a token
+        should use ``fplt.optimise.public_squad.public_squad_state`` instead of
+        raw ``entry_picks``.
 
         Args:
             entry_id: FPL manager entry id.
             event: Gameweek for the public picks path. Ignored when
                 ``my-team`` succeeds.
-            prefer_my_team: Try ``my-team`` first when a token or session is present.
+            prefer_my_team: Try ``my-team`` first when a token is present.
 
         Returns:
             Typed ``CurrentTeam``.
@@ -392,7 +383,7 @@ class FPLClient:
         Raises:
             FPLAPIError: Neither path can load a squad.
         """
-        if prefer_my_team and (self._api_token or self._session):
+        if prefer_my_team and self._api_token:
             logger.info("loading live squad via my-team for entry_id=%s", entry_id)
             try:
                 return CurrentTeam.from_my_team(entry_id, self.my_team(entry_id))
@@ -558,7 +549,6 @@ def load_current_team(
     if resolved is None:
         raise FPLAPIError("set FPLT_ENTRY_ID or pass entry_id")
     api_token = secret_value(cfg.fpl_api_token)
-    session = secret_value(cfg.fpl_session)
     token_info = inspect_token(api_token)
     if token_info is not None and token_info.expired is True:
         logger.warning(
@@ -566,13 +556,12 @@ def load_current_team(
             token_info.expires_at.isoformat() if token_info.expires_at else "?",
         )
     logger.info(
-        "load_current_team entry_id=%s event=%s token=%s session=%s",
+        "load_current_team entry_id=%s event=%s token=%s",
         resolved,
         event,
         "set" if api_token else "unset",
-        "set" if session else "unset",
     )
-    api = FPLClient(client, session=session, api_token=api_token)
+    api = FPLClient(client, api_token=api_token)
     try:
         team = api.current_team(resolved, event=event)
     finally:

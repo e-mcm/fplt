@@ -252,7 +252,6 @@ def apply_plan(
     cfg = settings if settings is not None else get_settings()
     entry_id = require_entry_id(cfg)
     api_token = secret_value(cfg.fpl_api_token)
-    session = secret_value(cfg.fpl_session)
     if confirm and not api_token and client is None:
         raise ApplyError(
             "confirm needs FPLT_FPL_API_TOKEN (Bearer from x-api-authorization)"
@@ -274,7 +273,7 @@ def apply_plan(
     api = client
     if live is None:
         if api is None:
-            api = FPLClient(session=session, api_token=api_token)
+            api = FPLClient(api_token=api_token)
             owns_client = True
         try:
             live = api.current_team(entry_id, event=gameweek)
@@ -305,7 +304,7 @@ def apply_plan(
         )
 
     if api is None:
-        api = FPLClient(session=session, api_token=api_token)
+        api = FPLClient(api_token=api_token)
         owns_client = True
     posted_transfers = False
     posted_lineup = False

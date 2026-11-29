@@ -39,12 +39,11 @@ Useful env vars (all optional except where noted; see `.env.example`):
 | `FPLT_DATA_DIR` | Data root (default `./data`) |
 | `FPLT_ENTRY_ID` | Manager entry for live-team plans (`fplt plan --from-api` / automation) |
 | `FPLT_FPL_API_TOKEN` | Bearer token for `my-team` cross-check and **`fplt apply`**; planning falls back to public endpoints when unset/expired |
-| `FPLT_FPL_SESSION` | Legacy `pl_profile` cookie; the live API uses `FPLT_FPL_API_TOKEN` |
 | `FPLT_NTFY_URL` | ntfy topic for failure + recommendation alerts |
 | `FPLT_SMTP_HOST` / `FPLT_SMTP_FROM` / `FPLT_SMTP_TO` | Recommendation email (all three required or email is a no-op) |
 | `FPLT_SMTP_PORT` / `FPLT_SMTP_USER` / `FPLT_SMTP_PASSWORD` / `FPLT_SMTP_USE_TLS` | Optional SMTP details |
 
-**Live team auth:** `FPLT_FPL_API_TOKEN` is the Bearer JWT FPL sends as `x-api-authorization` on `my-team` (typically ~8 hours). It lives in the browser’s **localStorage** (`oidc.user:*`), not in cookies — legacy `pl_profile` is not enough. **Never paste a token into the repo `.env`.** Prefer:
+**Live team auth:** `FPLT_FPL_API_TOKEN` is the Bearer JWT FPL sends as `x-api-authorization` on `my-team` (typically ~8 hours). It lives in the browser’s **localStorage** (`oidc.user:*`), not in cookies. **Never paste a token into the repo `.env`.** Prefer:
 
 ```bash
 # Log into fantasy.premierleague.com in Chrome/Firefox, then (close the browser if the DB is locked):
