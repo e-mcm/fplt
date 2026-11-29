@@ -18,6 +18,7 @@ from fplt.automation.curate import curated_latest_path, write_curated_latest
 from fplt.cli import main
 from fplt.data import remote as remote_mod
 from fplt.data.remote import Remote, RemoteError
+from fplt.loop.runner import REGISTER_UPDATES_KEY
 from fplt.schemas.manifests import (
     AsOfDeadline,
     BuildManifest,
@@ -33,6 +34,7 @@ from fplt.store.experiments import experiment_dir, write_experiment_manifest
 from fplt.store.pull_experiments import (
     pull_build_latest,
     pull_experiments,
+    pull_register_updates,
     require_lab_remote,
 )
 from fplt.store.pull_official import OfficialPullError
@@ -130,6 +132,8 @@ def _post_gw_run(root: Path, *, gw: int, purpose: str = "post_gw") -> str:
     ) as writer:
         writer.write_json("brief.json", {"gw": gw})
         writer.write_text("brief.md", f"# gw {gw}")
+        writer.write_json("context.json", {"gw": gw})
+        writer.write_text("context.md", f"# ctx {gw}")
         writer.write_text("scorecard.txt", "big")
     return writer.run_id
 
@@ -169,9 +173,11 @@ def test_pull_experiments_filters_by_since_and_pulls_briefs(
     assert not experiment_dir(local, "exp_old").exists()
     assert (run_dir(local, run_id) / "brief.json").is_file()
     assert (run_dir(local, run_id) / "brief.md").is_file()
+    assert (run_dir(local, run_id) / "context.json").is_file()
+    assert (run_dir(local, run_id) / "context.md").is_file()
     assert not (run_dir(local, run_id) / "scorecard.txt").exists()
     assert not (local / "catalog").exists()
-    assert result.n_written == 4 + 2  # 4 experiment files + 2 brief files
+    assert result.n_written == 4 + 4  # 4 experiment files + brief and context files
 
 
 def test_pull_experiments_is_idempotent(
@@ -460,3 +466,60 @@ def test_cli_remote_errors_exit_1(
         get_settings.cache_clear()
     assert exc.value.code == 1
     assert "no status/curated/latest.json" in capsys.readouterr().err
+
+
+def test_pull_register_updates_replaces_changed_local_file(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+) -> None:
+    lab_dir, _data_dir, lab, _data, local = buckets
+    key = Path(REGISTER_UPDATES_KEY)
+    remote_file = lab_dir / key
+    remote_file.parent.mkdir(parents=True)
+    remote_file.write_text('{"a": 1}\n', encoding="utf-8")
+    assert pull_register_updates(local, lab) is True
+    assert (local / key).read_text(encoding="utf-8") == '{"a": 1}\n'
+    remote_file.write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
+    assert pull_register_updates(local, lab) is True
+    assert (local / key).read_text(encoding="utf-8") == '{"a": 1}\n{"a": 2}\n'
+
+
+def test_pull_register_updates_absent_remote_keeps_local(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+) -> None:
+    _lab_dir, _data_dir, lab, _data, local = buckets
+    assert pull_register_updates(local, lab) is False
+    assert not (local / REGISTER_UPDATES_KEY).exists()
+
+
+def test_pull_register_updates_empty_prefix_dir_is_absent(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+) -> None:
+    lab_dir, _data_dir, lab, _data, local = buckets
+    (lab_dir / REGISTER_UPDATES_KEY).mkdir(parents=True)
+    assert pull_register_updates(local, lab) is False
+
+
+def test_pull_register_updates_reraises_other_errors(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _lab_dir, _data_dir, lab, _data, local = buckets
+
+    def boom(args: list[str], *, env: dict[str, str]) -> None:
+        raise RemoteError("auth failed")
+
+    monkeypatch.setattr(remote_mod, "_rclone", boom)
+    with pytest.raises(RemoteError, match="auth failed"):
+        pull_register_updates(local, lab)
+
+
+def test_pull_experiments_pulls_register_updates(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+) -> None:
+    lab_dir, _data_dir, lab, data, local = buckets
+    remote_file = lab_dir / REGISTER_UPDATES_KEY
+    remote_file.parent.mkdir(parents=True)
+    remote_file.write_text("x\n", encoding="utf-8")
+    result = pull_experiments(local, lab, data, since=_SINCE)
+    assert result.register_updates is True
+    assert (local / REGISTER_UPDATES_KEY).read_text(encoding="utf-8") == "x\n"

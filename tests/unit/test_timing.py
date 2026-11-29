@@ -37,6 +37,7 @@ from fplt.utils.timing import (
     run_timing_path,
     timed_phase,
     timing_artifacts,
+    timing_clock,
     timing_root,
     timing_session,
     write_timing_record,
@@ -506,3 +507,50 @@ def test_walk_forward_logs_fit_predict_split_and_summary(
     assert payload["kind"] == "walk_forward"
     assert payload["meta"]["model"] == "rolling_mean"
     assert "predict" in payload["phases"]
+
+
+def test_timed_phase_log_emits_start_and_end_with_elapsed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ticks = iter([10.0, 12.5])
+    caplog.set_level(logging.INFO, logger="fplt.utils.timing")
+    with timing_clock(lambda: next(ticks)), timing_session() as session:
+        with timed_phase("remote/lsjson", log=True):
+            pass
+    msgs = [r.getMessage() for r in caplog.records if "phase " in r.getMessage()]
+    assert msgs == [
+        "phase start: remote/lsjson",
+        "phase end: remote/lsjson elapsed=2.5s",
+    ]
+    assert session.get("remote/lsjson") == 2.5
+
+
+def test_timed_phase_log_end_line_on_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="fplt.utils.timing")
+    with pytest.raises(RuntimeError, match="boom"):
+        with timed_phase("curate/build", log=True):
+            raise RuntimeError("boom")
+    msgs = [r.getMessage() for r in caplog.records]
+    assert msgs[0] == "phase start: curate/build"
+    assert msgs[1].startswith("phase end: curate/build elapsed=")
+
+
+def test_timed_phase_default_emits_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="fplt.utils.timing")
+    with timed_phase("fit"):
+        pass
+    assert [r for r in caplog.records if "phase " in r.getMessage()] == []
+
+
+def test_timed_phase_record_false_logs_but_does_not_record(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="fplt.utils.timing")
+    ticks = iter([0.0, 3.0])
+    with timing_clock(lambda: next(ticks)), timing_session() as session:
+        with timed_phase("curate/ingest", log=True, record=False):
+            pass
+    assert session.phases() == {}
+    assert any("phase end: curate/ingest" in r.getMessage() for r in caplog.records)

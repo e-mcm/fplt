@@ -268,7 +268,7 @@ def timing_session(session: TimingSession | None = None) -> Iterator[TimingSessi
 
 
 @contextmanager
-def timed_phase(name: str) -> Iterator[None]:
+def timed_phase(name: str, *, log: bool = False, record: bool = True) -> Iterator[None]:
     """Accumulate wall time (and peak RSS) for ``name`` into the session.
 
     When no session is active the block still runs; nothing is recorded.
@@ -278,18 +278,28 @@ def timed_phase(name: str) -> Iterator[None]:
 
     Args:
         name: Phase label (top-level or nested ``parent/child``).
+        log: Opt in to live INFO lines at phase start and end (the end line
+            carries elapsed seconds and is emitted on exceptions too), so long
+            CI jobs show progress before the final summary (#513).
+        record: When False the phase is not added to the session (live log
+            only), so recorded timings and ``total_s`` stay unchanged.
     """
     start = _now()
+    if log:
+        logger.info("phase start: %s", name)
     try:
         yield
     finally:
         elapsed = _now() - start
-        rss_kb = current_max_rss_kb()
-        maybe_warn_peak_rss(name, rss_kb)
-        bucket = _active.get()
-        if bucket is not None:
-            bucket.add(name, elapsed)
-            bucket.record_peak_rss(name, rss_kb)
+        if log:
+            logger.info("phase end: %s elapsed=%.1fs", name, elapsed)
+        if record:
+            rss_kb = current_max_rss_kb()
+            maybe_warn_peak_rss(name, rss_kb)
+            bucket = _active.get()
+            if bucket is not None:
+                bucket.add(name, elapsed)
+                bucket.record_peak_rss(name, rss_kb)
 
 
 def active_timing_dir() -> Path | None:

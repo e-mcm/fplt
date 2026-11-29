@@ -1635,6 +1635,22 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Override configs/loop.yaml",
     )
+    loop_context = loop_sub.add_parser(
+        "context",
+        parents=[log_flags],
+        help=(
+            "Write the idea-generation context pack (context.json + context.md) "
+            "beside brief.json on the post_gw run (#509)"
+        ),
+    )
+    loop_context.add_argument("--season", required=True, help="Season key")
+    loop_context.add_argument("--gw", type=int, required=True, metavar="N")
+    loop_context.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    loop_context.add_argument("--config", type=Path, help="Override configs/loop.yaml")
     loop_proposals = loop_sub.add_parser(
         "proposals",
         parents=[log_flags],
@@ -2413,6 +2429,9 @@ def _loop(args: argparse.Namespace) -> None:
     if command == "proposals":
         _loop_proposals(args)
         return
+    if command == "context":
+        _loop_context(args)
+        return
     if command == "ideas":
         from fplt.loop.ideas_cli import run_ideas_cli
 
@@ -2443,6 +2462,27 @@ def _loop_brief(args: argparse.Namespace) -> None:
         f"wrote brief.json + brief.md "
         f"({len(brief.gaps)} gaps) for {brief.season} GW{brief.gw}"
         + (f" run={brief.run_id}" if brief.run_id else "")
+    )
+
+
+def _loop_context(args: argparse.Namespace) -> None:
+    from fplt.loop.config import load_loop_config
+    from fplt.loop.context import run_loop_context
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    config = load_loop_config(Path(args.config) if args.config is not None else None)
+    try:
+        ctx = run_loop_context(
+            data_dir, season=str(args.season), gw=int(args.gw), config=config
+        )
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    print(
+        f"wrote context.json + context.md for {ctx.season} GW{ctx.gw}"
+        + (f" run={ctx.run_id}" if ctx.run_id else "")
     )
 
 
@@ -2669,7 +2709,8 @@ def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
             result = pull_experiments(data_dir, require_lab_remote(), data, since=bound)
             print(
                 f"experiments pull: experiments={list(result.experiment_ids)} "
-                f"briefs={list(result.run_ids)} new_files={result.n_written}"
+                f"briefs={list(result.run_ids)} new_files={result.n_written} "
+                f"register_updates={result.register_updates}"
             )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
