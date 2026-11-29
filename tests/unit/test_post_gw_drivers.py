@@ -111,6 +111,29 @@ def test_oracle_inputs_reads_pointed_components(tmp_path: Path) -> None:
     assert set(inputs["outcomes"]["position"]) <= {"GK", "DEF", "MID", "FWD"}
 
 
+def test_oracle_inputs_includes_full_outputs_when_stored(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=2, full_outputs=True)
+    inputs = drv.oracle_inputs(_ctx(tmp_path, 2, None))
+    assert inputs is not None
+    assert set(inputs["scoreline_pmf"]["as_of_gw"]) == {1, 2}
+    assert inputs["minutes_pmf"]["probability"].sum() > 0
+
+
+def test_oracle_inputs_omit_full_outputs_for_older_runs(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=2)
+    inputs = drv.oracle_inputs(_ctx(tmp_path, 2, None))
+    assert inputs is not None
+    assert "scoreline_pmf" not in inputs
+    assert "minutes_pmf" not in inputs
+
+
+def test_attribution_driver_runs_with_full_outputs(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=3, full_outputs=True)
+    out = drv.error_attribution_driver(_ctx(tmp_path, 3, None))
+    ErrorAttributionSchema.validate(out)
+    assert not out.is_empty()
+
+
 def test_oracle_inputs_caps_gws(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
