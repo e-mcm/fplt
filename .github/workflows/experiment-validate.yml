@@ -1,0 +1,44 @@
+name: experiment-validate
+
+# Loop 4 (#444): on PRs that touch configs/experiments/**, run
+# `fplt exp validate` over every <season>-gw<N>-*.yaml proposal.
+# Template / empty proposals dir → success (nothing to validate).
+
+on:
+  pull_request:
+    paths:
+      - "configs/experiments/**"
+      - "src/fplt/loop/validate.py"
+      - "src/fplt/loop/exp_validate_cli.py"
+      - "src/fplt/schemas/loop_ideas.py"
+      - ".github/workflows/experiment-validate.yml"
+
+concurrency:
+  group: experiment-validate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps
+        run: uv sync --frozen
+
+      - name: Validate experiment proposals
+        run: |
+          set -euo pipefail
+          # CI has no post_gw briefs; gap_ids are enforced locally / in unit tests.
+          # Still run patch / stage / gates / holdout / budget / duplicate checks.
+          uv run fplt exp validate --allow-missing-brief
