@@ -24,6 +24,11 @@ from fplt.analysis.experiments import (
     timing_phases_frame,
 )
 from fplt.analysis.proposals_ui import proposals_panel_frame, scan_experiment_specs
+from fplt.loop.challenger import (
+    PRODUCTION_RELPATH,
+    build_challenger_pr_bundle,
+    build_gh_pr_create_argv,
+)
 from fplt.ui.data import DashboardStore
 from fplt.ui.experiment_dispatch import (
     DEFAULT_REF,
@@ -32,6 +37,7 @@ from fplt.ui.experiment_dispatch import (
     queue_rows,
 )
 from fplt.ui.renderers import Renderer, get_renderer
+from fplt.utils.process import run_command
 
 
 def render(
@@ -225,6 +231,7 @@ def _render_detail(snap: ExperimentSnapshot, table: Renderer) -> None:
         st.write(f"Overall: `{snap.verdict.overall}`")
         if snap.verdict.gates:
             _show_table(table(pl.DataFrame(snap.verdict.gates)))
+        _render_approve_challenger(snap)
 
     st.markdown("### Summary")
     if snap.report_md is None:
@@ -252,6 +259,61 @@ def _stop_label(snap: ExperimentSnapshot) -> str:
     treatments = snap.screen.filter(pl.col("stop_stage") != "control")
     pick = treatments if not treatments.is_empty() else snap.screen
     return str(pick["stop_stage"][0])
+
+
+def _render_approve_challenger(snap: ExperimentSnapshot) -> None:
+    """Show Approve-as-challenger when verdict is keep (localhost ``gh``)."""
+    if snap.verdict is None or snap.verdict.overall.strip().lower() != "keep":
+        return
+    st.markdown("### Approve as challenger")
+    st.caption(
+        "Opens a PR that fills the `#391` challenger slot in "
+        f"`{PRODUCTION_RELPATH}` (owner `gh` login; localhost only)."
+    )
+    if not st.button(
+        "Approve as challenger",
+        type="primary",
+        key=f"approve_challenger_{snap.manifest.experiment_id}",
+    ):
+        return
+    prod_path = Path.cwd() / PRODUCTION_RELPATH
+    if not prod_path.is_file():
+        st.error(f"Missing `{PRODUCTION_RELPATH}` under cwd=`{Path.cwd()}`.")
+        return
+    try:
+        bundle = build_challenger_pr_bundle(
+            snap.manifest,
+            prod_path.read_text(encoding="utf-8"),
+            screen=snap.screen,
+            verdict=snap.verdict.overall,
+        )
+    except ValueError as exc:
+        st.error(f"Cannot build challenger PR: {exc}")
+        return
+    st.code(bundle.body)
+    argv = build_gh_pr_create_argv(title=bundle.title, body=bundle.body)
+    try:
+        completed = run_command(argv, check=False, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        st.error(f"`gh` missing: {exc}")
+        st.info(
+            "Apply the YAML locally, push a branch, then re-run with `gh` logged in."
+        )
+        st.code(bundle.production_yaml)
+        return
+    if completed.returncode == 0:
+        st.success(f"Opened challenger PR for `{bundle.experiment_id}`.")
+        if completed.stdout:
+            st.code(completed.stdout.strip())
+    else:
+        st.warning(
+            "PR create needs a pushed branch with the YAML change. "
+            "Showing head `production.yaml` and argv for local apply."
+        )
+        st.code(bundle.production_yaml)
+        st.code(" ".join(argv))
+        if completed.stderr:
+            st.code(completed.stderr.strip())
 
 
 def _show_table(frame: object) -> None:

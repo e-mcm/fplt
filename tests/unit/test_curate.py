@@ -1137,9 +1137,35 @@ def test_list_live_raw_reprefixes_paths(monkeypatch: pytest.MonkeyPatch) -> None
         return [RemoteObject(path="captured_at=2026-11-29T00-00-00Z/a.gz", size=3)]
 
     monkeypatch.setattr(curate_mod, "lsjson", fake_lsjson)
+    monkeypatch.setattr(
+        curate_mod,
+        "lsf",
+        lambda _r, prefix, **_k: (
+            ["captured_at=2026-11-28T06-00-00Z", "captured_at=2026-11-21T06-00-00Z"]
+            if prefix == "raw/vaastav"
+            else []
+        ),
+    )
     objects = curate_mod._list_live_raw(Remote(target="x", kind="data", env={}))
     assert seen == ["raw/fpl_api/season=2025-26", "raw/touchline"]
     assert [o.path for o in objects] == [
         "fpl_api/season=2025-26/captured_at=2026-11-29T00-00-00Z/a.gz",
         "touchline/captured_at=2026-11-29T00-00-00Z/a.gz",
+        "vaastav/captured_at=2026-11-28T06-00-00Z",
+        "vaastav/captured_at=2026-11-21T06-00-00Z",
     ]
+    # Regression (#497): only vaastav capture dirs newer than the cutoff are pulled.
+    cutoff = datetime(2026, 11, 25, tzinfo=UTC)
+    assert curate_mod.capture_dirs_after(objects, cutoff) == [
+        "fpl_api/season=2025-26/captured_at=2026-11-29T00-00-00Z",
+        "touchline/captured_at=2026-11-29T00-00-00Z",
+        "vaastav/captured_at=2026-11-28T06-00-00Z",
+    ]
+
+
+def test_list_live_raw_missing_vaastav_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fplt.automation import curate as curate_mod
+
+    monkeypatch.setattr(curate_mod, "live_raw_prefixes", lambda _r: [])
+    monkeypatch.setattr(curate_mod, "lsf", lambda *_a, **_k: [])
+    assert curate_mod._list_live_raw(Remote(target="x", kind="data", env={})) == []

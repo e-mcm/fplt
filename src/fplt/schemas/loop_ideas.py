@@ -149,6 +149,15 @@ class ProposalGates(BaseModel):
         return self
 
 
+class ProposalWindows(BaseModel):
+    """Screening windows (primary / confirm). Holdout is never screening."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    primary: str = Field(min_length=1)
+    confirm: str | None = None
+
+
 class ProposalSpec(BaseModel):
     """Config-only experiment proposal under ``configs/experiments/proposals/``."""
 
@@ -162,6 +171,7 @@ class ProposalSpec(BaseModel):
     expected_effect: ExpectedEffect
     gates: ProposalGates
     est_cost_minutes: int = Field(ge=1)
+    windows: ProposalWindows
     rerun_reason: str | None = None
 
 
@@ -206,4 +216,5 @@ __all__ = [
     "MeasureSpec",
     "ProposalGates",
     "ProposalSpec",
+    "ProposalWindows",
 ]

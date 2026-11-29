@@ -504,3 +504,38 @@ def test_check_git_production_governance_on_temp_repo(tmp_path: Path) -> None:
     )
     assert not bad.passed
     assert any("without a promote-eval link" in r for r in bad.reasons)
+
+
+def test_challenger_lines_payload_filters_to_challenger_dicts() -> None:
+    from fplt.automation.governance import _challenger_lines_payload
+
+    challenger = {"line": "challenger_h3", "spec": "x", "role": "candidate"}
+    raw = [
+        "not-a-dict",
+        {"line": "v4_h5", "role": "candidate"},
+        {"line": 7},
+        challenger,
+    ]
+    assert _challenger_lines_payload(raw) == [challenger]
+    # Non-list input is passed through for the caller's equality comparison.
+    assert _challenger_lines_payload(None) is None
+
+
+def test_live_slate_changed_when_challenger_slot_set() -> None:
+    from fplt.automation.governance import _live_slate_changed
+
+    base = "lines:\n  - {line: v4_h3, role: primary}\n"
+    head = base + "  - {line: challenger_h3, spec: s, role: candidate}\n"
+    assert _live_slate_changed(base, head) is True
+    other = base + "  - {line: v4_h5, role: candidate}\n"
+    assert _live_slate_changed(base, other) is False
+
+
+def test_verdict_from_summary_reads_experiment_overall(tmp_path: Path) -> None:
+    from fplt.automation.governance import _verdict_from_summary
+
+    path = tmp_path / "verdict.json"
+    path.write_text('{"overall": " KEEP "}', encoding="utf-8")
+    assert _verdict_from_summary(path) == "keep"
+    path.write_text('{"overall": "  "}', encoding="utf-8")
+    assert _verdict_from_summary(path) is None
