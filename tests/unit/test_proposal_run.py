@@ -153,12 +153,14 @@ def test_run_proposal_e2e_manifest_results_and_resume(tmp_path: Path) -> None:
     assert is_stage1_arm_complete(data_dir, first.experiment_id, "control")
     assert is_stage1_arm_complete(data_dir, first.experiment_id, treatment)
     assert set(first.arm_metrics["arm"].to_list()) == {"control", treatment}
+    assert set(first.arm_models) == {"control", treatment}
 
     second = _run(data_dir, str(path))
     assert second.resumed is True
     assert second.experiment_id == first.experiment_id
     assert list_experiment_ids(data_dir) == [first.experiment_id]
     assert sum(second.cache.misses.values()) == 0
+    assert set(second.arm_models) == {"control", treatment}
 
 
 def test_run_proposal_by_stem(tmp_path: Path) -> None:
