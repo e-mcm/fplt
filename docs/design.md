@@ -29,7 +29,7 @@ Non-goals (for now): mini-league rival modelling, real-time in-match updates. Ga
 4. **Every durable object is written once.** Raw API responses, curated builds, runs, specs and official pointers are immutable after write — never edited or overwritten in place. Object storage has no append and no locks across writers, so mutable shared files lose rows under concurrency. Derived indexes (`catalog/`, `status/`) are the only rewritten prefixes and can be rebuilt. See §4.3.
 5. **Schemas are contracts.** Every table crossing a module boundary has a `pandera.polars` schema. No bare DataFrames between stages.
 6. **Scoring rules are data, keyed by season.** FPL rules change between seasons; backtests must apply the rules of the season being tested.
-7. **Library first, orchestrator second.** All logic lives in plain Python functions in the `fplt` package and runs without GitHub Actions (tests, notebooks, CLI). Workflows are thin wrappers that call the `fplt` CLI / library functions.
+7. **Library first, orchestrator second.** All logic lives in plain Python functions in the `fplt` package and runs without GitHub Actions (tests, CLI). Workflows are thin wrappers that call the `fplt` CLI / library functions.
 8. **Determinism.** All randomness uses seeded generators derived from (model_id, as_of, fixture_id). Same inputs → identical outputs.
 
 ---
@@ -782,7 +782,6 @@ fplt/
 ├── apps/leaderboard.py
 ├── external/openfpl/            # isolated env; ensemble fetched into OpenFPL/
 ├── deploy/{launchd/, docker-compose.yml}
-├── notebooks/
 └── tests/{unit/, contracts/, integration/, fixtures/}
 ```
 
