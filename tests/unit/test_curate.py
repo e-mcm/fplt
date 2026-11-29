@@ -332,7 +332,7 @@ def test_no_new_raw_leaves_pointer_untouched(
     remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
     (tmp_path / "bucket" / "raw").mkdir(parents=True)
 
-    def fake_lsjson(_remote: Remote, _prefix: str) -> list[RemoteObject]:
+    def fake_list_live(_remote: Remote) -> list[RemoteObject]:
         return [
             RemoteObject(
                 path="fpl_api/season=2024-25/captured_at=2026-11-27T00-00-00Z/b.json.gz",
@@ -340,7 +340,7 @@ def test_no_new_raw_leaves_pointer_untouched(
             )
         ]
 
-    monkeypatch.setattr("fplt.automation.curate.lsjson", fake_lsjson)
+    monkeypatch.setattr("fplt.automation.curate._list_live_raw", fake_list_live)
     monkeypatch.setattr("fplt.automation.curate.pull_build", lambda *a, **k: 0)
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
 
@@ -679,7 +679,7 @@ def test_incremental_with_new_captures(
 
     remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
 
-    def fake_lsjson(_remote: Remote, _prefix: str) -> list[RemoteObject]:
+    def fake_list_live(_remote: Remote) -> list[RemoteObject]:
         return [
             RemoteObject(
                 path=(
@@ -697,7 +697,7 @@ def test_incremental_with_new_captures(
             ),
         ]
 
-    monkeypatch.setattr("fplt.automation.curate.lsjson", fake_lsjson)
+    monkeypatch.setattr("fplt.automation.curate._list_live_raw", fake_list_live)
     monkeypatch.setattr("fplt.automation.curate.pull_build", lambda *a, **k: 0)
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
     monkeypatch.setattr(
@@ -742,7 +742,7 @@ def test_incremental_pulls_remote_pointer_when_local_missing(
         return pointer
 
     monkeypatch.setattr("fplt.automation.curate.pull_curated_latest", fake_pull_latest)
-    monkeypatch.setattr("fplt.automation.curate.lsjson", lambda *_a, **_k: [])
+    monkeypatch.setattr("fplt.automation.curate._list_live_raw", lambda *_a, **_k: [])
     monkeypatch.setattr("fplt.automation.curate.pull_build", lambda *a, **k: 0)
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
 
@@ -1087,3 +1087,85 @@ def test_pull_build_tables_none_and_filter(
         dest_one, skipped[0], manifest.tables[skipped[0]].sha
     ).is_file()
     assert n_one == 2  # manifest + one table
+
+
+def test_live_raw_prefixes_narrow_to_current_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: listing all of raw/ (vaastav history) timed curate out (#curate)."""
+    from fplt.automation import curate as curate_mod
+
+    def fake_lsf(_remote: Remote, prefix: str, **kwargs: object) -> list[str]:
+        assert prefix == "raw/fpl_api"
+        assert kwargs == {"dirs_only": True}
+        return ["season=2024-25/", "season=2025-26/", "other/"]
+
+    monkeypatch.setattr(curate_mod, "lsf", fake_lsf)
+    remote = Remote(target="x", kind="data", env={})
+    prefixes = curate_mod.live_raw_prefixes(remote)
+    assert prefixes[:3] == [
+        "fpl_api/season=2025-26",
+        "football_data/season=2025-26",
+        "understat/season=2025-26",
+    ]
+    assert "api_football" in prefixes
+    assert not any("vaastav" in p or p == "" for p in prefixes)
+
+
+def test_live_raw_prefixes_without_season_dirs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fplt.automation import curate as curate_mod
+
+    monkeypatch.setattr(curate_mod, "lsf", lambda *_a, **_k: [])
+    prefixes = curate_mod.live_raw_prefixes(Remote(target="x", kind="data", env={}))
+    assert prefixes == ["api_football", "touchline", "fpl_review"]
+
+
+def test_list_live_raw_reprefixes_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fplt.automation import curate as curate_mod
+
+    monkeypatch.setattr(
+        curate_mod,
+        "live_raw_prefixes",
+        lambda _r: ["fpl_api/season=2025-26", "touchline"],
+    )
+    seen: list[str] = []
+
+    def fake_lsjson(_remote: Remote, prefix: str) -> list[RemoteObject]:
+        seen.append(prefix)
+        return [RemoteObject(path="captured_at=2026-11-29T00-00-00Z/a.gz", size=3)]
+
+    monkeypatch.setattr(curate_mod, "lsjson", fake_lsjson)
+    monkeypatch.setattr(
+        curate_mod,
+        "lsf",
+        lambda _r, prefix, **_k: (
+            ["captured_at=2026-11-28T06-00-00Z", "captured_at=2026-11-21T06-00-00Z"]
+            if prefix == "raw/vaastav"
+            else []
+        ),
+    )
+    objects = curate_mod._list_live_raw(Remote(target="x", kind="data", env={}))
+    assert seen == ["raw/fpl_api/season=2025-26", "raw/touchline"]
+    assert [o.path for o in objects] == [
+        "fpl_api/season=2025-26/captured_at=2026-11-29T00-00-00Z/a.gz",
+        "touchline/captured_at=2026-11-29T00-00-00Z/a.gz",
+        "vaastav/captured_at=2026-11-28T06-00-00Z",
+        "vaastav/captured_at=2026-11-21T06-00-00Z",
+    ]
+    # Regression (#497): only vaastav capture dirs newer than the cutoff are pulled.
+    cutoff = datetime(2026, 11, 25, tzinfo=UTC)
+    assert curate_mod.capture_dirs_after(objects, cutoff) == [
+        "fpl_api/season=2025-26/captured_at=2026-11-29T00-00-00Z",
+        "touchline/captured_at=2026-11-29T00-00-00Z",
+        "vaastav/captured_at=2026-11-28T06-00-00Z",
+    ]
+
+
+def test_list_live_raw_missing_vaastav_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fplt.automation import curate as curate_mod
+
+    monkeypatch.setattr(curate_mod, "live_raw_prefixes", lambda _r: [])
+    monkeypatch.setattr(curate_mod, "lsf", lambda *_a, **_k: [])
+    assert curate_mod._list_live_raw(Remote(target="x", kind="data", env={})) == []
