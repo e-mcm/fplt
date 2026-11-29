@@ -1,0 +1,4 @@
+# Idea register for the weekly experiment loop (#443 / experiment-loop §3).
+# One entry per proposed idea. Agents append rows; runner / bot PRs advance status.
+schema_version: 1
+ideas: []

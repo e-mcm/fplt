@@ -1672,6 +1672,9 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Print payloads only; do not call the GitHub API",
     )
+    from fplt.loop.ideas_cli import register_ideas_parser
+
+    register_ideas_parser(loop_sub, log_flags)
     data = sub.add_parser(
         "data",
         parents=[log_flags],
@@ -2382,6 +2385,11 @@ def _loop(args: argparse.Namespace) -> None:
         return
     if command == "proposals":
         _loop_proposals(args)
+        return
+    if command == "ideas":
+        from fplt.loop.ideas_cli import run_ideas_cli
+
+        run_ideas_cli(args)
         return
     raise SystemExit(_not_implemented(f"loop {command}"))
 
