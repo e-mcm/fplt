@@ -264,3 +264,52 @@ def test_manifest_proposal_requires_frozen_decision() -> None:
 def test_manifest_non_proposal_flavour_rejects_proposal_fields() -> None:
     with pytest.raises(ValidationError, match="require flavour=proposal"):
         ExperimentManifest(**_manifest_kwargs(flavour="comparison"))
+
+
+def test_resolve_arms_uses_default_base_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without ``base_loader`` the proposal's ``base`` goes to load_base_pipeline."""
+    import fplt.backtest.component_experiment as harness
+
+    seen: list[tuple[str, object]] = []
+
+    def fake_loader(base: str, *, specs: object = None):
+        seen.append((base, specs))
+        return _base()
+
+    monkeypatch.setattr(harness, "load_base_pipeline", fake_loader)
+    control, treatments = resolve_proposal_arms(_proposal())
+    assert seen == [("production", None)]
+    assert control.label == "control"
+    assert len(treatments) == 1
+
+
+def test_submit_defaults_code_sha_and_lockfile_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fplt.backtest.produce_ledger as ledger
+    import fplt.loop.proposal_submit as module
+
+    monkeypatch.setattr(module, "git_sha", lambda: "gitsha-from-head")
+    monkeypatch.setattr(ledger, "uv_lock_sha256", lambda: "lock-from-uv")
+    manifest = submit_proposal(
+        tmp_path,
+        _proposal(),
+        spec_name="p",
+        base_loader=lambda _: _base(),
+        host="h",
+        submitted_at=_WHEN,
+        holdout_season="2025-26",
+    )
+    assert manifest.code_sha == "gitsha-from-head"
+    assert manifest.lockfile_hash == "lock-from-uv"
+
+
+def test_find_by_proposal_hash_skips_unreadable_manifests(tmp_path: Path) -> None:
+    good = _submit(tmp_path, _proposal(), spec_name="p")
+    broken = tmp_path / "experiments" / "exp=broken"
+    broken.mkdir(parents=True)
+    (broken / "manifest.json").write_text("{not json", encoding="utf-8")
+    assert (
+        find_experiment_by_proposal_hash(tmp_path, proposal_hash(_proposal()))
+        == good.experiment_id
+    )
