@@ -27,7 +27,7 @@ from fplt.data.api_football import (
 )
 from fplt.data.quarantine import pull_quarantine, quarantined_capture_paths
 from fplt.data.raw import ingest_raw, iter_snapshots
-from fplt.data.remote import Remote, RemoteObject, lsjson, pull, push_replace
+from fplt.data.remote import Remote, RemoteObject, lsf, lsjson, pull, push_replace
 from fplt.data.snapshots import RawSource, fetch_raw
 from fplt.data.store import DataStore
 from fplt.data.understat import default_id_maps_path, ingest_understat, load_id_maps
@@ -172,6 +172,50 @@ def pointer_for_build(
         raw_cutoff=cutoff,
         code_sha=manifest.code_sha,
     )
+
+
+#: Live-capture sources under ``raw/`` that incremental curate lists. Seasoned
+#: sources are narrowed to the current season. ``vaastav`` history (~8k player
+#: dirs per capture) is deliberately absent: only the weekly ``--full`` curate
+#: reads it (#345).
+_SEASONED_LIVE_SOURCES = ("fpl_api", "football_data", "understat")
+_UNSEASONED_LIVE_SOURCES = ("api_football", "touchline", "fpl_review")
+
+
+def live_raw_prefixes(remote: Remote) -> list[str]:
+    """Return the ``raw/``-relative prefixes incremental curate should list.
+
+    Listing all of ``raw/`` (25k+ objects incl. vaastav history) exceeded the
+    120-min curate timeout. Seasoned sources are narrowed to the newest
+    ``season=`` directory under ``raw/fpl_api``.
+
+    Args:
+        remote: Data-bucket remote.
+
+    Returns:
+        Prefixes relative to ``raw/`` (e.g. ``fpl_api/season=2025-26``). Empty
+        seasoned entries are dropped when no season exists yet.
+    """
+    seasons = sorted(
+        d.rstrip("/")
+        for d in lsf(remote, "raw/fpl_api", dirs_only=True)
+        if d.startswith("season=")
+    )
+    prefixes: list[str] = []
+    if seasons:
+        prefixes = [f"{src}/{seasons[-1]}" for src in _SEASONED_LIVE_SOURCES]
+    return [*prefixes, *_UNSEASONED_LIVE_SOURCES]
+
+
+def _list_live_raw(remote: Remote) -> list[RemoteObject]:
+    """List live raw objects with paths relative to ``raw/``."""
+    objects: list[RemoteObject] = []
+    for prefix in live_raw_prefixes(remote):
+        objects.extend(
+            RemoteObject(path=f"{prefix}/{obj.path}", size=obj.size)
+            for obj in lsjson(remote, f"raw/{prefix}")
+        )
+    return objects
 
 
 def capture_dirs_after(
@@ -405,7 +449,7 @@ def _run_incremental(
     with timed_phase("remote/pull"):
         pull_quarantine(root, cfg)
         pull_build(root, data_remote, previous.build_id)
-        objects = lsjson(data_remote, "raw")
+        objects = _list_live_raw(data_remote)
         new_dirs = capture_dirs_after(objects, previous.raw_cutoff)
         if not new_dirs:
             logger.info(
