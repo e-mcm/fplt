@@ -621,7 +621,7 @@ Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops
 | Release (GHA `release.yml` / `make release`) | `workflow_dispatch` | Move `prod` tag under CI + freeze + smoke gates |
 | Nightly performance bench | GHA `bench.yml` | Write-once lab bench results; ntfy on regression vs baseline |
 
-Curate is a long job, so its phases log live: `timed_phase(name, log=True)` (`fplt.utils.timing`) emits INFO `phase start: <name>` and `phase end: <name> elapsed=<s>s` (also on exception). `record=False` keeps a log-only phase out of the recorded timings, so `timing/curate_*.json` phases and `total_s` are unchanged (#513). Default `timed_phase(name)` logs nothing.
+Curate is a long job, so its phases log live: `timed_phase(name, log=True)` (`fplt.utils.timing`) emits INFO `phase start: <name>` and `phase end: <name> elapsed=<s>s` (also on exception). `record=False` keeps a log-only phase out of the recorded timings, so `timing/curate_*.json` phases and `total_s` are unchanged (#513). Default `timed_phase(name)` logs nothing. Curate also logs its table inventory (sorted table names + rows after hydrate, ingest and build), per-raw-source counts (objects listed, `captured_at=…T…Z` matches, dirs pulled; football_data / understat match files never match so are never picked incrementally), and WARNs (log only, never fails the job) when the build lacks tables required by any production decision line (`tables_for_slate`); the final summary line carries `missing_tables=N`.
 
 ### 8.3 Library entry points
 

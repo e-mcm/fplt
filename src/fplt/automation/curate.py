@@ -11,9 +11,13 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+import polars as pl
 
 from fplt.automation.notify import notify
 from fplt.data.api_football import (
@@ -33,6 +37,7 @@ from fplt.data.store import DataStore
 from fplt.data.understat import default_id_maps_path, ingest_understat, load_id_maps
 from fplt.data.vaastav import import_available
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer
+from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.settings import Settings, get_settings, secret_value
 from fplt.store.builds import (
     build_from_staged,
@@ -289,6 +294,98 @@ def pull_capture_dirs(
     return list(capture_dirs)
 
 
+_RAW_SOURCES = (
+    "fpl_api",
+    "football_data",
+    "understat",
+    "api_football",
+    "touchline",
+    "fpl_review",
+    "vaastav",
+)
+
+
+def staged_inventory(root: Path) -> dict[str, int]:
+    """Return ``{table: rows}`` for staged parquet files under ``root`` (sorted)."""
+    store = DataStore(root)
+    out: dict[str, int] = {}
+    for name in sorted(STAGED_SCHEMAS):
+        path = store.path(name)
+        if path.is_file():
+            out[name] = int(pl.scan_parquet(path).select(pl.len()).collect().item())
+    return out
+
+
+def _log_tables(stage: str, tables: Mapping[str, int]) -> None:
+    """INFO the sorted table names with row counts (why a build lacks tables)."""
+    logger.info(
+        "curate: tables after %s n=%d %s",
+        stage,
+        len(tables),
+        " ".join(f"{name}={rows}" for name, rows in sorted(tables.items())),
+    )
+
+
+def _log_source_counts(
+    objects: Sequence[RemoteObject], pulled: Sequence[str]
+) -> dict[str, tuple[int, int, int]]:
+    """INFO per raw source: listed objects, ``captured_at`` matches, dirs pulled.
+
+    A source that lists objects but matches none (``football_data`` uses
+    ``captured_at=YYYY-MM-DD``; understat match files have no ``captured_at``
+    folder) can never be picked up incrementally; the zero is visible here.
+
+    Returns:
+        ``{source: (listed, matched, pulled)}`` for every raw source.
+    """
+    listed: Counter[str] = Counter()
+    matched: Counter[str] = Counter()
+    for obj in objects:
+        parts = Path(obj.path).parts
+        source = parts[0] if parts else ""
+        listed[source] += 1
+        if any(_CAPTURED_AT_RE.fullmatch(part) for part in parts):
+            matched[source] += 1
+    pulled_by: Counter[str] = Counter(Path(rel).parts[0] for rel in pulled)
+    counts: dict[str, tuple[int, int, int]] = {}
+    for source in _RAW_SOURCES:
+        counts[source] = (listed[source], matched[source], pulled_by[source])
+        logger.info(
+            "curate: raw source=%s objects=%d captured_at_matches=%d pulled_dirs=%d",
+            source,
+            *counts[source],
+        )
+    return counts
+
+
+def missing_required_tables(manifest: BuildManifest) -> list[str]:
+    """WARN (never raise) about tables live decision lines need but ``manifest`` lacks.
+
+    Uses ``tables_for_slate`` over ``load_production_ops()`` decision lines.
+
+    Returns:
+        Sorted missing table names (empty when none or when the check failed).
+    """
+    # Lazy: ops_data imports this module at import time.
+    from fplt.automation.ops_data import tables_for_slate
+    from fplt.automation.production import load_production_ops
+
+    try:
+        needed = tables_for_slate(load_production_ops())
+    except Exception:  # noqa: BLE001 - diagnostics must never fail the curate job
+        logger.warning("curate: could not compute required tables", exc_info=True)
+        return []
+    missing = sorted(needed - set(manifest.tables))
+    if missing:
+        logger.warning(
+            "curate: build %s lacks %d table(s) required by production lines: %s",
+            manifest.build_id,
+            len(missing),
+            ", ".join(missing),
+        )
+    return missing
+
+
 def _side_ingest(store: DataStore, raw_root: Path) -> None:
     """Stage vaastav / understat / api-football from whatever raw is local."""
     import_available(store, store.root)
@@ -415,7 +512,17 @@ def run_curate(
                 "build_id": result.manifest.build_id if result.manifest else None,
                 "parity_ok": result.parity_ok,
             }
-            logger.info(format_kind_summary("curate", session, meta=meta))
+            missing = (
+                missing_required_tables(result.manifest)
+                if result.manifest is not None
+                else []
+            )
+            meta["missing_tables"] = len(missing)
+            logger.info(
+                "%s missing_tables=%d",
+                format_kind_summary("curate", session, meta=meta),
+                len(missing),
+            )
             write_timing_record("curate", session, meta=meta)
     return result
 
@@ -462,6 +569,7 @@ def _run_incremental(
             objects = _list_live_raw(data_remote)
             logger.info("curate: listed %d live raw objects", len(objects))
         new_dirs = capture_dirs_after(objects, previous.raw_cutoff)
+        _log_source_counts(objects, new_dirs)
         if not new_dirs:
             logger.info(
                 "curate: no raw captures after raw_cutoff=%s; unchanged",
@@ -483,6 +591,7 @@ def _run_incremental(
     clear_staged(root)
     with timed_phase("curate/hydrate", log=True):
         hydrate_staged_from_build(root, previous.build_id)
+    _log_tables("hydrate", staged_inventory(root))
 
     store = DataStore(root)
     raw_root = root / "raw"
@@ -499,6 +608,7 @@ def _run_incremental(
             event_live_after=previous.raw_cutoff,
         )
         _side_ingest(store, raw_root)
+    _log_tables("ingest", staged_inventory(root))
 
     quarantined = sorted(quarantined_capture_paths(root))
     with timed_phase("curate/build", log=True):
@@ -507,6 +617,7 @@ def _run_incremental(
             quarantined_captures=quarantined,
             code_sha=code_sha,
         )
+    _log_tables("build", {n: e.rows for n, e in manifest.tables.items()})
     cutoff = max(previous.raw_cutoff, raw_cutoff(root))
     pointer, updated = _publish_pointer(
         root,
@@ -569,6 +680,7 @@ def _run_full(
     with timed_phase("curate/ingest", log=True, record=False):
         ingest_raw(store, raw_root)
         _side_ingest(store, raw_root)
+    _log_tables("ingest", staged_inventory(root))
 
     quarantined = sorted(quarantined_capture_paths(root))
     with timed_phase("curate/build", log=True):
@@ -577,6 +689,7 @@ def _run_full(
             quarantined_captures=quarantined,
             code_sha=code_sha,
         )
+    _log_tables("build", {n: e.rows for n, e in manifest.tables.items()})
 
     parity_ok: bool | None = None
     if previous is not None:
