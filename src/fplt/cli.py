@@ -1850,6 +1850,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.cli_exp_run import add_exp_run_parser
 
     add_exp_run_parser(exp_sub, log_flags)
+    from fplt.loop.exp_publish_cli import register_exp_publish_parser
+
+    register_exp_publish_parser(exp_sub, log_flags)
     from fplt.loop.exp_validate_cli import register_exp_validate_parser
 
     register_exp_validate_parser(exp_sub, log_flags)
@@ -3203,6 +3206,11 @@ def _exp(args: argparse.Namespace) -> None:
         from fplt.cli_exp_run import run_exp_run_cli
 
         run_exp_run_cli(args)
+        return
+    if command == "publish":
+        from fplt.loop.exp_publish_cli import run_exp_publish_cli
+
+        run_exp_publish_cli(args)
         return
     if command == "component":
         _exp_component(args)

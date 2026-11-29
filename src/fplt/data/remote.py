@@ -52,7 +52,16 @@ PUSHABLE: dict[str, frozenset[str]] = {
     "data": frozenset(
         {"raw", "curated", "specs", "runs", "official", "catalog", "status"}
     ),
-    "lab": frozenset({"runs", "experiments", "batches", "specs", "catalog", "bench"}),
+    "lab": frozenset(
+        {"runs", "experiments", "batches", "specs", "catalog", "bench", "status"}
+    ),
+}
+
+
+# Rewritable (``copyto`` without ``--immutable``) roots per bucket kind.
+_MUTABLE_ROOTS: dict[str, frozenset[str]] = {
+    "data": frozenset({"status", "catalog"}),
+    "lab": frozenset({"status"}),
 }
 
 
@@ -268,7 +277,8 @@ def push_replace(remote: Remote, src: Path, object_key: str) -> None:
 
     Uses ``rclone copyto`` without ``--immutable`` so ops can rewrite
     ``status/status.json`` each tick. Only ``status`` and ``catalog`` roots are
-    accepted on the data bucket.
+    accepted on the data bucket, and only ``status`` (experiment budget ledger,
+    loop #447) on the lab bucket.
 
     Args:
         remote: rclone target (R2 or a local directory in tests).
@@ -284,11 +294,11 @@ def push_replace(remote: Remote, src: Path, object_key: str) -> None:
         raise ValueError(f"push_replace requires a file; got {src}")
     key = object_key.strip("/")
     root = key.split("/", 1)[0]
-    mutable = frozenset({"status", "catalog"})
-    if remote.kind != "data" or root not in mutable:
+    mutable = _MUTABLE_ROOTS[remote.kind]
+    if root not in mutable:
         raise ValueError(
             f"object key {object_key!r} is not a mutable rewrite on the "
-            f"{remote.kind} bucket; allowed roots: {sorted(mutable)} on data"
+            f"{remote.kind} bucket; allowed roots: {sorted(mutable)}"
         )
     if root not in PUSHABLE[remote.kind]:
         raise ValueError(
