@@ -6,7 +6,19 @@ import pytest
 from fplt.backtest.decision_series import gw_net_points, per_unit_decision_rows
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 
-_POSITIONS = ["GK", "DEF", "DEF", "DEF", "MID", "MID", "MID", "MID", "FWD", "FWD", "FWD"]
+_POSITIONS = [
+    "GK",
+    "DEF",
+    "DEF",
+    "DEF",
+    "MID",
+    "MID",
+    "MID",
+    "MID",
+    "FWD",
+    "FWD",
+    "FWD",
+]
 
 
 def _decisions(
