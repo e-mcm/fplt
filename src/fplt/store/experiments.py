@@ -326,6 +326,7 @@ def write_experiment_results(
     screen: pl.DataFrame | None = None,
     verdict: ExperimentVerdict | None = None,
     report_md: str | None = None,
+    summary_md: str | None = None,
 ) -> Path:
     """Write standard ``results/`` tables (write-once per filename).
 
@@ -339,6 +340,7 @@ def write_experiment_results(
             funnel with BH q-values) under ``results/screen.parquet``.
         verdict: Optional computed verdict JSON.
         report_md: Optional ``report.md`` body.
+        summary_md: Optional ``summary.md`` body (loop #446 verdict summary).
 
     Returns:
         The experiment ``results/`` directory.
@@ -368,6 +370,11 @@ def write_experiment_results(
         if path.exists():
             raise FileExistsError(path)
         path.write_text(report_md, encoding="utf-8")
+    if summary_md is not None:
+        path = root / "summary.md"
+        if path.exists():
+            raise FileExistsError(path)
+        path.write_text(summary_md, encoding="utf-8")
     return root
 
 

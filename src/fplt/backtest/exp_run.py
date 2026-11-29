@@ -22,6 +22,13 @@ from fplt.backtest.component_experiment import (
     CacheStats,
     run_component_experiment,
 )
+from fplt.backtest.exp_decide import (
+    DecisionScorer,
+    ExpDecision,
+    PerUnitDecisionScorer,
+    decide_experiment,
+)
+from fplt.backtest.exp_summary import render_summary
 from fplt.backtest.experiment_speed import production_n_sims_from_params
 from fplt.backtest.promote_eval import EvalSpec
 from fplt.backtest.two_stage_screening import (
@@ -30,7 +37,7 @@ from fplt.backtest.two_stage_screening import (
     one_sided_margin_pvalue,
     run_two_stage_screen,
 )
-from fplt.loop.config import load_loop_config
+from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import PipelineSpec
 from fplt.models.spec import load_model_specs
@@ -398,6 +405,42 @@ def execute_stage1(
     )
 
 
+def decide_and_summarise(
+    data_dir: Path,
+    result: ExpRunResult,
+    *,
+    scorer: DecisionScorer | None = None,
+    loop: LoopConfig | None = None,
+) -> ExpDecision | None:
+    """Run stage 2 + holdout on a stage-1 result and write the verdict artefacts.
+
+    Writes ``paired.parquet`` (when arms were scored), ``verdict.json`` and
+    ``summary.md``. When the per-GW decision series are absent (#494) the
+    verdict is ``inconclusive`` with the early-stop reason and the summary says
+    so; this never raises for missing series. Re-running is idempotent.
+
+    Args:
+        data_dir: Local data root.
+        result: Stage-1 outcome from ``run_experiment`` / the proposal runner.
+        scorer: Decision-series source (default: ``per_unit.parquet`` rows).
+        loop: Loop config (tests).
+
+    Returns:
+        The decision, or ``None`` when a verdict already exists on disk.
+    """
+    exp_id = result.experiment_id
+    results = experiment_dir(data_dir, exp_id) / "results"
+    if (results / "verdict.json").is_file():
+        logger.info("exp run %s: verdict already written, skipping stage 2", exp_id)
+        return None
+    chosen = scorer if scorer is not None else PerUnitDecisionScorer(data_dir, exp_id)
+    outcome = decide_experiment(data_dir, exp_id, result.screen, chosen, loop=loop)
+    manifest = load_experiment_manifest(data_dir, exp_id)
+    summary = render_summary(manifest, result.screen, outcome)
+    write_experiment_results(data_dir, exp_id, summary_md=summary)
+    return outcome
+
+
 def _pick_stage1_metric_frame(
     arm_metrics: pl.DataFrame,
 ) -> tuple[str, str, pl.DataFrame]:
@@ -471,6 +514,7 @@ def _write_stage1_results(
 
 __all__ = [
     "ExpRunResult",
+    "decide_and_summarise",
     "eval_window_label",
     "run_experiment",
     "stage1_component_slot",
