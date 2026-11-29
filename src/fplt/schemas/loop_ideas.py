@@ -201,6 +201,18 @@ class IdeaRegister(BaseModel):
     ideas: list[IdeaEntry] = Field(default_factory=list[IdeaEntry])
 
 
+class RegisterUpdate(BaseModel):
+    """One ``register_updates.jsonl`` row appended by ``fplt exp publish`` (#447)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    idea_id: str = Field(min_length=1)
+    status: IdeaStatus
+    experiment_id: str | None = None
+    decided_at: datetime
+    reason: str | None = None
+
+
 __all__ = [
     "IDEA_STATUSES",
     "REGISTER_SCHEMA_VERSION",
@@ -217,4 +229,5 @@ __all__ = [
     "ProposalGates",
     "ProposalSpec",
     "ProposalWindows",
+    "RegisterUpdate",
 ]
