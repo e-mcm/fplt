@@ -440,3 +440,60 @@ def test_render_warns_when_selected_experiment_missing(
     )
     experiments_page.render(store)
     fake_st.warning.assert_called()
+
+
+def _context_page() -> None:
+    from fplt.ui.pages.experiments import render
+
+    render()
+
+
+def test_experiments_app_shows_context_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.schemas.loop_context import LoopContext
+
+    run = tmp_path / "runs" / "run=r1"
+    run.mkdir(parents=True)
+    ctx = LoopContext(
+        season="2026-27",
+        gw=12,
+        run_id="r1",
+        holdout_season="2025-26",
+        holdout_excluded=True,
+    )
+    (run / "context.json").write_text(ctx.model_dump_json(), encoding="utf-8")
+    (run / "context.md").write_text("# Idea-generation context\n", encoding="utf-8")
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "fplt.ui.pages.experiments.list_experiment_workflow_runs", lambda **_k: []
+    )
+    get_settings.cache_clear()
+    try:
+        app = AppTest.from_function(_context_page, default_timeout=15)
+        app.run()
+        assert not app.exception
+        assert any("Context pack" in str(h.value) for h in app.subheader)
+        assert any("Idea-generation context" in str(c.value) for c in app.code)
+        assert any("Holdout season" in str(w.value) for w in app.warning)
+        picks = [s.value for s in app.selectbox if s.key == "ctx_pack_gw"]
+        assert picks == ["2026-27 GW12"]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_experiments_app_context_pack_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "fplt.ui.pages.experiments.list_experiment_workflow_runs", lambda **_k: []
+    )
+    get_settings.cache_clear()
+    try:
+        app = AppTest.from_function(_context_page, default_timeout=15)
+        app.run()
+        assert not app.exception
+        assert any("No context pack" in str(m.value) for m in app.markdown)
+    finally:
+        get_settings.cache_clear()
