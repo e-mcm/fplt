@@ -385,19 +385,20 @@ def test_quarantined_skipped_in_ingest(tmp_path: Path) -> None:
     assert status["price"].to_list() == [100]
 
 
-def test_snapshot_workflow_has_curate_job() -> None:
+def test_curate_is_its_own_workflow_not_a_snapshot_job() -> None:
+    """Regression: curate inside snapshot.yml held the snapshot concurrency
+    group, so queued captures were superseded while curate ran (2026-11-28)."""
     import yaml
 
-    doc = yaml.safe_load(
-        (
-            Path(__file__).resolve().parents[2] / ".github/workflows/snapshot.yml"
-        ).read_text(encoding="utf-8")
-    )
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    snapshot = yaml.safe_load((root / "snapshot.yml").read_text(encoding="utf-8"))
+    assert "curate" not in snapshot["jobs"]
+    doc = yaml.safe_load((root / "curate.yml").read_text(encoding="utf-8"))
+    assert doc["concurrency"]["group"] == "curate"
+    assert doc["concurrency"]["cancel-in-progress"] is False
+    assert doc["concurrency"]["group"] != snapshot["concurrency"]["group"]
     curate = doc["jobs"]["curate"]
-    assert curate["needs"] == "capture"
     assert curate["environment"] == "r2"
-    assert curate["concurrency"]["group"] == "curate"
-    assert curate["concurrency"]["cancel-in-progress"] is False
     run = next(s for s in curate["steps"] if s.get("name") == "Curate")
     assert "fplt data curate" in run["run"]
 
