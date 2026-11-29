@@ -473,3 +473,19 @@ def test_cli_scan_empty_and_load_error(
         )
     assert exited.value.code == 1
     assert "ERROR" in capsys.readouterr().err
+
+
+def test_validate_flags_gates_that_cannot_freeze_a_decision(tmp_path: Path) -> None:
+    """A gates-only superiority proposal cannot become a DecisionSpec."""
+    result = _validate(
+        _payload(
+            gates={
+                "type": "superiority",
+                "gates": [{"stage": "component:minutes", "metric": "brier_played"}],
+            }
+        ),
+        register_path=_empty_register(tmp_path),
+    )
+    assert not result.ok
+    assert [i.rule for i in result.issues] == ["decision"]
+    assert "primary" in result.issues[0].message

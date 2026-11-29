@@ -442,6 +442,8 @@ def submit_experiment(
     as_of: Sequence[AsOfDeadline] | None = None,
     eval_spec: str | None = None,
     eval_spec_hash: str | None = None,
+    proposal_spec: str | None = None,
+    proposal_hash: str | None = None,
     batch_id: str | None = None,
     submitted_by: str = "unknown",
     host: str | None = None,
@@ -467,6 +469,8 @@ def submit_experiment(
         batch_id=batch_id,
         eval_spec=eval_spec,
         eval_spec_hash=eval_spec_hash,
+        proposal_spec=proposal_spec,
+        proposal_hash=proposal_hash,
         arms=list(arms),
         build_id=build_id,
         windows=list(windows),
@@ -614,6 +618,21 @@ def resolve_or_create_arm_run(
         return writer.run_id, False
 
 
+def find_experiment_by_proposal_hash(data_dir: Path, proposal_hash: str) -> str | None:
+    """Return the newest experiment id with ``proposal_hash``, or ``None``."""
+    if not proposal_hash:
+        return None
+    matches: list[str] = []
+    for exp_id in list_experiment_ids(data_dir):
+        try:
+            manifest = load_experiment_manifest(data_dir, exp_id)
+        except (OSError, UnicodeError, ValidationError, ValueError):
+            continue
+        if manifest.proposal_hash == proposal_hash:
+            matches.append(exp_id)
+    return matches[-1] if matches else None
+
+
 def frozen_gates(manifest: ExperimentManifest) -> dict[str, Any]:
     """Return the gates dict frozen at submit (copy)."""
     return dict(manifest.gates)
@@ -678,6 +697,7 @@ __all__ = [
     "experiment_dir",
     "experiment_status",
     "find_experiment_by_eval_hash",
+    "find_experiment_by_proposal_hash",
     "find_reusable_arm",
     "fold_experiment_status",
     "frozen_gates",

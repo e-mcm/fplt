@@ -166,6 +166,8 @@ def validate_proposal(
     5. holdout season is not in the screening windows
     6. ``est_cost_minutes`` ≤ ``budget_gha_minutes_per_week``
     7. not a duplicate vs the idea register (unless ``rerun_reason``)
+    8. gates convert to a frozen ``DecisionSpec`` (e.g. a superiority proposal
+       needs a primary metric)
 
     Args:
         proposal: Validated proposal document.
@@ -236,6 +238,13 @@ def validate_proposal(
                     message="gates must declare primary and/or stage gates",
                 )
             )
+
+    try:
+        from fplt.loop.proposal_submit import decision_from_gates
+
+        decision_from_gates(proposal.gates)
+    except ValueError as exc:
+        issues.append(ValidationIssue(rule="decision", message=str(exc)))
 
     screening = {proposal.windows.primary}
     if proposal.windows.confirm:
