@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +19,8 @@ from typing import Any, cast
 
 import numpy as np
 import polars as pl
+from pandera.errors import SchemaError
+from polars.exceptions import PolarsError
 
 from fplt.analysis.line_comparison import (
     compare_lines,
@@ -32,7 +34,11 @@ from fplt.automation.biggest_misses import (
 )
 from fplt.automation.cycle import current_season
 from fplt.automation.notify import notify_recommendation
-from fplt.automation.post_gw_lines import candidate_line_decisions
+from fplt.automation.post_gw_lines import (
+    ForecastGroup,
+    candidate_line_decisions,
+    split_forecast_lines,
+)
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -78,6 +84,10 @@ logger = logging.getLogger(__name__)
 _PURPOSE = "post_gw"
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
+# #496: forecast scores for candidate models with their own predict run
+# (siblings of the primary-only ``forecast_scores`` / ``forecast_score_agg``).
+LINE_FORECAST_SCORES_FILE = "line_forecast_scores.parquet"
+LINE_FORECAST_AGG_FILE = "line_forecast_score_agg.parquet"
 _N = 2_000
 
 # Season-to-date scored gameweeks needed before the attribution / screen
@@ -336,7 +346,8 @@ def run_post_gw(
     cfg = get_settings() if settings is None else settings
     prod = load_production_ops() if ops is None else ops
     primary = prod.primary_line()
-    spec = (load_model_specs() if specs is None else specs)[primary.spec]
+    spec_map = load_model_specs() if specs is None else specs
+    spec = spec_map[primary.spec]
     digest = fp or post_gw_fingerprint(
         spec=spec, build=build, target_gw=key, data_dir=data_dir, prod_tag=prod_tag
     )
@@ -409,13 +420,16 @@ def run_post_gw(
         line=primary.line,
         deadline=deadline,
     )
+    shared, groups = split_forecast_lines(data_dir, prod, key, spec_map, line_decisions)
     forecast_scores, forecast_agg = _forecast_eval(
         data_dir,
         key,
         model_id=spec.model_id,
         line=primary.line,
         decisions=model_frame,
+        extra_selected=shared,
     )
+    line_fscores, line_fagg = _line_forecast_evals(data_dir, key, groups)
     ctx = AnalysisContext(
         data_dir=data_dir,
         key=key,
@@ -470,6 +484,8 @@ def run_post_gw(
         writer.write_parquet("biggest_misses.parquet", misses)
         writer.write_parquet("forecast_scores.parquet", forecast_scores)
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
+        writer.write_parquet(LINE_FORECAST_SCORES_FILE, line_fscores)
+        writer.write_parquet(LINE_FORECAST_AGG_FILE, line_fagg)
         writer.write_parquet("line_comparison.parquet", line_cmp)
         writer.write_parquet("error_attribution.parquet", err_attr)
         writer.write_parquet("signal_screen.parquet", sig_screen)
@@ -915,8 +931,15 @@ def _forecast_eval(
     model_id: str,
     line: str,
     decisions: pl.DataFrame,
+    extra_selected: Mapping[str, pl.DataFrame] | None = None,
+    scores_file: str = "forecast_scores.parquet",
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Build ``forecast_scores`` + STD aggregations for one post_gw run."""
+    """Build ``forecast_scores`` + STD aggregations for one post_gw run.
+
+    ``extra_selected`` adds ``selected_lines`` flags (and ``line=`` selection
+    slices) for other lines that share this predict run (#496).
+    ``scores_file`` names the prior-run table read for season-to-date.
+    """
     store = DataStore(data_dir)
     predictions = _official_predictions(data_dir, key, line=line)
     pmf = _official_points_pmf(data_dir, key, line=line)
@@ -932,6 +955,11 @@ def _forecast_eval(
     if "sold" in picks.columns:
         picks = picks.filter(~pl.col("sold"))
     selected = {line: set(picks["player_key"].to_list())}
+    for name, frame in sorted((extra_selected or {}).items()):
+        part = frame.filter(pl.col("gw") == key.gw)
+        if "sold" in part.columns:
+            part = part.filter(~pl.col("sold"))
+        selected[name] = set(part["player_key"].to_list())
     # Prefer season-to-date scores when prior post_gw rows exist; else this GW.
     scores = compute_forecast_scores(
         model_id=model_id,
@@ -943,16 +971,56 @@ def _forecast_eval(
         climatology=clim,
         meta=meta,
     )
-    prior = _prior_forecast_scores(data_dir, key, model_id=model_id)
+    prior = _prior_forecast_scores(
+        data_dir, key, model_id=model_id, filename=scores_file
+    )
     combined = (
         scores
         if prior.is_empty()
         else pl.concat([prior, scores], how="diagonal_relaxed")
     )
     agg = aggregate_forecast_scores(
-        combined, model_id=model_id, season=key.season, lines=(line,)
+        combined,
+        model_id=model_id,
+        season=key.season,
+        lines=(line, *sorted(selected.keys() - {line})),
     )
     return scores, agg
+
+
+def _line_forecast_evals(
+    data_dir: Path, key: GWKey, groups: Sequence[ForecastGroup]
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Score candidate models with their own predict run (#496).
+
+    One ``_forecast_eval`` per group, keyed by ``model_id`` (``selected_lines``
+    carries every line of the group). A group with no PMF (e.g. ``ep_next``)
+    or any failure is skipped with a log line; it never fails the run.
+    """
+    scores: list[pl.DataFrame] = []
+    aggs: list[pl.DataFrame] = []
+    for group in groups:
+        try:
+            s, a = _forecast_eval(
+                data_dir,
+                key,
+                model_id=group.model_id,
+                line=group.anchor,
+                decisions=group.selected[group.anchor],
+                extra_selected={
+                    k: v for k, v in group.selected.items() if k != group.anchor
+                },
+                scores_file=LINE_FORECAST_SCORES_FILE,
+            )
+        except (OSError, KeyError, ValueError, PolarsError, SchemaError) as exc:
+            logger.warning("post_gw: line forecasts skipped %s: %s", group.anchor, exc)
+            continue
+        if not s.is_empty():
+            scores.append(s)
+            aggs.append(a)
+    if not scores:
+        return empty_forecast_scores(), empty_forecast_score_agg()
+    return pl.concat(scores), pl.concat(aggs)
 
 
 def _forecast_summary_lines(agg: pl.DataFrame) -> list[str]:
@@ -1050,14 +1118,18 @@ def _climatology_from_store(
 
 
 def _prior_forecast_scores(
-    data_dir: Path, key: GWKey, *, model_id: str
+    data_dir: Path,
+    key: GWKey,
+    *,
+    model_id: str,
+    filename: str = "forecast_scores.parquet",
 ) -> pl.DataFrame:
     """Load earlier post_gw ``forecast_scores`` for the same season (STD)."""
     root = data_dir / "runs"
     if not root.is_dir():
         return empty_forecast_scores()
     frames: list[pl.DataFrame] = []
-    for path in sorted(root.glob("run=*/forecast_scores.parquet")):
+    for path in sorted(root.glob(f"run=*/{filename}")):
         try:
             frame = pl.read_parquet(path)
         except OSError:
