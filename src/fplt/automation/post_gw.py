@@ -39,6 +39,11 @@ from fplt.automation.post_gw_lines import (
     candidate_line_decisions,
     split_forecast_lines,
 )
+from fplt.automation.post_gw_points import (
+    POINT_AGG_FILE,
+    POINT_SCORES_FILE,
+    line_point_eval,
+)
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -437,6 +442,7 @@ def run_post_gw(
         extra_selected=shared,
     )
     line_fscores, line_fagg = _line_forecast_evals(data_dir, key, groups)
+    point_scores, point_agg = line_point_eval(data_dir, key, prod, spec_map)
     ctx = AnalysisContext(
         data_dir=data_dir,
         key=key,
@@ -494,6 +500,8 @@ def run_post_gw(
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
         writer.write_parquet(LINE_FORECAST_SCORES_FILE, line_fscores)
         writer.write_parquet(LINE_FORECAST_AGG_FILE, line_fagg)
+        writer.write_parquet(POINT_SCORES_FILE, point_scores)
+        writer.write_parquet(POINT_AGG_FILE, point_agg)
         writer.write_parquet("line_comparison.parquet", line_cmp)
         writer.write_parquet("error_attribution.parquet", err_attr)
         writer.write_parquet("signal_screen.parquet", sig_screen)
