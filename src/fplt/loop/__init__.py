@@ -23,6 +23,13 @@ from fplt.loop.proposals import (
     open_local_proposal_issues,
     proposal_issue_title,
 )
+from fplt.loop.validate import (
+    ProposalValidationError,
+    ValidationIssue,
+    ValidationResult,
+    validate_proposal,
+    validate_proposal_path,
+)
 
 __all__ = [
     "PROPOSAL_LABEL",
@@ -31,6 +38,9 @@ __all__ = [
     "LoopConfig",
     "OpenProposalResult",
     "ProposalIssuePayload",
+    "ProposalValidationError",
+    "ValidationIssue",
+    "ValidationResult",
     "build_brief",
     "build_proposal_issue_body",
     "check_proposal",
@@ -48,5 +58,7 @@ __all__ = [
     "resolve_proposal_hashes",
     "run_loop_brief",
     "transition_status",
+    "validate_proposal",
+    "validate_proposal_path",
     "write_brief",
 ]

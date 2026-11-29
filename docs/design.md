@@ -623,7 +623,7 @@ Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops
 | Raw ingest + staged tables | `fplt.data.*` / `fplt data curate` |
 | Catch-up checked GWs | `fplt.automation.cycle.catch_up` / `fplt ops-tick` · `ops-catchup` |
 | Post-GW analysis run | `fplt.automation.post_gw` / `fplt ops-tick` (#393) |
-| Weekly loop brief + proposal issues | `fplt.loop.brief` / `fplt loop brief` (#441); `fplt.loop.proposals` / `fplt loop proposals` + GHA `experiment-proposals.yml` (#442); idea register + `fplt loop ideas list|check` + proposer prompt (`docs/agents/experiment-proposer.md`, #443) |
+| Weekly loop brief + proposal issues | `fplt.loop.brief` / `fplt loop brief` (#441); `fplt.loop.proposals` / `fplt loop proposals` + GHA `experiment-proposals.yml` (#442); idea register + `fplt loop ideas list|check` + proposer prompt (`docs/agents/experiment-proposer.md`, #443); `fplt exp validate` + GHA `experiment-validate.yml` on `configs/experiments/**` (#444) |
 | Pre-deadline refresh | `fplt.automation.cycle.pre_deadline` |
 | Official slate checkpoints | `fplt.automation.official_slate` |
 | Benchmark archive | `fplt.data.benchmark_projections` |
