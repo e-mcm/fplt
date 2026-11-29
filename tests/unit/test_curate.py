@@ -253,11 +253,33 @@ def test_incremental_vs_full_same_table_shas(tmp_path: Path) -> None:
     assert second.build_id == full.build_id
 
 
-@given(st.integers(min_value=1, max_value=4))
-@settings(max_examples=8, deadline=None)
+# Hypothesis exhausts ``integers(1, 4)`` after four runs, so lowering
+# ``max_examples`` alone does not help. Narrow to early + late splits
+# (event_live on/off); mid-sequence parity stays in
+# ``test_incremental_vs_full_same_table_shas`` (FDB-419 T8 / profile §3 P3).
+_SPLIT_POINT_PARITY_SPLITS = (1, 4)
+_SPLIT_POINT_PARITY_EXAMPLES = 2
+
+
+def test_split_point_parity_example_budget() -> None:
+    """Guard against shrinking the split-parity hypothesis coverage."""
+    assert set(_SPLIT_POINT_PARITY_SPLITS) >= {1, 4}
+    assert _SPLIT_POINT_PARITY_EXAMPLES >= len(_SPLIT_POINT_PARITY_SPLITS)
+    assert any(s > 2 for s in _SPLIT_POINT_PARITY_SPLITS)
+    assert any(s <= 2 for s in _SPLIT_POINT_PARITY_SPLITS)
+
+
+@given(st.sampled_from(_SPLIT_POINT_PARITY_SPLITS))
+@settings(max_examples=_SPLIT_POINT_PARITY_EXAMPLES, deadline=None)
 def test_hypothesis_split_point_parity(split: int) -> None:
-    """Incremental vs full at a random split of the capture sequence."""
+    """Incremental vs full at early and late splits of the capture sequence.
+
+    Two sampled splits cover pre- and post-``event_live`` cutoffs; the full
+    ``{1..4}`` sweep was a ~2.5s hotspot with no extra asserts (FDB-419 T8).
+    """
     import tempfile
+
+    assert split in _SPLIT_POINT_PARITY_SPLITS
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
