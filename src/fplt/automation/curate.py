@@ -316,8 +316,9 @@ def _publish_pointer(
         and previous.code_sha == pointer.code_sha
     ):
         return previous, False
-    write_curated_latest(data_dir, pointer)
-    push_curated_latest(data_dir, settings=settings, remote=push_remote)
+    with timed_phase("curate/pointer push", log=True, record=False):
+        write_curated_latest(data_dir, pointer)
+        push_curated_latest(data_dir, settings=settings, remote=push_remote)
     return pointer, True
 
 
@@ -431,7 +432,7 @@ def _run_incremental(
 ) -> CurateResult:
     previous = load_curated_latest(root)
     if previous is None and data_remote is not None:
-        with timed_phase("remote/pull"):
+        with timed_phase("remote/pull", log=True):
             previous = pull_curated_latest(root, data_remote)
 
     if previous is None:
@@ -453,10 +454,13 @@ def _run_incremental(
             "(FPLT_DATA_BUCKET + R2 credentials)"
         )
 
-    with timed_phase("remote/pull"):
-        pull_quarantine(root, cfg)
-        pull_build(root, data_remote, previous.build_id)
-        objects = _list_live_raw(data_remote)
+    with timed_phase("remote/pull", log=True):
+        with timed_phase("remote/pull previous build", log=True, record=False):
+            pull_quarantine(root, cfg)
+            pull_build(root, data_remote, previous.build_id)
+        with timed_phase("remote/lsjson", log=True, record=False):
+            objects = _list_live_raw(data_remote)
+            logger.info("curate: listed %d live raw objects", len(objects))
         new_dirs = capture_dirs_after(objects, previous.raw_cutoff)
         if not new_dirs:
             logger.info(
@@ -472,10 +476,12 @@ def _run_incremental(
                 skipped_no_new=True,
                 parity_ok=None,
             )
-        pull_capture_dirs(root, data_remote, new_dirs)
+        with timed_phase("remote/pull capture dirs", log=True, record=False):
+            logger.info("curate: pulling %d capture dirs", len(new_dirs))
+            pull_capture_dirs(root, data_remote, new_dirs)
 
     clear_staged(root)
-    with timed_phase("curate/hydrate"):
+    with timed_phase("curate/hydrate", log=True):
         hydrate_staged_from_build(root, previous.build_id)
 
     store = DataStore(root)
@@ -485,16 +491,17 @@ def _run_incremental(
         for snap in iter_snapshots(raw_root)
         if snap.captured_at > previous.raw_cutoff
     ]
-    ingest_raw(
-        store,
-        raw_root,
-        snapshots=snaps,
-        event_live_after=previous.raw_cutoff,
-    )
-    _side_ingest(store, raw_root)
+    with timed_phase("curate/ingest", log=True, record=False):
+        ingest_raw(
+            store,
+            raw_root,
+            snapshots=snaps,
+            event_live_after=previous.raw_cutoff,
+        )
+        _side_ingest(store, raw_root)
 
     quarantined = sorted(quarantined_capture_paths(root))
-    with timed_phase("curate/build"):
+    with timed_phase("curate/build", log=True):
         manifest = build_from_staged(
             root,
             quarantined_captures=quarantined,
@@ -532,7 +539,7 @@ def _run_full(
 ) -> CurateResult:
     previous = load_curated_latest(root)
     if previous is None and data_remote is not None and not bootstrap:
-        with timed_phase("remote/pull"):
+        with timed_phase("remote/pull", log=True):
             previous = pull_curated_latest(root, data_remote)
             if previous is not None:
                 try:
@@ -544,7 +551,7 @@ def _run_full(
                     )
                     previous = None
 
-    with timed_phase("remote/pull"):
+    with timed_phase("remote/pull", log=True):
         pull_quarantine(root, cfg)
         if data_remote is not None:
             # Full rebuild is the only path that copies all of raw (#345).
@@ -559,11 +566,12 @@ def _run_full(
     clear_staged(root)
     store = DataStore(root)
     raw_root = root / "raw"
-    ingest_raw(store, raw_root)
-    _side_ingest(store, raw_root)
+    with timed_phase("curate/ingest", log=True, record=False):
+        ingest_raw(store, raw_root)
+        _side_ingest(store, raw_root)
 
     quarantined = sorted(quarantined_capture_paths(root))
-    with timed_phase("curate/build"):
+    with timed_phase("curate/build", log=True):
         manifest = build_from_staged(
             root,
             quarantined_captures=quarantined,

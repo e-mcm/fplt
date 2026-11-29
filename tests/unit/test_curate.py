@@ -1169,3 +1169,100 @@ def test_list_live_raw_missing_vaastav_prefix(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(curate_mod, "live_raw_prefixes", lambda _r: [])
     monkeypatch.setattr(curate_mod, "lsf", lambda *_a, **_k: [])
     assert curate_mod._list_live_raw(Remote(target="x", kind="data", env={})) == []
+
+
+def test_incremental_curate_logs_phases_in_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    _write_bootstrap(tmp_path / "raw", index=0)
+    ingest_raw(DataStore(tmp_path), tmp_path / "raw")
+    first = build_from_staged(tmp_path, code_sha="p1")
+    write_curated_latest(
+        tmp_path,
+        CuratedLatestPointer(
+            build_id=first.build_id,
+            created_at=first.created_at,
+            raw_cutoff=datetime(2024, 8, 10, 12, 0, tzinfo=UTC),
+            code_sha="p1",
+        ),
+    )
+    _write_bootstrap(tmp_path / "raw", index=2)
+    remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
+    cap = "fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z"
+    monkeypatch.setattr(
+        "fplt.automation.curate._list_live_raw",
+        lambda *_a, **_k: [
+            RemoteObject(path=f"{cap}/bootstrap_static.json.gz", size=1)
+        ],
+    )
+    monkeypatch.setattr("fplt.automation.curate.pull_build", lambda *a, **k: 0)
+    monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
+    monkeypatch.setattr("fplt.automation.curate.pull_capture_dirs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
+    )
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+
+    caplog.set_level(logging.INFO)
+    result = run_curate(
+        tmp_path,
+        data_remote=remote,
+        push_remote=remote,
+        notify_parity=False,
+        code_sha="p2",
+    )
+    assert result.pointer_updated is True
+    starts = [
+        r.getMessage().removeprefix("phase start: ")
+        for r in caplog.records
+        if r.getMessage().startswith("phase start: ")
+    ]
+    assert starts == [
+        "remote/pull",
+        "remote/pull previous build",
+        "remote/lsjson",
+        "remote/pull capture dirs",
+        "curate/hydrate",
+        "curate/ingest",
+        "curate/build",
+        "curate/pointer push",
+    ]
+    ends = [r.getMessage() for r in caplog.records if "phase end: " in r.getMessage()]
+    assert len(ends) == len(starts)
+    assert all("elapsed=" in m for m in ends)
+    text = caplog.text
+    assert "listed 1 live raw objects" in text
+    assert "pulling 1 capture dirs" in text
+
+
+def test_full_curate_logs_phases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    _write_bootstrap(tmp_path / "raw", index=0)
+    monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
+    monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
+    monkeypatch.setattr(
+        "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
+    )
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    caplog.set_level(logging.INFO)
+    run_curate(tmp_path, data_remote=None, notify_parity=False, code_sha="boot")
+    starts = [
+        r.getMessage().removeprefix("phase start: ")
+        for r in caplog.records
+        if r.getMessage().startswith("phase start: ")
+    ]
+    assert starts == [
+        "remote/pull",
+        "curate/ingest",
+        "curate/build",
+        "curate/pointer push",
+    ]
