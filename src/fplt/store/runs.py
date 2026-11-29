@@ -688,6 +688,30 @@ def _write_component_tables(
     writer.write_parquet("predictions/components/minutes.parquet", minutes)
     writer.write_parquet("predictions/components/scoreline.parquet", scoreline)
     writer.write_parquet("predictions/components/involvement.parquet", involvement)
+    _write_full_component_outputs(writer, components)
+
+
+_FULL_OUTPUT_TABLES: tuple[tuple[str, str], ...] = (
+    ("scoreline_pmf", "predictions/components/scoreline_pmf.parquet"),
+    ("minutes_pmf", "predictions/components/minutes_pmf.parquet"),
+    ("other", "predictions/components/other.parquet"),
+)
+
+
+def _write_full_component_outputs(writer: RunWriter, components: object) -> None:
+    """Persist the full-fidelity component outputs (#523), never raising.
+
+    Strictly additive: any failure is logged at WARNING and swallowed so the
+    official slate never fails or waits on these tables.
+    """
+    for attr, rel in _FULL_OUTPUT_TABLES:
+        frame = getattr(components, attr, None)
+        if not isinstance(frame, pl.DataFrame):
+            continue
+        try:
+            writer.write_parquet(rel, frame)
+        except Exception:  # noqa: BLE001 - additive tables must not fail a run
+            logger.warning("could not write %s for run %s", rel, writer.run_id)
 
 
 def _write_points_pmf_tables(

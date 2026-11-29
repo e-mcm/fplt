@@ -111,6 +111,29 @@ def test_oracle_inputs_reads_pointed_components(tmp_path: Path) -> None:
     assert set(inputs["outcomes"]["position"]) <= {"GK", "DEF", "MID", "FWD"}
 
 
+def test_oracle_inputs_includes_full_outputs_when_stored(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=2, full_outputs=True)
+    inputs = drv.oracle_inputs(_ctx(tmp_path, 2, None))
+    assert inputs is not None
+    assert set(inputs["scoreline_pmf"]["as_of_gw"]) == {1, 2}
+    assert inputs["minutes_pmf"]["probability"].sum() > 0
+
+
+def test_oracle_inputs_omit_full_outputs_for_older_runs(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=2)
+    inputs = drv.oracle_inputs(_ctx(tmp_path, 2, None))
+    assert inputs is not None
+    assert "scoreline_pmf" not in inputs
+    assert "minutes_pmf" not in inputs
+
+
+def test_attribution_driver_runs_with_full_outputs(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=3, full_outputs=True)
+    out = drv.error_attribution_driver(_ctx(tmp_path, 3, None))
+    ErrorAttributionSchema.validate(out)
+    assert not out.is_empty()
+
+
 def test_oracle_inputs_caps_gws(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,10 +187,10 @@ def test_error_attribution_passes_caps_and_components(
     out = drv.error_attribution_driver(_ctx(tmp_path, 2, None))
     ErrorAttributionSchema.validate(out)
     assert seen["model_id"] == MODEL_ID
-    assert seen["components"] == ("minutes", "scoreline")
+    assert seen["components"] == ("minutes", "scoreline", "involvement")
     assert seen["n_sims"] == drv.ORACLE_N_SIMS
     assert seen["bootstrap_reps"] == drv.ORACLE_BOOTSTRAP_REPS
-    assert set(out["component"]) == {"minutes", "scoreline"}
+    assert set(out["component"]) == {"minutes", "scoreline", "involvement"}
 
 
 def test_error_attribution_empty_without_components(tmp_path: Path) -> None:
@@ -211,7 +234,7 @@ def test_run_post_gw_end_to_end_feeds_brief(
     attr = pl.read_parquet(path / "error_attribution.parquet")
     screen = pl.read_parquet(path / "signal_screen.parquet")
     assert not attr.is_empty()
-    assert set(attr["component"]) == {"minutes", "scoreline"}
+    assert set(attr["component"]) == {"minutes", "scoreline", "involvement"}
     assert not screen.is_empty()
     brief = json.loads((path / "brief.json").read_text(encoding="utf-8"))
     kinds = {g["kind"] for g in brief["gaps"]}
