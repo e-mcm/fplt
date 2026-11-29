@@ -33,7 +33,7 @@ class DispatchResult:
     returncode: int
 
 
-def build_workflow_run_argv(
+def build_run_command(
     spec: str,
     *,
     ref: str = DEFAULT_REF,
@@ -73,6 +73,9 @@ def build_workflow_run_argv(
     if repo is not None and repo.strip():
         argv.extend(["--repo", repo.strip()])
     return argv
+
+
+build_workflow_run_argv = build_run_command
 
 
 def build_run_list_argv(
@@ -127,7 +130,7 @@ def dispatch_experiment(
     Returns:
         ``DispatchResult`` with argv and process output.
     """
-    argv = build_workflow_run_argv(spec, ref=ref, workflow=workflow, repo=repo)
+    argv = build_run_command(spec, ref=ref, workflow=workflow, repo=repo)
     try:
         completed = run_command(argv, check=False, capture_output=True, text=True)
     except FileNotFoundError as exc:
@@ -191,6 +194,9 @@ def list_experiment_workflow_runs(
     return out
 
 
+list_workflow_runs = list_experiment_workflow_runs
+
+
 def queue_rows(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Normalise ``gh run list`` dicts into queue-panel rows."""
     rows: list[dict[str, Any]] = []
@@ -214,9 +220,11 @@ __all__ = [
     "DEFAULT_REF",
     "EXPERIMENT_WORKFLOW",
     "DispatchResult",
+    "build_run_command",
     "build_run_list_argv",
     "build_workflow_run_argv",
     "dispatch_experiment",
     "list_experiment_workflow_runs",
+    "list_workflow_runs",
     "queue_rows",
 ]

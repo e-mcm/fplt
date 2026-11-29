@@ -8,16 +8,18 @@ from typing import Any
 import pytest
 
 from fplt.ui.experiment_dispatch import (
+    build_run_command,
     build_run_list_argv,
     build_workflow_run_argv,
     dispatch_experiment,
     list_experiment_workflow_runs,
+    list_workflow_runs,
     queue_rows,
 )
 
 
-def test_build_workflow_run_argv() -> None:
-    argv = build_workflow_run_argv(
+def test_build_run_command() -> None:
+    argv = build_run_command(
         "configs/experiments/demo.yaml", ref="main", repo="e-mcm/fplt"
     )
     assert argv[:4] == ["gh", "workflow", "run", "experiment.yml"]
@@ -27,11 +29,13 @@ def test_build_workflow_run_argv() -> None:
     assert argv[-2:] == ["--repo", "e-mcm/fplt"]
 
 
-def test_build_workflow_run_argv_rejects_blank() -> None:
+def test_build_run_command_rejects_blank() -> None:
     with pytest.raises(ValueError, match="spec"):
-        build_workflow_run_argv("  ")
+        build_run_command("  ")
     with pytest.raises(ValueError, match="ref"):
-        build_workflow_run_argv("x.yaml", ref="")
+        build_run_command("x.yaml", ref="")
+    assert build_workflow_run_argv is build_run_command
+    assert list_workflow_runs is list_experiment_workflow_runs
 
 
 def test_build_run_list_argv() -> None:

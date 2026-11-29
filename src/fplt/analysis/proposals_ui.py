@@ -1,8 +1,8 @@
 """Proposals panel shaping for the Experiments UI (#451).
 
 Joins local weekly briefs (gap rows) with YAML specs under
-``configs/experiments/``. Pure helpers — I/O callers pass loaded briefs and
-repo-root paths.
+``configs/experiments/proposals/``. Prefer ``load_proposal_spec``;
+soft-parse incomplete trees so the page still renders.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any, cast
 import polars as pl
 import yaml
 
+from fplt.loop.ideas import load_proposal_spec
 from fplt.schemas.loop_brief import BriefGap, LoopBrief
 from fplt.utils.frames import require_dataframe
 
@@ -31,6 +32,10 @@ PROPOSALS_COLUMNS: dict[str, pl.DataType] = {
     "est_gha_minutes": pl.Float64(),
 }
 
+_SKIP_NAMES = frozenset(
+    {"register.yaml", "register.yml", "_template.yaml", "_template.yml"}
+)
+
 
 def proposals_panel_frame(
     briefs: Sequence[LoopBrief],
@@ -44,7 +49,7 @@ def proposals_panel_frame(
             ``scan_experiment_specs`` (``path``, ``gap_id``, …).
 
     Returns:
-        One row per gap (plus orphan specs with unknown gaps).
+        One row per gap–spec link (plus orphan specs / gaps without specs).
     """
     by_gap: dict[str, list[Mapping[str, Any]]] = {}
     for spec in specs:
@@ -92,68 +97,128 @@ def proposals_panel_frame(
 
 
 def scan_experiment_specs(repo_root: Path) -> list[dict[str, Any]]:
-    """Scan ``configs/experiments/**/*.yaml`` into proposal-spec rows.
+    """Scan ``configs/experiments/**/*.y{a,}ml`` into proposal-spec rows.
+
+    Expands each file's ``gap_ids`` into one row per gap. Skips
+    ``register.yaml`` and ``_template.yaml``.
 
     Args:
         repo_root: Repository root (contains ``configs/``).
 
     Returns:
         Dicts with ``path``, ``gap_id``, ``summary``, ``validation``,
-        ``est_gha_minutes``.
+        ``est_gha_minutes`` (from ``est_cost_minutes``).
     """
     root = repo_root / "configs" / "experiments"
     if not root.is_dir():
         return []
     rows: list[dict[str, Any]] = []
-    for path in sorted(root.rglob("*.yaml")):
+    paths = sorted({*root.rglob("*.yaml"), *root.rglob("*.yml")})
+    for path in paths:
+        if path.name in _SKIP_NAMES:
+            continue
         rel = path.relative_to(repo_root).as_posix()
-        rows.append(_parse_spec_file(path, rel=rel))
-    for path in sorted(root.rglob("*.yml")):
-        rel = path.relative_to(repo_root).as_posix()
-        rows.append(_parse_spec_file(path, rel=rel))
+        rows.extend(_parse_spec_file(path, rel=rel))
     return rows
 
 
-def _parse_spec_file(path: Path, *, rel: str) -> dict[str, Any]:
+def _parse_spec_file(path: Path, *, rel: str) -> list[dict[str, Any]]:
+    try:
+        proposal = load_proposal_spec(path)
+    except (OSError, ValueError) as exc:
+        return _soft_parse_spec(path, rel=rel, load_error=exc)
+
+    summary = proposal.hypothesis.strip()
+    cost = float(proposal.est_cost_minutes)
+    return [
+        {
+            "path": rel,
+            "gap_id": gap_id,
+            "summary": summary,
+            "validation": "ok",
+            "est_gha_minutes": cost,
+        }
+        for gap_id in proposal.gap_ids
+        if gap_id.strip()
+    ]
+
+
+def _soft_parse_spec(
+    path: Path, *, rel: str, load_error: Exception
+) -> list[dict[str, Any]]:
+    """Fallback when ``ProposalSpec`` validation fails (incomplete WIP YAML)."""
     try:
         loaded_raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        return {
-            "path": rel,
-            "gap_id": None,
-            "summary": None,
-            "validation": f"invalid:{type(exc).__name__}",
-            "est_gha_minutes": None,
-        }
+        return [
+            {
+                "path": rel,
+                "gap_id": None,
+                "summary": None,
+                "validation": f"invalid:{type(exc).__name__}",
+                "est_gha_minutes": None,
+            }
+        ]
     if not isinstance(loaded_raw, dict):
-        return {
-            "path": rel,
-            "gap_id": None,
-            "summary": None,
-            "validation": "invalid:not_mapping",
-            "est_gha_minutes": None,
-        }
+        return [
+            {
+                "path": rel,
+                "gap_id": None,
+                "summary": None,
+                "validation": "invalid:not_mapping",
+                "est_gha_minutes": None,
+            }
+        ]
     loaded = cast(dict[str, Any], loaded_raw)
-    gap_id = loaded.get("gap_id")
-    summary = (
-        loaded.get("summary") or loaded.get("hypothesis") or loaded.get("question")
+    gap_ids = _coerce_gap_ids(loaded)
+    summary_raw = (
+        loaded.get("hypothesis") or loaded.get("summary") or loaded.get("question")
     )
-    est = loaded.get("est_gha_minutes")
-    if gap_id is None or not str(gap_id).strip():
-        validation = "invalid:missing_gap_id"
-    else:
-        validation = "ok"
+    summary = None if summary_raw is None else str(summary_raw).strip()
+    est = loaded.get("est_cost_minutes", loaded.get("est_gha_minutes"))
     try:
         est_f = None if est is None else float(est)
     except (TypeError, ValueError):
-        est_f = None  # soft: ignore bad cost estimates
-    return {
-        "path": rel,
-        "gap_id": None if gap_id is None else str(gap_id).strip(),
-        "summary": None if summary is None else str(summary).strip(),
-        "validation": validation,
-        "est_gha_minutes": est_f,
-    }
+        est_f = None
+    validation = f"invalid:{type(load_error).__name__}"
+    if not gap_ids:
+        return [
+            {
+                "path": rel,
+                "gap_id": None,
+                "summary": summary,
+                "validation": validation,
+                "est_gha_minutes": est_f,
+            }
+        ]
+    # Incomplete WIP YAML is listed for visibility but not Runnable.
+    return [
+        {
+            "path": rel,
+            "gap_id": gap_id,
+            "summary": summary,
+            "validation": validation,
+            "est_gha_minutes": est_f,
+        }
+        for gap_id in gap_ids
+    ]
+
+
+def _coerce_gap_ids(loaded: Mapping[str, Any]) -> list[str]:
+    raw = loaded.get("gap_ids", loaded.get("gap_id"))
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        return [cleaned] if cleaned else []
+    if isinstance(raw, list):
+        out: list[str] = []
+        for item in cast(list[object], raw):
+            text = str(item).strip()
+            if text:
+                out.append(text)
+        return out
+    return []
 
 
 def _gap_row(

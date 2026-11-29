@@ -68,8 +68,26 @@ def test_proposals_queue_app_smoke(
     repo = tmp_path / "repo"
     exp = repo / "configs" / "experiments"
     exp.mkdir(parents=True)
-    (exp / "demo.yaml").write_text(
-        "gap_id: minutes.signal.x\nsummary: demo\nest_gha_minutes: 30\n",
+    (exp / "proposals").mkdir(parents=True)
+    (exp / "proposals" / "demo.yaml").write_text(
+        "hypothesis: demo\n"
+        "gap_ids: [minutes.signal.x]\n"
+        "base: production\n"
+        "intervention:\n"
+        "  patch:\n"
+        "    model.components.minutes.params.logistic_blend: 0.8\n"
+        "measures:\n"
+        "  - stage: component:minutes\n"
+        "    metrics: [brier_60]\n"
+        "expected_effect:\n"
+        "  direction: improve\n"
+        "  rough_size: 0.02\n"
+        "gates:\n"
+        "  type: superiority\n"
+        "  primary:\n"
+        "    stage: season\n"
+        "    metric: season_points\n"
+        "est_cost_minutes: 30\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
