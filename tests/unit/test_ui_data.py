@@ -592,3 +592,62 @@ def test_experiment_snapshot_skips_corrupt_verdict_and_timing(tmp_path: Path) ->
     timing.write_text("[1, 2, 3]", encoding="utf-8")
     snap2 = store.experiment_snapshot(exp_id)
     assert snap2.timing is None
+
+
+def test_loop_briefs_loads_latest_per_gw(tmp_path: Path) -> None:
+    from fplt.schemas.loop_brief import (
+        BRIEF_SCHEMA_VERSION,
+        BriefGap,
+        GapEvidence,
+        LoopBrief,
+    )
+
+    store = DashboardStore(tmp_path)
+    assert store.loop_briefs() == []
+
+    def _write(run_id: str, *, season: str, gw: int) -> None:
+        run = tmp_path / "runs" / f"run={run_id}"
+        run.mkdir(parents=True)
+        brief = LoopBrief(
+            schema_version=BRIEF_SCHEMA_VERSION,
+            season=season,
+            gw=gw,
+            run_id=run_id,
+            gaps=[
+                BriefGap(
+                    gap_id=f"gap.{gw}",
+                    kind="signal",
+                    component="minutes",
+                    evidence=GapEvidence(
+                        statistic=0.1,
+                        ci_lo=0.0,
+                        ci_hi=0.2,
+                        n=1,
+                        table="t",
+                    ),
+                    approx_ev=1.0,
+                    oracle_share=0.1,
+                    effect_size=0.1,
+                    ci_width=0.2,
+                    rank=1,
+                )
+            ],
+        )
+        (run / "brief.json").write_text(
+            json.dumps(brief.model_dump(mode="json")), encoding="utf-8"
+        )
+
+    _write("r_20261126T100000Z_a", season="2025-26", gw=11)
+    _write("r_20261126T110000Z_b", season="2025-26", gw=12)
+    _write("r_20261126T120000Z_c", season="2025-26", gw=12)  # newer same GW
+    (tmp_path / "runs" / "run=r_bad").mkdir(parents=True)
+    (tmp_path / "runs" / "run=r_bad" / "brief.json").write_text(
+        "{not-json", encoding="utf-8"
+    )
+
+    briefs = store.loop_briefs()
+    assert len(briefs) == 2
+    assert [(b.season, b.gw, b.run_id) for b in briefs] == [
+        ("2025-26", 11, "r_20261126T100000Z_a"),
+        ("2025-26", 12, "r_20261126T120000Z_c"),
+    ]

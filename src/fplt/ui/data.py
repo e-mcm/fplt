@@ -32,6 +32,7 @@ from fplt.automation.checkpoints import alarm_marker_path
 from fplt.backtest.experiment_speed import experiment_timing_path
 from fplt.data.benchmark_projections import read_benchmark_archive
 from fplt.data.quarantine import load_quarantine
+from fplt.schemas.loop_brief import LoopBrief
 from fplt.schemas.manifests import (
     AppliedRecord,
     ExperimentVerdict,
@@ -227,6 +228,30 @@ class DashboardStore:
             self.experiment_snapshot(exp_id)
             for exp_id in list_experiment_ids(self.data_dir)
         ]
+
+    def loop_briefs(self) -> list[LoopBrief]:
+        """Load local ``brief.json`` artifacts (one per season/GW, latest run).
+
+        Returns:
+            Validated ``LoopBrief`` values, newest season/GW last.
+        """
+        root = self.data_dir / "runs"
+        if not root.is_dir():
+            return []
+        by_gw: dict[tuple[str, int], LoopBrief] = {}
+        for run_path in sorted(root.glob("run=*")):
+            path = run_path / "brief.json"
+            if not path.is_file():
+                continue
+            try:
+                brief = LoopBrief.model_validate(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                logger.debug("skip brief %s: %s", path, exc)
+                continue
+            by_gw[(brief.season, brief.gw)] = brief
+        return [by_gw[key] for key in sorted(by_gw)]
 
     def experiment_snapshot(self, experiment_id: str) -> ExperimentSnapshot:
         """Load one experiment's manifest, status, and ``results/`` tables.
