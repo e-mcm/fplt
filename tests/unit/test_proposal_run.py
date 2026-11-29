@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -226,3 +227,27 @@ def test_cli_exp_run_proposal_failure_exits_1(
     with pytest.raises(SystemExit) as excinfo:
         main(["exp", "run", str(path)])
     assert excinfo.value.code == 1
+
+
+def test_cli_exp_run_proposal_stage1_only_then_full_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = _league(tmp_path)
+    monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    path = _write(tmp_path / "props", _payload(), "cli-verdict")
+    argv = ["exp", "run", str(path), "--n-sims", "40", "--stage1-n-sims", "40"]
+    argv += ["--build-id", "cli_build"]
+    main([*argv, "--stage1-only"])
+    out = capsys.readouterr().out
+    assert "verdict=" not in out
+    (exp_id,) = list_experiment_ids(data_dir)
+    results = experiment_dir(data_dir, exp_id) / "results"
+    assert not (results / "verdict.json").exists()
+    main(argv)
+    out = capsys.readouterr().out
+    # A one-GW stage-1 screen has no survivors: stage 1 stops, no crash.
+    assert "verdict=revert stopped_at=stage1" in out
+    assert "no stage-1 survivors" in (results / "summary.md").read_text()
+    verdict = json.loads((results / "verdict.json").read_text())
+    assert verdict["overall"] == "revert"
+    assert verdict["reason"] == "no stage-1 survivors"
