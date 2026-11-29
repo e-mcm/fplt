@@ -412,10 +412,6 @@ def test_official_predict_skips_pmf_for_non_sampled_baseline(
         lambda *a, **k: _Baseline(),
     )
     monkeypatch.setattr(
-        "fplt.automation.official_slate.write_predictions",
-        lambda *a, **k: None,
-    )
-    monkeypatch.setattr(
         "fplt.automation.official_slate.ledger_rows",
         lambda *a, **k: empty_predictions(),
     )
