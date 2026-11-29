@@ -154,6 +154,84 @@ def test_proposal_payload_missing_files(tmp_path: Path) -> None:
         proposal_payload_from_files(brief_json=json_path, brief_md=md_path)
 
 
+def test_payload_run_id_fallback_from_folder(tmp_path: Path) -> None:
+    """When brief.json omits run_id, the parent ``run=<id>`` folder is used."""
+    run_id = "r_20251129T150000Z_fallback"
+    root = tmp_path / "runs" / f"run={run_id}"
+    root.mkdir(parents=True)
+    (root / "brief.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "season": "2025-26",
+                "gw": 13,
+                "run_id": None,
+                "gaps": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (root / "brief.md").write_text("# Brief\n", encoding="utf-8")
+    payload = proposal_payload_from_files(
+        brief_json=root / "brief.json",
+        brief_md=root / "brief.md",
+    )
+    assert payload.run_id == run_id
+    assert run_id in payload.brief_json_uri
+
+
+def test_payload_missing_run_id_raises(tmp_path: Path) -> None:
+    """No run_id in JSON and a non-run parent folder → ValueError."""
+    root = tmp_path / "orphan"
+    root.mkdir()
+    (root / "brief.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "season": "2025-26",
+                "gw": 13,
+                "run_id": None,
+                "gaps": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (root / "brief.md").write_text("# Brief\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no run_id"):
+        proposal_payload_from_files(
+            brief_json=root / "brief.json",
+            brief_md=root / "brief.md",
+        )
+
+
+def test_scan_skips_incomplete_and_other_seasons(tmp_path: Path) -> None:
+    """Incomplete brief pairs are skipped; season filter drops other seasons."""
+    _write_brief(tmp_path, season="2024-25", gw=1, run_id="r_old_aaaaaa")
+    incomplete = tmp_path / "runs" / "run=r_incomplete_bbbbbb"
+    incomplete.mkdir(parents=True)
+    (incomplete / "brief.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "season": "2025-26",
+                "gw": 13,
+                "run_id": "r_incomplete_bbbbbb",
+                "gaps": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # No brief.md → skipped.
+    filtered = iter_local_brief_payloads(tmp_path, season="2025-26")
+    assert filtered == []
+    all_payloads = iter_local_brief_payloads(tmp_path, season="2024-25")
+    assert len(all_payloads) == 1
+    assert all_payloads[0].season == "2024-25"
+
+
 def test_gw_requires_season(tmp_path: Path) -> None:
     """``gw`` without ``season`` is rejected."""
     with pytest.raises(ValueError, match="gw requires season"):
@@ -179,6 +257,38 @@ def test_cli_loop_proposals_dry_run(
     out = capsys.readouterr().out
     assert "dry_run:" in out
     assert "2025-26 GW13 experiment proposals" in out
+
+
+def test_cli_loop_proposals_empty_and_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Empty data_dir prints a no-op; missing filtered brief exits 1."""
+    _loop(
+        SimpleNamespace(
+            loop_command="proposals",
+            season=None,
+            gw=None,
+            data_dir=tmp_path,
+            bucket="fplt-data",
+            repo=None,
+            dry_run=True,
+        )
+    )
+    assert "no local briefs found" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as excinfo:
+        _loop(
+            SimpleNamespace(
+                loop_command="proposals",
+                season="2025-26",
+                gw=99,
+                data_dir=tmp_path,
+                bucket="fplt-data",
+                repo=None,
+                dry_run=True,
+            )
+        )
+    assert excinfo.value.code == 1
+    assert "GW99" in capsys.readouterr().err
 
 
 def test_gh_issue_client_parses_list_and_create(
