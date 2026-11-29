@@ -93,8 +93,10 @@ def _run(tmp_path: Path, *, gws: list[int], **kw: Any) -> Path:
 
 
 def test_no_driver_writes_empty_valid_tables(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(pg, "resolve_error_attribution_driver", lambda: None)
+    monkeypatch.setattr(pg, "resolve_signal_screen_driver", lambda: None)
     caplog.set_level(logging.INFO, logger=pg.logger.name)
     path = _run(tmp_path, gws=[1])
     for name, schema in (
@@ -177,9 +179,9 @@ def test_driver_failure_and_invalid_output_degrade(
     assert caplog.text.count("driver failed") == 2
 
 
-def test_default_resolvers_return_none() -> None:
-    assert pg.resolve_error_attribution_driver() is None
-    assert pg.resolve_signal_screen_driver() is None
+def test_default_resolvers_are_live_drivers() -> None:
+    assert callable(pg.resolve_error_attribution_driver())
+    assert callable(pg.resolve_signal_screen_driver())
 
 
 def test_lazy_resolution_used_when_no_explicit_driver(
