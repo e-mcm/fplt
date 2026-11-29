@@ -2,7 +2,7 @@
 
 Operator playbook for live FPL planning alerts. Each **ops-NN** section is the
 anchor an ntfy / SMTP message should name (see `fplt.automation.runbook`).
-Issue list: [`proposals/ops-hardening-issues.md`](proposals/ops-hardening-issues.md).
+Issue list (archived): [`archive/proposals/ops-hardening-issues.md`](archive/proposals/ops-hardening-issues.md).
 Cadence and secrets: [`../deploy/README.md`](../deploy/README.md).
 
 Urgency is always relative to the **next** staged deadline
@@ -63,7 +63,7 @@ Composite action: `.github/actions/notify-failure`.
 |---|---|
 | **Means** | A job on `main` that writes or reads R2 saw empty `R2_*` / `DATA_BUCKET` and **failed** (no soft skip). Usually the job is missing `environment: r2`, or the `r2` environment secrets were rotated / deleted. Capture still landed on the `snapshots` branch when dual-write ran. |
 | **Urgency** | **Urgent** for `snapshot` / `ops-tick` inside T−6h (bucket is falling behind the branch). Otherwise **high** until the next successful upload / parity. |
-| **Fix** | Confirm the failing job sets `environment: r2`, then check Repo → Settings → Environments → `r2` has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (and repo variable `DATA_BUCKET`). Re-run: `gh run rerun <run-id> --failed` or `gh workflow run snapshot.yml`. Backfill missed captures from the `snapshots` tip per [`proposals/r2-data-bucket-plan.md`](proposals/r2-data-bucket-plan.md) §2.6. |
+| **Fix** | Confirm the failing job sets `environment: r2`, then check Repo → Settings → Environments → `r2` has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (and repo variable `DATA_BUCKET`). Re-run: `gh run rerun <run-id> --failed` or `gh workflow run snapshot.yml`. Backfill missed captures from the `snapshots` tip per [`archive/proposals/r2-data-bucket-plan.md`](archive/proposals/r2-data-bucket-plan.md) §2.6. |
 
 Soft skip of missing R2 credentials is allowed **only off `main`** (PR / feature branches). Lint: `scripts/check_workflow_r2_environment.py`.
 
@@ -304,7 +304,7 @@ pointer of any checkpoint for the latest GW, unless that GW has an
 
 Idempotent (`--immutable`): a second pull downloads nothing. Missing
 `FPLT_R2_*` fails loudly (no soft skip). Spec:
-[`proposals/weekly-ui-milestone.md`](proposals/weekly-ui-milestone.md) §3.2.
+[`archive/proposals/weekly-ui-milestone.md`](archive/proposals/weekly-ui-milestone.md) §3.2.
 
 ### On-demand preview (`run_now`)
 

@@ -59,4 +59,4 @@ gates:
 
 report:
   title: "FPL availability gate vs no-overlay control (Package A)"
-  store_doc: availability-overlays-promote.md
+  store_doc: archive/availability-overlays-promote.md

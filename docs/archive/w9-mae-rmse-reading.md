@@ -1,6 +1,6 @@
 # Reading MAE vs RMSE splits (W9)
 
-*Companion to [`evaluation-north-star.md`](evaluation-north-star.md) and [`feature-eval-pipeline.md`](feature-eval-pipeline.md). Specimen: defensive-contribution wire (W9).*
+*Companion to [`evaluation-north-star.md`](../evaluation-north-star.md) and [`feature-eval-pipeline.md`](../feature-eval-pipeline.md). Specimen: defensive-contribution wire (W9).*
 
 ## Why the two metrics disagree
 
@@ -21,4 +21,4 @@
 
 With-defcon vs without on the early 2025-26 board: MAE ~0.991 vs 0.983 (MAE preferred off), RMSE ~1.983 vs 1.994 (RMSE preferred on). Written call: **`tune`** — leave production on; do not claim a metric win from MAE.
 
-For the interim written-keep rule (confirmation windows, SPA budget), see [`eval-protocol.md`](eval-protocol.md).
+For the interim written-keep rule (confirmation windows, SPA budget), see [`eval-protocol.md`](../eval-protocol.md).

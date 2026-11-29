@@ -2,7 +2,7 @@
 
 Every layered predict run writes these under
 ``predictions/components/{minutes,scoreline,involvement}.parquet``
-(``docs/proposals/weekly-ui-milestone.md`` §3.1). Opaque models write none.
+(``docs/archive/proposals/weekly-ui-milestone.md`` §3.1). Opaque models write none.
 ``exp_goals`` / ``exp_assists`` are display-only and must never feed ``xpts``.
 """
 
