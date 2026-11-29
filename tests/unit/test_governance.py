@@ -120,6 +120,22 @@ def test_additive_ops_key_without_slate_change_passes() -> None:
     assert result.reasons == ()
 
 
+def test_live_ops_key_without_slate_change_passes() -> None:
+    """ops-09: additive ``live:`` does not require a promote-eval (#439)."""
+    head = _PROD + "live: false\n"
+    result = check_production_governance(
+        changed_paths=[PRODUCTION_RELPATH],
+        base_production_yaml=_PROD,
+        head_production_yaml=head,
+        base_model_specs={model_spec_relpath("dc_prod_v1"): _SPEC_V1},
+        head_model_specs={model_spec_relpath("dc_prod_v1"): _SPEC_V1},
+        pr_body="Add live gate flag (still false).",
+    )
+    assert result.passed
+    assert result.gated_paths == ()
+    assert result.reasons == ()
+
+
 def test_live_slate_changed_edge_cases() -> None:
     from fplt.automation.governance import _live_slate_changed
 

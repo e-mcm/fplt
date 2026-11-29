@@ -1,6 +1,12 @@
 # Live unattended planning (catch-up / pre-deadline sensors).
 # Keep this list short — never silently multi-arm live.
 #
+# Go-live (#439): `live: true` in a reviewed PR, then move the `prod`
+# tag (`gh workflow run release.yml`). Do not flip via a repo variable.
+# Emergency stop (immediate, no PR): repo variable OPS_PAUSE=true.
+# Manual dispatch can still pass force_live=true.
+live: false
+#
 # Override without a PR via env (takes precedence over this file):
 #   FPLT_PRODUCTION_MODELS=dc_layered_v4_native   # comma-separated
 #   FPLT_PLAN_HORIZON=3

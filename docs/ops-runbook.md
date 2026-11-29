@@ -33,8 +33,9 @@ manifest). Apply must be done by hand until refreshed. Check:
 | **Urgency** | **Urgent** at/after T−2h with no plan. **High** at T−3h (catch-up should already be firing). |
 | **Fix** | `gh workflow run ops-tick.yml -f force_live=true` — or locally `make ops-catchup` / `uv run fplt ops-catchup` |
 
-Confirm `OPS_LIVE=true` on the repo before expecting GHA to plan. See
-[`../deploy/README.md`](../deploy/README.md) (ops-tick / ops-catchup).
+Confirm `configs/ops/production.yaml` has `live: true` on the `prod` tag
+(and `OPS_PAUSE` is not `true`) before expecting GHA to plan. See
+[Go live / pause](#go-live--pause) and [`../deploy/README.md`](../deploy/README.md).
 
 ### ops-02: Official slate missing
 
@@ -237,6 +238,26 @@ Informational plan push from `ops-tick` / `ops-catchup`
 
 ---
 
+## Go live / pause
+
+Ops ticks on GitHub Actions are gated by the checked-out `prod` commit's
+`configs/ops/production.yaml` (`live:`), not by a repo variable (#439).
+
+| Action | How |
+|---|---|
+| **Go live** | Merge a PR that sets `live: true`, then move the `prod` tag (`gh workflow run release.yml -f ref=main` / `make release`). Scheduled ticks start planning once runners check out that tag. |
+| **Emergency stop** | Set repo variable `OPS_PAUSE=true`. The next tick/catchup gate exits soft (no deps install) even when `live: true`. Clear the variable (or set anything other than `true`) to resume. |
+| **Manual override** | `gh workflow run ops-tick.yml -f force_live=true` (or ops-catchup) runs even when `live: false` or `OPS_PAUSE=true`. |
+
+Scaffolding / dry runs stay green when `live: false` and `OPS_PAUSE` is unset:
+the gate step sets `enabled=false` and skips planning. Local `make ops-tick` /
+`make ops-catchup` always run against `$FPLT_DATA_DIR` (no gate).
+
+After #439 merges, the legacy `OPS_LIVE` variable is unused and can be deleted
+from repo settings.
+
+---
+
 ## Season rollover
 
 Pre-season checklist (ops-07). Run before the first live deadline of a new
@@ -294,7 +315,7 @@ predict / plan / points PMF shape as T−90m, but **no** T−* markers, **no**
 `applied.json`, and **no** recommendation ntfy.
 
 ```bash
-# OPS_LIVE=true already, or force_live when scaffolding
+# live: true on prod already, or force_live when scaffolding / paused
 gh workflow run ops-tick.yml -f run_now=true -f force_live=true
 
 # After the run finishes:

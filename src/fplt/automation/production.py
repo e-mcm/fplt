@@ -87,6 +87,10 @@ class ProductionOps(BaseModel):
     plan_horizon: int = Field(ge=1)
     pipeline: PipelineSpec
     lines: list[OfficialLine] = Field(min_length=1)
+    # #439: GHA ops-tick / ops-catchup gate. Missing key → not live.
+    # Flip to true in a reviewed PR, then move the prod tag; never via a
+    # repo variable. Emergency stop is OPS_PAUSE (see ops_gate).
+    live: bool = False
     min_prior_seasons: int = Field(ge=1, default=3)
     # #346: outside checkpoints, at most one run per line per this interval.
     min_run_interval_minutes: int = Field(ge=1, default=60)
@@ -279,6 +283,7 @@ def load_production_ops(
         plan_horizon=new_horizon,
         pipeline=pipeline,
         lines=lines,
+        live=ops.live,
         min_prior_seasons=ops.min_prior_seasons,
         min_run_interval_minutes=ops.min_run_interval_minutes,
         max_build_age_minutes=ops.max_build_age_minutes,
@@ -354,11 +359,13 @@ def _ops_from_mapping(raw: dict[str, Any]) -> ProductionOps:
         raw.get("max_catch_up_per_tick", 4),
         name="max_catch_up_per_tick",
     )
+    live = _live_from_mapping(raw)
     return ProductionOps(
         models=models,
         plan_horizon=horizon,
         pipeline=pipeline,
         lines=lines,
+        live=live,
         min_prior_seasons=min_prior,
         min_run_interval_minutes=min_interval,
         max_build_age_minutes=max_age,
@@ -366,6 +373,16 @@ def _ops_from_mapping(raw: dict[str, Any]) -> ProductionOps:
         catch_up_from_gw=catch_up_from_gw,
         max_catch_up_per_tick=max_catch_up,
     )
+
+
+def _live_from_mapping(raw: dict[str, Any]) -> bool:
+    """Parse ``live:``; missing key → False; non-bool → ValueError."""
+    if "live" not in raw:
+        return False
+    value = raw["live"]
+    if not isinstance(value, bool):
+        raise ValueError("live must be a boolean")
+    return value
 
 
 def _positive_int(raw: object, *, name: str) -> int:

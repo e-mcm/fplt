@@ -17,7 +17,7 @@ This is the shortest path to a working weekly loop. It deliberately leaves out e
 |---|---|
 | Capture → R2 | `#278` landed (`environment: r2`); owner checklist M1–M4 still needed for live secrets/clock |
 | Schedule | External clock (cron-job.org → `workflow_dispatch`) still owner step M2; GHA cron is backup |
-| `ops-tick` | Timing session + `JOB_STARTED_AT` / step summary wired (#291 PR2); official slate finalize still owner-gated (`OPS_LIVE`) |
+| `ops-tick` | Timing session + `JOB_STARTED_AT` / step summary wired (#291 PR2); official slate finalize gated by `production.yaml` `live:` (#439) |
 | Run contents | Layered predict runs write component tables (#279); plan runs write `plans/plan.parquet` |
 | Per-player detail | This-week drill-down reads stored component tables + board/PMF (#281) |
 | Laptop pull | `fplt data pull --official` (#280) |
@@ -82,7 +82,7 @@ A new page in `fplt ui`, reading **only pulled local files** through `fplt.store
 | 4 | owner | **M5**: one manual live `ops-tick` (`force_live`) | official runs and pointers are in `fplt-data` |
 | 5 | agent | **§3.2 `fplt data pull --official`** | pulls the runs from step 4 to the laptop |
 | 6 | agent | **§3.3 This-week page** | the page renders from pulled files with the drill-down |
-| 7 | owner | **M6**: set `OPS_LIVE=true` | the next deadline's checkpoints run unattended |
+| 7 | owner | **M6**: merge `live: true` + release `prod` tag (#439) | the next deadline's checkpoints run unattended |
 
 Steps 3 and 5 can run in parallel once #278 has merged. Step 6 needs 3 and 5.
 
@@ -93,7 +93,7 @@ Steps 3 and 5 can run in parallel once #278 has merged. Step 6 needs 3 and 5.
 - [ ] **M3 Verify ingestion.** After #278 merges: `gh workflow run snapshot.yml`, then `rclone lsf fplt:fplt-data/raw/fpl_api/season=2026-27/ | tail` shows the new capture. Also trigger `understat.yml` once, as its fix hasn't run live yet.
 - [ ] **M4 Re-copy the branch tip** into R2 for the captures from 24–27 Nov (`r2-data-bucket-plan.md` backfill step 8). Then add the `raw/` lock if it isn't on yet.
 - [ ] **M5 First live run.** `gh workflow run ops-tick.yml -f force_live=true`, then check `rclone lsf fplt:fplt-data/official/ -R | head` and `rclone lsf fplt:fplt-data/runs/ | tail`.
-- [ ] **M6 Go live.** Repository variable `OPS_LIVE=true`. Add the locks on `runs/` and `official/` once they hold real data.
+- [ ] **M6 Go live.** Merge `live: true` in `configs/ops/production.yaml` and release the `prod` tag (#439). Add the locks on `runs/` and `official/` once they hold real data.
 
 ## 6. Known risks (not blocking)
 
