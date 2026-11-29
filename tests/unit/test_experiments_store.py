@@ -438,7 +438,6 @@ def test_find_experiment_by_eval_hash(tmp_path: Path) -> None:
         submitted_at=_TS,
     )
     assert (
-        find_experiment_by_eval_hash(tmp_path, digest)
-        == "exp_20261129T120000Z_find01"
+        find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
     )
     assert find_experiment_by_eval_hash(tmp_path, "d" * 64) is None
