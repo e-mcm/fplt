@@ -620,6 +620,8 @@ Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops
 | Release (GHA `release.yml` / `make release`) | `workflow_dispatch` | Move `prod` tag under CI + freeze + smoke gates |
 | Nightly performance bench | GHA `bench.yml` | Write-once lab bench results; ntfy on regression vs baseline |
 
+Curate is a long job, so its phases log live: `timed_phase(name, log=True)` (`fplt.utils.timing`) emits INFO `phase start: <name>` and `phase end: <name> elapsed=<s>s` (also on exception). `record=False` keeps a log-only phase out of the recorded timings, so `timing/curate_*.json` phases and `total_s` are unchanged (#513). Default `timed_phase(name)` logs nothing.
+
 ### 8.3 Library entry points
 
 | Concern | Library / CLI |
