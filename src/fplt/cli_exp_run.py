@@ -67,11 +67,20 @@ def add_exp_run_parser(
         type=int,
         help="Absolute n_sims override for all arms (tests / smoke)",
     )
+    exp_run.add_argument(
+        "--stage1-only",
+        action="store_true",
+        help="Stop after the stage-1 screen (no stage 2, holdout or verdict)",
+    )
 
 
 def run_exp_run_cli(args: argparse.Namespace) -> None:
     """Execute ``fplt exp run`` and print a short summary."""
-    from fplt.backtest.exp_run import ExpRunResult, run_experiment
+    from fplt.backtest.exp_run import (
+        ExpRunResult,
+        decide_and_summarise,
+        run_experiment,
+    )
     from fplt.loop.proposal_run import is_proposal_ref, run_proposal_experiment
 
     data_dir = (
@@ -97,6 +106,7 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
                 n_sims_override=args.n_sims,
                 evals_dir=Path(args.evals_dir) if args.evals_dir is not None else None,
             )
+        decision = None if args.stage1_only else decide_and_summarise(data_dir, result)
     except (FileNotFoundError, KeyError, ValueError) as exc:
         logger.exception("exp run failed: %s", exc)
         print(str(exc), file=sys.stderr)
@@ -115,6 +125,9 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
     hits = sum(result.cache.hits.values())
     misses = sum(result.cache.misses.values())
     print(f"cache_hits={hits} cache_misses={misses}")
+    if decision is not None:
+        print(f"verdict={decision.label} stopped_at={decision.stopped_at}")
+        print(f"reason={decision.reason}")
 
 
 __all__ = ["add_exp_run_parser", "run_exp_run_cli"]
