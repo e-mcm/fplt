@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
 from typing import Literal
@@ -1239,22 +1241,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     ops_catchup.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
-        help=(
-            "Raw fetch source: auto (bucket when FPLT_DATA_BUCKET is set, "
-            "else branch), bucket, or branch (default: auto)"
-        ),
-    )
-    ops_catchup.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    ops_catchup.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
+        help=("Raw fetch source: auto or bucket (identical; R2 only; default: auto)"),
     )
     ops_catchup.add_argument(
         "--horizon",
@@ -1305,22 +1294,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     ops_tick.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
         help=(
-            "Raw fetch source: auto (bucket when FPLT_DATA_BUCKET is set, "
-            "else branch), bucket, or branch (default: auto)"
+            "Raw fetch source (ignored by ops-tick curated path; kept for "
+            "CLI compatibility; auto ≡ bucket; default: auto)"
         ),
-    )
-    ops_tick.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    ops_tick.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
     )
     ops_tick.add_argument(
         "--horizon",
@@ -1624,30 +1603,84 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Lab root for --trend (default: FPLT_LAB_DIR or ./lab)",
     )
+    loop = sub.add_parser(
+        "loop",
+        parents=[log_flags],
+        help="Weekly experiment loop (brief → proposals → runner)",
+    )
+    loop_sub = loop.add_subparsers(dest="loop_command")
+    loop_brief = loop_sub.add_parser(
+        "brief",
+        parents=[log_flags],
+        help=(
+            "Rank season-to-date gaps into brief.json + brief.md "
+            "on the post_gw analysis run (#441)"
+        ),
+    )
+    loop_brief.add_argument("--season", required=True, help="Season key (e.g. 2025-26)")
+    loop_brief.add_argument(
+        "--gw",
+        type=int,
+        required=True,
+        metavar="N",
+        help="Gameweek of the post_gw analysis run",
+    )
+    loop_brief.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    loop_brief.add_argument(
+        "--config",
+        type=Path,
+        help="Override configs/loop.yaml",
+    )
+    loop_proposals = loop_sub.add_parser(
+        "proposals",
+        parents=[log_flags],
+        help=(
+            "Open the GW experiment-proposal GitHub issue from brief.md "
+            "(#442; idempotent by title)"
+        ),
+    )
+    loop_proposals.add_argument(
+        "--season",
+        help="Season key filter (e.g. 2025-26); omit to scan all local briefs",
+    )
+    loop_proposals.add_argument(
+        "--gw",
+        type=int,
+        metavar="N",
+        help="Gameweek filter (requires --season)",
+    )
+    loop_proposals.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    loop_proposals.add_argument(
+        "--bucket",
+        default="fplt-data",
+        help="R2 bucket name for brief.json URI (default: fplt-data)",
+    )
+    loop_proposals.add_argument(
+        "--repo",
+        help="GitHub owner/name for gh issue commands (default: current repo)",
+    )
+    loop_proposals.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print payloads only; do not call the GitHub API",
+    )
+    from fplt.loop.ideas_cli import register_ideas_parser
+
+    register_ideas_parser(loop_sub, log_flags)
     data = sub.add_parser(
         "data",
         parents=[log_flags],
-        help="R2 / snapshots raw helpers (parity during dual-write)",
+        help="R2 raw / curated helpers (pull, curate, gates)",
     )
     data_sub = data.add_subparsers(dest="data_command")
-    data_parity = data_sub.add_parser(
-        "parity",
-        parents=[log_flags],
-        help=(
-            "One-way check: snapshots branch tip → FPLT_DATA_BUCKET/raw "
-            "(rclone check; exits 1 on missing/different keys)"
-        ),
-    )
-    data_parity.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    data_parity.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
-    )
     data_pull = data_sub.add_parser(
         "pull",
         parents=[log_flags],
@@ -1657,6 +1690,24 @@ def main(argv: list[str] | None = None) -> None:
         "--official",
         action="store_true",
         help="Pull official pointers, runs, and curated UI tables",
+    )
+    data_pull.add_argument(
+        "--experiments",
+        action="store_true",
+        help=(
+            "Pull experiment results from FPLT_LAB_BUCKET and GW briefs from "
+            "the data bucket (read-only)"
+        ),
+    )
+    data_pull.add_argument(
+        "--since",
+        default="14d",
+        help="With --experiments: ISO stamp or Nd/Nh/Nm window (default 14d)",
+    )
+    data_pull.add_argument(
+        "--build",
+        choices=["latest"],
+        help="Pull the latest curated build (all tables) if missing locally",
     )
     data_pull.add_argument(
         "selector",
@@ -1694,23 +1745,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     data_curate.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
         help=(
-            "Raw fetch source for full/bootstrap: auto (bucket when "
-            "FPLT_DATA_BUCKET is set, else branch), bucket, or branch "
-            "(default: auto)"
+            "Raw fetch source for full/bootstrap: auto or bucket "
+            "(identical; R2 only; default: auto)"
         ),
-    )
-    data_curate.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    data_curate.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
     )
     data_curate.add_argument(
         "--data-dir",
@@ -1825,6 +1865,15 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Override FPLT_DATA_DIR (default: settings.data_dir)",
     )
+    from fplt.cli_exp_run import add_exp_run_parser
+
+    add_exp_run_parser(exp_sub, log_flags)
+    from fplt.loop.exp_publish_cli import register_exp_publish_parser
+
+    register_exp_publish_parser(exp_sub, log_flags)
+    from fplt.loop.exp_validate_cli import register_exp_validate_parser
+
+    register_exp_validate_parser(exp_sub, log_flags)
     exp_component = exp_sub.add_parser(
         "component",
         parents=[log_flags],
@@ -2092,6 +2141,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         logger.info("fplt data")
         _data(args)
         return
+    if args.command == "loop":
+        logger.info("fplt loop")
+        _loop(args)
+        return
     if args.command == "catalog":
         logger.info("fplt catalog")
         _catalog(args)
@@ -2352,11 +2405,117 @@ def _idmap_suggest(args: argparse.Namespace) -> None:
         print(f"wrote {args.out}")
 
 
+def _loop(args: argparse.Namespace) -> None:
+    command = getattr(args, "loop_command", None)
+    if command == "brief":
+        _loop_brief(args)
+        return
+    if command == "proposals":
+        _loop_proposals(args)
+        return
+    if command == "ideas":
+        from fplt.loop.ideas_cli import run_ideas_cli
+
+        run_ideas_cli(args)
+        return
+    raise SystemExit(_not_implemented(f"loop {command}"))
+
+
+def _loop_brief(args: argparse.Namespace) -> None:
+    from fplt.loop.brief import run_loop_brief
+    from fplt.loop.config import load_loop_config
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    config = load_loop_config(Path(args.config) if args.config is not None else None)
+    try:
+        brief = run_loop_brief(
+            data_dir,
+            season=str(args.season),
+            gw=int(args.gw),
+            config=config,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    print(
+        f"wrote brief.json + brief.md "
+        f"({len(brief.gaps)} gaps) for {brief.season} GW{brief.gw}"
+        + (f" run={brief.run_id}" if brief.run_id else "")
+    )
+
+
+class _GhIssueClient:
+    """``gh`` CLI-backed issues client for ``fplt loop proposals``."""
+
+    def __init__(self, *, repo: str | None = None) -> None:
+        self._repo = repo
+
+    def find_issue_number(self, title: str) -> int | None:
+        args = [
+            "gh",
+            "issue",
+            "list",
+            "--state",
+            "all",
+            "--search",
+            f"in:title {title}",
+            "--json",
+            "number,title",
+            "--limit",
+            "50",
+        ]
+        if self._repo:
+            args.extend(["--repo", self._repo])
+        completed = run_command(args, check=True, capture_output=True, text=True)
+        for item in json.loads(completed.stdout or "[]"):
+            if str(item.get("title", "")) == title:
+                return int(item["number"])
+        return None
+
+    def create_issue(self, *, title: str, body: str, labels: Sequence[str]) -> int:
+        args = ["gh", "issue", "create", "--title", title, "--body", body]
+        for label in labels:
+            args.extend(["--label", label])
+        if self._repo:
+            args.extend(["--repo", self._repo])
+        completed = run_command(args, check=True, capture_output=True, text=True)
+        url = (completed.stdout or "").strip()
+        return int(url.rstrip("/").rsplit("/", 1)[-1])
+
+
+def _loop_proposals(args: argparse.Namespace) -> None:
+    from fplt.loop.proposals import open_local_proposal_issues
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    season = str(args.season) if args.season is not None else None
+    gw = int(args.gw) if args.gw is not None else None
+    client = _GhIssueClient(repo=str(args.repo) if args.repo else None)
+    try:
+        results = open_local_proposal_issues(
+            data_dir,
+            client,
+            bucket=str(args.bucket),
+            season=season,
+            gw=gw,
+            dry_run=bool(args.dry_run),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    if not results:
+        print("no local briefs found; nothing to open")
+        return
+    for result in results:
+        number = f" #{result.issue_number}" if result.issue_number is not None else ""
+        print(f"{result.reason}:{number} {result.title}")
+
+
 def _data(args: argparse.Namespace) -> None:
     command = getattr(args, "data_command", None)
-    if command == "parity":
-        _data_parity(args)
-        return
     if command == "pull":
         _data_pull(args)
         return
@@ -2383,8 +2542,6 @@ def _data_curate(args: argparse.Namespace) -> None:
             data_dir,
             full=bool(args.full),
             source=args.source,
-            remote=args.remote,
-            branch=args.branch,
             notify_parity=not bool(args.no_notify),
         )
     except (
@@ -2426,9 +2583,16 @@ def _data_pull(args: argparse.Namespace) -> None:
         resolve_checkpoint_target,
     )
 
-    if not args.official:
-        print("fplt data pull: pass --official", file=sys.stderr)
+    if not (args.official or args.experiments or args.build):
+        print(
+            "fplt data pull: pass --official, --experiments and/or --build latest",
+            file=sys.stderr,
+        )
         raise SystemExit(2)
+    if args.experiments or args.build:
+        _data_pull_lab_and_build(args)
+    if not args.official:
+        return
     checkpoint_arg = str(args.checkpoint)
     alias = checkpoint_arg in ("manual", "latest")
     if alias:
@@ -2479,6 +2643,40 @@ def _data_pull(args: argparse.Namespace) -> None:
         f"plan={list(result.plan_run_ids)} builds={list(result.build_ids)} "
         f"new_files={result.n_written}"
     )
+
+
+def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
+    """Run ``--build latest`` and/or ``--experiments`` (read-only pulls)."""
+    from fplt.data.capture_gates import parse_since
+    from fplt.data.remote import RemoteError
+    from fplt.store.pull_experiments import (
+        pull_build_latest,
+        pull_experiments,
+        require_lab_remote,
+    )
+    from fplt.store.pull_official import OfficialPullError, require_data_remote
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    try:
+        bound = parse_since(str(args.since)) if args.experiments else None
+        data = require_data_remote()
+        if args.build:
+            build_id = pull_build_latest(data_dir, data)
+            print(f"build pull: build_id={build_id}")
+        if bound is not None:
+            result = pull_experiments(data_dir, require_lab_remote(), data, since=bound)
+            print(
+                f"experiments pull: experiments={list(result.experiment_ids)} "
+                f"briefs={list(result.run_ids)} new_files={result.n_written}"
+            )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    except (RemoteError, OfficialPullError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 def _data_gates(args: argparse.Namespace) -> None:
@@ -2595,23 +2793,6 @@ def _legacy_import(args: argparse.Namespace) -> None:
         print(f"  = {run_id} (exists)")
 
 
-def _data_parity(args: argparse.Namespace) -> None:
-    from fplt.data.parity import ParityError, check_raw_parity
-
-    try:
-        result = check_raw_parity(
-            remote=str(args.remote),
-            branch=str(args.branch),
-        )
-    except ParityError as exc:
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(1) from exc
-    print(
-        f"raw parity ok: {result.source_files} files on {result.branch} "
-        f"→ {result.remote_target}/raw"
-    )
-
-
 def _status(args: argparse.Namespace) -> None:
     import json
 
@@ -2647,8 +2828,6 @@ def _ops_catchup(args: argparse.Namespace) -> None:
     try:
         result = run_ops_catchup(
             source=source,
-            remote=str(args.remote),
-            branch=str(args.branch),
             horizon=int(args.horizon),
             notify=not bool(args.no_notify),
         )
@@ -2669,8 +2848,6 @@ def _ops_tick(args: argparse.Namespace) -> None:
     try:
         result = run_ops_tick(
             source=source,
-            remote=str(args.remote),
-            branch=str(args.branch),
             horizon=horizon,
             notify=not bool(args.no_notify),
             run_now=bool(args.run_now),
@@ -3084,8 +3261,23 @@ def _exp(args: argparse.Namespace) -> None:
     if command == "show":
         _exp_show(args)
         return
+    if command == "run":
+        from fplt.cli_exp_run import run_exp_run_cli
+
+        run_exp_run_cli(args)
+        return
+    if command == "publish":
+        from fplt.loop.exp_publish_cli import run_exp_publish_cli
+
+        run_exp_publish_cli(args)
+        return
     if command == "component":
         _exp_component(args)
+        return
+    if command == "validate":
+        from fplt.loop.exp_validate_cli import run_exp_validate_cli
+
+        run_exp_validate_cli(args)
         return
     raise SystemExit(_not_implemented(f"exp {command}"))
 
@@ -3248,9 +3440,9 @@ def _plan(args: argparse.Namespace) -> None:
         if use_resolve:
             # Same helper as automation catch_up / pre_deadline.
             logger.info(
-                "resolving squad (entry_id=%s session=%s entry_json=%s)",
+                "resolving squad (entry_id=%s token=%s entry_json=%s)",
                 settings.entry_id,
-                "set" if secret_value(settings.fpl_session) else "unset",
+                "set" if secret_value(settings.fpl_api_token) else "unset",
                 args.entry_json,
             )
             view = PITData(DataStore(data_dir)).view(GWKey(args.season, args.gw))

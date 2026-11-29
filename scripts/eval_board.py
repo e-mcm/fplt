@@ -1,4 +1,4 @@
-"""Run walk-forward backtests for the core leaderboard models.
+"""Run walk-forward backtests for the core eval-board models.
 
 Example::
 
@@ -13,7 +13,7 @@ default checkout. Only seasons from 2024-25 onwards are valid (earlier
 seasons are in OpenFPL's training data). The first real score fetches the
 ensemble into ``external/openfpl/OpenFPL`` and syncs that project's venv.
 
-After a successful run, open the Streamlit board with ``make leaderboard``.
+After a successful run, open the results UI with ``make ui`` / ``fplt ui``.
 
 Note: ``lgbm_direct`` must be registered for end-to-end LightGBM eval. On
 ``main`` that lands via PR #27 (``import fplt.models.direct`` in

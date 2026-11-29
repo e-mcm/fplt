@@ -21,7 +21,6 @@ _SCHEDULED = (
     "vaastav.yml",
     "ops-tick.yml",
     "ops-catchup.yml",
-    "raw_parity.yml",
     "curate-full.yml",
     "curate.yml",
     "secret-rotation-reminder.yml",
@@ -37,7 +36,6 @@ _MAIN_JOB = {
     "vaastav.yml": "capture",
     "ops-tick.yml": "tick",
     "ops-catchup.yml": "catchup",
-    "raw_parity.yml": "parity",
     "curate-full.yml": "curate_full",
     "curate.yml": "curate",
     "secret-rotation-reminder.yml": "remind",
@@ -53,7 +51,6 @@ _PING_SECRETS = {
     "vaastav.yml": "HC_PING_URL_VAASTAV",
     "ops-tick.yml": "HC_PING_URL_OPS_TICK",
     "ops-catchup.yml": "HC_PING_URL_OPS_CATCHUP",
-    "raw_parity.yml": "HC_PING_URL_RAW_PARITY",
     "curate-full.yml": "HC_PING_URL_CURATE_FULL",
     "curate.yml": "HC_PING_URL_CURATE",
     "secret-rotation-reminder.yml": "HC_PING_URL_SECRET_ROTATION",
@@ -61,7 +58,7 @@ _PING_SECRETS = {
     "bench.yml": "HC_PING_URL_BENCH",
 }
 
-# Capture workflows that dual-write via push-raw: heartbeat only when uploaded.
+# Capture workflows that upload via push-raw: heartbeat only when uploaded.
 _PUSH_RAW_CAPTURE = frozenset(
     {
         "snapshot.yml",
@@ -395,7 +392,6 @@ def test_r2_secret_jobs_use_environment_r2() -> None:
         "football_data.yml",
         "ops-tick.yml",
         "ops-catchup.yml",
-        "raw_parity.yml",
         "curate-full.yml",
         "auth-check.yml",
         "release.yml",
@@ -471,16 +467,15 @@ def test_actions_never_echo_secret_env_names_in_run_scripts() -> None:
             assert "echo $NTFY_URL" not in stripped
 
 
-def test_deploy_readme_documents_checks_and_runbook_choice() -> None:
-    """deploy/README.md lists check periods/grace and records runbook vs keepalive."""
-    text = (_REPO / "deploy" / "README.md").read_text(encoding="utf-8")
+def test_ops_runbook_documents_checks_and_runbook_choice() -> None:
+    """ops-runbook.md lists check periods/grace and records runbook vs keepalive."""
+    text = (_REPO / "docs" / "ops-runbook.md").read_text(encoding="utf-8")
     for name in (
         "fplt-snapshot",
         "fplt-understat",
         "fplt-api-football",
         "fplt-football-data",
         "fplt-ops-tick",
-        "fplt-raw-parity",
         "fplt-ops-catchup",
         "fplt-secret-rotation",
         "fplt-auth-check",
@@ -500,7 +495,6 @@ _CAPTURE_CONCURRENCY = (
     "understat.yml",
     "api_football.yml",
     "football_data.yml",
-    "raw_parity.yml",
     "vaastav.yml",
     "auth-check.yml",
     "secret-rotation-reminder.yml",
@@ -522,6 +516,7 @@ _SCHEDULED_WITHOUT_HEARTBEAT = frozenset(
         "ci.yml",  # nightly full matrix (#305); gate job owns notify
         "codeql.yml",  # #309 weekly CodeQL
         "dependency-audit.yml",  # #309 weekly osv-scanner SARIF
+        "experiment-proposals.yml",  # #442 cheap issue opener; no HC ping yet
     }
 )
 

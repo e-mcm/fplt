@@ -27,7 +27,7 @@ from fplt.data.api_football import (
 )
 from fplt.data.quarantine import pull_quarantine, quarantined_capture_paths
 from fplt.data.raw import ingest_raw, iter_snapshots
-from fplt.data.remote import Remote, RemoteObject, lsjson, pull, push_replace
+from fplt.data.remote import Remote, RemoteObject, lsf, lsjson, pull, push_replace
 from fplt.data.snapshots import RawSource, fetch_raw
 from fplt.data.store import DataStore
 from fplt.data.understat import default_id_maps_path, ingest_understat, load_id_maps
@@ -174,6 +174,57 @@ def pointer_for_build(
     )
 
 
+#: Live-capture sources under ``raw/`` that incremental curate lists. Seasoned
+#: sources are narrowed to the current season. ``vaastav`` (~8k player dirs per
+#: capture) is never listed object by object: only its top-level
+#: ``captured_at=`` directories are (see ``_list_live_raw``), so a new capture
+#: still reaches the incremental build and weekly ``--full`` parity holds (#345).
+_SEASONED_LIVE_SOURCES = ("fpl_api", "football_data", "understat")
+_UNSEASONED_LIVE_SOURCES = ("api_football", "touchline", "fpl_review")
+
+
+def live_raw_prefixes(remote: Remote) -> list[str]:
+    """Return the ``raw/``-relative prefixes incremental curate should list.
+
+    Listing all of ``raw/`` (25k+ objects incl. vaastav history) exceeded the
+    120-min curate timeout. Seasoned sources are narrowed to the newest
+    ``season=`` directory under ``raw/fpl_api``.
+
+    Args:
+        remote: Data-bucket remote.
+
+    Returns:
+        Prefixes relative to ``raw/`` (e.g. ``fpl_api/season=2025-26``). Empty
+        seasoned entries are dropped when no season exists yet.
+    """
+    seasons = sorted(
+        d.rstrip("/")
+        for d in lsf(remote, "raw/fpl_api", dirs_only=True)
+        if d.startswith("season=")
+    )
+    prefixes: list[str] = []
+    if seasons:
+        prefixes = [f"{src}/{seasons[-1]}" for src in _SEASONED_LIVE_SOURCES]
+    return [*prefixes, *_UNSEASONED_LIVE_SOURCES]
+
+
+def _list_live_raw(remote: Remote) -> list[RemoteObject]:
+    """List live raw objects with paths relative to ``raw/``."""
+    objects: list[RemoteObject] = []
+    for prefix in live_raw_prefixes(remote):
+        objects.extend(
+            RemoteObject(path=f"{prefix}/{obj.path}", size=obj.size)
+            for obj in lsjson(remote, f"raw/{prefix}")
+        )
+    # One dir listing (no per-object requests): each capture dir is pulled whole
+    # by ``pull_capture_dirs`` when newer than ``raw_cutoff``.
+    objects.extend(
+        RemoteObject(path=f"vaastav/{name}", size=0)
+        for name in lsf(remote, "raw/vaastav", dirs_only=True)
+    )
+    return objects
+
+
 def capture_dirs_after(
     objects: list[RemoteObject] | list[str],
     after: datetime,
@@ -292,8 +343,6 @@ def run_curate(
     *,
     full: bool = False,
     source: RawSource = "auto",
-    remote: str = "origin",
-    branch: str = "snapshots",
     settings: Settings | None = None,
     code_sha: str | None = None,
     push_remote: Remote | None = None,
@@ -314,9 +363,8 @@ def run_curate(
     Args:
         data_dir: Local data root. Defaults to ``Settings.data_dir``.
         full: Force weekly full-rebuild parity path.
-        source: Raw fetch mode for the full / bootstrap path.
-        remote: Git remote for snapshots branch fallback.
-        branch: Snapshots branch name.
+        source: Raw fetch mode for the full / bootstrap path (``auto`` ≡
+            ``bucket``; R2 only).
         settings: Process settings.
         code_sha: Override git HEAD on the build manifest (tests).
         push_remote: Optional remote for pointer / build push (tests).
@@ -343,8 +391,6 @@ def run_curate(
                     root,
                     cfg=cfg,
                     source=source,
-                    remote=remote,
-                    branch=branch,
                     code_sha=code_sha,
                     push_remote=push_remote,
                     data_remote=bucket,
@@ -355,8 +401,6 @@ def run_curate(
                     root,
                     cfg=cfg,
                     source=source,
-                    remote=remote,
-                    branch=branch,
                     code_sha=code_sha,
                     push_remote=push_remote,
                     data_remote=bucket,
@@ -380,8 +424,6 @@ def _run_incremental(
     *,
     cfg: Settings,
     source: RawSource,
-    remote: str,
-    branch: str,
     code_sha: str | None,
     push_remote: Remote | None,
     data_remote: Remote | None,
@@ -398,8 +440,6 @@ def _run_incremental(
             root,
             cfg=cfg,
             source=source,
-            remote=remote,
-            branch=branch,
             code_sha=code_sha,
             push_remote=push_remote,
             data_remote=data_remote,
@@ -416,7 +456,7 @@ def _run_incremental(
     with timed_phase("remote/pull"):
         pull_quarantine(root, cfg)
         pull_build(root, data_remote, previous.build_id)
-        objects = lsjson(data_remote, "raw")
+        objects = _list_live_raw(data_remote)
         new_dirs = capture_dirs_after(objects, previous.raw_cutoff)
         if not new_dirs:
             logger.info(
@@ -484,8 +524,6 @@ def _run_full(
     *,
     cfg: Settings,
     source: RawSource,
-    remote: str,
-    branch: str,
     code_sha: str | None,
     push_remote: Remote | None,
     data_remote: Remote | None,
@@ -508,7 +546,7 @@ def _run_full(
 
     with timed_phase("remote/pull"):
         pull_quarantine(root, cfg)
-        if data_remote is not None and source in ("auto", "bucket"):
+        if data_remote is not None:
             # Full rebuild is the only path that copies all of raw (#345).
             raw_dest = root / "raw"
             if raw_dest.exists():
@@ -516,13 +554,7 @@ def _run_full(
             raw_dest.mkdir(parents=True, exist_ok=True)
             pull(data_remote, "raw", raw_dest)
         else:
-            fetch_raw(
-                root / "raw",
-                cfg,
-                source=source,
-                remote=remote,
-                branch=branch,
-            )
+            fetch_raw(root / "raw", cfg, source=source)
 
     clear_staged(root)
     store = DataStore(root)

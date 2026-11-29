@@ -1,0 +1,61 @@
+# Experiment proposal template (#443 / experiment-loop §3).
+# Copy to configs/experiments/proposals/<season>-gw<N>-<slug>.yaml and fill in.
+# Config-only: dotted-path patch, component swap, or sweep grid. No code changes.
+#
+# hypothesis: one sentence — what would change your mind?
+# gap_ids: must exist in that GW's brief.json
+# base: production (primary line) or a registered ModelSpec / pipeline label
+# intervention: exactly one of patch | component_swap | sweep
+# measures: stage at or after the intervention point (cheap stages first)
+# expected_effect: direction + rough size on the primary measure
+# gates: decision type + stage gates (frozen at submit)
+# est_cost_minutes: GHA-minutes estimate for budget checks
+# rerun_reason: set only when deliberately re-running an equivalent pipeline_hash
+
+hypothesis: "Raising minutes logistic_blend improves played-minutes Brier without hurting season points."
+gap_ids:
+  - minutes.calibration.def.price_lt_5
+base: production
+
+# --- pick one intervention form ---
+intervention:
+  patch:
+    model.components.minutes.params.logistic_blend: 0.8
+  # component_swap:
+  #   slot: minutes
+  #   to: empirical_minutes_v3
+  # sweep:
+  #   model.components.minutes.params.logistic_blend: [0.5, 0.7, 0.9]
+
+measures:
+  - stage: component:minutes
+    metrics: [brier_played, brier_60]
+    slices: [position]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.02
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: component:minutes
+      metric: brier_60
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 45
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null

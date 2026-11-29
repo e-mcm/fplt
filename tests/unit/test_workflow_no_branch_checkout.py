@@ -1,8 +1,6 @@
-"""#350: workflow ``run:`` steps must not switch the main workspace branch.
+"""Workflow ``run:`` steps must not switch the main workspace branch (#350).
 
-Branch publish (snapshots dual-write) must use ``git worktree`` or
-``git -C <dir>`` so composite action post steps still find
-``.github/actions`` after the publish step.
+Capture workflows must not push to the frozen ``snapshots`` branch (#461).
 """
 
 from __future__ import annotations
@@ -14,6 +12,14 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _REPO / ".github" / "workflows"
+
+_CAPTURE = (
+    "snapshot.yml",
+    "understat.yml",
+    "api_football.yml",
+    "football_data.yml",
+    "vaastav.yml",
+)
 
 # ``git checkout`` / ``git switch`` that change the current branch in-place.
 _BRANCH_SWITCH = re.compile(
@@ -46,6 +52,8 @@ _BARE_CHECKOUT_REF = re.compile(
 )
 
 _GIT_C_OR_WORKTREE = re.compile(r"\bgit\s+(?:-C\b|worktree\b)")
+
+_GIT_PUSH = re.compile(r"\bgit\s+push\b")
 
 
 def _run_scripts(doc: object) -> list[tuple[str, str]]:
@@ -130,20 +138,28 @@ def test_no_workflow_run_switches_main_workspace_branch() -> None:
     assert violations == [], "main-workspace branch switches:\n" + "\n".join(violations)
 
 
-def test_capture_workflows_publish_via_worktree() -> None:
-    """The five dual-write captures publish snapshots through a worktree (#350)."""
-    for name in (
-        "snapshot.yml",
-        "understat.yml",
-        "api_football.yml",
-        "football_data.yml",
-        "vaastav.yml",
-    ):
+def test_capture_workflows_do_not_push_to_git() -> None:
+    """Capture jobs upload to R2 only; no snapshots-branch publish (#461)."""
+    for name in _CAPTURE:
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
-        assert "git worktree add" in text, name
-        assert 'git -C "$wt"' in text, name
-        assert "git checkout --track" not in text, name
-        assert "git checkout --orphan" not in text, name
+        assert "push-raw" in text, name
+        assert "Publish to the snapshots branch" not in text, name
+        assert "git worktree" not in text, name
+        assert "HEAD:snapshots" not in text, name
+        doc = yaml.safe_load(text)
+        capture = doc["jobs"]["capture"]
+        # No job-level contents: write override (workflow default is read).
+        assert capture.get("permissions") != {"contents": "write"}, name
+        job_perms = capture.get("permissions")
+        if isinstance(job_perms, dict):
+            assert job_perms.get("contents") != "write", name
+        for step_id, script in _run_scripts(doc):
+            if not step_id.startswith("capture/"):
+                continue
+            for raw in script.splitlines():
+                line = _strip_shell_comment(raw).strip()
+                if line and _GIT_PUSH.search(line):
+                    raise AssertionError(f"{name}:{step_id}: git push: {line}")
 
 
 def test_scanner_flags_main_checkout_and_allows_worktree() -> None:

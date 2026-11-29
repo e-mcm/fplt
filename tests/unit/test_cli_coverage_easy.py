@@ -462,34 +462,6 @@ def test_auth_check_cli(
     )
 
 
-def test_data_parity_ok(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from fplt.cli import _data_parity
-
-    monkeypatch.setattr(
-        "fplt.data.parity.check_raw_parity",
-        lambda **_k: SimpleNamespace(
-            source_files=3, branch="snapshots", remote_target="fplt:fplt-data"
-        ),
-    )
-    _data_parity(SimpleNamespace(remote="fplt:fplt-data", branch="snapshots"))
-    assert "raw parity ok" in capsys.readouterr().out
-
-
-def test_data_parity_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fplt.cli import _data_parity
-    from fplt.data.parity import ParityError
-
-    def _boom(**_k: object) -> None:
-        raise ParityError("mismatch")
-
-    monkeypatch.setattr("fplt.data.parity.check_raw_parity", _boom)
-    with pytest.raises(SystemExit) as excinfo:
-        _data_parity(SimpleNamespace(remote="fplt:fplt-data", branch="snapshots"))
-    assert excinfo.value.code == 1
-
-
 def test_perf_report_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

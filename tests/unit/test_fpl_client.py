@@ -30,14 +30,13 @@ _API = "https://fantasy.premierleague.com/api"
 def _client(
     handler: httpx.MockTransport | None = None,
     *,
-    session: str | None = None,
     api_token: str | None = None,
 ) -> tuple[FPLClient, httpx.Client]:
     transport = handler
     if transport is None:
         transport = httpx.MockTransport(lambda _r: httpx.Response(500))
     http = httpx.Client(transport=transport, base_url=_API)
-    return FPLClient(http, session=session, api_token=api_token, base_url=_API), http
+    return FPLClient(http, api_token=api_token, base_url=_API), http
 
 
 def test_my_team_loads_selling_prices_and_free_transfers() -> None:
@@ -45,10 +44,10 @@ def test_my_team_loads_selling_prices_and_free_transfers() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/my-team/42/")
-        assert "pl_profile=secret" in request.headers.get("cookie", "")
+        assert request.headers.get("x-api-authorization") == "Bearer eyJteam"
         return httpx.Response(200, json=payload)
 
-    api, http = _client(httpx.MockTransport(handler), session="secret")
+    api, http = _client(httpx.MockTransport(handler), api_token="Bearer eyJteam")
     try:
         team = api.current_team(42)
     finally:
@@ -145,7 +144,7 @@ def test_resolves_current_event_when_event_omitted() -> None:
     assert team.event == 9
 
 
-def test_live_picks_forbidden_without_session() -> None:
+def test_live_picks_forbidden_without_token() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, content=b"")
 
@@ -160,33 +159,8 @@ def test_live_picks_forbidden_without_session() -> None:
         http.close()
 
 
-def test_load_current_team_uses_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    get_settings.cache_clear()
-    monkeypatch.setenv("FPLT_ENTRY_ID", "42")
-    monkeypatch.setenv("FPLT_FPL_SESSION", "cookie-value")
-    get_settings.cache_clear()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/my-team/42/")
-        return httpx.Response(200, json=_load("my_team.json"))
-
-    http = httpx.Client(
-        transport=httpx.MockTransport(handler),
-        base_url="https://fantasy.premierleague.com/api",
-    )
-    try:
-        team = load_current_team(client=http)
-    finally:
-        http.close()
-        get_settings.cache_clear()
-
-    assert team.entry_id == 42
-    assert team.source == "my_team"
-
-
 def test_load_current_team_uses_api_token(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
-    monkeypatch.delenv("FPLT_FPL_SESSION", raising=False)
     monkeypatch.setenv("FPLT_ENTRY_ID", "42")
     monkeypatch.setenv("FPLT_FPL_API_TOKEN", '"Bearer eyJfrom-env"')
     get_settings.cache_clear()
@@ -235,7 +209,7 @@ def test_pytest_ignores_repo_dotenv(
 
 def test_load_current_team_requires_entry_id() -> None:
     with pytest.raises(FPLAPIError, match="FPLT_ENTRY_ID"):
-        load_current_team(settings=Settings(entry_id=None, fpl_session=None))
+        load_current_team(settings=Settings(entry_id=None))
 
 
 def test_malformed_my_team_payload() -> None:

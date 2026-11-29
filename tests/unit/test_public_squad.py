@@ -278,7 +278,7 @@ def test_resolve_no_token_uses_public_path(tmp_path: Path) -> None:
     try:
         resolved = resolve_squad_state(
             view,  # type: ignore[arg-type]
-            settings=Settings(entry_id=42, fpl_api_token=None, fpl_session=None),
+            settings=Settings(entry_id=42, fpl_api_token=None),
             load_public=load_public,
         )
     finally:
@@ -368,7 +368,7 @@ def test_mismatch_logs_warning_uses_my_team(
     with caplog.at_level(logging.WARNING):
         resolved = resolve_squad_state(
             view,  # type: ignore[arg-type]
-            settings=Settings(entry_id=42, fpl_api_token="eyJok", fpl_session=None),
+            settings=Settings(entry_id=42, fpl_api_token="eyJok"),
             load_team=load_team,
             load_public=load_public,
         )

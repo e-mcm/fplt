@@ -82,6 +82,25 @@ def test_points_pmf_bar_renderer() -> None:
     assert "points_pmf_bar" in renderers.registered_views()
 
 
+def test_cumulative_ci_renderer() -> None:
+    pytest.importorskip("plotly")
+    import plotly.graph_objects as go
+
+    frame = pl.DataFrame(
+        {
+            "unit_gw": [1, 2, 3],
+            "cum_diff": [0.5, 0.9, 1.5],
+            "ci_lo": [0.1, 0.2, 0.3],
+            "ci_hi": [0.9, 1.2, 2.0],
+            "treatment_arm": ["blend", "blend", "blend"],
+            "metric": ["season_pts", "season_pts", "season_pts"],
+        }
+    )
+    fig = renderers.get_renderer("cumulative_ci")(frame)
+    assert isinstance(fig, go.Figure)
+    assert "cumulative_ci" in renderers.registered_views()
+
+
 def test_unknown_renderer_raises() -> None:
     with pytest.raises(KeyError, match="unknown renderer"):
         renderers.get_renderer("not_a_view")

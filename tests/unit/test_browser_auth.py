@@ -164,6 +164,9 @@ def test_auth_from_browser_chromium_uses_reader(
     assert status.token is not None
     assert status.token.token == token
     assert status.entry_id == 7
+    values = read_env_file(env_path)
+    assert values["FPLT_FPL_API_TOKEN"] == token
+    assert values["FPLT_ENTRY_ID"] == "7"
 
 
 def test_cli_auth_from_browser(

@@ -57,7 +57,7 @@ def test_resolve_prefers_entry_json_over_live_entry(tmp_path: Path) -> None:
     resolved = resolve_squad_state(
         view,
         entry_json=entry,
-        settings=Settings(entry_id=99, fpl_session="cookie"),
+        settings=Settings(entry_id=99, fpl_api_token="eyJok"),
         load_team=boom,
     )
     assert calls == []
@@ -90,7 +90,7 @@ def test_resolve_applies_my_team_fixture(tmp_path: Path) -> None:
     resolved = resolve_squad_state(
         view,
         event=3,
-        settings=Settings(entry_id=42, fpl_session="cookie"),
+        settings=Settings(entry_id=42, fpl_api_token="eyJok"),
         load_team=load_team,
         load_public=load_public,
     )
@@ -139,7 +139,7 @@ def test_resolve_no_token_uses_public_not_raw_picks(tmp_path: Path) -> None:
 
     resolved = resolve_squad_state(
         view,
-        settings=Settings(entry_id=1, fpl_session=None, fpl_api_token=None),
+        settings=Settings(entry_id=1, fpl_api_token=None),
         load_public=load_public,
     )
     assert resolved.source == "public"
@@ -197,7 +197,7 @@ def test_resolve_refuses_past_gw_from_live_public_squad(tmp_path: Path) -> None:
         resolve_squad_state(
             view,
             as_of_gw=1,
-            settings=Settings(entry_id=1, fpl_session="cookie"),
+            settings=Settings(entry_id=1, fpl_api_token="eyJok"),
             load_team=boom_team,
             load_public=load_public,
         )
@@ -210,7 +210,7 @@ def test_resolve_refuses_past_gw_from_live_public_squad(tmp_path: Path) -> None:
         resolve_squad_state(
             view,
             as_of_gw=12,
-            settings=Settings(entry_id=1, fpl_api_token=None, fpl_session=None),
+            settings=Settings(entry_id=1, fpl_api_token=None),
             load_public=load_public,
         )
 
@@ -237,7 +237,7 @@ def test_resolve_allows_upcoming_gw_after_last_finished(tmp_path: Path) -> None:
         view,
         as_of_gw=13,
         event=13,
-        settings=Settings(entry_id=42, fpl_session="cookie"),
+        settings=Settings(entry_id=42, fpl_api_token="eyJok"),
         load_team=lambda **_: team,
         load_public=load_public,
     )
@@ -269,7 +269,7 @@ def test_resolve_ignores_free_transfers_outside_cap(tmp_path: Path) -> None:
 
     resolved = resolve_squad_state(
         view,
-        settings=Settings(entry_id=42, fpl_session="cookie"),
+        settings=Settings(entry_id=42, fpl_api_token="eyJok"),
         load_team=lambda **_: team,
         load_public=load_public,
     )

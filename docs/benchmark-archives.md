@@ -36,9 +36,9 @@ Missing required sources fail the job (`BenchmarkArchiveError`).
 
 Automation already hooks this:
 
-1. Dagster `pre_deadline` sensor (every 15 min) fires when a deadline is inside
-   three hours and the plan **or** `benchmark_projections` archive is missing.
-2. Job materialises `benchmark_archive` and `pre_deadline_plan`.
+1. GHA `ops-tick` (every ~15 min) runs when a deadline is inside three hours
+   and the plan **or** `benchmark_projections` archive is missing.
+2. The tick archives benchmarks and produces the pre-deadline plan.
 3. `pre_deadline()` also calls `archive_if_missing` before planning.
 
 Manual:
@@ -46,10 +46,6 @@ Manual:
 ```bash
 # Due deadline only (inside the 3h window)
 uv run fplt archive-benchmarks
-
-# Or via Dagster
-make dagster-dev
-# materialise asset: benchmark_archive
 ```
 
 Files land at:

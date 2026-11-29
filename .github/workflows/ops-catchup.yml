@@ -12,9 +12,9 @@ on:
         type: boolean
         default: false
       source:
-        description: Raw fetch source (auto / bucket / branch)
+        description: Raw fetch source (auto / bucket; R2 only)
         type: choice
-        options: [auto, bucket, branch]
+        options: [auto, bucket]
         default: auto
       force_live:
         description: Run even when live is false or OPS_PAUSE is set
@@ -142,13 +142,11 @@ jobs:
             echo "::add-mask::${tok}"
             echo "::add-mask::Bearer ${tok}"
           fi
-          remote="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          echo "::add-mask::${remote}"
           extra=()
           if [ "${{ inputs.no_notify }}" = "true" ]; then
             extra+=(--no-notify)
           fi
-          uv run fplt ops-catchup --source "$source" --remote "$remote" --branch snapshots "${extra[@]}"
+          uv run fplt ops-catchup --source "$source" "${extra[@]}"
           # Timing table is appended to $GITHUB_STEP_SUMMARY by fplt.automation.ops_timing.
 
   alerts:

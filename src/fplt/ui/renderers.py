@@ -221,6 +221,55 @@ def render_reliability(frame: pl.DataFrame) -> Any:
     )
 
 
+@renderer("cumulative_ci")
+def render_cumulative_ci(frame: pl.DataFrame) -> Any:
+    """Line + optional CI ribbon for cumulative paired diffs.
+
+    Args:
+        frame: ``ExperimentCumulativeCiSchema``
+            (``unit_gw``, ``cum_diff``, ``ci_lo``, ``ci_hi``, …).
+
+    Returns:
+        A Plotly ``Figure``.
+    """
+    import plotly.graph_objects as go  # type: ignore[import-untyped]
+
+    traces: list[Any] = []
+    for keys, part in frame.group_by(["treatment_arm", "metric"], maintain_order=True):
+        arm = str(keys[0])  # type: ignore[index]
+        metric = str(keys[1])  # type: ignore[index]
+        label = f"{arm}/{metric}"
+        xs = [f"GW{int(gw)}" for gw in part["unit_gw"].to_list()]
+        ys = part["cum_diff"].to_list()
+        traces.append(go.Scatter(x=xs, y=ys, mode="lines+markers", name=label))
+        if (
+            "ci_lo" in part.columns
+            and "ci_hi" in part.columns
+            and part["ci_lo"].null_count() < part.height
+        ):
+            traces.append(
+                go.Scatter(
+                    x=xs + xs[::-1],
+                    y=part["ci_hi"].to_list() + part["ci_lo"].to_list()[::-1],
+                    fill="toself",
+                    fillcolor="rgba(100,100,100,0.15)",
+                    line={"color": "rgba(255,255,255,0)"},
+                    hoverinfo="skip",
+                    showlegend=False,
+                    name=f"{label} CI",
+                )
+            )
+    return go.Figure(
+        data=traces,
+        layout=go.Layout(
+            xaxis_title="Gameweek",
+            yaxis_title="Cumulative Δ",
+            height=320,
+            margin={"l": 40, "r": 20, "t": 20, "b": 40},
+        ),
+    )
+
+
 @renderer("timing_trend")
 def render_timing_trend(frame: pl.DataFrame) -> Any:
     """Line chart of ``total_s`` (and optional phase columns) across gameweeks.

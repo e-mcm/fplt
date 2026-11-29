@@ -61,4 +61,4 @@ gates:
 
 report:
   title: "Forecast combine equal vs dc_layered_v4"
-  store_doc: forecast-combine-promote.md
+  store_doc: archive/forecast-combine-promote.md

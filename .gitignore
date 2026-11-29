@@ -1,5 +1,4 @@
 .env
-deploy/.env
 .vscode/
 __pycache__/
 *.pyc
@@ -22,9 +21,8 @@ mc/**/compile_commands.json
 *.dylib
 _skbuild/
 
-# Ignore all data except tracked helpers / docs
+# Ignore all data except tracked docs
 data/*
-!data/data_setup.py
 !data/README.md
 !data/.gitkeep
 

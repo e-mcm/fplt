@@ -11,6 +11,10 @@ _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "fplt"
 _ALLOWED_RELATIVE = frozenset(
     {
         "cli.py",
+        "cli_exp_run.py",
+        "loop/ideas_cli.py",  # thin CLI surface for ``fplt loop ideas`` (#443)
+        "loop/exp_publish_cli.py",  # thin CLI surface for ``fplt exp publish`` (#447)
+        "loop/exp_validate_cli.py",  # thin CLI surface for ``fplt exp validate`` (#444)
     }
 )
 _ALLOWED_PREFIXES = ("ui/",)
@@ -51,4 +55,7 @@ def test_no_print_outside_allowed_modules() -> None:
 def test_allowed_modules_still_exist() -> None:
     """Guard the allowlist paths so renames update the lint."""
     assert (_SRC_ROOT / "cli.py").is_file()
+    assert (_SRC_ROOT / "cli_exp_run.py").is_file()
+    assert (_SRC_ROOT / "loop" / "ideas_cli.py").is_file()
+    assert (_SRC_ROOT / "loop" / "exp_validate_cli.py").is_file()
     assert (_SRC_ROOT / "ui").is_dir()

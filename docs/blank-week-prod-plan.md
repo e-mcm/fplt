@@ -71,15 +71,15 @@ uv run fplt plan --model "$MODEL" --season "$SEASON" --gw "$GW" --horizon 3 --re
 
 ## Data prerequisites
 
-Staged FPL tables + enough history for the production stack (vaastav + `snapshots` ingest). Typical one-shot:
+Staged FPL tables + enough history for the production stack (vaastav + R2 raw ingest). Typical one-shot:
 
 ```bash
 uv run python -c "
 from pathlib import Path
-from fplt.data.snapshots import fetch_snapshots
+from fplt.data.snapshots import fetch_raw
 from fplt.data.store import DataStore
 from fplt.data.raw import ingest_raw
-fetch_snapshots(Path('data/raw'), remote='origin')  # or https://github.com/e-mcm/fplt.git
+fetch_raw(Path('data/raw'))  # requires FPLT_DATA_BUCKET + R2 credentials
 ingest_raw(DataStore(Path('data')), Path('data/raw'))
 "
 make bootstrap-vaastav   # once / when seasons missing
@@ -93,4 +93,4 @@ Or `uv run fplt ops-catchup` when the daemon was down (also plans missing checke
 - Leave `FPLT_ENTRY_ID` set and expect a blank draft.
 - Assert model quality in pytest; this path is decision output only.
 
-See also: [`design.md`](design.md) §10 (optimiser / squad state), [`dagster-cadence-and-setup.md`](dagster-cadence-and-setup.md) (ops models + sensors), `configs/ops/production.yaml`.
+See also: [`design.md`](design.md) §8 / §10 (GHA+CLI orchestration / optimiser / squad state), [`ops-runbook.md`](ops-runbook.md), `configs/ops/production.yaml`.

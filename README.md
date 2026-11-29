@@ -2,7 +2,7 @@
 
 Fantasy Premier League points prediction and team selection.
 
-`fplt` predicts points per player per gameweek with composable, versioned models, benchmarks them against each other and external models (e.g. OpenFPL) on point-in-time walk-forward backtests, and turns predictions into squad, captaincy and transfer recommendations. Dagster runs the whole cycle automatically after each gameweek and before each deadline.
+`fplt` predicts points per player per gameweek with composable, versioned models, benchmarks them against each other and external models (e.g. OpenFPL) on point-in-time walk-forward backtests, and turns predictions into squad, captaincy and transfer recommendations. GitHub Actions plus the `fplt` CLI run the whole cycle automatically after each gameweek and before each deadline.
 
 - Architecture: [`docs/design.md`](docs/design.md)
 - Docs index (cadence, eval pipeline, archives, …): [`docs/README.md`](docs/README.md)
@@ -14,7 +14,7 @@ Fantasy Premier League points prediction and team selection.
 ```
 FPL API ─(GitHub Actions snapshots)─► raw ─► staged ─► features ─► models ─► predictions ─► optimiser ─► plan
                                                                      │
-                                              backtests ──► ledger ──┴──► leaderboard app
+                                              backtests ──► ledger ──┴──► fplt ui
 ```
 
 - **Predictors** all implement one `PointsPredictor` interface: layered models (score model + minutes + involvement + other points, combined by simulation), all-in-one models, baselines, and external adapters.
@@ -30,7 +30,6 @@ uv sync                      # install
 cp .env.example .env         # optional: FPLT_DATA_DIR only — never paste the API token here
 uv run fplt auth from-browser --entry-id YOUR_ID   # pull token from local Chrome/Firefox
 make check                   # lint, types, fast tests
-make dagster-dev             # Dagster UI at http://localhost:3000
 ```
 
 Useful env vars (all optional except where noted; see `.env.example`):
@@ -40,12 +39,11 @@ Useful env vars (all optional except where noted; see `.env.example`):
 | `FPLT_DATA_DIR` | Data root (default `./data`) |
 | `FPLT_ENTRY_ID` | Manager entry for live-team plans (`fplt plan --from-api` / automation) |
 | `FPLT_FPL_API_TOKEN` | Bearer token for `my-team` cross-check and **`fplt apply`**; planning falls back to public endpoints when unset/expired |
-| `FPLT_FPL_SESSION` | Legacy `pl_profile` cookie; the live API uses `FPLT_FPL_API_TOKEN` |
 | `FPLT_NTFY_URL` | ntfy topic for failure + recommendation alerts |
 | `FPLT_SMTP_HOST` / `FPLT_SMTP_FROM` / `FPLT_SMTP_TO` | Recommendation email (all three required or email is a no-op) |
 | `FPLT_SMTP_PORT` / `FPLT_SMTP_USER` / `FPLT_SMTP_PASSWORD` / `FPLT_SMTP_USE_TLS` | Optional SMTP details |
 
-**Live team auth:** `FPLT_FPL_API_TOKEN` is the Bearer JWT FPL sends as `x-api-authorization` on `my-team` (typically ~8 hours). It lives in the browser’s **localStorage** (`oidc.user:*`), not in cookies — legacy `pl_profile` is not enough. **Never paste a token into the repo `.env`.** Prefer:
+**Live team auth:** `FPLT_FPL_API_TOKEN` is the Bearer JWT FPL sends as `x-api-authorization` on `my-team` (typically ~8 hours). It lives in the browser’s **localStorage** (`oidc.user:*`), not in cookies. **Never paste a token into the repo `.env`.** Prefer:
 
 ```bash
 # Log into fantasy.premierleague.com in Chrome/Firefox, then (close the browser if the DB is locked):
@@ -65,7 +63,6 @@ Logged-in next-deadline actions (production model, not a guessed season/GW, and 
 |---|---|
 | Lint, type-check, fast tests | `make check` |
 | Full tests + coverage | `make test` |
-| Dagster UI (dev) | `make dagster-dev` |
 | Backtest models | `uv run fplt backtest --models dc_layered_v1 lgbm_direct_v1 --season 2025-26` |
 | Compare models (walk-forward + fixed) | `make compare-models SEASON=2024-25` or `uv run fplt compare --season 2024-25` |
 | Layered component metrics + `n_sims` sweep | `make eval-components SEASON=2024-25` or `uv run fplt eval-components --season 2024-25` |
@@ -85,14 +82,13 @@ Logged-in next-deadline actions (production model, not a guessed season/GW, and 
 | Apply plan to FPL (POST) | `make apply SEASON=2025-26 GW=10 CONFIRM=1` (needs `FPLT_FPL_API_TOKEN`) |
 | Store live-team token from browser | `uv run fplt auth from-browser --entry-id …` (reads localStorage → `~/.config/fplt/env`) |
 | Store live-team token (manual paste) | `uv run fplt auth set --entry-id …` |
-| Leaderboard app | `make leaderboard` |
-| Results UI (overview; localhost) | `make ui` or `uv run fplt ui` — also `uv run streamlit run src/fplt/ui/app.py --server.address localhost` |
+| Results UI (Overview / This week / Last week; localhost) | `make ui` or `uv run fplt ui` — also `uv run streamlit run src/fplt/ui/app.py --server.address localhost` |
 
 With `FPLT_ENTRY_ID` set, `make plan` / `fplt plan` derive the squad from public endpoints (or authoritative `my-team` when `FPLT_FPL_API_TOKEN` is valid). The token is required only for `fplt apply --confirm`. `--entry-json` still wins over the API. `--rebuild` ignores current ownership and drafts a full fifteen with budget = bank + selling prices (same funds as a wildcard). Default model for `make plan` is `dc_layered_v4` (same as `configs/ops/production.yaml`); pass `MODEL=` to override. `SEASON` / `GW` on that target are required and are **not** “whatever is next” — resolve them ([`docs/next-gw-actions.md`](docs/next-gw-actions.md)). Live planning defaults to **optimised chips** (season scheduler → MILP, `DEFAULT_LIVE_CHIP_ARM`); pass `--chip-arm off` for chips-off. Horizon stays H=3.
 
 ## Adding things
 
-- **A model**: implement the contract (or components), register it with `@register_model`, add a YAML spec to `configs/models/`. It appears as Dagster assets and on the leaderboard automatically after a backtest.
+- **A model**: implement the contract (or components), register it with `@register_model`, add a YAML spec to `configs/models/`. After a backtest it lands in the prediction ledger (viewable via `fplt ui`).
 - **A feature**: add a registered function under `src/fplt/features/` with a version. Change its logic → bump the version.
 - **A season**: add `configs/scoring/<season>.yaml` and the season partition.
 
@@ -102,19 +98,17 @@ With `FPLT_ENTRY_ID` set, `make plan` / `fplt plan` derive the squad from public
 configs/         model specs, scoring, chips, ops, evals (+ README)
 docs/            design + focused companions (see docs/README.md)
 scripts/         standalone capture / bootstrap (GHA + make targets)
-src/fplt/        library: data, schemas, features, scoring, models, backtest, optimise, orchestration
-apps/            Streamlit leaderboard
+src/fplt/        library: data, schemas, features, scoring, models, backtest, optimise, ui, orchestration
 external/        isolated environments for external models (OpenFPL)
-deploy/          launchd service templates, docker-compose (see deploy/README.md)
 tests/           unit, contracts (incl. leakage), integration, recorded fixtures
 data/            default $FPLT_DATA_DIR layout notes (contents gitignored)
 ```
 
-Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. `apps/` is a single Streamlit entry (`make leaderboard`); `notebooks/` is empty.
+Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. Local results UI: `make ui` / `fplt ui`.
 
 ## Data
 
-Data lives in `$FPLT_DATA_DIR` (default `./data`, gitignored). Raw FPL API snapshots are captured by `.github/workflows/snapshot.yml` and stored on the `snapshots` branch; local Dagster ingests them.
+Data lives in `$FPLT_DATA_DIR` (default `./data`, gitignored). Raw FPL API snapshots are captured by `.github/workflows/snapshot.yml` (and dual-written to R2); local `fplt` CLI / GHA ops ticks stage and plan from them.
 
 Historical seasons come from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League). One command places season directories (`2021-22` …) where `import_available` expects them — directly under `$FPLT_DATA_DIR`, each with `gws/merged_gw.csv`:
 
@@ -123,7 +117,7 @@ make bootstrap-vaastav
 # or: uv run python scripts/bootstrap_vaastav.py
 ```
 
-That clones a sparse checkout into `$FPLT_DATA_DIR/.vaastav` (skipped when `--source` points at an existing vaastav `data/` tree) and copies seasons from `2021-22` onward. Use `--force` to refresh seasons already on disk. Dagster's staged ingest then picks them up via `import_available`. Per-gameweek `value` is staged as `player_status.price` at that GW's deadline (news/chance stay unknown).
+That clones a sparse checkout into `$FPLT_DATA_DIR/.vaastav` (skipped when `--source` points at an existing vaastav `data/` tree) and copies seasons from `2021-22` onward. Use `--force` to refresh seasons already on disk. Staged ingest then picks them up via `import_available` (`fplt` CLI / ops tick). Per-gameweek `value` is staged as `player_status.price` at that GW's deadline (news/chance stay unknown).
 
 ### Prediction championship (multi-arm bakeoff)
 
@@ -173,6 +167,6 @@ make chip-decision-board SEASON=2024-25 RULES_SEASON=2025-26 MODELS='rolling_mea
 
 ## Running unattended
 
-`deploy/launchd/` contains service definitions for `dagster-webserver` and `dagster-daemon` so sensors run whenever the machine is on. The post-gameweek sensor processes every missing gameweek, so downtime self-heals; the pre-deadline refresh can also be launched manually from the UI.
+Orchestration is **GitHub Actions** calling the `fplt` CLI (`docs/design.md` §8). Scheduled capture workflows write raw snapshots; `ops-tick` / `ops-catchup` stage, plan, and alert. Cadence, heartbeats, and secret inventory: [`docs/ops-runbook.md`](docs/ops-runbook.md).
 
-Wire live-squad and alert secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) via `~/.config/fplt/env` (launchd) or `deploy/.env` (compose) — see [`deploy/README.md`](deploy/README.md). Never commit those values.
+Wire live-squad and alert secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) via `~/.config/fplt/env` (mode `600`) — see [`docs/ops-runbook.md`](docs/ops-runbook.md#local-secrets-configfpltenv). Never commit those values.

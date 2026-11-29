@@ -1,7 +1,7 @@
 # fplt data model: layers, runs, cadences, keep-forever retrieval
 
 **Status:** proposal · **Repo:** `e-mcm/fplt` · **Date:** 2026-11-24
-**Supersedes:** §1 / §1.1 of `r2-data-bucket-plan.md` (bucket layout), and the 90-day scratch expiry there.
+**Supersedes:** §1 / §1.1 of [`archive/proposals/r2-data-bucket-plan.md`](../archive/proposals/r2-data-bucket-plan.md) (bucket layout), and the 90-day scratch expiry there.
 
 ## 0. Requirements
 

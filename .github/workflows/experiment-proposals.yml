@@ -1,0 +1,131 @@
+name: experiment-proposals
+
+# Loop 2 (#442): scheduled check after post_gw briefs land — open one GitHub
+# issue per GW ("<season> GW<N> experiment proposals") labelled
+# experiment-proposal. Body = brief.md + brief.json R2 URI. Idempotent: title
+# already exists → skip. Permissions: issues: write (+ contents: read).
+
+on:
+  schedule:
+    # Offset past ops-tick (:07/:22/:37/:52) so briefs from a successful tick
+    # are usually on R2 before this runs.
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      season:
+        description: Season key filter (e.g. 2025-26); empty = all local briefs
+        type: string
+        required: false
+        default: ""
+      gw:
+        description: Gameweek filter (requires season); empty = all
+        type: string
+        required: false
+        default: ""
+      simulate_failure:
+        description: Force a failure to test the ntfy alert
+        type: boolean
+        default: false
+
+concurrency:
+  group: experiment-proposals
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  open:
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: r2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Simulate failure
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure }}
+        run: |
+          echo "simulate_failure requested"
+          exit 1
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps
+        run: uv sync --frozen
+
+      - name: Check required secrets are non-empty
+        uses: ./.github/actions/check-nonempty-env
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        with:
+          names: R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+
+      - uses: ./.github/actions/install-rclone
+
+      - name: Pull brief artifacts from fplt-data
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$FPLT_DATA_DIR/runs"
+          bucket="${DATA_BUCKET:-fplt-data}"
+          export RCLONE_CONFIG_FPLT_TYPE=s3
+          export RCLONE_CONFIG_FPLT_PROVIDER=Cloudflare
+          export RCLONE_CONFIG_FPLT_NO_CHECK_BUCKET=true
+          export RCLONE_CONFIG_FPLT_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          export RCLONE_CONFIG_FPLT_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export RCLONE_CONFIG_FPLT_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          # Missing runs/ is a no-op (no post_gw briefs yet).
+          if ! rclone lsf "fplt:${bucket}/runs" --max-depth 1 >/dev/null 2>&1; then
+            echo "no runs/ prefix on ${bucket}; nothing to open"
+            exit 0
+          fi
+          # Briefs only — avoid pulling full run trees.
+          rclone copy "fplt:${bucket}/runs" "$FPLT_DATA_DIR/runs" \
+            --include "run=*/brief.json" \
+            --include "run=*/brief.md" \
+            --fast-list \
+            --immutable
+
+      - name: Ensure experiment-proposal label
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh label create experiment-proposal \
+            --description "Weekly experiment proposals from the GW brief" \
+            --color "1D76DB" \
+            --force
+
+      - name: Open proposal issues
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          INPUT_SEASON: ${{ github.event_name == 'workflow_dispatch' && inputs.season || '' }}
+          INPUT_GW: ${{ github.event_name == 'workflow_dispatch' && inputs.gw || '' }}
+        run: |
+          set -euo pipefail
+          bucket="${FPLT_DATA_BUCKET:-fplt-data}"
+          args=(--bucket "$bucket" --repo "$REPOSITORY")
+          if [ -n "${INPUT_SEASON}" ]; then
+            args+=(--season "$INPUT_SEASON")
+          fi
+          if [ -n "${INPUT_GW}" ]; then
+            args+=(--gw "$INPUT_GW")
+          fi
+          uv run fplt loop proposals "${args[@]}"

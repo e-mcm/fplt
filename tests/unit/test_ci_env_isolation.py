@@ -9,7 +9,6 @@ import pytest
 import yaml
 
 import tests.conftest as conftest
-from fplt.data.parity import check_raw_parity
 from fplt.data.remote import Remote, RemoteError, github_requires_r2
 from fplt.data.snapshots import fetch_raw
 from fplt.settings import Settings
@@ -100,13 +99,10 @@ def test_four_soft_skip_paths_raise_when_main_ref_set(
         Remote.from_settings(settings)
 
     with pytest.raises(RemoteError, match="credentials incomplete on main"):
-        fetch_raw(tmp_path / "raw-auto", settings, source="auto", remote=str(tmp_path))
+        fetch_raw(tmp_path / "raw-auto", settings, source="auto")
 
     with pytest.raises(RemoteError, match="credentials incomplete on main"):
         fetch_raw(tmp_path / "raw-bucket", settings, source="bucket")
-
-    with pytest.raises(RemoteError, match="credentials incomplete on main"):
-        check_raw_parity(settings, remote=str(tmp_path / "missing"), branch="snapshots")
 
 
 def test_ci_yml_notifies_on_main_push_gate_failure() -> None:

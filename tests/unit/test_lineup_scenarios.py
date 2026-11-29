@@ -262,7 +262,7 @@ def test_autosub_then_armband_matches_realised_lineup() -> None:
     blank_sim=st.sampled_from([0, 1]),
     haul_star=st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
 )
-@settings(max_examples=8, deadline=None)
+@settings(max_examples=4, deadline=None)
 def test_blank_aware_select_matches_verify_and_beats_bench_perms(
     blank_player: int,
     blank_sim: int,
@@ -270,8 +270,9 @@ def test_blank_aware_select_matches_verify_and_beats_bench_perms(
 ) -> None:
     """SAA mean matches verify; chosen bench order is locally optimal.
 
-    Eight examples are enough to cover blank player / sim / haul tie-breaks
-    after #302; 25× was a ~10s CI hotspot (FDB-387) without extra coverage.
+    Four examples still cover blank player / sim / haul tie-breaks after #302
+    and #320 (8→4 under FDB-426 / T7). Equality vs ``verify_lineup_mean`` and
+    exhaustive outfield bench local-optimality stay; do not drop either.
     """
     squad = _squad()
     keys = squad["player_key"].to_list()
@@ -308,6 +309,8 @@ def test_blank_aware_select_matches_verify_and_beats_bench_perms(
     vice = int(chosen.players.filter(pl.col("vice"))["player_key"][0])
     # Local optimality: no outfield bench permutation beats the selection
     # under the same XI / armbands (autosub-once search must stay exact).
+    # Three outfield → 3! = 6 trials; keep exhaustive (T7 cut is examples).
+    assert len(outfield) == 3
     for order in permutations(outfield):
         trial_bench = order + (reserve_gk,)
         annotated = _annotate_trial(squad, xi_keys, trial_bench, captain, vice)

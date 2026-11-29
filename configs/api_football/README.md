@@ -19,7 +19,7 @@ is omitted — FPL `fixtures` already cover domestic league kickoffs.
   API ids. Until mapped, the minutes injury overlay cannot see them. Suggest
   candidates with `uv run fplt idmap suggest --source api_football --season …`
   and merge high-confidence rows via PR (nothing auto-merged). Season
-  checklist: [`deploy/README.md`](../../deploy/README.md) § Season rollover.
+  checklist: [`docs/ops-runbook.md`](../../docs/ops-runbook.md#season-rollover).
 - **Teams are seeded for recurring EPL clubs.** Promoted sides and id churn
   need a manual check against `GET /teams?league=39&season=YYYY` each summer.
   Unmapped teams stage with a null `team_key` (rows are kept).
@@ -56,8 +56,8 @@ make fetch-api-football SEASON=2024-25
 #   python scripts/fetch_api_football.py --out "$FPLT_DATA_DIR/raw" --season 2024-25
 #   # --skip-fixtures to capture injuries only
 
-# Stage player_injuries + competition_fixtures (Dagster api_football_ingest).
-make dagster-dev
+# Stage player_injuries + competition_fixtures (library / ops tick).
+# uv run python -c "from fplt.data.api_football import ingest_api_football; ingest_api_football()"
 ```
 
 Free tier is ~100 requests/day. One `/injuries` call plus one `/fixtures` call

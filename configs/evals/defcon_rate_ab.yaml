@@ -60,4 +60,4 @@ gates:
 
 report:
   title: "Defcon rate P(award) vs mean wire (2025-26)"
-  store_doc: defcon-rate-promote.md
+  store_doc: archive/defcon-rate-promote.md

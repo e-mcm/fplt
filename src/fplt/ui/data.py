@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import polars as pl
 
+from fplt.analysis.experiments import ExperimentSnapshot
 from fplt.analysis.last_week import post_gw_catalog
 from fplt.analysis.overview import (
     official_pointers_frame,
@@ -22,15 +23,32 @@ from fplt.analysis.overview import (
     quarantine_summary_frame,
     runs_catalog_frame,
 )
-from fplt.analysis.run_timing import discover_ops_timing, load_ops_timing_file
+from fplt.analysis.run_timing import (
+    discover_ops_timing,
+    load_ops_timing_file,
+    parse_timing_record,
+)
 from fplt.automation.checkpoints import alarm_marker_path
+from fplt.backtest.experiment_speed import experiment_timing_path
 from fplt.data.benchmark_projections import read_benchmark_archive
 from fplt.data.quarantine import load_quarantine
-from fplt.schemas.manifests import AppliedRecord, OfficialPointer, RunManifest
+from fplt.schemas.loop_brief import LoopBrief
+from fplt.schemas.manifests import (
+    AppliedRecord,
+    ExperimentVerdict,
+    OfficialPointer,
+    RunManifest,
+)
 from fplt.schemas.timing import TimingRecord
 from fplt.settings import get_settings
 from fplt.store import Store
 from fplt.store.builds import CuratedBuildSource
+from fplt.store.experiments import (
+    experiment_dir,
+    experiment_status,
+    list_experiment_ids,
+    load_experiment_manifest,
+)
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.push import load_run_manifest
 from fplt.store.runs import run_dir
@@ -199,6 +217,65 @@ class DashboardStore:
             Frame from ``post_gw_catalog`` (newest GW first).
         """
         return post_gw_catalog(_scan_run_manifests(self.data_dir))
+
+    def experiment_snapshots(self) -> list[ExperimentSnapshot]:
+        """Load every local experiment for the Experiments results list.
+
+        Returns:
+            Snapshots newest-first by id order from ``list_experiment_ids``.
+        """
+        return [
+            self.experiment_snapshot(exp_id)
+            for exp_id in list_experiment_ids(self.data_dir)
+        ]
+
+    def loop_briefs(self) -> list[LoopBrief]:
+        """Load local ``brief.json`` artifacts (one per season/GW, latest run).
+
+        Returns:
+            Validated ``LoopBrief`` values, newest season/GW last.
+        """
+        root = self.data_dir / "runs"
+        if not root.is_dir():
+            return []
+        by_gw: dict[tuple[str, int], LoopBrief] = {}
+        for run_path in sorted(root.glob("run=*")):
+            path = run_path / "brief.json"
+            if not path.is_file():
+                continue
+            try:
+                brief = LoopBrief.model_validate(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                logger.debug("skip brief %s: %s", path, exc)
+                continue
+            by_gw[(brief.season, brief.gw)] = brief
+        return [by_gw[key] for key in sorted(by_gw)]
+
+    def experiment_snapshot(self, experiment_id: str) -> ExperimentSnapshot:
+        """Load one experiment's manifest, status, and ``results/`` tables.
+
+        Args:
+            experiment_id: Submitted experiment id.
+
+        Returns:
+            ``ExperimentSnapshot`` (empty frames when results files missing).
+        """
+        manifest = load_experiment_manifest(self.data_dir, experiment_id)
+        status = experiment_status(self.data_dir, experiment_id)
+        results = experiment_dir(self.data_dir, experiment_id) / "results"
+        return ExperimentSnapshot(
+            manifest=manifest,
+            status=status,
+            arm_metrics=_read_parquet_or_empty(results / "arm_metrics.parquet"),
+            screen=_read_parquet_or_empty(results / "screen.parquet"),
+            paired=_read_parquet_or_empty(results / "paired.parquet"),
+            per_unit=_read_parquet_or_empty(results / "per_unit.parquet"),
+            verdict=_read_verdict(results / "verdict.json"),
+            report_md=_read_report_md(results),
+            timing=_read_experiment_timing(self.data_dir, experiment_id),
+        )
 
     def post_gw_scorecards(self, *, season: str, through_gw: int) -> pl.DataFrame:
         """Load and concat scorecards from post_gw runs through ``through_gw``.
@@ -445,3 +522,42 @@ def _scan_official_pointers(
             )
         )
     return rows
+
+
+def _read_parquet_or_empty(path: Path) -> pl.DataFrame:
+    if not path.is_file():
+        return pl.DataFrame()
+    return pl.read_parquet(path)
+
+
+def _read_verdict(path: Path) -> ExperimentVerdict | None:
+    if not path.is_file():
+        return None
+    try:
+        return ExperimentVerdict.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        logger.debug("skip verdict %s: %s", path, exc)
+        return None
+
+
+def _read_report_md(results: Path) -> str | None:
+    # On-disk name is report.md; loop doc also mentions summary.md.
+    for name in ("report.md", "summary.md"):
+        path = results / name
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return None
+
+
+def _read_experiment_timing(data_dir: Path, experiment_id: str) -> TimingRecord | None:
+    path = experiment_timing_path(data_dir, experiment_id)
+    if not path.is_file():
+        return None
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.debug("skip timing %s: %s", path, exc)
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return parse_timing_record(cast(dict[str, Any], raw))
