@@ -605,7 +605,7 @@ Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops
 | New raw under `fplt-data/raw/` (or `snapshots` branch during dual-write) | GHA capture + `fplt data curate` / `ops-catchup` | Pull into `data/raw`, restage staged tables |
 | New Understat / API-Football / football-data raw | GHA capture workflows + curate / ops | Stage Understat, injuries/cup fixtures, match odds |
 | GW `data_checked` and predict missing | `ops-tick` / `ops-catchup` (`catch_up`) | Join actuals → ledger path; refit; predict only (#381). Plans for the upcoming deadline come from checkpoints / `pre_deadline` / `run_now` — never from catch-up against the live squad |
-| GW `data_checked` (results final) | `ops-tick` (`post_gw`, #393/#394/#395/#441) | Write-once analysis run (`purpose=post_gw`): scorecard + decision attribution + biggest misses (`predictable_at_T90`) + `forecast_scores` / aggregations + line comparison + `summary.md` + weekly `brief.json`/`brief.md` + ntfy; skip when `by_fp` already has the fingerprint |
+| GW `data_checked` (results final) | `ops-tick` (`post_gw`, #393/#394/#395/#441); `experiment-proposals.yml` (#442) | Write-once analysis run (`purpose=post_gw`): scorecard + decision attribution + biggest misses (`predictable_at_T90`) + `forecast_scores` / aggregations + line comparison + `summary.md` + weekly `brief.json`/`brief.md` + ntfy; skip when `by_fp` already has the fingerprint. Scheduled `experiment-proposals.yml` (cron offset past ops-tick) opens one idempotent GitHub issue `"<season> GW<N> experiment proposals"` (label `experiment-proposal`; body = `brief.md` + `brief.json` R2 URI) |
 | Next deadline within checkpoint windows | `ops-tick` checkpoints (ops-02) | Archive benchmarks; re-predict; re-optimise; notify. Stale = newest plan run `finished_at` older than newest `player_status` / `predicted_lineups` / `player_injuries` `available_at` at or before the deadline — a new plan run is written (`fplt.automation.late_refresh.plans_stale_vs_signals`; no `retire_plans`) |
 | Workflow failure / cancel | GHA `alerts` / `notify-failure` | ntfy (workflow, job, run URL; no logs) |
 | Curate (GHA `curate.yml`) | every 15 min, offset +5 min from snapshot | Incremental `fplt data curate` → curated build → `status/curated/latest.json` |
@@ -622,6 +622,7 @@ Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops
 | Raw ingest + staged tables | `fplt.data.*` / `fplt data curate` |
 | Catch-up checked GWs | `fplt.automation.cycle.catch_up` / `fplt ops-tick` · `ops-catchup` |
 | Post-GW analysis run | `fplt.automation.post_gw` / `fplt ops-tick` (#393) |
+| Weekly loop brief + proposal issues | `fplt.loop.brief` / `fplt loop brief` (#441); `fplt.loop.proposals` / `fplt loop proposals` + GHA `experiment-proposals.yml` (#442) |
 | Pre-deadline refresh | `fplt.automation.cycle.pre_deadline` |
 | Official slate checkpoints | `fplt.automation.official_slate` |
 | Benchmark archive | `fplt.data.benchmark_projections` |

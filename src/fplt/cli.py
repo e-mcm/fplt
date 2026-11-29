@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
 from typing import Literal
@@ -1656,6 +1658,43 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Override configs/loop.yaml",
     )
+    loop_proposals = loop_sub.add_parser(
+        "proposals",
+        parents=[log_flags],
+        help=(
+            "Open the GW experiment-proposal GitHub issue from brief.md "
+            "(#442; idempotent by title)"
+        ),
+    )
+    loop_proposals.add_argument(
+        "--season",
+        help="Season key filter (e.g. 2025-26); omit to scan all local briefs",
+    )
+    loop_proposals.add_argument(
+        "--gw",
+        type=int,
+        metavar="N",
+        help="Gameweek filter (requires --season)",
+    )
+    loop_proposals.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    loop_proposals.add_argument(
+        "--bucket",
+        default="fplt-data",
+        help="R2 bucket name for brief.json URI (default: fplt-data)",
+    )
+    loop_proposals.add_argument(
+        "--repo",
+        help="GitHub owner/name for gh issue commands (default: current repo)",
+    )
+    loop_proposals.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print payloads only; do not call the GitHub API",
+    )
     data = sub.add_parser(
         "data",
         parents=[log_flags],
@@ -2393,6 +2432,9 @@ def _loop(args: argparse.Namespace) -> None:
     if command == "brief":
         _loop_brief(args)
         return
+    if command == "proposals":
+        _loop_proposals(args)
+        return
     raise SystemExit(_not_implemented(f"loop {command}"))
 
 
@@ -2419,6 +2461,74 @@ def _loop_brief(args: argparse.Namespace) -> None:
         f"({len(brief.gaps)} gaps) for {brief.season} GW{brief.gw}"
         + (f" run={brief.run_id}" if brief.run_id else "")
     )
+
+
+class _GhIssueClient:
+    """``gh`` CLI-backed issues client for ``fplt loop proposals``."""
+
+    def __init__(self, *, repo: str | None = None) -> None:
+        self._repo = repo
+
+    def find_issue_number(self, title: str) -> int | None:
+        args = [
+            "gh",
+            "issue",
+            "list",
+            "--state",
+            "all",
+            "--search",
+            f"in:title {title}",
+            "--json",
+            "number,title",
+            "--limit",
+            "50",
+        ]
+        if self._repo:
+            args.extend(["--repo", self._repo])
+        completed = run_command(args, check=True, capture_output=True, text=True)
+        for item in json.loads(completed.stdout or "[]"):
+            if str(item.get("title", "")) == title:
+                return int(item["number"])
+        return None
+
+    def create_issue(self, *, title: str, body: str, labels: Sequence[str]) -> int:
+        args = ["gh", "issue", "create", "--title", title, "--body", body]
+        for label in labels:
+            args.extend(["--label", label])
+        if self._repo:
+            args.extend(["--repo", self._repo])
+        completed = run_command(args, check=True, capture_output=True, text=True)
+        url = (completed.stdout or "").strip()
+        return int(url.rstrip("/").rsplit("/", 1)[-1])
+
+
+def _loop_proposals(args: argparse.Namespace) -> None:
+    from fplt.loop.proposals import open_local_proposal_issues
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    season = str(args.season) if args.season is not None else None
+    gw = int(args.gw) if args.gw is not None else None
+    client = _GhIssueClient(repo=str(args.repo) if args.repo else None)
+    try:
+        results = open_local_proposal_issues(
+            data_dir,
+            client,
+            bucket=str(args.bucket),
+            season=season,
+            gw=gw,
+            dry_run=bool(args.dry_run),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    if not results:
+        print("no local briefs found; nothing to open")
+        return
+    for result in results:
+        number = f" #{result.issue_number}" if result.issue_number is not None else ""
+        print(f"{result.reason}:{number} {result.title}")
 
 
 def _data(args: argparse.Namespace) -> None:

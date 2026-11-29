@@ -522,6 +522,7 @@ _SCHEDULED_WITHOUT_HEARTBEAT = frozenset(
         "ci.yml",  # nightly full matrix (#305); gate job owns notify
         "codeql.yml",  # #309 weekly CodeQL
         "dependency-audit.yml",  # #309 weekly osv-scanner SARIF
+        "experiment-proposals.yml",  # #442 cheap issue opener; no HC ping yet
     }
 )
 
