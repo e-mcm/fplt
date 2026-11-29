@@ -75,6 +75,19 @@ def test_planted_signal_ranks_first() -> None:
     assert bool(screened["rejected"].to_list()[0]) is True
 
 
+def test_single_cluster_panel_returns_null_stats_not_zero_division() -> None:
+    """One fixture/GW cluster cannot support cluster SEs (regression, #486)."""
+    rng = np.random.default_rng(3)
+    n_rows = 40
+    panel = _panel(
+        residual=rng.normal(size=n_rows), mu_hat=rng.normal(size=n_rows), seed=1
+    ).with_columns(fixture_id=pl.lit(1), gw=pl.lit(1))
+    cov = {"x": pl.Series("x", rng.normal(size=n_rows))}
+    out = screen_signals(panel, cov)
+    assert out["effect_size"].null_count() == 1
+    assert out["n"].to_list() == [n_rows]
+
+
 def test_pit_guard_nulls_values_after_cutoff() -> None:
     cutoff = datetime(2025, 1, 1, 12, 0, tzinfo=UTC)
     values = pl.Series("x", [1.0, 2.0, 3.0])
