@@ -132,6 +132,8 @@ def _post_gw_run(root: Path, *, gw: int, purpose: str = "post_gw") -> str:
     ) as writer:
         writer.write_json("brief.json", {"gw": gw})
         writer.write_text("brief.md", f"# gw {gw}")
+        writer.write_json("context.json", {"gw": gw})
+        writer.write_text("context.md", f"# ctx {gw}")
         writer.write_text("scorecard.txt", "big")
     return writer.run_id
 
@@ -171,9 +173,11 @@ def test_pull_experiments_filters_by_since_and_pulls_briefs(
     assert not experiment_dir(local, "exp_old").exists()
     assert (run_dir(local, run_id) / "brief.json").is_file()
     assert (run_dir(local, run_id) / "brief.md").is_file()
+    assert (run_dir(local, run_id) / "context.json").is_file()
+    assert (run_dir(local, run_id) / "context.md").is_file()
     assert not (run_dir(local, run_id) / "scorecard.txt").exists()
     assert not (local / "catalog").exists()
-    assert result.n_written == 4 + 2  # 4 experiment files + 2 brief files
+    assert result.n_written == 4 + 4  # 4 experiment files + brief and context files
 
 
 def test_pull_experiments_is_idempotent(

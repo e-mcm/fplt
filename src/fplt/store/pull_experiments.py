@@ -29,7 +29,7 @@ from fplt.store.runs import run_dir
 logger = logging.getLogger(__name__)
 
 _MANIFEST = "manifest.json"
-_BRIEF_FILES = ("brief.json", "brief.md")
+_BRIEF_FILES = ("brief.json", "brief.md", "context.json", "context.md")
 _POST_GW_PURPOSE = "post_gw"
 _LAB_CRED_MSG = (
     "fplt data pull --experiments requires FPLT_LAB_BUCKET and "

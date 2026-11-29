@@ -274,3 +274,17 @@ def test_inline_dict_component_and_path_edge_cases() -> None:
         "x",
         {"model.components.minutes": {"kind": "empirical_minutes_v2"}},
     )
+
+
+def test_patchable_paths_are_accepted_by_apply_patch() -> None:
+    """Every listed leaf path round-trips through ``apply_patch`` unchanged."""
+    from fplt.models.pipeline_patch import patchable_paths
+
+    base = _base()
+    paths = patchable_paths(base)
+    assert list(paths) == sorted(paths)
+    assert "planner.horizon" in paths
+    model_path = next(p for p in paths if p.startswith("model."))
+    for path in ("planner.horizon", model_path):
+        arm = apply_patch(base, {path: paths[path]})
+        assert arm.pipeline_hash == pipeline_hash(base)
