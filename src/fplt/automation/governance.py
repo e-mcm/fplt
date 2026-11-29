@@ -4,10 +4,12 @@ Fails a PR that retargets the live slate in ``configs/ops/production.yaml``
 (``models`` / ``plan_horizon`` / ``pipeline`` / **primary** ``lines``) or a
 ModelSpec listed in it unless the PR body links a promote-eval result
 (``promote-eval-run: <run_id>``) whose verdict is passing (``keep``).
-Adding ``candidate`` / ``shadow_predict`` lines alone does not gate
-(#389 / #391). Additive ops keys (e.g. ``min_prior_seasons``) do not require
-a promote-eval. Production ModelSpecs are immutable: an in-place edit of a
-listed YAML always fails — bump the name.
+Adding ordinary ``candidate`` / ``shadow_predict`` lines alone does not gate
+(#389 / #391). Setting the reserved **challenger** slot (#453 / loop §8)
+does gate and must cite a ``keep`` experiment via ``promote-eval-run:``.
+Additive ops keys (e.g. ``min_prior_seasons``) do not require a promote-eval.
+Production ModelSpecs are immutable: an in-place edit of a listed YAML
+always fails — bump the name.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from fplt.backtest.results_registry import (
     default_results_registry_path,
     load_results_registry,
 )
+from fplt.loop.challenger import is_challenger_line_name
 from fplt.utils.process import run_command
 
 PRODUCTION_RELPATH = "configs/ops/production.yaml"
@@ -149,6 +152,12 @@ def resolve_promote_eval_verdict(
         from_run = _verdict_from_summary(run_summary)
         if from_run is not None:
             return from_run
+        exp_verdict = (
+            data_dir / "experiments" / f"exp={run_id}" / "results" / "verdict.json"
+        )
+        from_exp = _verdict_from_summary(exp_verdict)
+        if from_exp is not None:
+            return from_exp
         promote_root = data_dir / "promote_eval"
         if promote_root.is_dir():
             for path in sorted(promote_root.rglob("summary.json")):
@@ -319,9 +328,10 @@ _LIVE_SLATE_KEYS = frozenset({"models", "plan_horizon", "pipeline", "lines"})
 def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
     """True when decision-slate keys differ between base and head production YAML.
 
-    Only the **primary** line retargets what we play. ``candidate`` and
-    ``shadow_predict`` additions/edits (#389 / #391) alone do not require a
-    promote-eval gate.
+    Only the **primary** line retargets what we play. Ordinary ``candidate``
+    and ``shadow_predict`` additions/edits (#389 / #391) alone do not require
+    a promote-eval gate. Changing the reserved **challenger** candidate slot
+    (#453) does gate.
     """
     if base_yaml is None and head_yaml is None:
         return False
@@ -339,6 +349,10 @@ def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
             head_lines = _primary_lines_payload(head_map.get("lines"))
             if base_lines != head_lines:
                 return True
+            if _challenger_lines_payload(
+                base_map.get("lines")
+            ) != _challenger_lines_payload(head_map.get("lines")):
+                return True
             continue
         if base_map.get(key) != head_map.get(key):
             return True
@@ -348,8 +362,9 @@ def _live_slate_changed(base_yaml: str | None, head_yaml: str | None) -> bool:
 def _primary_lines_payload(raw: object) -> object:
     """Return ``lines`` keeping only ``primary`` entries for promote-eval gating.
 
-    ``candidate`` / ``shadow_predict`` rows are ignored: adding a baseline or
-    challenger virtual line does not change the applied primary (#391).
+    Ordinary ``candidate`` / ``shadow_predict`` rows are ignored (#391). The
+    reserved challenger slot is gated separately via
+    :func:`_challenger_lines_payload`.
     """
     if not isinstance(raw, list):
         return raw
@@ -362,6 +377,21 @@ def _primary_lines_payload(raw: object) -> object:
             kept.append(entry)
         else:
             kept.append(item)
+    return kept
+
+
+def _challenger_lines_payload(raw: object) -> object:
+    """Return challenger-slot candidate rows for promote-eval gating (#453)."""
+    if not isinstance(raw, list):
+        return raw
+    kept: list[Any] = []
+    for item in cast(list[Any], raw):
+        if not isinstance(item, dict):
+            continue
+        entry = cast(dict[str, Any], item)
+        name = entry.get("line")
+        if isinstance(name, str) and is_challenger_line_name(name):
+            kept.append(entry)
     return kept
 
 
@@ -493,10 +523,13 @@ def _verdict_from_summary(path: Path) -> str | None:
         return None
     if not isinstance(payload, dict):
         return None
-    verdict = cast(dict[str, Any], payload).get("verdict")
-    if not isinstance(verdict, str) or not verdict.strip():
+    data = cast(dict[str, Any], payload)
+    # Promote-eval summaries use ``verdict``; experiment ``verdict.json`` uses
+    # ``overall`` (#453).
+    raw = data.get("verdict", data.get("overall"))
+    if not isinstance(raw, str) or not raw.strip():
         return None
-    return verdict.strip().lower()
+    return raw.strip().lower()
 
 
 __all__ = [
