@@ -13,8 +13,12 @@ correlation and the real minutes shape are kept. Fixtures without them (older
 runs) fall back to the summary reconstruction: scorelines are independent
 Poissons on ``team_eg`` / ``opp_eg`` (no Dixon–Coles low-score correlation),
 minutes are a three-point draw (0, 30, long) matching ``p_played``, ``p_60``
-and ``xmins``, and the other-points grid is zero because no ``other`` component
-table is stored yet (so the ``other`` oracle is unsupported). The
+and ``xmins``, and the other-points grid is zero unless the run stored
+``other.parquet``.
+The ``other`` oracle (bonus, cards, defensive contribution, saves) needs that
+stored grid for a faithful control, so it is computed only for fixtures that
+have one; realised other points are ``pts`` minus the points the simulator
+derives from minutes, goals, assists, clean sheet and goals conceded. The
 ``involvement`` oracle swaps the stored goal/assist weights for the realised
 team-relative shares (``realised_involvement_weights``); players without a
 realised outcome row get zero weight. Control and oracle arms share every
@@ -50,13 +54,19 @@ from fplt.schemas.run_components import (
     ComponentMinutesSchema,
     ComponentScorelineSchema,
 )
-from fplt.scoring.rules import Rules
+from fplt.scoring.rules import MatchStats, Rules
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 from fplt.utils.rng import seed_for
 
 IntArray = NDArray[np.integer]
-SUPPORTED_COMPONENTS: tuple[str, ...] = ("minutes", "scoreline", "involvement")
+SUPPORTED_COMPONENTS: tuple[str, ...] = (
+    "minutes",
+    "scoreline",
+    "involvement",
+    "other",
+)
+_BUCKETS = ("0", "1-59", "60+")
 DEFAULT_N_SIMS = 2000
 _SHORT_MINUTES = 30
 
@@ -156,6 +166,68 @@ def stored_draws(
     return scores.astype(np.int64), minutes
 
 
+def stored_other_grid(
+    other: pl.DataFrame | None,
+    *,
+    as_of: GWKey,
+    fixture_id: int,
+    player_keys: NDArray[np.integer],
+) -> NDArray[np.floating] | None:
+    """Return the stored ``(players, 3)`` other-points totals, or ``None``.
+
+    ``None`` when the run stored no ``other`` rows for this fixture or any
+    player lacks a full bucket row (the ``other`` oracle is then skipped).
+    """
+    if other is None:
+        return None
+    rows = other.filter(
+        (pl.col("as_of_season") == as_of.season)
+        & (pl.col("as_of_gw") == as_of.gw)
+        & (pl.col("fixture_id") == fixture_id)
+    )
+    if rows.is_empty():
+        return None
+    wide = rows.pivot(on="minutes_bucket", index="player_key", values="total")
+    keys = pl.DataFrame({"player_key": player_keys.astype(np.int64)})
+    grid = keys.join(wide, on="player_key", how="left")
+    if any(b not in grid.columns for b in _BUCKETS):
+        return None
+    values = grid.select(list(_BUCKETS)).to_numpy().astype(np.float64)
+    return None if np.isnan(values).any() else values
+
+
+def realised_other_points(
+    players: pl.DataFrame, rules: Rules, *, conceded_home: int, conceded_away: int
+) -> NDArray[np.floating]:
+    """Realised other points per player: ``pts`` minus the match-derived part.
+
+    The match-derived part is what the simulator itself computes (appearance,
+    goals, assists, clean sheet, goals conceded). The remainder is bonus,
+    cards, saves, defensive contribution and other events.
+
+    Args:
+        players: Rows with ``position``, ``side``, ``real_minutes``,
+            ``real_goals``, ``real_assists`` and ``real_pts``.
+        rules: Scoring rules for the season.
+        conceded_home: Goals the home side conceded.
+        conceded_away: Goals the away side conceded.
+    """
+    out: list[float] = []
+    for row in players.iter_rows(named=True):
+        conceded = conceded_home if row["side"] == "home" else conceded_away
+        minutes = int(row["real_minutes"])
+        stats = MatchStats(
+            position=row["position"],
+            minutes=minutes,
+            goals_scored=int(row["real_goals"]),
+            assists=int(row["real_assists"]),
+            clean_sheets=int(conceded == 0 and minutes >= 60),
+            goals_conceded=conceded,
+        )
+        out.append(float(row["real_pts"]) - float(rules.score(stats)))
+    return np.asarray(out, dtype=np.float64)
+
+
 def _fixture_arms(
     *,
     model_id: str,
@@ -171,6 +243,8 @@ def _fixture_arms(
     n_sims: int,
     scoreline_pmf: pl.DataFrame | None = None,
     minutes_pmf: pl.DataFrame | None = None,
+    other_grid: NDArray[np.floating] | None = None,
+    realised_other: NDArray[np.floating] | None = None,
 ) -> dict[str, pl.DataFrame]:
     draw = seed_for(f"{model_id}|draw", as_of, fixture_id)
     stored = stored_draws(
@@ -196,7 +270,11 @@ def _fixture_arms(
     sim_players = players.select(
         "player_key", "side", "position", "goal_weight", "assist_weight"
     )
-    other = np.zeros((players.height, 3), dtype=np.float64)
+    other = (
+        other_grid
+        if other_grid is not None
+        else np.zeros((players.height, 3), dtype=np.float64)
+    )
     out: dict[str, pl.DataFrame] = {}
     sim = simulate_match(
         scores, sim_players, mins, other, rules, seed_for(model_id, as_of, fixture_id)
@@ -205,6 +283,8 @@ def _fixture_arms(
         sim.points, sim.player_key, fixture_id=fixture_id
     )
     for component in components:
+        if component == "other" and other_grid is None:
+            continue  # no stored grid: a zero-grid control would be unfaithful
         out[component] = oracle_fixture_pmf(
             component=component,
             minutes=mins,
@@ -217,6 +297,7 @@ def _fixture_arms(
             realised_minutes=players["real_minutes"].to_numpy(),
             realised_scoreline=realised_score,
             realised_weights=realised_weights,
+            realised_other_total=realised_other,
         )
     return out
 
@@ -237,6 +318,7 @@ def oracle_attribution(
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
     scoreline_pmf: pl.DataFrame | None = None,
     minutes_pmf: pl.DataFrame | None = None,
+    other: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """Attribute points-PMF error to components from stored official tables.
 
@@ -256,6 +338,8 @@ def oracle_attribution(
         scoreline_pmf: Optional ``ComponentScorelinePmfSchema`` rows (#523);
             with ``minutes_pmf`` they replace the reconstruction per fixture.
         minutes_pmf: Optional ``ComponentMinutesPmfSchema`` rows.
+        other: Optional ``ComponentOtherSchema`` rows (#523). Only fixtures
+            with a stored grid get an ``other`` oracle arm.
 
     Returns:
         ``ErrorAttributionSchema`` frame; empty (valid) when no fixture has
@@ -300,6 +384,9 @@ def oracle_attribution(
             "player_key",
             "position",
             pl.col("minutes").alias("real_minutes"),
+            pl.col("goals").alias("real_goals"),
+            pl.col("assists").alias("real_assists"),
+            pl.col("pts").alias("real_pts"),
         )
         players = (
             mins.filter(
@@ -325,10 +412,28 @@ def oracle_attribution(
         scored_out = real.filter(
             (pl.col("season") == season) & (pl.col("fixture_id") == fixture_id)
         )
+        as_of = GWKey(str(key["as_of_season"]), int(key["as_of_gw"]))
+        rules = Rules.for_season(season)
+        other_grid = stored_other_grid(
+            other,
+            as_of=as_of,
+            fixture_id=fixture_id,
+            player_keys=players["player_key"].to_numpy(),
+        )
+        realised_other = (
+            None
+            if other_grid is None
+            else realised_other_points(
+                players,
+                rules,
+                conceded_home=int(result["team_a_score"][0]),
+                conceded_away=int(result["team_h_score"][0]),
+            )
+        )
         eg = {bool(r["is_home"]): float(r["team_eg"]) for r in sides.to_dicts()}
         arms = _fixture_arms(
             model_id=model_id,
-            as_of=GWKey(str(key["as_of_season"]), int(key["as_of_gw"])),
+            as_of=as_of,
             fixture_id=fixture_id,
             components=components,
             players=players,
@@ -339,14 +444,17 @@ def oracle_attribution(
                 int(result["team_a_score"][0]),
             ),
             realised_weights=realised_involvement_weights(scored_out),
-            rules=Rules.for_season(season),
+            rules=rules,
             n_sims=n_sims,
             scoreline_pmf=scoreline_pmf,
             minutes_pmf=minutes_pmf,
+            other_grid=other_grid,
+            realised_other=realised_other,
         )
         control.append(score_points_pmf(arms["control"], scored_out))
         for component in components:
-            oracle[component].append(score_points_pmf(arms[component], scored_out))
+            if component in arms:
+                oracle[component].append(score_points_pmf(arms[component], scored_out))
 
     if not control or not any(oracle.values()):
         empty = pl.DataFrame(
@@ -364,6 +472,7 @@ def oracle_attribution(
         [
             oracle_gains(control_scores, pl.concat(frames), component=component)
             for component, frames in oracle.items()
+            if frames
         ]
     )
     return attribute_errors(
