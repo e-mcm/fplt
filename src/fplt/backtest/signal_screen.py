@@ -324,6 +324,9 @@ def _screen_one(
         return base
     if work["x"].n_unique() < 2:
         return base
+    # Two-way cluster SEs need at least two fixture and two GW clusters.
+    if work["fixture_id"].n_unique() < 2 or work["gw"].n_unique() < 2:
+        return base
 
     y = work["residual"].to_numpy().astype(np.float64)
     x = work["x"].to_numpy().astype(np.float64)
