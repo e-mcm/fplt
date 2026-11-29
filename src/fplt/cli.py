@@ -1692,6 +1692,24 @@ def main(argv: list[str] | None = None) -> None:
         help="Pull official pointers, runs, and curated UI tables",
     )
     data_pull.add_argument(
+        "--experiments",
+        action="store_true",
+        help=(
+            "Pull experiment results from FPLT_LAB_BUCKET and GW briefs from "
+            "the data bucket (read-only)"
+        ),
+    )
+    data_pull.add_argument(
+        "--since",
+        default="14d",
+        help="With --experiments: ISO stamp or Nd/Nh/Nm window (default 14d)",
+    )
+    data_pull.add_argument(
+        "--build",
+        choices=["latest"],
+        help="Pull the latest curated build (all tables) if missing locally",
+    )
+    data_pull.add_argument(
         "selector",
         nargs="?",
         choices=["latest"],
@@ -2565,9 +2583,16 @@ def _data_pull(args: argparse.Namespace) -> None:
         resolve_checkpoint_target,
     )
 
-    if not args.official:
-        print("fplt data pull: pass --official", file=sys.stderr)
+    if not (args.official or args.experiments or args.build):
+        print(
+            "fplt data pull: pass --official, --experiments and/or --build latest",
+            file=sys.stderr,
+        )
         raise SystemExit(2)
+    if args.experiments or args.build:
+        _data_pull_lab_and_build(args)
+    if not args.official:
+        return
     checkpoint_arg = str(args.checkpoint)
     alias = checkpoint_arg in ("manual", "latest")
     if alias:
@@ -2618,6 +2643,40 @@ def _data_pull(args: argparse.Namespace) -> None:
         f"plan={list(result.plan_run_ids)} builds={list(result.build_ids)} "
         f"new_files={result.n_written}"
     )
+
+
+def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
+    """Run ``--build latest`` and/or ``--experiments`` (read-only pulls)."""
+    from fplt.data.capture_gates import parse_since
+    from fplt.data.remote import RemoteError
+    from fplt.store.pull_experiments import (
+        pull_build_latest,
+        pull_experiments,
+        require_lab_remote,
+    )
+    from fplt.store.pull_official import OfficialPullError, require_data_remote
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    try:
+        bound = parse_since(str(args.since)) if args.experiments else None
+        data = require_data_remote()
+        if args.build:
+            build_id = pull_build_latest(data_dir, data)
+            print(f"build pull: build_id={build_id}")
+        if bound is not None:
+            result = pull_experiments(data_dir, require_lab_remote(), data, since=bound)
+            print(
+                f"experiments pull: experiments={list(result.experiment_ids)} "
+                f"briefs={list(result.run_ids)} new_files={result.n_written}"
+            )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    except (RemoteError, OfficialPullError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 def _data_gates(args: argparse.Namespace) -> None:
