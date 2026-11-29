@@ -38,8 +38,7 @@ class OpsCatchupResult:
     """Counts and gameweeks from one ``run_ops_catchup`` call.
 
     Attributes:
-        snapshots_fetched: New raw files copied by ``fetch_raw`` (bucket or
-            snapshots branch).
+        snapshots_fetched: New raw files copied by ``fetch_raw`` (R2 bucket).
         staged_snapshots: Bootstrap captures ingested by ``ingest_raw``.
         understat_matches: Understat match files staged.
         api_football_captures: API-Football injury captures staged.
@@ -66,8 +65,6 @@ def run_ops_catchup(
     models: list[str] | None = None,
     horizon: int = DEFAULT_PLAN_HORIZON,
     source: RawSource = "auto",
-    remote: str = "origin",
-    branch: str = "snapshots",
     settings: Settings | None = None,
     notify: bool = True,
 ) -> OpsCatchupResult:
@@ -84,10 +81,7 @@ def run_ops_catchup(
             ``load_production_ops().models``.
         horizon: Weeks each predict looks ahead. Defaults to
             ``DEFAULT_PLAN_HORIZON``.
-        source: Raw fetch source: ``auto`` (bucket when configured, else branch),
-            ``bucket``, or ``branch``.
-        remote: Git remote (or local path in tests) for the snapshots branch.
-        branch: Branch that holds write-once captures (default ``snapshots``).
+        source: Raw fetch source: ``auto`` or ``bucket`` (identical; R2 only).
         settings: Optional settings for bucket credentials. Defaults to
             ``get_settings()``.
         notify: Kept for CLI compatibility; catch-up no longer pushes plan
@@ -98,8 +92,7 @@ def run_ops_catchup(
         Counts and pending/caught-up gameweeks for the operator status print.
 
     Raises:
-        SnapshotFetchError: The snapshots branch could not be cloned, or
-            ``source=bucket`` with no data bucket configured.
+        SnapshotFetchError: No data bucket / R2 credentials configured.
         RemoteError: An rclone pull against the bucket failed.
     """
     cfg = get_settings() if settings is None else settings
@@ -116,8 +109,6 @@ def run_ops_catchup(
             feeds = refresh_ops_feeds(
                 root,
                 source=source,
-                remote=remote,
-                branch=branch,
                 settings=cfg,
             )
 

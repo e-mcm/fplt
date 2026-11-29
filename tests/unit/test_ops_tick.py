@@ -136,9 +136,7 @@ def test_run_ops_tick_calls_catch_up_and_pre_deadline(
 
     result = run_ops_tick(
         now=moment,
-        source="branch",
-        remote="/tmp/remote",
-        branch="snapshots",
+        source="auto",
     )
     assert result.catch_up_planned == [GWKey("2024-25", 1)]
     assert result.pre_deadline_planned == GWKey("2024-25", 2)

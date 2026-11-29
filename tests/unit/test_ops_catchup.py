@@ -70,11 +70,9 @@ def test_run_ops_catchup_calls_existing_library_steps(
         data_dir: Path | None = None,
         *,
         source: str = "auto",
-        remote: str = "origin",
-        branch: str = "snapshots",
         settings: object = None,
     ) -> FeedRefreshResult:
-        calls.append(f"refresh:{source}:{remote}:{branch}:{data_dir}")
+        calls.append(f"refresh:{source}:{data_dir}")
         return FeedRefreshResult(
             snapshots_fetched=1,
             staged_snapshots=5,
@@ -110,9 +108,7 @@ def test_run_ops_catchup_calls_existing_library_steps(
     result = run_ops_catchup(
         models=["rolling_mean_v1"],
         horizon=1,
-        source="branch",
-        remote="/tmp/remote",
-        branch="snapshots",
+        source="auto",
     )
     assert result.snapshots_fetched == 1
     assert result.staged_snapshots == 5
@@ -123,7 +119,7 @@ def test_run_ops_catchup_calls_existing_library_steps(
     assert result.models == ["rolling_mean_v1"]
     assert result.horizon == 1
     assert calls == [
-        f"refresh:branch:/tmp/remote:snapshots:{tmp_path}",
+        f"refresh:auto:{tmp_path}",
         "catch_up:['rolling_mean_v1']:1",
         "pending",
     ]
@@ -132,9 +128,7 @@ def test_run_ops_catchup_calls_existing_library_steps(
     calls.clear()
     defaulted = run_ops_catchup(
         horizon=1,
-        source="branch",
-        remote="/tmp/remote",
-        branch="snapshots",
+        source="auto",
     )
     assert defaulted.models == ["dc_layered_v4_native"]
     assert any(c.startswith("catch_up:['dc_layered_v4_native']") for c in calls)
@@ -240,8 +234,8 @@ def test_cli_ops_catchup_passes_source_flag(
         )
 
     monkeypatch.setattr("fplt.automation.ops_catchup.run_ops_catchup", fake_run)
-    main(["ops-catchup", "--source", "branch", "--no-notify"])
-    assert seen.get("source") == "branch"
+    main(["ops-catchup", "--source", "bucket", "--no-notify"])
+    assert seen.get("source") == "bucket"
     get_settings.cache_clear()
 
 

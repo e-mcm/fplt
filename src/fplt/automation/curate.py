@@ -292,8 +292,6 @@ def run_curate(
     *,
     full: bool = False,
     source: RawSource = "auto",
-    remote: str = "origin",
-    branch: str = "snapshots",
     settings: Settings | None = None,
     code_sha: str | None = None,
     push_remote: Remote | None = None,
@@ -314,9 +312,8 @@ def run_curate(
     Args:
         data_dir: Local data root. Defaults to ``Settings.data_dir``.
         full: Force weekly full-rebuild parity path.
-        source: Raw fetch mode for the full / bootstrap path.
-        remote: Git remote for snapshots branch fallback.
-        branch: Snapshots branch name.
+        source: Raw fetch mode for the full / bootstrap path (``auto`` ≡
+            ``bucket``; R2 only).
         settings: Process settings.
         code_sha: Override git HEAD on the build manifest (tests).
         push_remote: Optional remote for pointer / build push (tests).
@@ -343,8 +340,6 @@ def run_curate(
                     root,
                     cfg=cfg,
                     source=source,
-                    remote=remote,
-                    branch=branch,
                     code_sha=code_sha,
                     push_remote=push_remote,
                     data_remote=bucket,
@@ -355,8 +350,6 @@ def run_curate(
                     root,
                     cfg=cfg,
                     source=source,
-                    remote=remote,
-                    branch=branch,
                     code_sha=code_sha,
                     push_remote=push_remote,
                     data_remote=bucket,
@@ -380,8 +373,6 @@ def _run_incremental(
     *,
     cfg: Settings,
     source: RawSource,
-    remote: str,
-    branch: str,
     code_sha: str | None,
     push_remote: Remote | None,
     data_remote: Remote | None,
@@ -398,8 +389,6 @@ def _run_incremental(
             root,
             cfg=cfg,
             source=source,
-            remote=remote,
-            branch=branch,
             code_sha=code_sha,
             push_remote=push_remote,
             data_remote=data_remote,
@@ -484,8 +473,6 @@ def _run_full(
     *,
     cfg: Settings,
     source: RawSource,
-    remote: str,
-    branch: str,
     code_sha: str | None,
     push_remote: Remote | None,
     data_remote: Remote | None,
@@ -508,7 +495,7 @@ def _run_full(
 
     with timed_phase("remote/pull"):
         pull_quarantine(root, cfg)
-        if data_remote is not None and source in ("auto", "bucket"):
+        if data_remote is not None:
             # Full rebuild is the only path that copies all of raw (#345).
             raw_dest = root / "raw"
             if raw_dest.exists():
@@ -516,13 +503,7 @@ def _run_full(
             raw_dest.mkdir(parents=True, exist_ok=True)
             pull(data_remote, "raw", raw_dest)
         else:
-            fetch_raw(
-                root / "raw",
-                cfg,
-                source=source,
-                remote=remote,
-                branch=branch,
-            )
+            fetch_raw(root / "raw", cfg, source=source)
 
     clear_staged(root)
     store = DataStore(root)

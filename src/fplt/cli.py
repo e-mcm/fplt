@@ -1241,22 +1241,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     ops_catchup.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
-        help=(
-            "Raw fetch source: auto (bucket when FPLT_DATA_BUCKET is set, "
-            "else branch), bucket, or branch (default: auto)"
-        ),
-    )
-    ops_catchup.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    ops_catchup.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
+        help=("Raw fetch source: auto or bucket (identical; R2 only; default: auto)"),
     )
     ops_catchup.add_argument(
         "--horizon",
@@ -1307,22 +1294,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     ops_tick.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
         help=(
-            "Raw fetch source: auto (bucket when FPLT_DATA_BUCKET is set, "
-            "else branch), bucket, or branch (default: auto)"
+            "Raw fetch source (ignored by ops-tick curated path; kept for "
+            "CLI compatibility; auto ≡ bucket; default: auto)"
         ),
-    )
-    ops_tick.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    ops_tick.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
     )
     ops_tick.add_argument(
         "--horizon",
@@ -1698,27 +1675,9 @@ def main(argv: list[str] | None = None) -> None:
     data = sub.add_parser(
         "data",
         parents=[log_flags],
-        help="R2 / snapshots raw helpers (parity during dual-write)",
+        help="R2 raw / curated helpers (pull, curate, gates)",
     )
     data_sub = data.add_subparsers(dest="data_command")
-    data_parity = data_sub.add_parser(
-        "parity",
-        parents=[log_flags],
-        help=(
-            "One-way check: snapshots branch tip → FPLT_DATA_BUCKET/raw "
-            "(rclone check; exits 1 on missing/different keys)"
-        ),
-    )
-    data_parity.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    data_parity.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
-    )
     data_pull = data_sub.add_parser(
         "pull",
         parents=[log_flags],
@@ -1765,23 +1724,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     data_curate.add_argument(
         "--source",
-        choices=("auto", "bucket", "branch"),
+        choices=("auto", "bucket"),
         default="auto",
         help=(
-            "Raw fetch source for full/bootstrap: auto (bucket when "
-            "FPLT_DATA_BUCKET is set, else branch), bucket, or branch "
-            "(default: auto)"
+            "Raw fetch source for full/bootstrap: auto or bucket "
+            "(identical; R2 only; default: auto)"
         ),
-    )
-    data_curate.add_argument(
-        "--remote",
-        default="origin",
-        help="Git remote (or local path) for the snapshots branch",
-    )
-    data_curate.add_argument(
-        "--branch",
-        default="snapshots",
-        help="Branch that holds write-once captures (default: snapshots)",
     )
     data_curate.add_argument(
         "--data-dir",
@@ -2533,9 +2481,6 @@ def _loop_proposals(args: argparse.Namespace) -> None:
 
 def _data(args: argparse.Namespace) -> None:
     command = getattr(args, "data_command", None)
-    if command == "parity":
-        _data_parity(args)
-        return
     if command == "pull":
         _data_pull(args)
         return
@@ -2562,8 +2507,6 @@ def _data_curate(args: argparse.Namespace) -> None:
             data_dir,
             full=bool(args.full),
             source=args.source,
-            remote=args.remote,
-            branch=args.branch,
             notify_parity=not bool(args.no_notify),
         )
     except (
@@ -2774,23 +2717,6 @@ def _legacy_import(args: argparse.Namespace) -> None:
         print(f"  = {run_id} (exists)")
 
 
-def _data_parity(args: argparse.Namespace) -> None:
-    from fplt.data.parity import ParityError, check_raw_parity
-
-    try:
-        result = check_raw_parity(
-            remote=str(args.remote),
-            branch=str(args.branch),
-        )
-    except ParityError as exc:
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(1) from exc
-    print(
-        f"raw parity ok: {result.source_files} files on {result.branch} "
-        f"→ {result.remote_target}/raw"
-    )
-
-
 def _status(args: argparse.Namespace) -> None:
     import json
 
@@ -2826,8 +2752,6 @@ def _ops_catchup(args: argparse.Namespace) -> None:
     try:
         result = run_ops_catchup(
             source=source,
-            remote=str(args.remote),
-            branch=str(args.branch),
             horizon=int(args.horizon),
             notify=not bool(args.no_notify),
         )
@@ -2848,8 +2772,6 @@ def _ops_tick(args: argparse.Namespace) -> None:
     try:
         result = run_ops_tick(
             source=source,
-            remote=str(args.remote),
-            branch=str(args.branch),
             horizon=horizon,
             notify=not bool(args.no_notify),
             run_now=bool(args.run_now),

@@ -17,9 +17,9 @@ on:
         type: boolean
         default: false
       source:
-        description: Raw fetch source (auto / bucket / branch)
+        description: Raw fetch source (auto / bucket; ignored by curated path)
         type: choice
-        options: [auto, bucket, branch]
+        options: [auto, bucket]
         default: auto
       force_live:
         description: Run even when live is false or OPS_PAUSE is set (manual only)
@@ -148,9 +148,7 @@ jobs:
             echo "::add-mask::${tok}"
             echo "::add-mask::Bearer ${tok}"
           fi
-          remote="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          echo "::add-mask::${remote}"
-          args=(--source "$OPS_SOURCE" --remote "$remote" --branch snapshots)
+          args=(--source "$OPS_SOURCE")
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.run_now }}" = "true" ]; then
             args+=(--run-now)
           fi

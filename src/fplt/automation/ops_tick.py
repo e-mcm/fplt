@@ -167,16 +167,14 @@ def run_ops_tick(
     models: list[str] | None = None,
     horizon: int | None = None,
     source: RawSource = "auto",
-    remote: str = "origin",
-    branch: str = "snapshots",
     settings: Settings | None = None,
     notify: bool = True,
     run_now: bool = False,
 ) -> OpsTickResult:
     """Hydrate from curated build, catch up, run due checkpoints, raise alarms.
 
-    Never pulls ``raw/`` (#346). ``source`` / ``remote`` / ``branch`` remain for
-    CLI compatibility but are ignored for data ingest.
+    Never pulls ``raw/`` (#346). ``source`` remains for CLI compatibility but is
+    ignored for data ingest.
 
     Args:
         data_dir: Root with ``curated/``, ``staged/``, and ``plans/``. Defaults
@@ -187,8 +185,6 @@ def run_ops_tick(
         horizon: Weeks each plan looks ahead. Defaults to
             ``load_production_ops().plan_horizon``.
         source: Ignored (#346; curated path only). Kept for CLI compatibility.
-        remote: Ignored (#346).
-        branch: Ignored (#346).
         settings: Optional settings for notify and bucket credentials.
         notify: When True, push recommendation / alarm messages via ntfy/SMTP.
         run_now: When True, hydrate the curated build then run the official
@@ -206,7 +202,7 @@ def run_ops_tick(
         StaleBuildError: A refresh checkpoint refused an aged curated build.
         ValueError: ``run_now`` requested with no upcoming deadline.
     """
-    del source, remote, branch  # curated path only (#346); no raw/
+    del source  # curated path only (#346); no raw/
     cfg = get_settings() if settings is None else settings
     root = cfg.data_dir if data_dir is None else data_dir
     ops = load_production_ops()

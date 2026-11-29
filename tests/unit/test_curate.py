@@ -469,7 +469,7 @@ def test_full_parity_mismatch_raises(
         run_curate(
             root,
             full=True,
-            source="branch",
+            source="auto",
             notify_parity=False,
             data_remote=None,
         )
@@ -643,7 +643,7 @@ def test_bootstrap_full_when_no_pointer(
     monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
     result = run_curate(
         tmp_path,
-        source="branch",
+        source="auto",
         data_remote=None,
         notify_parity=False,
         code_sha="boot",
@@ -840,7 +840,7 @@ def test_full_parity_notifies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         run_curate(
             root,
             full=True,
-            source="branch",
+            source="auto",
             notify_parity=True,
             data_remote=None,
         )
@@ -871,6 +871,13 @@ def test_full_skips_parity_when_prior_build_missing(
         raise OfficialPullError("missing")
 
     monkeypatch.setattr("fplt.automation.curate.pull_build", boom)
+
+    def fake_pull(_remote: object, _prefix: str, dest: Path) -> list[Path]:
+        # Full path wipes raw/ then pulls; re-seed bootstrap for staging.
+        _write_bootstrap(dest, index=0)
+        return []
+
+    monkeypatch.setattr("fplt.automation.curate.pull", fake_pull)
     monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
     monkeypatch.setattr(
@@ -881,7 +888,7 @@ def test_full_skips_parity_when_prior_build_missing(
     result = run_curate(
         tmp_path,
         full=True,
-        source="branch",
+        source="auto",
         data_remote=remote,
         notify_parity=False,
         code_sha="new",
@@ -1018,7 +1025,7 @@ def test_full_uses_previous_cutoff_when_raw_epoch(
     result = run_curate(
         tmp_path,
         full=True,
-        source="branch",
+        source="auto",
         data_remote=None,
         notify_parity=False,
         code_sha="e",
