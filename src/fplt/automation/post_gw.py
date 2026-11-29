@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,8 +55,13 @@ from fplt.optimise.decision_scoring import (
 )
 from fplt.optimise.decisions import read_decisions
 from fplt.optimise.weekly_report import rollup_season_to_date
+from fplt.schemas.error_attribution import (
+    ERROR_ATTRIBUTION_COLUMNS,
+    ErrorAttributionSchema,
+)
 from fplt.schemas.manifests import AsOfDeadline, BuildManifest
 from fplt.schemas.post_gw import PostGwAttributionSchema, PostGwScorecardSchema
+from fplt.schemas.signal_screen import SIGNAL_SCREEN_COLUMNS, SignalScreenSchema
 from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.settings import Settings, get_settings
 from fplt.store.fingerprint import fp_index_exists, run_fingerprint
@@ -74,7 +79,14 @@ _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 _N = 2_000
 
+# Season-to-date scored gameweeks needed before the attribution / screen
+# drivers run (block bootstrap by GW needs at least two blocks).
+MIN_ATTRIBUTION_GWS = 2
+
 __all__ = [
+    "MIN_ATTRIBUTION_GWS",
+    "AnalysisContext",
+    "AnalysisDriver",
     "PostGwResult",
     "bootstrap_event_scores",
     "format_post_gw_ntfy",
@@ -86,6 +98,83 @@ __all__ = [
     "run_pending_post_gw",
     "run_post_gw",
 ]
+
+
+@dataclass(frozen=True)
+class AnalysisContext:
+    """Inputs handed to an error-attribution / signal-screen driver.
+
+    Attributes:
+        data_dir: Local ``$FPLT_DATA_DIR`` mirror (drivers read via PIT/store
+            helpers, never the network).
+        key: Gameweek being analysed (season-to-date through ``key.gw``).
+        model_id: Primary model id whose forecasts are analysed.
+        line: Primary decision line name.
+        n_scored_gws: Scored gameweeks in the season-to-date history.
+    """
+
+    data_dir: Path
+    key: GWKey
+    model_id: str
+    line: str
+    n_scored_gws: int
+
+
+AnalysisDriver = Callable[[AnalysisContext], pl.DataFrame]
+"""Driver returning an ``ErrorAttributionSchema`` / ``SignalScreenSchema`` table."""
+
+
+def resolve_error_attribution_driver() -> AnalysisDriver | None:
+    """Return the default error-attribution driver (none until #486 lands)."""
+    return None
+
+
+def resolve_signal_screen_driver() -> AnalysisDriver | None:
+    """Return the default signal-screen driver (none until #487 lands)."""
+    return None
+
+
+def _run_driver(
+    name: str,
+    driver: AnalysisDriver | None,
+    ctx: AnalysisContext,
+    *,
+    columns: Mapping[str, pl.DataType],
+    schema: Any,
+) -> pl.DataFrame:
+    """Run one optional driver; degrade to a schema-valid empty table.
+
+    Args:
+        name: Table label for logs (``error_attribution`` / ``signal_screen``).
+        driver: Driver callable, or ``None`` when none is wired.
+        ctx: Driver context.
+        columns: Polars schema for the empty fallback frame.
+        schema: Pandera model validating the output.
+
+    Returns:
+        Validated table; empty when no driver, thin history, or failure.
+    """
+    empty = pl.DataFrame(schema=dict(columns))
+    if driver is None:
+        logger.info("post_gw %s: no driver wired; writing empty table", name)
+        return cast(pl.DataFrame, schema.validate(empty))
+    if ctx.n_scored_gws < MIN_ATTRIBUTION_GWS:
+        logger.warning(
+            "post_gw %s: thin history (%d < %d scored GWs); writing empty table",
+            name,
+            ctx.n_scored_gws,
+            MIN_ATTRIBUTION_GWS,
+        )
+        return cast(pl.DataFrame, schema.validate(empty))
+    try:
+        out = cast(pl.DataFrame, schema.validate(driver(ctx)))
+    except Exception:  # noqa: BLE001 - analysis must never block post_gw
+        logger.warning(
+            "post_gw %s: driver failed; writing empty table", name, exc_info=True
+        )
+        return cast(pl.DataFrame, schema.validate(empty))
+    logger.info("post_gw %s: driver produced %d rows", name, out.height)
+    return out
 
 
 @dataclass(frozen=True)
@@ -221,6 +310,8 @@ def run_post_gw(
     fpl_average: float | None = None,
     fpl_highest: float | None = None,
     rank_change: float | None = None,
+    error_attribution_driver: AnalysisDriver | None = None,
+    signal_screen_driver: AnalysisDriver | None = None,
 ) -> PostGwResult:
     """Write one post_gw analysis run (skip when ``by_fp`` already has ``fp``).
 
@@ -228,6 +319,12 @@ def run_post_gw(
         line_decisions: Optional map of line name → decision rows (season
             history through ``key.gw``) for shadow comparison (#392). The
             primary line is always scored from ``decisions`` / ledger.
+        error_attribution_driver: Optional hook producing an
+            ``ErrorAttributionSchema`` table (#486); resolved lazily via
+            ``resolve_error_attribution_driver`` when ``None``.
+        signal_screen_driver: Optional hook producing a ``SignalScreenSchema``
+            table (#487); resolved lazily when ``None``. With no driver, thin
+            history, or a driver error, an empty schema-valid table is written.
 
     Raises:
         ValueError: Unchecked GW or missing decisions for the primary model.
@@ -312,6 +409,27 @@ def run_post_gw(
         line=primary.line,
         decisions=model_frame,
     )
+    ctx = AnalysisContext(
+        data_dir=data_dir,
+        key=key,
+        model_id=model_id,
+        line=primary.line,
+        n_scored_gws=history.select(pl.col("gw").n_unique()).item(),
+    )
+    err_attr = _run_driver(
+        "error_attribution",
+        error_attribution_driver or resolve_error_attribution_driver(),
+        ctx,
+        columns=ERROR_ATTRIBUTION_COLUMNS,
+        schema=ErrorAttributionSchema,
+    )
+    sig_screen = _run_driver(
+        "signal_screen",
+        signal_screen_driver or resolve_signal_screen_driver(),
+        ctx,
+        columns=SIGNAL_SCREEN_COLUMNS,
+        schema=SignalScreenSchema,
+    )
     summary = format_post_gw_summary(
         scorecard,
         std,
@@ -346,6 +464,8 @@ def run_post_gw(
         writer.write_parquet("forecast_scores.parquet", forecast_scores)
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
         writer.write_parquet("line_comparison.parquet", line_cmp)
+        writer.write_parquet("error_attribution.parquet", err_attr)
+        writer.write_parquet("signal_screen.parquet", sig_screen)
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".md", delete=False, encoding="utf-8"
         ) as handle:
@@ -360,6 +480,8 @@ def run_post_gw(
             season=key.season,
             gw=key.gw,
             run_id=writer.run_id,
+            error_attribution=err_attr,
+            signal_screen=sig_screen,
             forecast_score_agg=forecast_agg,
             biggest_misses=misses,
             line_comparison=line_cmp,
