@@ -58,6 +58,25 @@ def register_ideas_parser(
         choices=IDEA_STATUSES,
         help="Keep only ideas with this status",
     )
+    ideas_sync = ideas_sub.add_parser(
+        "sync",
+        parents=[log_flags],
+        help=(
+            "Apply status/experiments/register_updates.jsonl (mirrored from "
+            "fplt-lab) to the register (#506)"
+        ),
+    )
+    ideas_sync.add_argument(
+        "--register", type=Path, help="Override configs/experiments/register.yaml"
+    )
+    ideas_sync.add_argument(
+        "--updates",
+        type=Path,
+        help="Override <data_dir>/status/experiments/register_updates.jsonl",
+    )
+    ideas_sync.add_argument(
+        "--dry-run", action="store_true", help="Report without writing the register"
+    )
     ideas_check = ideas_sub.add_parser(
         "check",
         parents=[log_flags],
@@ -91,7 +110,10 @@ def run_ideas_cli(args: argparse.Namespace) -> None:
     if command == "check":
         _ideas_check(args)
         return
-    raise SystemExit("fplt loop ideas: pass list or check")
+    if command == "sync":
+        _ideas_sync(args)
+        return
+    raise SystemExit("fplt loop ideas: pass list, check or sync")
 
 
 def _ideas_list(args: argparse.Namespace) -> None:
@@ -109,6 +131,33 @@ def _ideas_list(args: argparse.Namespace) -> None:
         print("no ideas" + (f" with status={status}" if status else ""))
         return
     sys.stdout.write(format_ideas_table(entries))
+
+
+def _ideas_sync(args: argparse.Namespace) -> None:
+    from fplt.loop.ideas_sync import sync_register
+    from fplt.loop.runner import REGISTER_UPDATES_KEY
+    from fplt.settings import get_settings
+
+    register_path = (
+        Path(args.register) if args.register is not None else default_register_path()
+    )
+    updates_path = (
+        Path(args.updates)
+        if args.updates is not None
+        else get_settings().data_dir / REGISTER_UPDATES_KEY
+    )
+    try:
+        result = sync_register(updates_path, register_path, dry_run=args.dry_run)
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    for report in result.rejected:
+        print(f"rejected: {report}", file=sys.stderr)
+    verb = "would apply" if args.dry_run else "applied"
+    print(
+        f"{verb}={len(result.applied)} already_applied={len(result.skipped)} "
+        f"rejected={len(result.rejected)}"
+    )
 
 
 def _ideas_check(args: argparse.Namespace) -> None:

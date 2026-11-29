@@ -6,13 +6,20 @@ re-simulates the control and one arm per oracle component through
 ``fplt.models.simulation.simulate_match`` (never by chaining point estimates)
 and feeds the paired scores to ``attribute_errors`` (toolkit §1.1, #487).
 
-The stored tables are summaries, not full distributions, so the control is a
-reconstruction rather than the original run: scorelines are independent
+When the run also stored the full outputs (``scoreline_pmf`` /
+``minutes_pmf``, #523) the control draws scorelines and minutes from those
+exact distributions (``ScorelineDist`` / ``MinutesDist``), so Dixon–Coles
+correlation and the real minutes shape are kept. Fixtures without them (older
+runs) fall back to the summary reconstruction: scorelines are independent
 Poissons on ``team_eg`` / ``opp_eg`` (no Dixon–Coles low-score correlation),
 minutes are a three-point draw (0, 30, long) matching ``p_played``, ``p_60``
-and ``xmins``, and the other-points grid is zero until ``other.parquet``
-lands. Control and oracle arms share every draw and the allocation stream
-(``seed_for``), so gains are paired and unbiased by the reconstruction noise.
+and ``xmins``, and the other-points grid is zero because no ``other`` component
+table is stored yet (so the ``other`` oracle is unsupported). The
+``involvement`` oracle swaps the stored goal/assist weights for the realised
+team-relative shares (``realised_involvement_weights``); players without a
+realised outcome row get zero weight. Control and oracle arms share every
+draw and the allocation stream (``seed_for``), so gains are paired and
+unbiased by the reconstruction noise.
 """
 
 from __future__ import annotations
@@ -26,9 +33,15 @@ from fplt.backtest.error_attribution import (
     oracle_fixture_pmf,
     oracle_gains,
     points_pmf_from_simulation,
+    realised_involvement_weights,
 )
 from fplt.backtest.intervals import DEFAULT_BOOTSTRAP_REPS, DEFAULT_BOOTSTRAP_SEED
 from fplt.backtest.points_scores import score_points_pmf
+from fplt.models.distributions import (
+    MAX_GOALS,
+    MinutesDist,
+    ScorelineDist,
+)
 from fplt.models.simulation import simulate_match
 from fplt.schemas.error_attribution import ERROR_ATTRIBUTION_COLUMNS
 from fplt.schemas.oracle_driver import OracleFixtureResultsSchema, OracleOutcomesSchema
@@ -43,7 +56,7 @@ from fplt.utils.frames import require_dataframe
 from fplt.utils.rng import seed_for
 
 IntArray = NDArray[np.integer]
-SUPPORTED_COMPONENTS: tuple[str, ...] = ("minutes", "scoreline")
+SUPPORTED_COMPONENTS: tuple[str, ...] = ("minutes", "scoreline", "involvement")
 DEFAULT_N_SIMS = 2000
 _SHORT_MINUTES = 30
 
@@ -86,6 +99,63 @@ def scoreline_samples(
     ).astype(np.int64)
 
 
+def stored_draws(
+    *,
+    scoreline_pmf: pl.DataFrame | None,
+    minutes_pmf: pl.DataFrame | None,
+    as_of: GWKey,
+    fixture_id: int,
+    player_keys: NDArray[np.integer],
+    n: int,
+    rng: np.random.Generator,
+) -> tuple[IntArray, IntArray] | None:
+    """Draw ``(scorelines (n, 2), minutes (players, n))`` from stored PMFs.
+
+    Args:
+        scoreline_pmf: ``ComponentScorelinePmfSchema`` rows (any run) or ``None``.
+        minutes_pmf: ``ComponentMinutesPmfSchema`` rows or ``None``.
+        as_of: Deadline of the run the fixture came from.
+        fixture_id: Fixture to draw.
+        player_keys: Players (in output row order) needing minutes draws.
+        n: Number of draws.
+        rng: Generator consumed in the model's order (scoreline, then minutes).
+
+    Returns:
+        The draws, or ``None`` when either PMF is missing for this fixture or
+        does not cover every player (caller falls back to the reconstruction).
+    """
+    if scoreline_pmf is None or minutes_pmf is None:
+        return None
+    where = (
+        (pl.col("as_of_season") == as_of.season)
+        & (pl.col("as_of_gw") == as_of.gw)
+        & (pl.col("fixture_id") == fixture_id)
+    )
+    cells = scoreline_pmf.filter(where)
+    rows = minutes_pmf.filter(where)
+    if cells.is_empty() or rows.is_empty():
+        return None
+    wide = rows.pivot(on="minutes_bin", index="player_key", values="probability")
+    keys = pl.DataFrame({"player_key": player_keys.astype(np.int64)})
+    wide = keys.join(wide, on="player_key", how="left")
+    bins = sorted(int(c) for c in wide.columns if c != "player_key")
+    grid = np.nan_to_num(wide.select([str(b) for b in bins]).to_numpy(), nan=0.0)
+    if not (grid.sum(axis=1) > 0).all():
+        return None
+    size = MAX_GOALS + 1
+    pmf = np.zeros((1, size + 1, size + 1))
+    pmf[0, cells["home_goals"].to_numpy(), cells["away_goals"].to_numpy()] = cells[
+        "probability"
+    ].to_numpy()
+    scores = ScorelineDist(np.array([fixture_id]), pmf).sample(rng, n)[0]
+    minutes = MinutesDist(
+        keys.with_columns(pl.lit(fixture_id).alias("fixture_id")),
+        np.asarray(bins, dtype=np.int64),
+        grid,
+    ).sample(rng, n)
+    return scores.astype(np.int64), minutes
+
+
 def _fixture_arms(
     *,
     model_id: str,
@@ -96,18 +166,33 @@ def _fixture_arms(
     home_eg: float,
     away_eg: float,
     realised_score: tuple[int, int],
+    realised_weights: pl.DataFrame,
     rules: Rules,
     n_sims: int,
+    scoreline_pmf: pl.DataFrame | None = None,
+    minutes_pmf: pl.DataFrame | None = None,
 ) -> dict[str, pl.DataFrame]:
     draw = seed_for(f"{model_id}|draw", as_of, fixture_id)
-    scores = scoreline_samples(home_eg, away_eg, n_sims, draw)
-    mins = minutes_samples(
-        players["xmins"].to_numpy(),
-        players["p_played"].to_numpy(),
-        players["p_60"].to_numpy(),
-        n_sims,
-        draw,
+    stored = stored_draws(
+        scoreline_pmf=scoreline_pmf,
+        minutes_pmf=minutes_pmf,
+        as_of=as_of,
+        fixture_id=fixture_id,
+        player_keys=players["player_key"].to_numpy(),
+        n=n_sims,
+        rng=draw,
     )
+    if stored is not None:
+        scores, mins = stored
+    else:
+        scores = scoreline_samples(home_eg, away_eg, n_sims, draw)
+        mins = minutes_samples(
+            players["xmins"].to_numpy(),
+            players["p_played"].to_numpy(),
+            players["p_60"].to_numpy(),
+            n_sims,
+            draw,
+        )
     sim_players = players.select(
         "player_key", "side", "position", "goal_weight", "assist_weight"
     )
@@ -131,6 +216,7 @@ def _fixture_arms(
             fixture_id=fixture_id,
             realised_minutes=players["real_minutes"].to_numpy(),
             realised_scoreline=realised_score,
+            realised_weights=realised_weights,
         )
     return out
 
@@ -149,6 +235,8 @@ def oracle_attribution(
     per_gw: bool = False,
     bootstrap_reps: int = DEFAULT_BOOTSTRAP_REPS,
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+    scoreline_pmf: pl.DataFrame | None = None,
+    minutes_pmf: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """Attribute points-PMF error to components from stored official tables.
 
@@ -165,6 +253,9 @@ def oracle_attribution(
         per_gw: Also emit per-gameweek rows.
         bootstrap_reps: Block-bootstrap-by-GW replicates for the CIs.
         bootstrap_seed: Bootstrap seed.
+        scoreline_pmf: Optional ``ComponentScorelinePmfSchema`` rows (#523);
+            with ``minutes_pmf`` they replace the reconstruction per fixture.
+        minutes_pmf: Optional ``ComponentMinutesPmfSchema`` rows.
 
     Returns:
         ``ErrorAttributionSchema`` frame; empty (valid) when no fixture has
@@ -231,6 +322,9 @@ def oracle_attribution(
         )
         if players.is_empty():
             continue
+        scored_out = real.filter(
+            (pl.col("season") == season) & (pl.col("fixture_id") == fixture_id)
+        )
         eg = {bool(r["is_home"]): float(r["team_eg"]) for r in sides.to_dicts()}
         arms = _fixture_arms(
             model_id=model_id,
@@ -244,11 +338,11 @@ def oracle_attribution(
                 int(result["team_h_score"][0]),
                 int(result["team_a_score"][0]),
             ),
+            realised_weights=realised_involvement_weights(scored_out),
             rules=Rules.for_season(season),
             n_sims=n_sims,
-        )
-        scored_out = real.filter(
-            (pl.col("season") == season) & (pl.col("fixture_id") == fixture_id)
+            scoreline_pmf=scoreline_pmf,
+            minutes_pmf=minutes_pmf,
         )
         control.append(score_points_pmf(arms["control"], scored_out))
         for component in components:

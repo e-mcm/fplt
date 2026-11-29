@@ -531,3 +531,36 @@ def test_cli_exp_run_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             ]
         )
     assert excinfo.value.code == 1
+
+
+def test_cli_exp_run_writes_verdict_and_stage1_only_skips_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data_dir = _league(tmp_path)
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="cli_verdict")
+    monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    argv = ["exp", "run", "cli_verdict", "--evals-dir", str(evals)]
+    argv += ["--n-sims", "40", "--stage1-n-sims", "40", "--build-id", "cli_build"]
+    main([*argv, "--stage1-only"])
+    out = capsys.readouterr().out
+    assert "verdict=" not in out
+    exp_id = next(
+        line.split("=", 1)[1]
+        for line in out.splitlines()
+        if line.startswith("experiment_id=")
+    )
+    results = experiment_dir(data_dir, exp_id) / "results"
+    assert (results / "screen.parquet").is_file()
+    assert not (results / "verdict.json").exists()
+
+    main(argv)  # full run resumes stage 1 and decides
+    out = capsys.readouterr().out
+    assert "reason=" in out
+    assert (results / "verdict.json").is_file()
+    assert (results / "summary.md").is_file()
+    main(argv)  # verdict already written: no second decision
+    assert "verdict=" not in capsys.readouterr().out

@@ -366,7 +366,7 @@ def test_cli_ideas_check_duplicate_exit(
 
 def test_cli_ideas_missing_subcommand() -> None:
     """``fplt loop ideas`` without list/check exits non-zero."""
-    with pytest.raises(SystemExit, match="list or check"):
+    with pytest.raises(SystemExit, match="list, check or sync"):
         _loop(
             SimpleNamespace(
                 loop_command="ideas",
