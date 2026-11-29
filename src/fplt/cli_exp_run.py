@@ -26,13 +26,16 @@ def add_exp_run_parser(
         "run",
         parents=[log_flags],
         help=(
-            "Submit EvalSpec (freeze gates, catalog arm reuse) then execute "
-            "stage-1 component/forecast screen (loop #445)"
+            "Submit an EvalSpec or a proposal spec (freeze gates, catalog arm "
+            "reuse) then execute the stage-1 component/forecast screen (loop #445)"
         ),
     )
     exp_run.add_argument(
         "spec",
-        help="EvalSpec stem or path (configs/evals/<name>.yaml)",
+        help=(
+            "EvalSpec stem or path (configs/evals/<name>.yaml), or a proposal "
+            "spec path / stem (configs/experiments/proposals/<name>.yaml)"
+        ),
     )
     exp_run.add_argument(
         "--batch",
@@ -68,21 +71,32 @@ def add_exp_run_parser(
 
 def run_exp_run_cli(args: argparse.Namespace) -> None:
     """Execute ``fplt exp run`` and print a short summary."""
-    from fplt.backtest.exp_run import run_experiment
+    from fplt.backtest.exp_run import ExpRunResult, run_experiment
+    from fplt.loop.proposal_run import is_proposal_ref, run_proposal_experiment
 
     data_dir = (
         Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
     )
+    result: ExpRunResult
     try:
-        result = run_experiment(
-            data_dir,
-            str(args.spec),
-            batch_label=str(args.batch),
-            stage1_n_sims=args.stage1_n_sims,
-            build_id=args.build_id,
-            n_sims_override=args.n_sims,
-            evals_dir=Path(args.evals_dir) if args.evals_dir is not None else None,
-        )
+        if is_proposal_ref(str(args.spec)):
+            result = run_proposal_experiment(
+                data_dir,
+                str(args.spec),
+                stage1_n_sims=args.stage1_n_sims,
+                build_id=args.build_id,
+                n_sims_override=args.n_sims,
+            )
+        else:
+            result = run_experiment(
+                data_dir,
+                str(args.spec),
+                batch_label=str(args.batch),
+                stage1_n_sims=args.stage1_n_sims,
+                build_id=args.build_id,
+                n_sims_override=args.n_sims,
+                evals_dir=Path(args.evals_dir) if args.evals_dir is not None else None,
+            )
     except (FileNotFoundError, KeyError, ValueError) as exc:
         logger.exception("exp run failed: %s", exc)
         print(str(exc), file=sys.stderr)
