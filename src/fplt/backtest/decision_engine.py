@@ -601,9 +601,37 @@ def verdict_from_manifest(
         bootstrap_seed=bootstrap_seed,
         gates_frozen=gates,
     )
+    payload = experiment_verdict(
+        result,
+        eval_spec_hash=manifest.eval_spec_hash,
+        computed_at=computed_at,
+    )
+    return result, payload
+
+
+def experiment_verdict(
+    result: DecisionResult,
+    *,
+    eval_spec_hash: str | None,
+    computed_at: datetime | None = None,
+    overall: str | None = None,
+    extra: Mapping[str, Any] | None = None,
+) -> ExperimentVerdict:
+    """Build the ``verdict.json`` payload from an engine result.
+
+    Args:
+        result: Engine readout.
+        eval_spec_hash: Frozen EvalSpec hash from the manifest.
+        computed_at: Timestamp (default now, UTC).
+        overall: Override for ``overall`` (default ``result.overall``).
+        extra: Optional ``ExperimentVerdict`` fields (``selected_arm``, ...).
+
+    Returns:
+        ``ExperimentVerdict`` ready for ``results/verdict.json``.
+    """
     when = computed_at if computed_at is not None else datetime.now(UTC)
-    payload = ExperimentVerdict(
-        overall=result.overall,
+    return ExperimentVerdict(
+        overall=overall if overall is not None else result.overall,
         gates=[
             {
                 "stage": outcome.stage,
@@ -629,9 +657,9 @@ def verdict_from_manifest(
             for outcome in result.stages
         ],
         computed_at=when,
-        eval_spec_hash=manifest.eval_spec_hash,
+        eval_spec_hash=eval_spec_hash,
+        **dict(extra or {}),
     )
-    return result, payload
 
 
 def selection_window_roles() -> tuple[WindowRole, ...]:
@@ -663,6 +691,7 @@ __all__ = [
     "evaluate_decision",
     "evaluate_gated_stages",
     "evaluate_paired_series",
+    "experiment_verdict",
     "freeze_decision",
     "holdout_arms_to_test",
     "load_frozen_decision",
