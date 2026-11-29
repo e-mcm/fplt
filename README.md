@@ -110,7 +110,7 @@ tests/           unit, contracts (incl. leakage), integration, recorded fixtures
 data/            default $FPLT_DATA_DIR layout notes (contents gitignored)
 ```
 
-Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. `apps/` is a single Streamlit entry (`make leaderboard`); `notebooks/` is empty.
+Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. `apps/` is a single Streamlit entry (`make leaderboard`).
 
 ## Data
 
