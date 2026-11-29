@@ -54,6 +54,8 @@ def build_brief(
     forecast_score_agg: pl.DataFrame | None = None,
     biggest_misses: pl.DataFrame | None = None,
     line_comparison: pl.DataFrame | None = None,
+    line_forecast_score_agg: pl.DataFrame | None = None,
+    line_point_score_agg: pl.DataFrame | None = None,
     prior_attempts: Mapping[str, Sequence[str]] | None = None,
 ) -> LoopBrief:
     """Rank season-to-date gaps into a validated ``LoopBrief``.
@@ -68,6 +70,11 @@ def build_brief(
         forecast_score_agg: ``ForecastScoreAggSchema`` (calibration / bias).
         biggest_misses: ``PostGwBiggestMissSchema`` (predictable clusters).
         line_comparison: ``LineComparisonSchema`` (shadow-line gaps).
+        line_forecast_score_agg: ``ForecastScoreAggSchema`` sibling table of
+            candidates with their own predict run (#496); ranked as
+            ``line_gap`` rows labelled by ``model_id``.
+        line_point_score_agg: ``ForecastPointAggSchema`` (shadow / PMF-less
+            lines, #496); per-GW ``mean_bias`` gives a CI across GWs.
         prior_attempts: Optional ``gap_id → idea_id`` register hits.
 
     Returns:
@@ -89,6 +96,16 @@ def build_brief(
     candidates.extend(_selection_bias_gaps(forecast_score_agg, shares=shares))
     candidates.extend(_miss_cluster_gaps(biggest_misses, shares=shares))
     candidates.extend(_line_gap_rows(line_comparison, shares=shares, through_gw=gw))
+    candidates.extend(
+        _line_forecast_gaps(
+            line_forecast_score_agg, shares=shares, season=season, through_gw=gw
+        )
+    )
+    candidates.extend(
+        _line_point_bias_gaps(
+            line_point_score_agg, shares=shares, season=season, through_gw=gw
+        )
+    )
 
     for i, gap in enumerate(candidates):
         prior = list(attempts.get(gap.gap_id, ()))
@@ -225,6 +242,8 @@ def run_loop_brief(
         forecast_score_agg=_read_parquet(root / "forecast_score_agg.parquet"),
         biggest_misses=_read_parquet(root / "biggest_misses.parquet"),
         line_comparison=_read_parquet(root / "line_comparison.parquet"),
+        line_forecast_score_agg=_read_parquet(root / "line_forecast_score_agg.parquet"),
+        line_point_score_agg=_read_parquet(root / "line_point_score_agg.parquet"),
     )
     write_brief(root, brief)
     logger.info(
@@ -596,6 +615,121 @@ def _line_gap_rows(
             },
             oracle_share=1.0,
             effect_size=abs(value),
+        )
+        if gap is not None:
+            out.append(gap)
+    return out
+
+
+def _mean_share(shares: Mapping[str, float]) -> float:
+    return float(np.mean(list(shares.values()))) if shares else 1.0
+
+
+def _line_forecast_gaps(
+    agg: pl.DataFrame | None,
+    *,
+    shares: Mapping[str, float],
+    season: str,
+    through_gw: int,
+) -> list[BriefGap]:
+    """Calibration gaps of candidate models scored in the sibling table (#496).
+
+    Kept separate from the primary tables so another model's calibration is
+    never attributed to the primary: ids carry the ``model_id``.
+    """
+    if agg is None or agg.is_empty():
+        return []
+    part = agg.filter(
+        (pl.col("season") == season)
+        & pl.col("gw").is_null()
+        & pl.col("metric").is_in(list(_CALIBRATION_METRICS))
+        & pl.col("ci_lo").is_not_null()
+        & pl.col("ci_hi").is_not_null()
+    )
+    targets = {**_PIT_TARGETS, **_MZ_TARGETS}
+    out: list[BriefGap] = []
+    for row in part.iter_rows(named=True):
+        metric = str(row["metric"])
+        ci_lo, ci_hi = float(row["ci_lo"]), float(row["ci_hi"])
+        if not _ci_excludes(ci_lo, ci_hi, targets[metric]):
+            continue
+        model_id, slice_name = str(row["model_id"]), str(row["slice"])
+        value = float(row["value"])
+        gap = _make_gap(
+            gap_id=f"other.line_gap.{model_id}.{metric}.{slice_name}",
+            kind="line_gap",
+            component="other",
+            statistic=value,
+            ci_lo=ci_lo,
+            ci_hi=ci_hi,
+            n=int(row["n"]),
+            table="line_forecast_score_agg",
+            row_keys={
+                "model_id": model_id,
+                "metric": metric,
+                "slice": slice_name,
+                "target": targets[metric],
+                "through_gw": through_gw,
+            },
+            oracle_share=_mean_share(shares),
+            effect_size=abs(value - targets[metric]),
+        )
+        if gap is not None:
+            out.append(gap)
+    return out
+
+
+def _line_point_bias_gaps(
+    agg: pl.DataFrame | None,
+    *,
+    shares: Mapping[str, float],
+    season: str,
+    through_gw: int,
+) -> list[BriefGap]:
+    """Mean-bias gaps of shadow / PMF-less lines from per-GW point aggregates.
+
+    The table has no CIs, so the interval is a normal approximation over the
+    per-GW ``mean_bias`` series (needs at least two GWs; GW is the cluster).
+    """
+    if agg is None or agg.is_empty():
+        return []
+    part = agg.filter(
+        (pl.col("season") == season)
+        & (pl.col("metric") == "mean_bias")
+        & pl.col("gw").is_not_null()
+        & (pl.col("gw") <= through_gw)
+    )
+    out: list[BriefGap] = []
+    for keys, group in part.sort("gw").group_by(
+        ["line", "model_id"], maintain_order=True
+    ):
+        line, model_id = str(keys[0]), str(keys[1])
+        series = group["value"].to_numpy().astype(np.float64)
+        if series.size < 2:
+            continue
+        mean = float(np.mean(series))
+        se = float(np.std(series, ddof=1) / math.sqrt(series.size))
+        ci_lo, ci_hi = mean - 1.96 * se, mean + 1.96 * se
+        if not _ci_excludes(ci_lo, ci_hi, 0.0):
+            continue
+        gap = _make_gap(
+            gap_id=f"other.line_gap.{model_id}.{line}.mean_bias",
+            kind="line_gap",
+            component="other",
+            statistic=mean,
+            ci_lo=ci_lo,
+            ci_hi=ci_hi,
+            n=int(group["n"].sum()),
+            table="line_point_score_agg",
+            row_keys={
+                "line": line,
+                "model_id": model_id,
+                "metric": "mean_bias",
+                "n_gw": int(series.size),
+                "through_gw": through_gw,
+            },
+            oracle_share=_mean_share(shares),
+            effect_size=abs(mean),
         )
         if gap is not None:
             out.append(gap)
