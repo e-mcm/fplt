@@ -2,7 +2,7 @@ name: ops-catchup
 
 # One-shot post-downtime recovery on GHA (mirrors `make ops-catchup`).
 # Shares concurrency group `ops` with ops-tick so they never overlap.
-# Set repo variable OPS_LIVE=true before enabling real planning on runners.
+# Same live gate as ops-tick: production.yaml `live:` + OPS_PAUSE + force_live (#439).
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ on:
         options: [auto, bucket, branch]
         default: auto
       force_live:
-        description: Run planning even when OPS_LIVE is unset
+        description: Run even when live is false or OPS_PAUSE is set
         type: boolean
         default: false
       no_notify:
@@ -55,19 +55,17 @@ jobs:
           echo "simulate_failure requested"
           exit 1
 
-      - name: Gate on OPS_LIVE
+      - name: Gate on live config
         id: gate
+        env:
+          OPS_PAUSE: ${{ vars.OPS_PAUSE }}
         run: |
           set -euo pipefail
-          live="${{ vars.OPS_LIVE }}"
           force="${{ inputs.force_live }}"
-          if [ "$live" = "true" ] || [ "$force" = "true" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "OPS_LIVE enabled (or force_live); running ops-catchup"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "OPS_LIVE unset; scaffolding only (set repo variable OPS_LIVE=true to plan)"
-          fi
+          python3 scripts/ops_live_gate.py \
+            --config configs/ops/production.yaml \
+            --paused "${OPS_PAUSE:-}" \
+            --force-live "$force"
 
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         if: steps.gate.outputs.enabled == 'true'

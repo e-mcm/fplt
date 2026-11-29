@@ -67,20 +67,31 @@ def test_ops_workflows_have_timeouts() -> None:
     assert catchup["jobs"]["alerts"]["timeout-minutes"] == 5
 
 
-def test_ops_workflows_gate_on_ops_live_and_call_cli() -> None:
-    tick = _load("ops-tick.yml")
-    tick_steps = tick["jobs"]["tick"]["steps"]
-    assert any(s.get("name") == "Gate on OPS_LIVE" for s in tick_steps)
-    run_step = next(s for s in tick_steps if s.get("name") == "Run ops-tick")
-    assert "fplt ops-tick" in run_step["run"]
-    assert "OPS_LIVE" in next(
-        s["run"] for s in tick_steps if s.get("name") == "Gate on OPS_LIVE"
-    )
+def test_ops_workflows_gate_on_live_config_before_deps() -> None:
+    """#439: live/OPS_PAUSE gate uses stdlib script before uv sync; no OPS_LIVE."""
+    for name, job, run_name in (
+        ("ops-tick.yml", "tick", "Run ops-tick"),
+        ("ops-catchup.yml", "catchup", "Run ops-catchup"),
+    ):
+        text = (_WORKFLOWS / name).read_text(encoding="utf-8")
+        assert "vars.OPS_LIVE" not in text, name
+        assert "OPS_LIVE" not in text, name
+        assert "vars.OPS_PAUSE" in text, name
+        assert "scripts/ops_live_gate.py" in text, name
+        assert "force_live" in text, name
 
-    catchup = _load("ops-catchup.yml")
-    catchup_steps = catchup["jobs"]["catchup"]["steps"]
-    run_catchup = next(s for s in catchup_steps if s.get("name") == "Run ops-catchup")
-    assert "fplt ops-catchup" in run_catchup["run"]
+        steps = _load(name)["jobs"][job]["steps"]
+        names = [s.get("name") for s in steps]
+        assert "Gate on live config" in names, name
+        assert "Install Python deps" in names, name
+        assert names.index("Gate on live config") < names.index(
+            "Install Python deps"
+        ), name
+        gate = next(s for s in steps if s.get("name") == "Gate on live config")
+        assert "scripts/ops_live_gate.py" in gate["run"]
+        assert gate.get("env", {}).get("OPS_PAUSE") == "${{ vars.OPS_PAUSE }}"
+        run_step = next(s for s in steps if s.get("name") == run_name)
+        assert f"fplt {run_name.removeprefix('Run ')}" in run_step["run"]
 
 
 def test_ops_tick_checks_secrets_before_run() -> None:

@@ -21,6 +21,7 @@ def test_committed_production_yaml_defaults() -> None:
     ops = load_production_ops()
     assert ops.models == ["dc_layered_v4_native"]
     assert ops.plan_horizon == 3
+    assert ops.live is False  # #439: owner flips live: true in a separate PR
     assert ops.min_prior_seasons == 3
     assert default_production_path().is_file()
     assert default_production_path().name == "production.yaml"
@@ -105,6 +106,42 @@ def test_min_prior_seasons_rejects_invalid_values(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="min_prior_seasons"):
+        load_production_ops(path, environ={})
+
+
+def test_live_defaults_false_and_parses_bool(tmp_path: Path) -> None:
+    """#439: missing live → false; true/false parse; non-bool rejected."""
+    path = tmp_path / "production.yaml"
+    path.write_text(
+        yaml.safe_dump({"models": ["dc_layered_v4"], "plan_horizon": 3}),
+        encoding="utf-8",
+    )
+    assert load_production_ops(path, environ={}).live is False
+
+    path.write_text(
+        yaml.safe_dump({"models": ["dc_layered_v4"], "plan_horizon": 3, "live": True}),
+        encoding="utf-8",
+    )
+    assert load_production_ops(path, environ={}).live is True
+
+    path.write_text(
+        yaml.safe_dump({"models": ["dc_layered_v4"], "plan_horizon": 3, "live": False}),
+        encoding="utf-8",
+    )
+    assert load_production_ops(path, environ={}).live is False
+
+    path.write_text(
+        yaml.safe_dump({"models": ["dc_layered_v4"], "plan_horizon": 3, "live": "yes"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="live must be a boolean"):
+        load_production_ops(path, environ={})
+
+    path.write_text(
+        yaml.safe_dump({"models": ["dc_layered_v4"], "plan_horizon": 3, "live": 1}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="live must be a boolean"):
         load_production_ops(path, environ={})
 
 

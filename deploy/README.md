@@ -95,16 +95,18 @@ mutable state file). Alerts jobs notify on main-job `failure` **or**
 when smoke fails. Rollback: `ref=prod-YYYYMMDD-<sha>`. See
 [`docs/ops-runbook.md`](../docs/ops-runbook.md).
 
-**Live gate:** repo variable `OPS_LIVE` must be `true` before a scheduled tick
-plans on GitHub-hosted runners (avoids a cold cache re-planning every checked
-GW). Manual dispatch can pass `force_live=true`. Locally, `make ops-tick` /
-`make ops-catchup` always run against `$FPLT_DATA_DIR`.
+**Live gate (#439):** `configs/ops/production.yaml` on the checked-out `prod`
+tag must have `live: true` before a scheduled tick plans on GitHub-hosted
+runners. Repo variable `OPS_PAUSE=true` is the emergency stop (overrides
+`live` immediately). Manual dispatch can pass `force_live=true` (overrides
+both). Locally, `make ops-tick` / `make ops-catchup` always run against
+`$FPLT_DATA_DIR`.
 
 **Secrets / vars (in addition to capture R2 secrets):**
 
 | Name | Kind | Purpose |
 |---|---|---|
-| `OPS_LIVE` | variable | `true` to enable planning on GHA |
+| `OPS_PAUSE` | variable | `true` to stop all scheduled ops ticks immediately |
 | `DATA_BUCKET` / `LAB_BUCKET` | variable | R2 bucket names |
 | `FPLT_ENTRY_ID` / `FPLT_FPL_API_TOKEN` | secret | live squad (optional) |
 | `FPLT_NTFY_URL` | secret | recommendation push from the tick |
@@ -364,7 +366,7 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 |---|---|
 | `DATA_BUCKET` | R2 data bucket name (`fplt-data`) |
 | `LAB_BUCKET` | R2 lab bucket name (`fplt-lab`) |
-| `OPS_LIVE` | `true` enables planning on GHA ops runners |
+| `OPS_PAUSE` | `true` emergency-stops GHA ops ticks (overrides `live:`) |
 | `FPLT_PRODUCTION_MODELS` | Optional live model override |
 | `FPLT_PLAN_HORIZON` | Optional plan horizon override |
 | `DEPS_EQUIVALENCE_LIVE` | `true` enables ops-12 equivalence execute on runners |

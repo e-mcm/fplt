@@ -3,8 +3,9 @@ name: ops-tick
 # Cheap idempotent tick with deadline checkpoints + alarms (ops-02).
 # Offset minutes avoid top-of-hour GHA congestion. concurrency: ops so ticks
 # never overlap. Alarm/retry / missing-slate lives in `fplt ops-tick`
-# (deadline-aware), not a separate workflow step. Set OPS_LIVE=true before
-# enabling live planning.
+# (deadline-aware), not a separate workflow step. Live gate: configs/ops/
+# production.yaml `live: true` on the checked-out prod tag; OPS_PAUSE=true
+# is the emergency stop; force_live on dispatch overrides both (#439).
 
 on:
   schedule:
@@ -21,7 +22,7 @@ on:
         options: [auto, bucket, branch]
         default: auto
       force_live:
-        description: Run planning even when OPS_LIVE is unset (manual only)
+        description: Run even when live is false or OPS_PAUSE is set (manual only)
         type: boolean
         default: false
       run_now:
@@ -59,19 +60,17 @@ jobs:
           echo "simulate_failure requested"
           exit 1
 
-      - name: Gate on OPS_LIVE
+      - name: Gate on live config
         id: gate
+        env:
+          OPS_PAUSE: ${{ vars.OPS_PAUSE }}
         run: |
           set -euo pipefail
-          live="${{ vars.OPS_LIVE }}"
           force="${{ github.event_name == 'workflow_dispatch' && inputs.force_live }}"
-          if [ "$live" = "true" ] || [ "$force" = "true" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "OPS_LIVE enabled (or force_live); running ops-tick"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "OPS_LIVE unset; scaffolding only (set repo variable OPS_LIVE=true to plan)"
-          fi
+          python3 scripts/ops_live_gate.py \
+            --config configs/ops/production.yaml \
+            --paused "${OPS_PAUSE:-}" \
+            --force-live "$force"
 
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
         if: steps.gate.outputs.enabled == 'true'
