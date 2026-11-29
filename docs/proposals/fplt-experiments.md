@@ -95,7 +95,7 @@ What makes these cheap and clean:
 | 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty |
 | 12 | Planner | planner | plan → season | superiority | horizon {3,5,7,9}; decay; pool size; robust vs mean objective; MIP gap |
 | 13 | Policy | policy | season | superiority | hit threshold; captain rule; chip scheduler; Free Hit timing |
-| 14 | Forecast × optimiser interaction | prediction × planner | season | none (diagnostic) | 2×2 swap: better forecasts vs better planning (exists: `forecast_optimiser_swap.py`) |
+| 14 | Forecast × optimiser interaction | prediction × planner | season | none (diagnostic) | 2×2 swap: better forecasts vs better planning (`IdentityReferenceOptimiser` / `SwapProjectionSchema`) |
 | 15 | Equivalence / refactor | env | prediction (bitwise or tolerance) → season | equivalence | native vs Python MC; library upgrade; refactor |
 | 16 | Robustness / noise floor | seeds or windows | any | none | same spec, 10 seeds: how big is MC and solver noise? Run before reading any small effect |
 | 17 | Segment analysis | none (slicing) | any | none | does the gain come from premiums, GKs, double gameweeks, early season? |
