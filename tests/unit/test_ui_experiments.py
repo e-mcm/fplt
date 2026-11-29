@@ -155,3 +155,268 @@ def test_experiments_empty_state(
         assert any("No experiments under" in text for text in texts)
     finally:
         get_settings.cache_clear()
+
+
+def test_apply_filters_empty_and_render_detail_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    from fplt.analysis.experiments import ExperimentSnapshot, experiments_catalog_frame
+    from fplt.schemas.timing import TimingRecord
+    from fplt.store.experiments import experiment_status, load_experiment_manifest
+    from fplt.ui.pages import experiments as experiments_page
+    from fplt.ui.renderers import get_renderer
+
+    exp_id = "exp_20261126T120000Z_detail1"
+    submit_experiment(
+        tmp_path,
+        flavour="comparison",
+        question="detail branches?",
+        arms=[_arm("control"), _arm("blend", role="treatment")],
+        windows=[
+            ExperimentWindow(role="primary", seasons=["2024-25"], from_gw=1, to_gw=10)
+        ],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="b" * 64,
+        gates={},
+        submitted_by="test",
+        host="test",
+        experiment_id=exp_id,
+        submitted_at=_TS,
+    )
+    # Minimal results: no stage1 metrics, no paired, no report, no timing.
+    write_experiment_results(
+        tmp_path,
+        exp_id,
+        screen=pl.DataFrame(
+            {
+                "arm": ["control"],
+                "stop_stage": ["control"],
+                "stop_reason": ["control"],
+                "stage1_effect": [None],
+                "stage1_p": [None],
+                "stage1_q": [None],
+                "stage1_pass": [False],
+                "stage2_selected": [False],
+                "stage2_effect": [None],
+                "stage2_p": [None],
+                "schema_version": [SCHEMA_VERSION],
+            }
+        ),
+    )
+    manifest = load_experiment_manifest(tmp_path, exp_id)
+    status = experiment_status(tmp_path, exp_id)
+    snap = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(),
+        screen=pl.DataFrame(),
+        paired=pl.DataFrame(),
+        per_unit=pl.DataFrame(),
+        verdict=None,
+        report_md=None,
+        timing=None,
+    )
+
+    fake_st = MagicMock()
+    fake_st.columns.return_value = (MagicMock(), MagicMock(), MagicMock())
+    # Filters that match nothing.
+    fake_st.selectbox.side_effect = ["fail", "missing-component", "99"]
+    monkeypatch.setattr(experiments_page, "st", fake_st)
+    catalog = experiments_catalog_frame([snap])
+    filtered = experiments_page._apply_filters(catalog)
+    assert filtered.is_empty()
+
+    # Empty-detail branches (no stage1 / paired / holdout / verdict / report / timing).
+    fake_st2 = MagicMock()
+    monkeypatch.setattr(experiments_page, "st", fake_st2)
+    experiments_page._render_detail(snap, get_renderer("table"))
+    assert experiments_page._stop_label(snap) == "—"
+
+    # Rich detail: cumulative CI + holdout + gates + timing chart paths.
+    per_unit = pl.DataFrame(
+        {
+            "treatment_arm": ["blend", "blend"],
+            "control_arm": ["control", "control"],
+            "window": ["primary", "primary"],
+            "metric": ["pts", "pts"],
+            "unit_season": ["2024-25", "2024-25"],
+            "unit_gw": [1, 2],
+            "player_key": [None, None],
+            "diff": [0.5, 0.5],
+            "stage": ["decision", "decision"],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    paired = pl.DataFrame(
+        {
+            "treatment_arm": ["blend"],
+            "control_arm": ["control"],
+            "window": ["holdout"],
+            "metric": ["pts"],
+            "diff": [0.2],
+            "ci_lo": [None],
+            "ci_hi": [None],
+            "p": [None],
+            "method": [None],
+            "stage": ["decision"],
+            "schema_version": [SCHEMA_VERSION],
+        }
+    )
+    screen = pl.DataFrame(
+        {
+            "arm": ["control", "blend"],
+            "stop_stage": ["control", "stage2"],
+            "stop_reason": ["control", "stage2_complete"],
+            "stage1_effect": [None, 0.1],
+            "stage1_p": [None, 0.1],
+            "stage1_q": [None, 0.1],
+            "stage1_pass": [False, True],
+            "stage2_selected": [False, True],
+            "stage2_effect": [None, 1.0],
+            "stage2_p": [None, 0.05],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    rich = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(
+            {
+                "arm": ["blend"],
+                "window": ["primary"],
+                "metric": ["brier"],
+                "value": [0.1],
+                "se": [None],
+                "n": [1],
+                "stage": ["components"],
+                "schema_version": [SCHEMA_VERSION],
+            }
+        ),
+        screen=screen,
+        paired=paired,
+        per_unit=per_unit,
+        verdict=ExperimentVerdict(
+            overall="pass",
+            gates=[{"name": "margin", "passed": True}],
+            computed_at=_TS,
+        ),
+        report_md="# ok\n",
+        timing=TimingRecord(
+            schema_version=1,
+            kind="experiment",
+            recorded_at=_TS,
+            phases={"fit": 1.0, "predict": 2.0},
+            total_s=3.0,
+        ),
+    )
+    experiments_page._render_detail(rich, get_renderer("table"))
+    assert experiments_page._stop_label(rich) == "stage2"
+
+    # Cumulative CI KeyError fallback + timing Exception fallback.
+    monkeypatch.setattr(
+        experiments_page,
+        "get_renderer",
+        lambda name: (
+            (_ for _ in ()).throw(KeyError(name))
+            if name == "cumulative_ci"
+            else get_renderer(name)
+        ),
+    )
+    experiments_page._render_detail(rich, get_renderer("table"))
+
+    def _boom_timing(name: str):
+        if name == "timing_stacked_bar":
+            raise RuntimeError("no plotly")
+        if name == "cumulative_ci":
+            raise KeyError(name)
+        return get_renderer(name)
+
+    monkeypatch.setattr(experiments_page, "get_renderer", _boom_timing)
+    experiments_page._render_detail(rich, get_renderer("table"))
+
+
+def test_render_info_when_filters_match_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from fplt.ui.data import DashboardStore
+    from fplt.ui.pages import experiments as experiments_page
+
+    fake_st = MagicMock()
+    fake_st.columns.return_value = (MagicMock(), MagicMock(), MagicMock())
+    fake_st.selectbox.side_effect = ["fail", "(any)", "(any)"]
+    monkeypatch.setattr(experiments_page, "st", fake_st)
+
+    catalog = pl.DataFrame(
+        {
+            "experiment_id": ["e1"],
+            "hypothesis": ["h"],
+            "gap": [None],
+            "verdict": ["pass"],
+            "effect": [1.0],
+            "ci_lo": [None],
+            "ci_hi": [None],
+            "stop_stage": ["stage1"],
+            "cost_s": [1.0],
+            "submitted_at": [_TS],
+            "component": ["components"],
+            "gw": [1],
+            "status": ["analysed"],
+        }
+    )
+    store = MagicMock(spec=DashboardStore)
+    store.data_dir = Path("/tmp")
+    store.experiment_snapshots.return_value = []
+    monkeypatch.setattr(
+        experiments_page,
+        "experiments_catalog_frame",
+        lambda snaps: catalog,
+    )
+    experiments_page.render(store)
+    fake_st.info.assert_called()
+
+
+def test_render_warns_when_selected_experiment_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from fplt.ui.data import DashboardStore
+    from fplt.ui.pages import experiments as experiments_page
+
+    fake_st = MagicMock()
+    fake_st.columns.return_value = (MagicMock(), MagicMock(), MagicMock())
+    fake_st.selectbox.side_effect = ["(any)", "(any)", "(any)", "ghost-exp"]
+    monkeypatch.setattr(experiments_page, "st", fake_st)
+
+    catalog = pl.DataFrame(
+        {
+            "experiment_id": ["ghost-exp"],
+            "hypothesis": ["h"],
+            "gap": [None],
+            "verdict": ["pass"],
+            "effect": [1.0],
+            "ci_lo": [None],
+            "ci_hi": [None],
+            "stop_stage": ["stage1"],
+            "cost_s": [1.0],
+            "submitted_at": [_TS],
+            "component": ["components"],
+            "gw": [1],
+            "status": ["analysed"],
+        }
+    )
+    store = MagicMock(spec=DashboardStore)
+    store.data_dir = Path("/tmp")
+    store.experiment_snapshots.return_value = []
+    monkeypatch.setattr(
+        experiments_page,
+        "experiments_catalog_frame",
+        lambda snaps: catalog,
+    )
+    experiments_page.render(store)
+    fake_st.warning.assert_called()

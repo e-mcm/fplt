@@ -249,3 +249,220 @@ def test_timing_phases_skips_nested() -> None:
     )
     phases = timing_phases_frame(record)
     assert set(phases["phase"].to_list()) == {"fit", "predict"}
+
+
+def test_filter_by_component_and_format_helpers() -> None:
+    from fplt.analysis.experiments import format_submitted_date
+
+    catalog = pl.DataFrame(
+        {
+            "experiment_id": ["e1", "e2"],
+            "hypothesis": ["h1", "h2"],
+            "gap": [None, None],
+            "verdict": ["pass", "fail"],
+            "effect": [1.0, -0.5],
+            "ci_lo": [0.0, None],
+            "ci_hi": [2.0, None],
+            "stop_stage": ["stage2", "stage1"],
+            "cost_s": [10.0, 5.0],
+            "submitted_at": [_TS, _TS],
+            "component": ["components", "forecast"],
+            "gw": [12, 13],
+            "status": ["analysed", "analysed"],
+        }
+    )
+    ExperimentsCatalogSchema.validate(catalog)
+    assert filter_experiments_catalog(catalog, component="forecast").height == 1
+    assert format_effect_ci(1.25, None, None) == "+1.250"
+    assert "2026-11-26" in format_submitted_date(_TS)
+
+
+def test_stage1_fallback_and_empty_screen() -> None:
+    metrics = pl.DataFrame(
+        {
+            "arm": ["a"],
+            "window": ["primary"],
+            "metric": ["x"],
+            "value": [1.0],
+            "se": [None],
+            "n": [1],
+            "stage": ["decision"],
+            "schema_version": [SCHEMA_VERSION],
+        }
+    )
+    # No component/forecast rows → keep all metrics; empty screen → null q-values.
+    out = stage1_detail_frame(metrics, pl.DataFrame())
+    assert out.height == 1
+    assert out["stage1_q"][0] is None
+
+
+def test_headline_effect_edge_paths(tmp_path: Path) -> None:
+    from fplt.analysis.experiments import ExperimentSnapshot
+    from fplt.store.experiments import experiment_status, load_experiment_manifest
+
+    exp_id = "exp_20261126T120000Z_ui4503"
+    submit_experiment(
+        tmp_path,
+        flavour="ab",
+        question="eval_spec component path?",
+        arms=[_arm("control"), _arm("t", role="treatment")],
+        windows=[_window()],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="b" * 64,
+        gates={},
+        eval_spec="demo_ab",
+        eval_spec_hash="c" * 64,
+        submitted_by="test",
+        host="test",
+        experiment_id=exp_id,
+        submitted_at=_TS,
+    )
+    manifest = load_experiment_manifest(tmp_path, exp_id)
+    status = experiment_status(tmp_path, exp_id)
+
+    # Nested-only timing phases → empty top-level frame.
+    nested_only = TimingRecord(
+        schema_version=1,
+        kind="experiment",
+        recorded_at=_TS,
+        phases={"fit/score": 1.0},
+        total_s=1.0,
+    )
+    assert timing_phases_frame(nested_only).is_empty()
+
+    # Control-only screen falls back to control row; stage1 effect used.
+    control_screen = pl.DataFrame(
+        {
+            "arm": ["control"],
+            "stop_stage": ["control"],
+            "stop_reason": ["control"],
+            "stage1_effect": [0.0],
+            "stage1_p": [None],
+            "stage1_q": [None],
+            "stage1_pass": [False],
+            "stage2_selected": [False],
+            "stage2_effect": [None],
+            "stage2_p": [None],
+            "schema_version": [SCHEMA_VERSION],
+        }
+    )
+    snap_control = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(),
+        screen=control_screen,
+        paired=pl.DataFrame(),
+        per_unit=pl.DataFrame(),
+        verdict=None,
+        report_md=None,
+        timing=None,
+    )
+    assert headline_effect(snap_control)[0] == pytest.approx(0.0)
+    # No arm_metrics → component from eval_spec.
+    assert experiments_catalog_frame([snap_control])["component"][0] == "demo_ab"
+    # No as_of → GW from window.
+    assert experiments_catalog_frame([snap_control])["gw"][0] == 1
+
+    # Screen with null effects; paired supplies diff + CI.
+    screen = pl.DataFrame(
+        {
+            "arm": ["control", "t"],
+            "stop_stage": ["control", "stage1"],
+            "stop_reason": ["control", "stage1_fail"],
+            "stage1_effect": [None, None],
+            "stage1_p": [None, 0.5],
+            "stage1_q": [None, 0.5],
+            "stage1_pass": [False, False],
+            "stage2_selected": [False, False],
+            "stage2_effect": [None, None],
+            "stage2_p": [None, None],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    paired = pl.DataFrame(
+        {
+            "treatment_arm": ["t"],
+            "control_arm": ["control"],
+            "window": ["primary"],
+            "metric": ["pts"],
+            "diff": [0.7],
+            "ci_lo": [0.1],
+            "ci_hi": [1.2],
+            "p": [0.05],
+            "method": ["paired"],
+            "stage": ["decision"],
+            "schema_version": [SCHEMA_VERSION],
+        }
+    )
+    snap_paired = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(),
+        screen=screen,
+        paired=paired,
+        per_unit=pl.DataFrame(),
+        verdict=None,
+        report_md=None,
+        timing=None,
+    )
+    effect, lo, hi = headline_effect(snap_paired)
+    assert effect == pytest.approx(0.7)
+    assert lo == pytest.approx(0.1)
+    assert hi == pytest.approx(1.2)
+
+    # No screen → paired-only headline.
+    snap_no_screen = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(),
+        screen=pl.DataFrame(),
+        paired=paired,
+        per_unit=pl.DataFrame(),
+        verdict=None,
+        report_md=None,
+        timing=None,
+    )
+    assert headline_effect(snap_no_screen)[0] == pytest.approx(0.7)
+
+    # Screen arm with no matching paired rows → effect stays None.
+    screen_other = pl.DataFrame(
+        {
+            "arm": ["control", "other"],
+            "stop_stage": ["control", "stage1"],
+            "stop_reason": ["control", "stage1_fail"],
+            "stage1_effect": [None, None],
+            "stage1_p": [None, 0.5],
+            "stage1_q": [None, 0.5],
+            "stage1_pass": [False, False],
+            "stage2_selected": [False, False],
+            "stage2_effect": [None, None],
+            "stage2_p": [None, None],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    snap_miss = ExperimentSnapshot(
+        manifest=manifest,
+        status=status,
+        arm_metrics=pl.DataFrame(
+            {
+                "arm": ["t"],
+                "window": ["primary"],
+                "metric": ["x"],
+                "value": [1.0],
+                "se": [None],
+                "n": [1],
+                "stage": ["decision"],
+                "schema_version": [SCHEMA_VERSION],
+            }
+        ),
+        screen=screen_other,
+        paired=paired,
+        per_unit=pl.DataFrame(),
+        verdict=None,
+        report_md=None,
+        timing=None,
+    )
+    assert headline_effect(snap_miss)[0] is None
+    # decision-only arm_metrics → component from eval_spec.
+    assert experiments_catalog_frame([snap_miss])["component"][0] == "demo_ab"

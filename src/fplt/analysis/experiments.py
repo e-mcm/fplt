@@ -309,9 +309,8 @@ def _component_label(snap: ExperimentSnapshot) -> str | None:
 def _primary_gw(manifest: ExperimentManifest) -> int | None:
     if manifest.as_of:
         return int(manifest.as_of[0].gw)
-    if manifest.windows:
-        return int(manifest.windows[0].from_gw)
-    return None
+    # Manifest always has ≥1 window; fall back when as_of was omitted.
+    return int(manifest.windows[0].from_gw)
 
 
 def headline_effect(
