@@ -55,7 +55,7 @@ def build_world(
         fixtures: Fixtures per gameweek.
         per_side: Players per team.
         components: Also write T-90m pointers + component tables per GW.
-        full_outputs: Also write ``scoreline_pmf`` / ``minutes_pmf`` (#523).
+        full_outputs: Also write ``scoreline_pmf`` / ``minutes_pmf`` / ``other``.
         seed: RNG seed.
 
     Returns:
@@ -252,6 +252,7 @@ def _write_components(
         mins, inv, score = [], [], []
         pmf_score: list[dict[str, object]] = []
         pmf_mins: list[dict[str, object]] = []
+        other_rows: list[dict[str, object]] = []
         for fxr in fixtures.filter(pl.col("gw") == g).iter_rows(named=True):
             fid = int(fxr["fixture_id"])
             k = {**keys, "fixture_id": fid}
@@ -276,6 +277,19 @@ def _write_components(
             for r in stats.filter(pl.col("fixture_id") == fid).iter_rows(named=True):
                 base = {**k, "player_key": r["player_key"], "team_key": r["_tk"]}
                 mins.append({**base, "xmins": 70.0, "p_played": 0.9, "p_60": 0.7})
+                for bucket in ("0", "1-59", "60+"):
+                    other_rows.append(
+                        {
+                            **base,
+                            "minutes_bucket": bucket,
+                            "bonus": 0.25,
+                            "saves": 0.0,
+                            "cards": 0.0,
+                            "defensive_contribution": 0.25,
+                            "other": 0.0,
+                            "total": 0.5,
+                        }
+                    )
                 for bin_ in (60, 90):
                     pmf_mins.append({**base, "minutes_bin": bin_, "probability": 0.5})
                 inv.append(
@@ -302,6 +316,7 @@ def _write_components(
         if full_outputs:
             pl.DataFrame(pmf_score).write_parquet(comp / "scoreline_pmf.parquet")
             pl.DataFrame(pmf_mins).write_parquet(comp / "minutes_pmf.parquet")
+            pl.DataFrame(other_rows).write_parquet(comp / "other.parquet")
         base_dir = official_checkpoint_dir(
             root, season=SEASON, gw=g, checkpoint="T-90m"
         )
