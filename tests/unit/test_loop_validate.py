@@ -11,7 +11,10 @@ import yaml
 
 from fplt.cli import _exp
 from fplt.loop.config import LoopConfig
+from fplt.loop.exp_validate_cli import run_exp_validate_cli
 from fplt.loop.validate import (
+    ProposalValidationError,
+    default_proposals_dir,
     intervention_stage,
     iter_proposal_specs,
     parse_proposal_filename,
@@ -25,7 +28,12 @@ from fplt.schemas.loop_brief import (
     GapEvidence,
     LoopBrief,
 )
-from fplt.schemas.loop_ideas import IdeaEntry, IdeaRegister, ProposalSpec
+from fplt.schemas.loop_ideas import (
+    IdeaEntry,
+    IdeaRegister,
+    InterventionSpec,
+    ProposalSpec,
+)
 
 
 def _base_pipeline():
@@ -336,3 +344,132 @@ def test_cli_exp_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
         )
     assert exited.value.code == 1
     assert "budget" in capsys.readouterr().err
+
+
+def test_edge_paths_for_diff_cover(tmp_path: Path) -> None:
+    """Cover remaining validate helpers and branch edges for diff-cover."""
+    assert default_proposals_dir().name == "proposals"
+    with pytest.raises(ProposalValidationError, match="unknown measure stage"):
+        stage_rank("not-a-stage")
+
+    swap = InterventionSpec.model_validate(
+        {"component_swap": {"slot": "minutes", "to": "empirical_minutes_v2"}}
+    )
+    assert intervention_stage(swap) == "component:minutes"
+
+    sweep = InterventionSpec.model_validate({"sweep": {"planner.horizon": [3, 5]}})
+    assert intervention_stage(sweep) == "decision"
+
+    empty = InterventionSpec.model_construct(
+        patch=None, component_swap=None, sweep=None
+    )
+    with pytest.raises(ProposalValidationError, match="no paths"):
+        intervention_stage(empty)
+
+    from fplt.loop import validate as validate_mod
+
+    assert validate_mod._path_to_stage("data.sources.odds_capture") == "components"
+    assert validate_mod._path_to_stage("features.foo") == "components"
+    assert validate_mod._path_to_stage("planner.horizon") == "decision"
+    assert validate_mod._path_to_stage("policy.max_hits") == "season"
+    assert validate_mod._path_to_stage("model.params.n_sims") == "prediction"
+    assert validate_mod._path_to_stage("env.mc_backend") == "prediction"
+    assert validate_mod._path_to_stage("other.thing") == "components"
+
+    # measure_stage catch via unknown measure stage on a valid proposal
+    proposal = ProposalSpec.model_validate(
+        _payload(measures=[{"stage": "bogus", "metrics": ["x"]}])
+    )
+    result = validate_proposal(
+        proposal,
+        brief=_brief("minutes.calibration.def.price_lt_5"),
+        register_path=_empty_register(tmp_path),
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+        holdout_season="2025-26",
+    )
+    assert any(i.rule == "measure_stage" for i in result.issues)
+
+    # require_brief when brief is missing
+    result = validate_proposal(
+        ProposalSpec.model_validate(_payload()),
+        brief=None,
+        register_path=_empty_register(tmp_path),
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+        holdout_season="2025-26",
+        require_brief=True,
+    )
+    assert any(i.rule == "gap_ids" for i in result.issues)
+
+    # data_dir brief discovery + corrupt / mismatch brief.json handling
+    data_dir = tmp_path / "data"
+    run = data_dir / "runs" / "run=r1"
+    run.mkdir(parents=True)
+    (run / "brief.json").write_text("not-json", encoding="utf-8")
+    run2 = data_dir / "runs" / "run=r2"
+    run2.mkdir(parents=True)
+    good = _brief("minutes.calibration.def.price_lt_5")
+    (run2 / "brief.json").write_text(good.model_dump_json(), encoding="utf-8")
+    # empty dir + no runs
+    assert validate_mod._find_brief(tmp_path / "empty", season="2025-26", gw=13) is None
+    found = validate_mod._find_brief(data_dir, season="2025-26", gw=13)
+    assert found is not None
+    assert found.gw == 13
+    # wrong season ignored
+    assert validate_mod._find_brief(data_dir, season="2024-25", gw=13) is None
+
+    spec = _write(tmp_path / "2025-26-gw13-via-data.yaml", _payload())
+    result = validate_proposal_path(
+        spec,
+        data_dir=data_dir,
+        register_path=_empty_register(tmp_path),
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+        holdout_season="2025-26",
+    )
+    assert result.ok
+
+    assert iter_proposal_specs(tmp_path / "missing-dir") == []
+    with pytest.raises(FileNotFoundError, match="brief not found"):
+        validate_mod._load_brief_json(tmp_path / "nope.json")
+
+
+def test_cli_scan_empty_and_load_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI: empty proposals scan; load error path."""
+    monkeypatch.setattr(
+        "fplt.loop.exp_validate_cli.iter_proposal_specs",
+        lambda: [],
+    )
+    run_exp_validate_cli(
+        SimpleNamespace(
+            spec=None,
+            brief=None,
+            data_dir=tmp_path,
+            register=_empty_register(tmp_path),
+            config=None,
+            holdout_season=None,
+            allow_missing_brief=True,
+        )
+    )
+    assert "no proposal specs" in capsys.readouterr().out
+
+    missing = tmp_path / "missing.yaml"
+    with pytest.raises(SystemExit) as exited:
+        run_exp_validate_cli(
+            SimpleNamespace(
+                spec=missing,
+                brief=None,
+                data_dir=tmp_path,
+                register=_empty_register(tmp_path),
+                config=None,
+                holdout_season="2025-26",
+                allow_missing_brief=True,
+            )
+        )
+    assert exited.value.code == 1
+    assert "ERROR" in capsys.readouterr().err
