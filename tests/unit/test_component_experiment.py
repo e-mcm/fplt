@@ -216,6 +216,26 @@ def test_run_rejects_bad_component_and_empty_arms(tmp_path: Path) -> None:
             window=ParsedWindow("2024-25", 1, 1),
             n_sims_override=40,
         )
+    with pytest.raises(ValueError, match="skip_submit requires experiment_id"):
+        run_component_experiment(
+            data_dir,
+            base="dc_layered_v4",
+            component="minutes",
+            arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+            window="2024-25:1-1",
+            n_sims_override=40,
+            skip_submit=True,
+        )
+    with pytest.raises(ValueError, match="arm_labels length"):
+        run_component_experiment(
+            data_dir,
+            base="dc_layered_v4",
+            component="minutes",
+            arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+            window="2024-25:1-1",
+            n_sims_override=40,
+            arm_labels=["a", "b"],
+        )
 
 
 def test_run_component_experiment_bench(tmp_path: Path) -> None:

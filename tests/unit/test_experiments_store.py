@@ -420,6 +420,7 @@ def test_write_screen_and_stage1_arm_resume(tmp_path: Path) -> None:
 def test_find_experiment_by_eval_hash(tmp_path: Path) -> None:
     digest = "c" * 64
     assert find_experiment_by_eval_hash(tmp_path, digest) is None
+    assert find_experiment_by_eval_hash(tmp_path, "") is None
     submit_experiment(
         tmp_path,
         flavour="ab",
@@ -441,3 +442,10 @@ def test_find_experiment_by_eval_hash(tmp_path: Path) -> None:
         find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
     )
     assert find_experiment_by_eval_hash(tmp_path, "d" * 64) is None
+    # Corrupt sibling experiment dir is skipped, match still found.
+    bad = tmp_path / "experiments" / "exp=exp_20261129T120000Z_badman"
+    bad.mkdir(parents=True)
+    (bad / "manifest.json").write_text("{not-json", encoding="utf-8")
+    assert (
+        find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
+    )
