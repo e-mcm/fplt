@@ -1,6 +1,6 @@
 version: 1
 description: Committed promote-call registry linking written verdict ↔ EvalSpec ↔ audit.json ↔ window
-  ↔ data hashes. Seeded from Project store docs/*-promote.md (2026-11-23). Not a second PRODUCTION_MODELS.
+  ↔ data hashes. Seeded from Project store / docs/archive/*-promote.md (2026-11-23). Not a second PRODUCTION_MODELS.
 entries:
 - id: defcon_rate
   date: '2026-11-23'
@@ -14,7 +14,7 @@ entries:
   eval_spec: defcon_rate_ab
   control: dc_layered_defcon_mean_v1
   treatment: dc_layered_v3
-  store_doc: defcon-rate-confirm.md
+  store_doc: archive/defcon-rate-confirm.md
   windows:
   - role: primary
     seasons: [2025-26]
@@ -93,7 +93,7 @@ entries:
   eval_spec: null
   control: flat_within_horizon
   treatment: mean_gw_delta
-  store_doc: price-within-horizon-promote.md
+  store_doc: archive/price-within-horizon-promote.md
   windows:
   - role: primary
     seasons: [2025-26]
@@ -119,7 +119,7 @@ entries:
   eval_spec: prematch_1x2_prior_ab
   control: dc_layered_v2
   treatment: dc_layered_1x2_prematch_v1
-  store_doc: prematch-1x2-prior-promote.md
+  store_doc: archive/prematch-1x2-prior-promote.md
   windows:
   - role: primary
     seasons: [2024-25]
@@ -168,7 +168,7 @@ entries:
   eval_spec: history_market_prior_ab
   control: dc_layered_v2
   treatment: dc_layered_history_v1
-  store_doc: history-market-prior-promote.md
+  store_doc: archive/history-market-prior-promote.md
   windows:
   - role: primary
     seasons: [2024-25]
@@ -218,7 +218,7 @@ entries:
   eval_spec: forecast_combine_equal_ab
   control: dc_layered_v2
   treatment: forecast_combine_equal_v1
-  store_doc: forecast-combine-promote.md
+  store_doc: archive/forecast-combine-promote.md
   windows:
   - role: confirm
     seasons: [2025-26]
@@ -248,7 +248,7 @@ entries:
   eval_spec: fpl_availability_gate_ab
   control: dc_layered_noavail_v1
   treatment: dc_layered_v2
-  store_doc: availability-overlays-promote.md
+  store_doc: archive/availability-overlays-promote.md
   windows:
   - role: primary
     seasons: [2026-27]
@@ -279,7 +279,7 @@ entries:
   eval_spec: minutes_injury_overlay_ab
   control: dc_layered_v2
   treatment: dc_layered_injuries_v1
-  store_doc: availability-overlays-promote.md
+  store_doc: archive/availability-overlays-promote.md
   windows: []
   notes: No staged player_injuries; no promote-eval execute.
 - id: availability_predicted_xi
@@ -291,7 +291,7 @@ entries:
   eval_spec: predicted_xi_ab
   control: dc_layered_v2
   treatment: dc_layered_predicted_xi_v1
-  store_doc: availability-overlays-promote.md
+  store_doc: archive/availability-overlays-promote.md
   windows: []
   notes: Lineups only for unfinished GWs — no scored window.
 - id: devig_1x2_prior
@@ -303,7 +303,7 @@ entries:
   eval_spec: null
   control: dc_layered_v2
   treatment: null
-  store_doc: devig-1x2-prior-promote.md
+  store_doc: archive/devig-1x2-prior-promote.md
   windows: []
   notes: Stop — no runnable prematch de-vig 1X2 treatment ModelSpec; no promote-eval.
 - id: lineup_reopt
@@ -315,7 +315,7 @@ entries:
   eval_spec: null
   control: lineup_reopt_false
   treatment: lineup_reopt_true
-  store_doc: lineup-reopt-promote.md
+  store_doc: archive/lineup-reopt-promote.md
   windows:
   - role: primary
     seasons: [2025-26]
@@ -337,7 +337,7 @@ entries:
   eval_spec: null
   control: full_pool_reference
   treatment: DEFAULT_TARGET_POOL_130
-  store_doc: prune-n-equivalence-promote.md
+  store_doc: archive/prune-n-equivalence-promote.md
   windows:
   - role: combined
     seasons: [2024-25, 2025-26]
@@ -356,7 +356,7 @@ entries:
   eval_spec: null
   control: null
   treatment: null
-  store_doc: price-dynamics-sell-on-promote.md
+  store_doc: archive/price-dynamics-sell-on-promote.md
   windows: []
   notes: 'Bug fix #124, not a promote A/B. Board aborted.'
 - id: force_play_horizon
@@ -368,7 +368,7 @@ entries:
   eval_spec: null
   control: H3_force_on
   treatment: H8_force_off
-  store_doc: force-play-eval-promote.md
+  store_doc: archive/force-play-eval-promote.md
   windows:
   - role: primary
     seasons: [2025-26]
@@ -392,7 +392,7 @@ entries:
   eval_spec: cs_only_player_rmse_ab
   control: dc_layered_v3
   treatment: dc_layered_cs_v1
-  store_doc: cs-only-player-rmse-promote.md
+  store_doc: archive/cs-only-player-rmse-promote.md
   windows:
   - role: development
     seasons: [2024-25]

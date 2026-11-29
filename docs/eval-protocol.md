@@ -2,7 +2,7 @@
 
 *Standing Project protocol (2026-11-23). Complements [`feature-eval-pipeline.md`](feature-eval-pipeline.md) (runner / EvalSpec) and [`evaluation-north-star.md`](evaluation-north-star.md) (what to measure). Does not replace either.*
 
-**Status:** Interim. Addresses the gap between promote-eval’s auto-`inconclusive` (FDB-73 thresholds unset) and recent **written** keeps (defcon-rate, price-within-horizon). Defcon-rate remains **provisional** after FDB-255 protocol reconfirm **failed** interim RMSE keep ([`defcon-rate-confirm.md`](defcon-rate-confirm.md)); within-horizon `mean_gw_delta` was **confirmed** under §2.3 (FDB-256 — [`price-forecast-confirm.md`](price-forecast-confirm.md)).
+**Status:** Interim. Addresses the gap between promote-eval’s auto-`inconclusive` (FDB-73 thresholds unset) and recent **written** keeps (defcon-rate, price-within-horizon). Defcon-rate remains **provisional** after FDB-255 protocol reconfirm **failed** interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)); within-horizon `mean_gw_delta` was **confirmed** under §2.3 (FDB-256 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md)).
 
 **Related tasks:** FDB-225 (this doc + reference board + north-star fixes), FDB-228 (deterministic HiGHS), FDB-227 (decisions-suite gate — §8, landed in loader), FDB-226 (v3 rename plan — stub §9).
 
@@ -56,7 +56,7 @@ This closes the “inconclusive-only forever” vs “we already flipped product
 
 All of the following:
 
-1. **Primary (development or a declared primary board):** treatment better on the **headline** metric — RMSE on the decision-relevant pool for mean-seeking forecast levers; season points for decision-policy levers. W9-style MAE-worse / RMSE-better → prefer RMSE ([`w9-mae-rmse-reading.md`](w9-mae-rmse-reading.md)).
+1. **Primary (development or a declared primary board):** treatment better on the **headline** metric — RMSE on the decision-relevant pool for mean-seeking forecast levers; season points for decision-policy levers. W9-style MAE-worse / RMSE-better → prefer RMSE ([`archive/w9-mae-rmse-reading.md`](archive/w9-mae-rmse-reading.md)).
 2. **Confirmation:** same directional call on a **non-overlapping** confirmation window (§1). Dose / arm selection must not use confirmation rows.
 3. **SPA / MCS (§3):** if several arms shared the confirmation window, treatment is inside the model confidence set (or SPA does not reject it vs control). SPA on the development window alone is **not** a keep.
 4. **Slot / components:** when the lever targets a component slot, the slot metric is not worse on confirmation (else **`tune`**).
@@ -68,15 +68,15 @@ Written **`tune`:** mixed metrics, nested/overlapping windows only, or developme
 
 ### 2.3 Decision-policy keeps
 
-Same shape via chip / horizon boards ([`promote-pipeline-unified.md`](promote-pipeline-unified.md) / FDB-129): primary season board → confirmation season → optional N6 SE when claiming chips / H. Control and treatment differ by **one** policy flag. Report against the **reference board** (§4).
+Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](archive/promote-pipeline-unified.md) / FDB-129): primary season board → confirmation season → optional N6 SE when claiming chips / H. Control and treatment differ by **one** policy flag. Report against the **reference board** (§4).
 
 ### 2.4 Provisional / confirmed keeps (as of 2026-11-23)
 
 | Keep | Status | Notes |
 |---|---|---|
-| Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`defcon-rate-confirm.md`](defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
-| Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`price-forecast-confirm.md`](price-forecast-confirm.md). Live default stays. |
-| CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`cs-only-player-rmse-promote.md`](cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
+| Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
+| Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md). Live default stays. |
+| CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
 
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
 
@@ -135,7 +135,7 @@ Live `fplt plan` keeps `HighsSolveOptions.open_fpl_defaults()` (600s, gap `1e-3`
 
 ## 6. North-star alignment
 
-- RMSE headline for mean-seeking boards; MAE secondary ([`evaluation-north-star.md`](evaluation-north-star.md), [`w9-mae-rmse-reading.md`](w9-mae-rmse-reading.md)).
+- RMSE headline for mean-seeking boards; MAE secondary ([`evaluation-north-star.md`](evaluation-north-star.md), [`archive/w9-mae-rmse-reading.md`](archive/w9-mae-rmse-reading.md)).
 - `lgbm_direct_v1` trains with LightGBM `objective: regression` (L2); `metric: mae` is monitoring only — do not describe it as an MAE-objective median model.
 - Decision-sim bars are **points-at-rank** under reference-board rules (anchor **2400** ≈ OR ~573k in 2024-25; **2235** in 2025-26). See [`evaluation-north-star.md`](evaluation-north-star.md) §2.
 
@@ -178,7 +178,7 @@ Enforced in `fplt.backtest.promote_eval.EvalSpec` / `decisions_claim_failures` (
 - Forecast claim whose `question` / `description` / `change.notes` / `report.title` names `season points`, `squad points`, `mean ppg`, or `realised points` while decisions is off → fail (reword or flip the claim).
 - Equivalence kinds cannot take `claim: squad_points`.
 
-**Not this gate:** decision-**policy** levers (`force_play`, `DEFAULT_PLAN_HORIZON`, chip arm, lineup reopt, sell-on). Those are chip-board / `fplt sim-season` A/Bs, not ModelSpec EvalSpecs — see [`promote-pipeline-unified.md`](promote-pipeline-unified.md). Promote-eval’s decisions suite remains the chips-off-shaped bridge for ModelSpec season-points claims (P4).
+**Not this gate:** decision-**policy** levers (`force_play`, `DEFAULT_PLAN_HORIZON`, chip arm, lineup reopt, sell-on). Those are chip-board / `fplt sim-season` A/Bs, not ModelSpec EvalSpecs — see [`archive/promote-pipeline-unified.md`](archive/promote-pipeline-unified.md). Promote-eval’s decisions suite remains the chips-off-shaped bridge for ModelSpec season-points claims (P4).
 
 **Wiring:** scaffold `configs/evals/example_model_squad_points.yaml`. Existing real EvalSpecs on main are forecast claims (`decisions: false`); none asserted season points, so none were flipped.
 

@@ -1,5 +1,5 @@
 # Position-weighted blend of production DC + LGBM-with-probs (FDB-245).
-# Equal-weight combine already DROPPED (forecast-combine-promote.md) — do not
+# Equal-weight combine already DROPPED (archive/forecast-combine-promote.md) — do not
 # relaunch that arm. This revisit keeps the position priors (DC heavier on
 # GKP/DEF; LGBM heavier on MID/FWD) and swaps the ranking member to
 # lgbm_probs_v1 so blended p_haul / p_60 are non-null when LGBM contributes.

@@ -60,4 +60,4 @@ gates:
 
 report:
   title: "Prematch de-vig 1X2 prior vs dc_layered_v4 (strict PIT)"
-  store_doc: prematch-1x2-prior-promote.md
+  store_doc: archive/prematch-1x2-prior-promote.md

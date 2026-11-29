@@ -388,7 +388,7 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 | Modal Secret with `fplt-agent` R2 keys | Object Read on `fplt-data`; Read & Write on `fplt-lab` | Yearly with R2 tokens |
 | Cloud-agent env (same agent token) | Same permissions; never write to `fplt-data` | Yearly |
 
-Token layout: `docs/proposals/r2-data-bucket-plan.md` §2.3. After rotating R2,
+Token layout: `docs/archive/proposals/r2-data-bucket-plan.md` §2.3. After rotating R2,
 bump `next_due` for `r2-tokens` (and usually `ntfy-and-heartbeats`) in
 `configs/ops/secret_rotation.yaml`.
 

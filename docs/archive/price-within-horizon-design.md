@@ -132,12 +132,12 @@ Out of scope for first PRs: CLI flags, Dagster assets, EvalSpec, chip-board args
 
 ## 7. Promote (deferred)
 
-Do **not** run the H2H season-points board until FDB-205 writes keep/drop (`docs/price-dynamics-sell-on-promote.md` or coordinator). Then:
+Do **not** run the H2H season-points board until FDB-205 writes keep/drop (`docs/archive/price-dynamics-sell-on-promote.md` or coordinator). Then:
 
 1. Control = as-of sell-on + flat within-horizon (post-205 baseline).
 2. Treatment = same + `mean_gw_delta` forecasts in `plan_squad`.
 3. Gates: season pts ≥ control on 2025-26 and 2024-25; document PIT.
-4. Write `docs/price-within-horizon-promote.md`; flip only inside plan/price modules + design §7/§10.
+4. Write `docs/archive/price-within-horizon-promote.md`; flip only inside plan/price modules + design §7/§10.
 
 ---
 
