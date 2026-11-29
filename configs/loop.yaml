@@ -24,3 +24,7 @@ signal_q_max: 0.1
 
 # Oracle-gain metric used for component shares in approx EV.
 oracle_share_metric: mse_mean
+
+# Stage-1 screening Monte Carlo count (toolkit §4 / loop PR 5).
+# Null = use production n_sims. Stage 2 always uses production.
+stage1_n_sims: 2000
