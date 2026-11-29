@@ -17,7 +17,7 @@ RunType = Literal["predict", "plan", "eval", "component"]
 RunStatus = Literal["running", "succeeded", "failed"]
 SquadMode = Literal["real", "virtual"]
 LineRole = Literal["primary", "candidate", "shadow_predict"]
-ExperimentFlavour = Literal["comparison", "ab"]
+ExperimentFlavour = Literal["comparison", "ab", "proposal"]
 ArmRole = Literal["control", "treatment", "baseline"]
 ExperimentEventKind = Literal[
     "submitted",
@@ -289,6 +289,11 @@ class ExperimentManifest(BaseModel):
     batch_id: str | None = None
     eval_spec: str | None = None
     eval_spec_hash: str | None = None
+    # ``proposal`` flavour: the ProposalSpec file stem and the SHA-256 of its
+    # canonical payload, frozen at submit. The pre-registered DecisionSpec
+    # lives under ``gates["decision"]`` (read by ``load_frozen_decision``).
+    proposal_spec: str | None = None
+    proposal_hash: str | None = None
     arms: list[ExperimentArm] = Field(min_length=1)
     build_id: str | None = None
     windows: list[ExperimentWindow] = Field(min_length=1)
@@ -327,6 +332,15 @@ class ExperimentManifest(BaseModel):
     def _ab_requires_eval(self) -> ExperimentManifest:
         if self.flavour == "ab" and not (self.eval_spec and self.eval_spec_hash):
             raise ValueError("ab experiments require eval_spec and eval_spec_hash")
+        if self.flavour == "proposal":
+            if not (self.proposal_spec and self.proposal_hash):
+                raise ValueError(
+                    "proposal experiments require proposal_spec and proposal_hash"
+                )
+            if "decision" not in self.gates:
+                raise ValueError("proposal experiments require gates['decision']")
+        elif self.proposal_spec or self.proposal_hash:
+            raise ValueError("proposal_spec / proposal_hash require flavour=proposal")
         names = [arm.arm for arm in self.arms]
         if len(names) != len(set(names)):
             raise ValueError("arm names must be unique")
