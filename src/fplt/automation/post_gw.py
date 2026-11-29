@@ -112,6 +112,8 @@ class AnalysisContext:
         model_id: Primary model id whose forecasts are analysed.
         line: Primary decision line name.
         n_scored_gws: Scored gameweeks in the season-to-date history.
+        forecast_scores: This GW's ``ForecastScoresSchema`` rows (earlier
+            GWs are read from prior post_gw runs by the drivers).
     """
 
     data_dir: Path
@@ -119,6 +121,7 @@ class AnalysisContext:
     model_id: str
     line: str
     n_scored_gws: int
+    forecast_scores: pl.DataFrame | None = None
 
 
 AnalysisDriver = Callable[[AnalysisContext], pl.DataFrame]
@@ -126,13 +129,17 @@ AnalysisDriver = Callable[[AnalysisContext], pl.DataFrame]
 
 
 def resolve_error_attribution_driver() -> AnalysisDriver | None:
-    """Return the default error-attribution driver (none until #486 lands)."""
-    return None
+    """Return the live oracle-gain attribution driver (#495)."""
+    from fplt.loop.post_gw_drivers import error_attribution_driver  # noqa: PLC0415
+
+    return error_attribution_driver
 
 
 def resolve_signal_screen_driver() -> AnalysisDriver | None:
-    """Return the default signal-screen driver (none until #487 lands)."""
-    return None
+    """Return the live PIT signal-screen driver (#495)."""
+    from fplt.loop.post_gw_drivers import signal_screen_driver  # noqa: PLC0415
+
+    return signal_screen_driver
 
 
 def _run_driver(
@@ -422,6 +429,7 @@ def run_post_gw(
         model_id=model_id,
         line=primary.line,
         n_scored_gws=history.select(pl.col("gw").n_unique()).item(),
+        forecast_scores=forecast_scores,
     )
     err_attr = _run_driver(
         "error_attribution",
