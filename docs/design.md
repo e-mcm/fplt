@@ -47,7 +47,7 @@ Non-goals (for now): mini-league rival modelling, real-time in-match updates. Ga
 | Score model | `scipy` | Dixon-Coles via MLE |
 | ML models | `lightgbm` | |
 | Optimiser | `highspy` (HiGHS) | |
-| Experiment comparison | Parquet backtest ledger + Streamlit leaderboard app | No MLflow initially (§7.5) |
+| Experiment comparison | Parquet backtest ledger + `fplt ui` | No MLflow initially (§7.5) |
 | Tests | `pytest`, `hypothesis`, `pytest-cov` | Coverage Gutters in VS Code reads `coverage.xml` |
 | Lint / types | `ruff` (lint + format), `pyright` | |
 | Task tracking | GitHub Issues + milestones (§11) | |
@@ -580,9 +580,9 @@ External — **OpenFPL** (github.com/daniegr/OpenFPL, MIT):
 
 Prefer an existing library when it already does about 90% of the job. For promote-eval, none does. [`mlflow.models.evaluate`](https://mlflow.org/docs/latest/ml/evaluation/) is the closest: one fitted pyfunc, one static frame, optional `baseline_model`, and `MetricThreshold`. Deepchecks' `ModelComparisonSuite` is the same shape (fitted scikit-learn models, one test set, MAE/RMSE/R²). Neither walks gameweeks, refits on a deadline, nor knows coverage or `available_at`. The walk-forward, the slices, and the component metrics already live in `fplt compare`, `eval-components`, and `fplt decisions`; the runner calls those. The ledger stays the metric store. The walk-forward stays ours. The paired test does not: Diebold–Mariano / Giacomini–White via `statsmodels` (OLS, HAC) and a stationary bootstrap, SPA, and the model confidence set via `arch`. Those two dependencies are the statistics layer in [`docs/feature-eval-pipeline.md`](feature-eval-pipeline.md) §9. They are not a runner and not a second store. A scoreline-lab design that tracked runs in local MLflow was discarded; its follow-up is folded into that doc (§17) as equivalence levers, `extends`, and the history rating prior. M10 removed the `mlflow` dependency; do not add it back for a scalar UI. Do not add OmegaConf or `joblib` for forks or the ledger cache.
 
-### 7.7 Leaderboard app
+### 7.7 Results UI
 
-`apps/leaderboard.py` (Streamlit), reading only the ledger: model leaderboard by metric, filters for season/horizon/position, calibration plots, per-GW decision-quality curves, and side-by-side player predictions for a chosen GW.
+`fplt ui` / `make ui` (Streamlit at `src/fplt/ui/app.py`), reading local `$FPLT_DATA_DIR` only (no writes): **Overview**, **This week**, and **Last week** views over the prediction ledger and official runs. Bind to localhost.
 
 ### 7.8 Live percentile (overall-league points-at-rank)
 
@@ -667,7 +667,7 @@ Live unattended models and planner horizon come from `configs/ops/production.yam
 
 - Secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) load from `~/.config/fplt/env` (or `FPLT_ENV_FILE`) via `deploy/launchd/run-with-env.sh` / `Settings`. Operator steps: `deploy/README.md`.
 - Post-downtime one-shot: `make ops-catchup` / `fplt ops-catchup` runs fetch → restage → Understat/API-Football ingest → `catch_up` → status. Regular cadence: `make ops-tick` / `fplt ops-tick` (also GHA). Alert → one-command fix, season rollover, and hand-run GW: `docs/ops-runbook.md`.
-- Multi-model eval: `make eval-board SEASON=2024-25` (`fplt.backtest.eval_board`) runs walk-forward backtests for `rolling_mean_v1`, `ep_next_v1`, `dc_layered_v1`, `dc_layered_v2`, `dc_layered_v3`, `dc_layered_v4`, and `lgbm_direct_v1` into the prediction ledger for `make leaderboard`. OpenFPL (`openfpl_v1`) is optional — include it with `--with-openfpl`, `--openfpl-model-dir`, or a `model_dir` other than the fetched default checkout, and only for seasons from 2024-25 onwards. Live `fplt predict` refuses to record an all-zero frame. Walk-forward backtests still record a cold start, such as a rolling mean before any appearances.
+- Multi-model eval: `make eval-board SEASON=2024-25` (`fplt.backtest.eval_board`) runs walk-forward backtests for `rolling_mean_v1`, `ep_next_v1`, `dc_layered_v1`, `dc_layered_v2`, `dc_layered_v3`, `dc_layered_v4`, and `lgbm_direct_v1` into the prediction ledger (viewed via `fplt ui` / `make ui`). OpenFPL (`openfpl_v1`) is optional — include it with `--with-openfpl`, `--openfpl-model-dir`, or a `model_dir` other than the fetched default checkout, and only for seasons from 2024-25 onwards. Live `fplt predict` refuses to record an all-zero frame. Walk-forward backtests still record a cold start, such as a rolling mean before any appearances.
 - Fair compare (CLI): `make compare-models SEASON=2024-25` / `uv run fplt compare …` runs the same core set under shared windows in walk-forward and fixed-parameter modes and writes `$FPLT_DATA_DIR/compare/.../summary.json` (see §7.1).
 - Component eval (CLI): `make eval-components SEASON=2024-25` / `uv run fplt eval-components …` walk-forwards scoreline RPS/log-loss/CS Brier (Dixon-Coles vs Poisson vs `odds_poisson_v1` / `odds_1x2_v1`), minutes Brier on P(played) and P(≥60) sliced by `source`, involvement goal-share MAE, and an optional `n_sims` stability sweep for `dc_layered_v1`. Writes `$FPLT_DATA_DIR/component_eval/.../summary.json` (see §7.3). Other/haul board: `make other-measure SEASON=2024-25` / `uv run fplt other-measure …` (see §7.3).
 - Error attribution (toolkit §1.1): `fplt.backtest.error_attribution` one-at-a-time **oracle gain** per component (`minutes` / `scoreline` / `involvement` / `other`) — replace that component's simulated inputs with realised values, re-score RPS / log score / MSE of the mean on the points PMF, and emit an `error_attribution` table (`schemas/error_attribution.py`) by season, GW, position and price band with block-bootstrap-by-GW CIs. Control scores prefer `forecast_scores` when present; otherwise run `points_pmf` ⋈ ledger outcomes via `scores_from_ledger_and_pmf`.
@@ -778,8 +778,8 @@ fplt/
 │   │   └── external/openfpl.py
 │   ├── backtest/                # walk-forward, ledger, metrics, Measure, component_experiment (§2.4), decision_engine (§2.5), two_stage_screening (§2.6), sweeps (§2.7)
 │   ├── optimise/
+│   ├── ui/                      # `fplt ui` / `make ui` (Streamlit; §7.7)
 │   └── cli.py                   # `fplt backtest`, `fplt compare`, `fplt predict`, ...
-├── apps/leaderboard.py
 ├── external/openfpl/            # isolated env; ensemble fetched into OpenFPL/
 ├── deploy/{launchd/, docker-compose.yml}
 └── tests/{unit/, contracts/, integration/, fixtures/}
@@ -813,6 +813,6 @@ These are settled. Change them here before changing the code.
 
 1. **Training window.** Train from the 2021-22 season onward.
 2. **Snapshot / durable storage.** Cloudflare R2 buckets `fplt-data` (official: raw, curated, official runs, pointers) and `fplt-lab` (adhoc / experiment / benchmark runs). Every object is written once and kept forever (no lifecycle expiry). The orphan `snapshots` git branch remains as a read-only archive after cut-over; during dual-write, capture jobs write both R2 and the branch. Details: §4.3, §4.5; rollout (archived): [`archive/proposals/data-rollout-plan.md`](archive/proposals/data-rollout-plan.md).
-3. **Leaderboard.** Streamlit (`apps/leaderboard.py`).
+3. **Results UI.** Streamlit via `fplt ui` / `make ui` (`src/fplt/ui/app.py`). The old `apps/leaderboard.py` Streamlit board is gone (#458).
 4. **Experiment tracking.** No MLflow, Deepchecks, Giskard, Evidently, Feast, or TFX as the promote-eval runner. Reconsidered against a "use it at ~90%" bar: those APIs score one fitted model on one static frame. The walk-forward and the parquet ledger stay the implementation. Paired intervals use `statsmodels` and `arch`; they are not the runner (§7.6).
 5. **Minutes model.** v1 draws each player's minutes independently. v2 may soft-project expected starters toward ~11 in the distribution. `logistic_blend` (default 0.5) weights logistic P(start) vs the multi-window empirical rate. Rolling shares skip injury/suspension zeros (PIT status at deadline); `return_ramp_games` (default 2) recovers minutes after injury absences (suspension-only streaks skip the ramp); logistic `games_since_return` / `absence_length` still apply. All-comp rest / `games_last_7d` merge PIT `competition_fixtures` (API-Football cups/Europe) with FPL fixtures when staged. `dc_layered_v4` also applies a hard 11-starter draw constraint per team-fixture via `enforce_hard_starters`, keeping exactly one GK when any GK is eligible. FPL availability gating stays on in production (`use_availability_gate`; board-only off-fork `dc_layered_noavail_v1`) and is horizon-aware: this-round chance at step 0, next-round at step ≥1, then `availability_recovery_games` (default 3) recovers toward 1.0. `calibrate_chance_flags` (default on) replaces face-value chance with snapshot-fitted play rates and scales P(≥60|start) for flagged players. Optional `use_injury_overlay` (forks `empirical_minutes_v2_injuries` / `dc_layered_injuries_v1`) soft/hard-downgrades from staged `player_injuries` (player-level tags recover on the same curve; fixture-scoped bans stay hard). Optional near-deadline predicted-XI override (`predicted_xi`; fork `dc_layered_predicted_xi_v1`) mixes P(start) toward staged `predicted_lineups` inside a kickoff window. Injury and predicted-XI overlays stay off in production — neither changes `PRODUCTION_MODELS`.

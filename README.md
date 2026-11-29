@@ -14,7 +14,7 @@ Fantasy Premier League points prediction and team selection.
 ```
 FPL API ─(GitHub Actions snapshots)─► raw ─► staged ─► features ─► models ─► predictions ─► optimiser ─► plan
                                                                      │
-                                              backtests ──► ledger ──┴──► leaderboard app
+                                              backtests ──► ledger ──┴──► fplt ui
 ```
 
 - **Predictors** all implement one `PointsPredictor` interface: layered models (score model + minutes + involvement + other points, combined by simulation), all-in-one models, baselines, and external adapters.
@@ -85,14 +85,13 @@ Logged-in next-deadline actions (production model, not a guessed season/GW, and 
 | Apply plan to FPL (POST) | `make apply SEASON=2025-26 GW=10 CONFIRM=1` (needs `FPLT_FPL_API_TOKEN`) |
 | Store live-team token from browser | `uv run fplt auth from-browser --entry-id …` (reads localStorage → `~/.config/fplt/env`) |
 | Store live-team token (manual paste) | `uv run fplt auth set --entry-id …` |
-| Leaderboard app | `make leaderboard` |
-| Results UI (overview; localhost) | `make ui` or `uv run fplt ui` — also `uv run streamlit run src/fplt/ui/app.py --server.address localhost` |
+| Results UI (Overview / This week / Last week; localhost) | `make ui` or `uv run fplt ui` — also `uv run streamlit run src/fplt/ui/app.py --server.address localhost` |
 
 With `FPLT_ENTRY_ID` set, `make plan` / `fplt plan` derive the squad from public endpoints (or authoritative `my-team` when `FPLT_FPL_API_TOKEN` is valid). The token is required only for `fplt apply --confirm`. `--entry-json` still wins over the API. `--rebuild` ignores current ownership and drafts a full fifteen with budget = bank + selling prices (same funds as a wildcard). Default model for `make plan` is `dc_layered_v4` (same as `configs/ops/production.yaml`); pass `MODEL=` to override. `SEASON` / `GW` on that target are required and are **not** “whatever is next” — resolve them ([`docs/next-gw-actions.md`](docs/next-gw-actions.md)). Live planning defaults to **optimised chips** (season scheduler → MILP, `DEFAULT_LIVE_CHIP_ARM`); pass `--chip-arm off` for chips-off. Horizon stays H=3.
 
 ## Adding things
 
-- **A model**: implement the contract (or components), register it with `@register_model`, add a YAML spec to `configs/models/`. It appears as Dagster assets and on the leaderboard automatically after a backtest.
+- **A model**: implement the contract (or components), register it with `@register_model`, add a YAML spec to `configs/models/`. After a backtest it lands in the prediction ledger (viewable via `fplt ui`).
 - **A feature**: add a registered function under `src/fplt/features/` with a version. Change its logic → bump the version.
 - **A season**: add `configs/scoring/<season>.yaml` and the season partition.
 
@@ -102,15 +101,14 @@ With `FPLT_ENTRY_ID` set, `make plan` / `fplt plan` derive the squad from public
 configs/         model specs, scoring, chips, ops, evals (+ README)
 docs/            design + focused companions (see docs/README.md)
 scripts/         standalone capture / bootstrap (GHA + make targets)
-src/fplt/        library: data, schemas, features, scoring, models, backtest, optimise, orchestration
-apps/            Streamlit leaderboard
+src/fplt/        library: data, schemas, features, scoring, models, backtest, optimise, ui, orchestration
 external/        isolated environments for external models (OpenFPL)
 deploy/          launchd service templates, docker-compose (see deploy/README.md)
 tests/           unit, contracts (incl. leakage), integration, recorded fixtures
 data/            default $FPLT_DATA_DIR layout notes (contents gitignored)
 ```
 
-Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. `apps/` is a single Streamlit entry (`make leaderboard`).
+Most of those directories have a short README (or `docs/` index) aimed at humans and coding agents: purpose, entrypoints, invariants, and where not to wander. Local results UI: `make ui` / `fplt ui`.
 
 ## Data
 

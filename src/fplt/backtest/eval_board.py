@@ -1,8 +1,8 @@
 """Multi-model walk-forward eval into the prediction ledger.
 
-Runs the core leaderboard set (baselines, layered, LightGBM) for one season
-and optionally OpenFPL when configured. Afterward ``make leaderboard`` reads
-the same ledger. This is not a CI quality gate.
+Runs the core model set (baselines, layered, LightGBM) for one season
+and optionally OpenFPL when configured. Afterward ``make ui`` / ``fplt ui``
+reads the same ledger. This is not a CI quality gate.
 """
 
 from __future__ import annotations
