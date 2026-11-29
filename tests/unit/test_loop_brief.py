@@ -724,3 +724,131 @@ def test_line_gap_without_ci_skipped() -> None:
     )
     brief = build_brief(season=_SEASON, gw=10, config=_cfg(), line_comparison=cmp)
     assert brief.gaps == []
+
+
+def test_scan_skips_corrupt_manifest(tmp_path: Path) -> None:
+    from fplt.loop.brief import _scan_post_gw_manifests
+
+    bad = tmp_path / "runs" / "run=corrupt01"
+    bad.mkdir(parents=True)
+    (bad / "_SUCCESS").write_text("", encoding="utf-8")
+    (bad / "manifest.json").write_text("{not-json", encoding="utf-8")
+    assert _scan_post_gw_manifests(tmp_path) == []
+
+
+def test_loop_cli_without_subcommand_exits() -> None:
+    from types import SimpleNamespace
+
+    from fplt.cli import _loop
+
+    with pytest.raises(SystemExit) as excinfo:
+        _loop(SimpleNamespace(loop_command=None))
+    assert excinfo.value.code == 2
+
+
+def test_loop_brief_cli_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from fplt.cli import _loop
+    from fplt.schemas.loop_brief import LoopBrief
+
+    written = LoopBrief(season=_SEASON, gw=10, run_id="r1", gaps=[])
+
+    def fake_run(
+        data_dir: Path,
+        *,
+        season: str,
+        gw: int,
+        config: object | None = None,
+        manifests: object | None = None,
+    ) -> LoopBrief:
+        assert data_dir == tmp_path
+        assert season == _SEASON
+        assert gw == 10
+        return written
+
+    monkeypatch.setattr("fplt.loop.brief.run_loop_brief", fake_run)
+    _loop(
+        SimpleNamespace(
+            loop_command="brief",
+            season=_SEASON,
+            gw=10,
+            data_dir=tmp_path,
+            config=None,
+        )
+    )
+    out = capsys.readouterr().out
+    assert "brief.json" in out
+    assert "run=r1" in out
+
+
+def test_loop_brief_cli_missing_run_exits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from fplt.cli import _loop_brief
+
+    monkeypatch.setattr(
+        "fplt.loop.brief.run_loop_brief",
+        lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError("no post_gw")),
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        _loop_brief(
+            SimpleNamespace(
+                season=_SEASON,
+                gw=1,
+                data_dir=tmp_path,
+                config=None,
+            )
+        )
+    assert excinfo.value.code == 1
+    assert "no post_gw" in capsys.readouterr().err
+
+
+def test_loop_brief_cli_uses_settings_data_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from fplt.cli import _loop_brief
+    from fplt.schemas.loop_brief import LoopBrief
+    from fplt.settings import Settings
+
+    monkeypatch.setattr(
+        "fplt.cli.get_settings",
+        lambda: Settings(data_dir=tmp_path),
+    )
+    monkeypatch.setattr(
+        "fplt.loop.brief.run_loop_brief",
+        lambda data_dir, **_k: LoopBrief(season=_SEASON, gw=3, run_id=None, gaps=[]),
+    )
+    _loop_brief(SimpleNamespace(season=_SEASON, gw=3, data_dir=None, config=None))
+    assert "GW3" in capsys.readouterr().out
+
+
+def test_main_dispatches_loop_brief(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.cli import main
+    from fplt.schemas.loop_brief import LoopBrief
+
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "fplt.loop.brief.run_loop_brief",
+        lambda *_a, **_k: LoopBrief(season=_SEASON, gw=7, run_id="x", gaps=[]),
+    )
+    main(
+        ["loop", "brief", "--season", _SEASON, "--gw", "7", "--data-dir", str(tmp_path)]
+    )
+    assert "GW7" in capsys.readouterr().out
