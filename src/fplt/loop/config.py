@@ -26,6 +26,7 @@ class LoopConfig(BaseModel):
     max_holdout_touches: int = Field(ge=1, default=10)
     signal_q_max: float = Field(ge=0.0, le=1.0, default=0.1)
     oracle_share_metric: str = "mse_mean"
+    stage1_n_sims: int | None = Field(default=2000, ge=1)
 
     @field_validator("oracle_share_metric")
     @classmethod

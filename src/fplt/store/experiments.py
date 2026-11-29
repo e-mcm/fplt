@@ -38,7 +38,9 @@ from fplt.schemas.manifests import (
     ExperimentWindow,
     RunManifest,
 )
+from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.runs import detect_host, mint_run_id
+from fplt.utils.frames import require_dataframe
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +323,7 @@ def write_experiment_results(
     arm_metrics: pl.DataFrame | None = None,
     paired: pl.DataFrame | None = None,
     per_unit: pl.DataFrame | None = None,
+    screen: pl.DataFrame | None = None,
     verdict: ExperimentVerdict | None = None,
     report_md: str | None = None,
 ) -> Path:
@@ -332,6 +335,8 @@ def write_experiment_results(
         arm_metrics: Optional ``ArmMetricsSchema`` rows.
         paired: Optional ``PairedMetricsSchema`` rows.
         per_unit: Optional ``PerUnitDiffSchema`` rows.
+        screen: Optional ``TwoStageScreenSchema`` rows (stage-1 / stage-2
+            funnel with BH q-values) under ``results/screen.parquet``.
         verdict: Optional computed verdict JSON.
         report_md: Optional ``report.md`` body.
 
@@ -350,6 +355,9 @@ def write_experiment_results(
     if per_unit is not None:
         checked = PerUnitDiffSchema.validate(per_unit)
         _write_parquet_once(root / "per_unit.parquet", checked)
+    if screen is not None:
+        checked = TwoStageScreenSchema.validate(screen)
+        _write_parquet_once(root / "screen.parquet", checked)
     if verdict is not None:
         path = root / "verdict.json"
         if path.exists():
@@ -361,6 +369,60 @@ def write_experiment_results(
             raise FileExistsError(path)
         path.write_text(report_md, encoding="utf-8")
     return root
+
+
+def stage1_arm_dir(data_dir: Path, experiment_id: str, arm: str) -> Path:
+    """Per-arm stage-1 scratch dir ``…/stage1/arm=<arm>/`` (resume markers)."""
+    return experiment_dir(data_dir, experiment_id) / "stage1" / f"arm={arm}"
+
+
+def is_stage1_arm_complete(data_dir: Path, experiment_id: str, arm: str) -> bool:
+    """Return whether stage-1 results for ``arm`` are already on disk."""
+    marker = stage1_arm_dir(data_dir, experiment_id, arm) / _SUCCESS
+    return marker.is_file()
+
+
+def mark_stage1_arm_complete(
+    data_dir: Path,
+    experiment_id: str,
+    arm: str,
+    *,
+    arm_metrics: pl.DataFrame | None = None,
+) -> Path:
+    """Write-once per-arm stage-1 marker (and optional metrics parquet).
+
+    Args:
+        data_dir: Local data root.
+        experiment_id: Target experiment.
+        arm: Arm name.
+        arm_metrics: Optional single-arm ``ArmMetricsSchema`` rows.
+
+    Returns:
+        The per-arm stage-1 directory.
+
+    Raises:
+        FileExistsError: The arm was already marked complete.
+    """
+    root = stage1_arm_dir(data_dir, experiment_id, arm)
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / _SUCCESS
+    if marker.exists():
+        raise FileExistsError(marker)
+    if arm_metrics is not None:
+        checked = ArmMetricsSchema.validate(arm_metrics)
+        _write_parquet_once(root / "arm_metrics.parquet", checked)
+    marker.write_text("", encoding="utf-8")
+    return root
+
+
+def load_stage1_arm_metrics(
+    data_dir: Path, experiment_id: str, arm: str
+) -> pl.DataFrame | None:
+    """Load per-arm stage-1 metrics when present; else ``None``."""
+    path = stage1_arm_dir(data_dir, experiment_id, arm) / "arm_metrics.parquet"
+    if not path.is_file():
+        return None
+    return require_dataframe(ArmMetricsSchema.validate(pl.read_parquet(path)))
 
 
 def submit_experiment(
@@ -604,12 +666,16 @@ __all__ = [
     "fold_experiment_status",
     "frozen_gates",
     "hash_eval_spec_payload",
+    "is_stage1_arm_complete",
     "list_experiment_ids",
     "load_experiment_events",
     "load_experiment_manifest",
+    "load_stage1_arm_metrics",
+    "mark_stage1_arm_complete",
     "mint_batch_id",
     "mint_experiment_id",
     "resolve_or_create_arm_run",
+    "stage1_arm_dir",
     "submit_experiment",
     "write_batch_manifest",
     "write_experiment_manifest",

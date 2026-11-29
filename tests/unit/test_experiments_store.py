@@ -19,6 +19,7 @@ from fplt.schemas.manifests import (
     ExperimentVerdict,
     ExperimentWindow,
 )
+from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.experiments import (
     append_experiment_event,
     arm_reuse_key,
@@ -28,7 +29,10 @@ from fplt.store.experiments import (
     fold_experiment_status,
     frozen_gates,
     hash_eval_spec_payload,
+    is_stage1_arm_complete,
     load_experiment_manifest,
+    load_stage1_arm_metrics,
+    mark_stage1_arm_complete,
     mint_batch_id,
     mint_experiment_id,
     resolve_or_create_arm_run,
@@ -337,3 +341,76 @@ def test_results_registry_accepts_experiment_id() -> None:
         experiment_id="exp_20261126T120000Z_aaaaaa",
     )
     assert entry.experiment_id is not None
+
+
+def test_write_screen_and_stage1_arm_resume(tmp_path: Path) -> None:
+    """screen.parquet + per-arm stage-1 markers are write-once / resume-safe."""
+    exp_id = "exp_20261126T120000Z_scr001"
+    submit_experiment(
+        tmp_path,
+        flavour="comparison",
+        question="stage1 screen?",
+        arms=[_arm("control"), _arm("blend", role="treatment")],
+        windows=[_window()],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="b" * 64,
+        gates={},
+        submitted_by="test",
+        host="test",
+        experiment_id=exp_id,
+        submitted_at=_TS,
+        stage1_n_sims=2000,
+        production_n_sims=10_000,
+    )
+    arm_metrics = pl.DataFrame(
+        {
+            "arm": ["control", "blend"],
+            "window": ["primary", "primary"],
+            "metric": ["brier_60", "brier_60"],
+            "value": [0.2, 0.15],
+            "se": [None, None],
+            "n": [10, 10],
+            "stage": ["components", "components"],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    screen = pl.DataFrame(
+        {
+            "arm": ["control", "blend"],
+            "stop_stage": ["control", "stage1"],
+            "stop_reason": ["control", "stage1_fail"],
+            "stage1_effect": [None, -0.01],
+            "stage1_p": [None, 0.8],
+            "stage1_q": [None, 0.8],
+            "stage1_pass": [False, False],
+            "stage2_selected": [False, False],
+            "stage2_effect": [None, None],
+            "stage2_p": [None, None],
+            "schema_version": [SCHEMA_VERSION, SCHEMA_VERSION],
+        }
+    )
+    TwoStageScreenSchema.validate(screen)
+    write_experiment_results(
+        tmp_path,
+        exp_id,
+        arm_metrics=arm_metrics,
+        screen=screen,
+    )
+    on_disk = pl.read_parquet(
+        tmp_path / "experiments" / f"exp={exp_id}" / "results" / "screen.parquet"
+    )
+    TwoStageScreenSchema.validate(on_disk)
+    with pytest.raises(FileExistsError):
+        write_experiment_results(tmp_path, exp_id, screen=screen)
+
+    assert not is_stage1_arm_complete(tmp_path, exp_id, "blend")
+    blend_rows = arm_metrics.filter(pl.col("arm") == "blend")
+    mark_stage1_arm_complete(tmp_path, exp_id, "blend", arm_metrics=blend_rows)
+    assert is_stage1_arm_complete(tmp_path, exp_id, "blend")
+    loaded = load_stage1_arm_metrics(tmp_path, exp_id, "blend")
+    assert loaded is not None
+    assert loaded.height == 1
+    assert load_stage1_arm_metrics(tmp_path, exp_id, "control") is None
+    with pytest.raises(FileExistsError):
+        mark_stage1_arm_complete(tmp_path, exp_id, "blend", arm_metrics=blend_rows)
