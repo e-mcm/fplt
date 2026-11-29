@@ -175,9 +175,10 @@ def pointer_for_build(
 
 
 #: Live-capture sources under ``raw/`` that incremental curate lists. Seasoned
-#: sources are narrowed to the current season. ``vaastav`` history (~8k player
-#: dirs per capture) is deliberately absent: only the weekly ``--full`` curate
-#: reads it (#345).
+#: sources are narrowed to the current season. ``vaastav`` (~8k player dirs per
+#: capture) is never listed object by object: only its top-level
+#: ``captured_at=`` directories are (see ``_list_live_raw``), so a new capture
+#: still reaches the incremental build and weekly ``--full`` parity holds (#345).
 _SEASONED_LIVE_SOURCES = ("fpl_api", "football_data", "understat")
 _UNSEASONED_LIVE_SOURCES = ("api_football", "touchline", "fpl_review")
 
@@ -215,6 +216,12 @@ def _list_live_raw(remote: Remote) -> list[RemoteObject]:
             RemoteObject(path=f"{prefix}/{obj.path}", size=obj.size)
             for obj in lsjson(remote, f"raw/{prefix}")
         )
+    # One dir listing (no per-object requests): each capture dir is pulled whole
+    # by ``pull_capture_dirs`` when newer than ``raw_cutoff``.
+    objects.extend(
+        RemoteObject(path=f"vaastav/{name}", size=0)
+        for name in lsf(remote, "raw/vaastav", dirs_only=True)
+    )
     return objects
 
 
