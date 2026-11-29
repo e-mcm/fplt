@@ -44,6 +44,7 @@ def build_world(
     fixtures: int = 2,
     per_side: int = 5,
     components: bool = True,
+    full_outputs: bool = False,
     seed: int = 0,
 ) -> pl.DataFrame:
     """Write a synthetic season under ``root`` and return its forecast scores.
@@ -54,6 +55,7 @@ def build_world(
         fixtures: Fixtures per gameweek.
         per_side: Players per team.
         components: Also write T-90m pointers + component tables per GW.
+        full_outputs: Also write ``scoreline_pmf`` / ``minutes_pmf`` (#523).
         seed: RNG seed.
 
     Returns:
@@ -198,7 +200,7 @@ def build_world(
         y = int(max(0, round(mu + 0.05 * r["_recent"] + rng.normal(0, 1.0))))
         scores.append(_score_row(r, mu_hat=mu, y=y))
     if components:
-        _write_components(root, stats_df, fixtures_df, gw_list)
+        _write_components(root, stats_df, fixtures_df, gw_list, full_outputs)
     return pl.DataFrame(scores, schema=empty_forecast_scores().schema)
 
 
@@ -232,6 +234,7 @@ def _write_components(
     stats: pl.DataFrame,
     fixtures: pl.DataFrame,
     gw_list: list[int],
+    full_outputs: bool = False,
 ) -> None:
     deadline = _KICK0
     for g in gw_list:
@@ -247,9 +250,14 @@ def _write_components(
             "schema_version": 1,
         }
         mins, inv, score = [], [], []
+        pmf_score: list[dict[str, object]] = []
+        pmf_mins: list[dict[str, object]] = []
         for fxr in fixtures.filter(pl.col("gw") == g).iter_rows(named=True):
             fid = int(fxr["fixture_id"])
             k = {**keys, "fixture_id": fid}
+            pmf_score.append(
+                {**k, "home_goals": 1, "away_goals": 0, "probability": 1.0}
+            )
             for tk, opp, home, eg, oeg in (
                 (fxr["team_h_key"], fxr["team_a_key"], True, 1.6, 1.0),
                 (fxr["team_a_key"], fxr["team_h_key"], False, 1.0, 1.6),
@@ -268,6 +276,8 @@ def _write_components(
             for r in stats.filter(pl.col("fixture_id") == fid).iter_rows(named=True):
                 base = {**k, "player_key": r["player_key"], "team_key": r["_tk"]}
                 mins.append({**base, "xmins": 70.0, "p_played": 0.9, "p_60": 0.7})
+                for bin_ in (60, 90):
+                    pmf_mins.append({**base, "minutes_bin": bin_, "probability": 0.5})
                 inv.append(
                     {
                         **base,
@@ -289,6 +299,9 @@ def _write_components(
         pl.DataFrame(score, schema=COMPONENT_SCORELINE_COLUMNS).write_parquet(
             comp / "scoreline.parquet"
         )
+        if full_outputs:
+            pl.DataFrame(pmf_score).write_parquet(comp / "scoreline_pmf.parquet")
+            pl.DataFrame(pmf_mins).write_parquet(comp / "minutes_pmf.parquet")
         base_dir = official_checkpoint_dir(
             root, season=SEASON, gw=g, checkpoint="T-90m"
         )
