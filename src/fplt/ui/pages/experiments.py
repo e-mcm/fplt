@@ -1,9 +1,12 @@
-"""Experiments page: results list + experiment detail (#450).
+"""Experiments page: proposals, queue, results list + detail (#450 / #451).
 
-Read-only. Proposals / Run button / queue land in #451.
+Read-only data plane; Run dispatches via the owner's local ``gh`` login
+(localhost only).
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import polars as pl
 import streamlit as st
@@ -20,23 +23,42 @@ from fplt.analysis.experiments import (
     stage1_detail_frame,
     timing_phases_frame,
 )
+from fplt.analysis.proposals_ui import proposals_panel_frame, scan_experiment_specs
 from fplt.ui.data import DashboardStore
+from fplt.ui.experiment_dispatch import (
+    DEFAULT_REF,
+    dispatch_experiment,
+    list_experiment_workflow_runs,
+    queue_rows,
+)
 from fplt.ui.renderers import Renderer, get_renderer
 
 
-def render(store: DashboardStore | None = None) -> None:
-    """Lay out the experiments results list and selected detail.
+def render(
+    store: DashboardStore | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    """Lay out proposals, queue, results list, and selected detail.
 
     Args:
         store: Optional adapter (tests inject a fixture-backed instance).
+        repo_root: Repo root for ``configs/experiments`` (tests inject).
     """
     source = store if store is not None else DashboardStore.from_settings()
+    root = repo_root if repo_root is not None else Path.cwd()
     st.title("Experiments")
-    st.caption(f"Read-only · data_dir=`{source.data_dir}` · localhost only · no writes")
+    st.caption(
+        f"Localhost only · data_dir=`{source.data_dir}` · "
+        "Run uses the owner's `gh` login · no remote UI"
+    )
+
+    table = get_renderer("table")
+    _render_proposals(source, root, table)
+    _render_queue(table)
 
     snapshots = source.experiment_snapshots()
     catalog = experiments_catalog_frame(snapshots)
-    table = get_renderer("table")
 
     st.subheader("Results")
     if catalog.is_empty():
@@ -58,6 +80,62 @@ def render(store: DashboardStore | None = None) -> None:
         st.warning(f"Experiment `{selected}` is no longer on disk.")
         return
     _render_detail(snap, table)
+
+
+def _render_proposals(source: DashboardStore, repo_root: Path, table: Renderer) -> None:
+    st.subheader("Proposals")
+    briefs = source.loop_briefs()
+    specs = scan_experiment_specs(repo_root)
+    panel = proposals_panel_frame(briefs, specs)
+    if panel.is_empty():
+        st.write(
+            "No brief gaps or `configs/experiments/*.yaml` specs yet. "
+            "Pull a post_gw brief or add a proposal YAML."
+        )
+        return
+    _show_table(table(panel))
+
+    options = _runnable_specs(panel)
+    if not options:
+        st.caption("No validated specs available to Run.")
+        return
+
+    pick = st.selectbox("Spec to run", options, index=0, key="exp_run_spec")
+    if st.button("Run", type="primary", key="exp_run_button"):
+        result = dispatch_experiment(str(pick), ref=DEFAULT_REF)
+        if result.ok:
+            st.success(f"Dispatched `{pick}` on ref=`{DEFAULT_REF}`.")
+            if result.stdout:
+                st.code(result.stdout)
+        else:
+            st.error(
+                f"Dispatch failed (exit {result.returncode}): "
+                f"{result.stderr or result.stdout or 'see `gh` login / workflow'}"
+            )
+            st.code(" ".join(result.argv))
+
+
+def _runnable_specs(panel: pl.DataFrame) -> list[str]:
+    """Unique spec paths whose validation status starts with ``ok``."""
+    if panel.is_empty() or "spec" not in panel.columns:
+        return []
+    ok = panel.filter(
+        pl.col("spec").is_not_null() & pl.col("validation").str.starts_with("ok")
+    )
+    return list(dict.fromkeys(str(p) for p in ok["spec"].to_list() if p))
+
+
+def _render_queue(table: Renderer) -> None:
+    st.subheader("Queue / running")
+    runs = list_experiment_workflow_runs(limit=20)
+    rows = queue_rows(runs)
+    if not rows:
+        st.write(
+            "No workflow runs listed (missing `gh`, empty queue, or "
+            "`experiment.yml` not yet on the default remote)."
+        )
+        return
+    _show_table(table(pl.DataFrame(rows)))
 
 
 def _apply_filters(catalog: pl.DataFrame) -> pl.DataFrame:
@@ -102,8 +180,8 @@ def _render_detail(snap: ExperimentSnapshot, table: Renderer) -> None:
     st.write(manifest.question)
     st.markdown("### Evidence")
     st.caption(
-        "Brief gap rows link here once proposals land (#451). "
-        f"Gap id: `{snap.gap or '—'}`."
+        "Gap rows from the weekly brief appear in Proposals above. "
+        f"Linked gap id: `{snap.gap or '—'}`."
     )
 
     st.markdown("### Arms")
