@@ -1,0 +1,189 @@
+"""Library half of the ``experiment.yml`` runner (loop #447).
+
+Everything the workflow does after ``fplt exp run`` lives here so it is tested
+without GHA: push results to ``fplt-lab`` only, update the weekly budget ledger
+(``status/experiments/budget.json``), record the idea-register status change
+(``status/experiments/register_updates.jsonl``, folded into the next proposal
+PR; experiment-loop §5) and build the ntfy one-liner.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.request import Request
+
+from fplt.automation.notify import notify
+from fplt.automation.runbook import OPS_03_WORKFLOW_FAILURE
+from fplt.data.remote import Remote, lsf, pull, push, push_replace
+from fplt.loop.ideas import load_idea_register
+from fplt.schemas.loop_budget import BudgetLedger, BudgetRun
+from fplt.schemas.manifests import ExperimentVerdict
+from fplt.store.experiments import experiment_dir, load_experiment_manifest
+
+logger = logging.getLogger(__name__)
+
+STATUS_PREFIX = "status/experiments"
+BUDGET_KEY = f"{STATUS_PREFIX}/budget.json"
+REGISTER_UPDATES_KEY = f"{STATUS_PREFIX}/register_updates.jsonl"
+_VERDICT_STATUSES = ("keep", "revert", "inconclusive")
+
+
+def iso_week_key(when: datetime) -> str:
+    """Return the ``YYYY-Www`` ISO-week key for ``when``."""
+    year, week, _ = when.isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def load_budget(path: Path) -> BudgetLedger:
+    """Load the budget ledger; a missing file is an empty ledger."""
+    if not path.is_file():
+        return BudgetLedger()
+    return BudgetLedger.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def record_run(ledger: BudgetLedger, run: BudgetRun) -> BudgetLedger:
+    """Return ``ledger`` with ``run`` appended to its ISO week."""
+    key = iso_week_key(run.finished_at)
+    weeks = {k: list(v) for k, v in ledger.weeks.items()}
+    weeks.setdefault(key, []).append(run)
+    return ledger.model_copy(update={"weeks": weeks})
+
+
+def week_minutes(ledger: BudgetLedger, now: datetime) -> float:
+    """Sum recorded runtimes in the ISO week containing ``now``."""
+    return sum(r.minutes for r in ledger.weeks.get(iso_week_key(now), []))
+
+
+def verdict_status(overall: str | None) -> str:
+    """Map a verdict label to an idea-register status (unknown → inconclusive)."""
+    if overall in _VERDICT_STATUSES:
+        return str(overall)
+    return "inconclusive"
+
+
+def register_update_row(
+    spec: str,
+    experiment_id: str,
+    overall: str | None,
+    when: datetime,
+    *,
+    register_path: Path | None = None,
+) -> dict[str, str] | None:
+    """Build one ``register_updates.jsonl`` row, or ``None`` if no idea has ``spec``.
+
+    Args:
+        spec: Spec path or stem the runner executed.
+        experiment_id: Experiment that produced the verdict.
+        overall: Verdict label (``keep`` / ``revert`` / ``inconclusive``).
+        when: Decision time (UTC).
+        register_path: Idea register override (default: the repo register).
+
+    Returns:
+        Row with ``idea_id`` / ``status`` / ``experiment_id`` / ``decided_at``,
+        or ``None`` when the register has no entry for ``spec``.
+    """
+    stem = Path(spec).stem
+    for idea in load_idea_register(register_path).ideas:
+        if idea.spec == spec or Path(idea.spec).stem == stem:
+            return {
+                "idea_id": idea.idea_id,
+                "status": verdict_status(overall),
+                "experiment_id": experiment_id,
+                "decided_at": when.isoformat(),
+            }
+    logger.warning("no idea-register entry for spec %s; skipping update", spec)
+    return None
+
+
+def format_verdict_line(experiment_id: str, spec: str, overall: str | None) -> str:
+    """Return the one-line ntfy summary, e.g. ``exp <id> (<spec>): KEEP``."""
+    label = verdict_status(overall).upper() if overall else "NO VERDICT"
+    return f"exp {experiment_id} ({Path(spec).stem}): {label}"
+
+
+def read_verdict(data_dir: Path, experiment_id: str) -> ExperimentVerdict | None:
+    """Load ``results/verdict.json`` when stage 2 wrote one."""
+    path = experiment_dir(data_dir, experiment_id) / "results" / "verdict.json"
+    if not path.is_file():
+        return None
+    return ExperimentVerdict.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def publish_experiment(
+    data_dir: Path,
+    experiment_id: str,
+    *,
+    spec: str,
+    minutes: float,
+    lab: Remote,
+    ntfy_url: str | None = None,
+    now: datetime | None = None,
+    post: Callable[[Request], object] | None = None,
+    register_path: Path | None = None,
+) -> str:
+    """Push an experiment to ``fplt-lab`` and record budget, register and ntfy.
+
+    Args:
+        data_dir: Local data root holding ``experiments/exp=<id>/``.
+        experiment_id: Finished experiment.
+        spec: Spec the runner executed (register lookup and summary).
+        minutes: Wall-clock minutes the run consumed (budget ledger).
+        lab: The ``fplt-lab`` remote, the only remote this function writes to.
+        ntfy_url: ntfy topic; ``None`` sends nothing.
+        now: Clock override (UTC).
+        post: ntfy HTTP sender override (tests).
+        register_path: Idea register override (tests).
+
+    Returns:
+        The summary line that was (or would be) sent.
+
+    Raises:
+        ValueError: ``lab`` is not a lab-kind remote (never write ``fplt-data``).
+    """
+    if lab.kind != "lab":
+        raise ValueError(f"experiment results push to the lab bucket; got {lab.kind!r}")
+    stamp = now or datetime.now(UTC)
+    manifest = load_experiment_manifest(data_dir, experiment_id)
+    push(
+        lab, experiment_dir(data_dir, experiment_id), f"experiments/exp={experiment_id}"
+    )
+    for arm in manifest.arms:
+        run = data_dir / "runs" / f"run={arm.run_id}"
+        if arm.run_id and (run / "_SUCCESS").is_file():
+            push(lab, run, f"runs/run={arm.run_id}")
+    verdict = read_verdict(data_dir, experiment_id)
+    overall = verdict.overall if verdict else None
+    status_dir = data_dir / STATUS_PREFIX
+    if lsf(lab, STATUS_PREFIX):
+        pull(lab, STATUS_PREFIX, status_dir)
+    status_dir.mkdir(parents=True, exist_ok=True)
+    budget_path = data_dir / BUDGET_KEY
+    ledger = record_run(
+        load_budget(budget_path),
+        BudgetRun(
+            experiment_id=experiment_id, spec=spec, minutes=minutes, finished_at=stamp
+        ),
+    )
+    budget_path.write_text(ledger.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    push_replace(lab, budget_path, BUDGET_KEY)
+    row = register_update_row(
+        spec, experiment_id, overall, stamp, register_path=register_path
+    )
+    if row is not None:
+        updates = data_dir / REGISTER_UPDATES_KEY
+        with updates.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
+        push_replace(lab, updates, REGISTER_UPDATES_KEY)
+    line = format_verdict_line(experiment_id, spec, overall)
+    notify(
+        ntfy_url,
+        "fplt experiment",
+        line,
+        post,
+        runbook_anchor=OPS_03_WORKFLOW_FAILURE,
+    )
+    return line
