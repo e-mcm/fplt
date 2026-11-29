@@ -1,0 +1,413 @@
+"""``fplt exp run``: submit + stage-1 component/forecast screen (#445).
+
+Freezes gates via ``submit_batch`` (catalog arm reuse), then scores stage 1
+through the component-cache / ``fplt exp component`` machinery with optional
+reduced ``n_sims`` (recorded on the manifest). Writes ``arm_metrics`` and
+``screen`` under ``experiments/exp=<id>/results/``. Re-runs skip completed
+arms (per-arm stage-1 markers + existing result tables).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from fplt.backtest.component_experiment import (
+    CONTROL_ARM,
+    CacheStats,
+    run_component_experiment,
+)
+from fplt.backtest.experiment_speed import production_n_sims_from_params
+from fplt.backtest.promote_eval import EvalSpec
+from fplt.backtest.two_stage_screening import (
+    ArmStageScore,
+    ScreeningConfig,
+    one_sided_margin_pvalue,
+    run_two_stage_screen,
+)
+from fplt.loop.config import load_loop_config
+from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
+from fplt.models.spec import load_model_specs
+from fplt.schemas.experiment_results import ArmMetricsSchema
+from fplt.schemas.two_stage_screening import TwoStageScreenSchema
+from fplt.store.experiment_submit import load_eval_ref, submit_batch
+from fplt.store.experiments import (
+    experiment_dir,
+    find_experiment_by_eval_hash,
+    hash_eval_spec_payload,
+    is_stage1_arm_complete,
+    load_experiment_manifest,
+    load_stage1_arm_metrics,
+    mark_stage1_arm_complete,
+    write_experiment_results,
+)
+from fplt.utils.frames import require_dataframe
+
+logger = logging.getLogger(__name__)
+
+# Prefer loss metrics where lower is better (control − treatment = benefit).
+_STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
+    ("components", "brier_60"),
+    ("components", "brier_played"),
+    ("prediction", "mean_rps"),
+    ("prediction", "mean_log_score"),
+)
+
+
+@dataclass(frozen=True)
+class ExpRunResult:
+    """Outcome of ``run_experiment`` (submit + stage 1)."""
+
+    batch_id: str
+    experiment_id: str
+    arm_metrics: pl.DataFrame
+    screen: pl.DataFrame
+    skipped_arms: tuple[str, ...]
+    cache: CacheStats
+    stage1_n_sims: int | None
+    production_n_sims: int | None
+    resumed: bool = False
+    phases: Mapping[str, float] = field(default_factory=dict[str, float])
+
+
+def eval_window_label(spec: EvalSpec) -> str:
+    """Map an EvalSpec window to a ``season`` / ``season:gw-gw`` string."""
+    seasons = list(spec.window.seasons)
+    if not seasons:
+        raise ValueError(f"EvalSpec {spec.name!r} has empty window.seasons")
+    season = seasons[0]
+    from_gw = int(spec.window.from_gw)
+    to_gw = int(spec.window.to_gw)
+    if from_gw == 1 and to_gw == 38 and len(seasons) == 1:
+        return season
+    return f"{season}:{from_gw}-{to_gw}"
+
+
+def stage1_component_slot(spec: EvalSpec) -> str:
+    """Resolve the layered slot scored at stage 1.
+
+    Prefers ``change.slot``; otherwise ``minutes`` when the control is layered.
+
+    Raises:
+        ValueError: No usable component slot.
+    """
+    slot = spec.change.slot
+    if slot is not None:
+        if slot not in LAYERED_COMPONENT_SLOTS:
+            raise ValueError(
+                f"change.slot {slot!r} is not a layered component "
+                f"({LAYERED_COMPONENT_SLOTS})"
+            )
+        return slot
+    models = load_model_specs()
+    control = models.get(spec.control)
+    if control is not None and "minutes" in control.components:
+        return "minutes"
+    raise ValueError(
+        f"EvalSpec {spec.name!r} needs change.slot for stage-1 component screen"
+    )
+
+
+def treatment_patches_from_eval(
+    spec: EvalSpec,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build PipelineSpec patches + labels matching ``submit_batch`` arm names.
+
+    Returns:
+        ``(patches, labels)`` for treatment / baseline arms (not control).
+    """
+    labels = ["treatment", *list(spec.arms)]
+    names = [spec.treatment, *list(spec.arms)]
+    patches = [{"model": name} for name in names]
+    return patches, labels
+
+
+def stage1_scores_from_arm_metrics(
+    arm_metrics: pl.DataFrame,
+    *,
+    control_arm: str = CONTROL_ARM,
+    margin: float = 0.0,
+) -> list[ArmStageScore]:
+    """Derive stage-1 ``ArmStageScore`` rows from aggregate arm metrics.
+
+    Uses the first available loss metric (lower-better) so
+    ``effect = control − treatment``.
+    """
+    if arm_metrics.is_empty():
+        return []
+    stage, metric, frame = _pick_stage1_metric_frame(arm_metrics)
+    control_rows = frame.filter(pl.col("arm") == control_arm)
+    if control_rows.is_empty():
+        raise ValueError(
+            f"arm_metrics missing control arm {control_arm!r} for {stage}/{metric}"
+        )
+    control_val = float(control_rows["value"][0])
+    scores: list[ArmStageScore] = []
+    for arm in sorted(set(frame["arm"].to_list()) - {control_arm}):
+        arm_rows = frame.filter(pl.col("arm") == arm)
+        if arm_rows.is_empty() or arm_rows["value"][0] is None:
+            continue
+        treatment_val = float(arm_rows["value"][0])
+        # Single-window aggregate → one paired observation.
+        d_t = [control_val - treatment_val]
+        effect, p_value = one_sided_margin_pvalue(d_t, margin=margin)
+        scores.append(ArmStageScore(arm=arm, effect=effect, p_value=p_value))
+    return scores
+
+
+def run_experiment(
+    data_dir: Path,
+    spec: str | Path | EvalSpec,
+    *,
+    batch_label: str = "exp-run",
+    stage1_n_sims: int | None = None,
+    build_id: str | None = None,
+    n_sims_override: int | None = None,
+    batch_id: str | None = None,
+    code_sha: str | None = None,
+    lockfile_hash: str | None = None,
+    submitted_by: str = "exp-run",
+    host: str | None = None,
+    evals_dir: Path | None = None,
+    models_dir: Path | None = None,
+) -> ExpRunResult:
+    """Submit an EvalSpec batch and execute the stage-1 screen.
+
+    Args:
+        data_dir: Local data root (``fplt-lab`` mirror).
+        spec: EvalSpec, stem, or YAML path.
+        batch_label: Batch label for ``submit_batch``.
+        stage1_n_sims: Reduced stage-1 sims; default from ``configs/loop.yaml``.
+        build_id: Pin curated build for submit + cache keys.
+        n_sims_override: Absolute sim count (tests); wins over screening rules.
+        batch_id: Optional explicit batch id (tests).
+        code_sha / lockfile_hash: Fingerprint overrides (tests).
+        submitted_by / host: Manifest labels.
+        evals_dir / models_dir: Registry overrides.
+
+    Returns:
+        Batch / experiment ids, measure tables, skipped arms, cache stats.
+
+    Raises:
+        ValueError: Spec cannot drive a component stage-1 screen.
+        FileNotFoundError: Spec path missing.
+    """
+    loaded = (
+        spec
+        if isinstance(spec, EvalSpec)
+        else load_eval_ref(str(spec), evals_dir=evals_dir)
+    )
+    loop = load_loop_config()
+    cheap_sims = stage1_n_sims if stage1_n_sims is not None else loop.stage1_n_sims
+    component = stage1_component_slot(loaded)
+    window = eval_window_label(loaded)
+    patches, labels = treatment_patches_from_eval(loaded)
+    models = load_model_specs(models_dir)
+    control_model = models[loaded.control]
+    production_n_sims = production_n_sims_from_params(control_model.params)
+    eval_hash = hash_eval_spec_payload(loaded.model_dump(mode="json"))
+    arm_names = (CONTROL_ARM, *labels)
+
+    existing_id = find_experiment_by_eval_hash(data_dir, eval_hash)
+    if existing_id is not None:
+        exp_id = existing_id
+        manifest = load_experiment_manifest(data_dir, exp_id)
+        batch_id_resolved = manifest.batch_id or batch_id or "resumed"
+        logger.info("exp run resume: reusing experiment %s for eval_spec_hash", exp_id)
+    else:
+        batch = submit_batch(
+            data_dir,
+            [loaded],
+            batch_label=batch_label,
+            models_dir=models_dir,
+            build_id=build_id,
+            code_sha=code_sha,
+            lockfile_hash=lockfile_hash,
+            submitted_by=submitted_by,
+            host=host,
+            batch_id=batch_id,
+            stage1_n_sims=cheap_sims,
+            production_n_sims=production_n_sims,
+        )
+        exp_id = batch.experiment_ids[0]
+        batch_id_resolved = batch.batch_id
+        manifest = load_experiment_manifest(data_dir, exp_id)
+
+    results_root = experiment_dir(data_dir, exp_id) / "results"
+    existing_metrics = results_root / "arm_metrics.parquet"
+    existing_screen = results_root / "screen.parquet"
+    if existing_metrics.is_file():
+        arm_metrics = require_dataframe(
+            ArmMetricsSchema.validate(pl.read_parquet(existing_metrics))
+        )
+        if existing_screen.is_file():
+            screen = require_dataframe(
+                TwoStageScreenSchema.validate(pl.read_parquet(existing_screen))
+            )
+        else:
+            screen = _screen_from_metrics(arm_metrics)
+            write_experiment_results(data_dir, exp_id, screen=screen)
+        logger.info("exp run %s resume: results already on disk", exp_id)
+        return ExpRunResult(
+            batch_id=batch_id_resolved,
+            experiment_id=exp_id,
+            arm_metrics=arm_metrics,
+            screen=screen,
+            skipped_arms=arm_names,
+            cache=CacheStats(),
+            stage1_n_sims=cheap_sims,
+            production_n_sims=production_n_sims,
+            resumed=True,
+        )
+
+    completed = [a for a in arm_names if is_stage1_arm_complete(data_dir, exp_id, a)]
+    if len(completed) == len(arm_names):
+        arm_metrics = _assemble_stage1_metrics(data_dir, exp_id, arm_names)
+        screen = _screen_from_metrics(arm_metrics)
+        _write_stage1_results(data_dir, exp_id, arm_metrics, screen)
+        return ExpRunResult(
+            batch_id=batch_id_resolved,
+            experiment_id=exp_id,
+            arm_metrics=arm_metrics,
+            screen=screen,
+            skipped_arms=tuple(completed),
+            cache=CacheStats(),
+            stage1_n_sims=cheap_sims,
+            production_n_sims=production_n_sims,
+            resumed=True,
+        )
+
+    cache_build = build_id if build_id is not None else "local"
+    if manifest.build_id:
+        cache_build = manifest.build_id
+
+    scored = run_component_experiment(
+        data_dir,
+        base=loaded.control,
+        component=component,
+        arms=patches,
+        window=window,
+        code_sha=code_sha,
+        lockfile_hash=lockfile_hash,
+        build_id=cache_build,
+        experiment_id=exp_id,
+        submitted_by=submitted_by,
+        host=host,
+        n_sims_override=n_sims_override,
+        screening_stage="stage1",
+        stage1_n_sims=cheap_sims,
+        skip_submit=True,
+        arm_labels=labels,
+    )
+    arm_metrics = scored.arm_metrics
+    for arm in arm_names:
+        if is_stage1_arm_complete(data_dir, exp_id, arm):
+            continue
+        rows = arm_metrics.filter(pl.col("arm") == arm)
+        mark_stage1_arm_complete(
+            data_dir,
+            exp_id,
+            arm,
+            arm_metrics=rows if not rows.is_empty() else None,
+        )
+    screen = _screen_from_metrics(arm_metrics)
+    # Component experiment already wrote arm_metrics; add screen only.
+    write_experiment_results(data_dir, exp_id, screen=screen)
+    return ExpRunResult(
+        batch_id=batch_id_resolved,
+        experiment_id=exp_id,
+        arm_metrics=arm_metrics,
+        screen=screen,
+        skipped_arms=tuple(completed),
+        cache=scored.cache,
+        stage1_n_sims=cheap_sims,
+        production_n_sims=production_n_sims,
+        resumed=False,
+        phases=dict(scored.phases),
+    )
+
+
+def _pick_stage1_metric_frame(
+    arm_metrics: pl.DataFrame,
+) -> tuple[str, str, pl.DataFrame]:
+    for stage, metric in _STAGE1_METRIC_CANDIDATES:
+        frame = arm_metrics.filter(
+            (pl.col("stage") == stage) & (pl.col("metric") == metric)
+        )
+        if not frame.is_empty() and frame["value"].drop_nulls().len() > 0:
+            return stage, metric, frame
+    raise ValueError(
+        "arm_metrics has no stage-1 metric among "
+        + ", ".join(f"{s}/{m}" for s, m in _STAGE1_METRIC_CANDIDATES)
+    )
+
+
+def _screen_from_metrics(arm_metrics: pl.DataFrame) -> pl.DataFrame:
+    scores = stage1_scores_from_arm_metrics(arm_metrics)
+    return require_dataframe(
+        run_two_stage_screen(scores, config=ScreeningConfig(), stage2_scores=None)
+    )
+
+
+def _assemble_stage1_metrics(
+    data_dir: Path, experiment_id: str, arms: Sequence[str]
+) -> pl.DataFrame:
+    frames: list[pl.DataFrame] = []
+    for arm in arms:
+        loaded = load_stage1_arm_metrics(data_dir, experiment_id, arm)
+        if loaded is not None and not loaded.is_empty():
+            frames.append(loaded)
+    if not frames:
+        path = (
+            experiment_dir(data_dir, experiment_id) / "results" / "arm_metrics.parquet"
+        )
+        if path.is_file():
+            return require_dataframe(ArmMetricsSchema.validate(pl.read_parquet(path)))
+        return require_dataframe(
+            ArmMetricsSchema.validate(
+                pl.DataFrame(
+                    schema={
+                        "arm": pl.Utf8(),
+                        "window": pl.Utf8(),
+                        "metric": pl.Utf8(),
+                        "value": pl.Float64(),
+                        "se": pl.Float64(),
+                        "n": pl.Int64(),
+                        "stage": pl.Utf8(),
+                        "schema_version": pl.Int64(),
+                    }
+                )
+            )
+        )
+    return require_dataframe(ArmMetricsSchema.validate(pl.concat(frames)))
+
+
+def _write_stage1_results(
+    data_dir: Path,
+    experiment_id: str,
+    arm_metrics: pl.DataFrame,
+    screen: pl.DataFrame,
+) -> None:
+    root = experiment_dir(data_dir, experiment_id) / "results"
+    kwargs: dict[str, Any] = {}
+    if not (root / "arm_metrics.parquet").is_file():
+        kwargs["arm_metrics"] = arm_metrics
+    if not (root / "screen.parquet").is_file():
+        kwargs["screen"] = screen
+    if kwargs:
+        write_experiment_results(data_dir, experiment_id, **kwargs)
+
+
+__all__ = [
+    "ExpRunResult",
+    "eval_window_label",
+    "run_experiment",
+    "stage1_component_slot",
+    "stage1_scores_from_arm_metrics",
+    "treatment_patches_from_eval",
+]

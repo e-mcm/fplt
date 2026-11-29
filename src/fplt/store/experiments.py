@@ -652,6 +652,21 @@ def list_experiment_ids(data_dir: Path) -> list[str]:
     )
 
 
+def find_experiment_by_eval_hash(data_dir: Path, eval_spec_hash: str) -> str | None:
+    """Return the newest experiment id with ``eval_spec_hash``, or ``None``."""
+    if not eval_spec_hash:
+        return None
+    matches: list[str] = []
+    for exp_id in list_experiment_ids(data_dir):
+        try:
+            manifest = load_experiment_manifest(data_dir, exp_id)
+        except (OSError, UnicodeError, ValidationError, ValueError):
+            continue
+        if manifest.eval_spec_hash == eval_spec_hash:
+            matches.append(exp_id)
+    return matches[-1] if matches else None
+
+
 __all__ = [
     "ArmReuseKey",
     "FoldedStatus",
@@ -662,6 +677,7 @@ __all__ = [
     "bind_arm_run",
     "experiment_dir",
     "experiment_status",
+    "find_experiment_by_eval_hash",
     "find_reusable_arm",
     "fold_experiment_status",
     "frozen_gates",

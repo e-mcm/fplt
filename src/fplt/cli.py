@@ -1847,6 +1847,9 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Override FPLT_DATA_DIR (default: settings.data_dir)",
     )
+    from fplt.cli_exp_run import add_exp_run_parser
+
+    add_exp_run_parser(exp_sub, log_flags)
     exp_component = exp_sub.add_parser(
         "component",
         parents=[log_flags],
@@ -3192,6 +3195,11 @@ def _exp(args: argparse.Namespace) -> None:
         return
     if command == "show":
         _exp_show(args)
+        return
+    if command == "run":
+        from fplt.cli_exp_run import run_exp_run_cli
+
+        run_exp_run_cli(args)
         return
     if command == "component":
         _exp_component(args)
