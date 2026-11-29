@@ -185,6 +185,11 @@ class CompositePredictor:
         """Fitted involvement component (public accessor for explain depth)."""
         return self._involvement
 
+    @property
+    def other_model(self) -> Any:
+        """Fitted other-points component (public accessor for run component tables)."""
+        return self._other
+
     def predict(self, view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
         """Simulate every player-fixture in ``horizon``.
 
