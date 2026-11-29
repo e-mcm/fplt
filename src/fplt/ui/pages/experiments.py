@@ -61,6 +61,7 @@ def render(
 
     table = get_renderer("table")
     _render_proposals(source, root, table)
+    _render_context_pack(source)
     _render_queue(table)
 
     snapshots = source.experiment_snapshots()
@@ -119,6 +120,39 @@ def _render_proposals(source: DashboardStore, repo_root: Path, table: Renderer) 
                 f"{result.stderr or result.stdout or 'see `gh` login / workflow'}"
             )
             st.code(" ".join(result.argv))
+
+
+def _render_context_pack(source: DashboardStore) -> None:
+    """Show the pulled idea-generation context pack with copy and download."""
+    st.subheader("Context pack")
+    packs = list(source.loop_context_packs())
+    if not packs:
+        st.write(
+            "No context pack pulled yet. Run `fplt loop context --season S --gw N` "
+            "or `fplt data pull --experiments`."
+        )
+        return
+    labels = [f"{ctx.season} GW{ctx.gw}" for ctx, _ in reversed(packs)]
+    pick = st.selectbox("Context pack GW", labels, index=0, key="ctx_pack_gw")
+    ctx, md = packs[len(packs) - 1 - labels.index(str(pick))]
+    if ctx.holdout_excluded:
+        st.warning("Holdout season: outcome sections are intentionally empty.")
+    st.caption(f"run=`{ctx.run_id}` · {len(md.encode('utf-8'))} bytes of markdown")
+    st.code(md, language="markdown")  # built-in copy button
+    st.download_button(
+        "Download context.json",
+        ctx.model_dump_json(indent=2),
+        file_name=f"context_{ctx.season}_gw{ctx.gw}.json",
+        mime="application/json",
+        key="ctx_pack_download",
+    )
+    st.download_button(
+        "Download context.md",
+        md,
+        file_name=f"context_{ctx.season}_gw{ctx.gw}.md",
+        mime="text/markdown",
+        key="ctx_pack_download_md",
+    )
 
 
 def _runnable_specs(panel: pl.DataFrame) -> list[str]:

@@ -1237,6 +1237,11 @@ def test_incremental_curate_logs_phases_in_order(
     text = caplog.text
     assert "listed 1 live raw objects" in text
     assert "pulling 1 capture dirs" in text
+    assert "tables after hydrate n=" in text
+    assert "tables after ingest n=" in text
+    assert "tables after build n=" in text
+    assert "raw source=fpl_api objects=1 captured_at_matches=1 pulled_dirs=1" in text
+    assert "missing_tables=" in text
 
 
 def test_full_curate_logs_phases(
@@ -1266,3 +1271,133 @@ def test_full_curate_logs_phases(
         "curate/build",
         "curate/pointer push",
     ]
+
+
+def test_staged_inventory_lists_rows_sorted(tmp_path: Path) -> None:
+    from fplt.automation.curate import staged_inventory
+
+    assert staged_inventory(tmp_path) == {}
+    _write_bootstrap(tmp_path / "raw", index=0)
+    ingest_raw(DataStore(tmp_path), tmp_path / "raw")
+    inventory = staged_inventory(tmp_path)
+    assert list(inventory) == sorted(inventory)
+    assert inventory["player_status"] == 1
+
+
+def test_source_counts_show_unmatched_sources(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from fplt.automation.curate import _log_source_counts
+
+    objects = [
+        RemoteObject(
+            path="fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z/b.json",
+            size=1,
+        ),
+        RemoteObject(
+            path="football_data/season=2024-25/captured_at=2024-08-12/a.csv", size=1
+        ),
+        RemoteObject(path="understat/season=2024-25/match_1.json", size=1),
+        RemoteObject(path="", size=0),
+    ]
+    caplog.set_level(logging.INFO)
+    counts = _log_source_counts(
+        objects, ["fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z"]
+    )
+    assert counts["fpl_api"] == (1, 1, 1)
+    assert counts["football_data"] == (1, 0, 0)
+    assert counts["understat"] == (1, 0, 0)
+    assert counts["touchline"] == (0, 0, 0)
+    assert "raw source=football_data objects=1 captured_at_matches=0 pulled_dirs=0" in (
+        caplog.text
+    )
+
+
+def _manifest_with(tables: list[str]) -> object:
+    from fplt.schemas.manifests import BuildManifest, BuildTableEntry
+
+    return BuildManifest(
+        build_id="b" * 8,
+        created_at=datetime(2026, 11, 28, tzinfo=UTC),
+        staging_version=1,
+        code_sha="x",
+        raw_manifest_hash="h",
+        raw_cutoff=datetime(2026, 11, 28, tzinfo=UTC),
+        tables={
+            name: BuildTableEntry(sha="s", rows=1, schema_hash="h") for name in tables
+        },
+    )
+
+
+def test_missing_required_tables_warns_with_names(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from fplt.automation.curate import missing_required_tables
+
+    monkeypatch.setattr(
+        "fplt.automation.ops_data.tables_for_slate",
+        lambda _ops: {"gameweeks", "odds", "fixtures"},
+    )
+    manifest = _manifest_with(["gameweeks"])
+    with caplog.at_level("WARNING"):
+        missing = missing_required_tables(manifest)  # type: ignore[arg-type]
+    assert missing == ["fixtures", "odds"]
+    assert "lacks 2 table(s)" in caplog.text
+    assert "fixtures, odds" in caplog.text
+
+
+def test_missing_required_tables_none_missing_is_silent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from fplt.automation.curate import missing_required_tables
+
+    monkeypatch.setattr(
+        "fplt.automation.ops_data.tables_for_slate", lambda _ops: {"gameweeks"}
+    )
+    with caplog.at_level("WARNING"):
+        assert missing_required_tables(_manifest_with(["gameweeks"])) == []  # type: ignore[arg-type]
+    assert caplog.text == ""
+
+
+def test_missing_required_tables_never_raises(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from fplt.automation.curate import missing_required_tables
+
+    def boom(_ops: object) -> set[str]:
+        raise KeyError("spec")
+
+    monkeypatch.setattr("fplt.automation.ops_data.tables_for_slate", boom)
+    with caplog.at_level("WARNING"):
+        assert missing_required_tables(_manifest_with(["gameweeks"])) == []  # type: ignore[arg-type]
+    assert "could not compute required tables" in caplog.text
+
+
+def test_full_curate_summary_counts_missing_tables(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    _write_bootstrap(tmp_path / "raw", index=0)
+    monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
+    monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
+    monkeypatch.setattr(
+        "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
+    )
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "fplt.automation.ops_data.tables_for_slate",
+        lambda _ops: {"player_status", "not_built_table"},
+    )
+    caplog.set_level(logging.INFO)
+    run_curate(tmp_path, data_remote=None, notify_parity=False, code_sha="boot")
+    assert "tables after ingest n=" in caplog.text
+    assert "tables after build n=" in caplog.text
+    assert "lacks 1 table(s) required by production lines: not_built_table" in (
+        caplog.text
+    )
+    assert "missing_tables=1" in caplog.text

@@ -651,3 +651,38 @@ def test_loop_briefs_loads_latest_per_gw(tmp_path: Path) -> None:
         ("2025-26", 11, "r_20261126T100000Z_a"),
         ("2025-26", 12, "r_20261126T120000Z_c"),
     ]
+
+
+def test_loop_context_packs_loads_latest_per_gw(tmp_path: Path) -> None:
+    from fplt.schemas.loop_context import LoopContext
+
+    store = DashboardStore(tmp_path)
+    assert store.loop_context_packs() == []
+
+    def _write(run_id: str, gw: int, *, md: bool = True) -> None:
+        run = tmp_path / "runs" / f"run={run_id}"
+        run.mkdir(parents=True)
+        ctx = LoopContext(
+            season="2026-27",
+            gw=gw,
+            run_id=run_id,
+            holdout_season="2025-26",
+            holdout_excluded=False,
+        )
+        (run / "context.json").write_text(ctx.model_dump_json(), encoding="utf-8")
+        if md:
+            (run / "context.md").write_text(f"# ctx {gw}\n", encoding="utf-8")
+
+    _write("r1", 11)
+    _write("r2", 12, md=False)
+    _write("r3", 12)  # newer run, same GW
+    (tmp_path / "runs" / "run=bad").mkdir(parents=True)
+    (tmp_path / "runs" / "run=bad" / "context.json").write_text("{x", encoding="utf-8")
+
+    packs = store.loop_context_packs()
+    assert [(c.gw, c.run_id, md) for c, md in packs] == [
+        (11, "r1", "# ctx 11\n"),
+        (12, "r3", "# ctx 12\n"),
+    ]
+    (tmp_path / "runs" / "run=r3" / "context.md").unlink()
+    assert store.loop_context_packs()[-1][1] == ""

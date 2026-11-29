@@ -20,7 +20,12 @@ import polars as pl
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     CacheStats,
+    resolve_arm_models,
     run_component_experiment,
+)
+from fplt.backtest.decision_scorer import (
+    DecisionSeriesProducer,
+    windows_from_manifest,
 )
 from fplt.backtest.exp_decide import (
     DecisionScorer,
@@ -40,7 +45,7 @@ from fplt.backtest.two_stage_screening import (
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import PipelineSpec
-from fplt.models.spec import load_model_specs
+from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.experiment_results import ArmMetricsSchema
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.experiment_submit import load_eval_ref, submit_batch
@@ -81,6 +86,10 @@ class ExpRunResult:
     production_n_sims: int | None
     resumed: bool = False
     phases: Mapping[str, float] = field(default_factory=dict[str, float])
+    arm_models: Mapping[str, ModelSpec] = field(
+        default_factory=dict[str, ModelSpec], repr=False
+    )
+    """Arm label (``control`` included) to the ``ModelSpec`` stage 2 simulates."""
 
 
 def eval_window_label(spec: EvalSpec) -> str:
@@ -310,6 +319,13 @@ def execute_stage1(
         Measure tables, skipped arms and cache stats.
     """
     arm_names = (CONTROL_ARM, *labels)
+    arm_models = resolve_arm_models(
+        base,
+        component=component,
+        arms=patches,
+        n_sims_override=n_sims_override,
+        arm_labels=labels,
+    )
 
     results_root = experiment_dir(data_dir, exp_id) / "results"
     existing_metrics = results_root / "arm_metrics.parquet"
@@ -336,6 +352,7 @@ def execute_stage1(
             stage1_n_sims=stage1_n_sims,
             production_n_sims=production_n_sims,
             resumed=True,
+            arm_models=arm_models,
         )
 
     completed = [a for a in arm_names if is_stage1_arm_complete(data_dir, exp_id, a)]
@@ -353,6 +370,7 @@ def execute_stage1(
             stage1_n_sims=stage1_n_sims,
             production_n_sims=production_n_sims,
             resumed=True,
+            arm_models=arm_models,
         )
 
     cache_build = build_id if build_id is not None else "local"
@@ -402,6 +420,7 @@ def execute_stage1(
         production_n_sims=production_n_sims,
         resumed=False,
         phases=dict(scored.phases),
+        arm_models=arm_models,
     )
 
 
@@ -414,15 +433,20 @@ def decide_and_summarise(
 ) -> ExpDecision | None:
     """Run stage 2 + holdout on a stage-1 result and write the verdict artefacts.
 
-    Writes ``paired.parquet`` (when arms were scored), ``verdict.json`` and
-    ``summary.md``. When the per-GW decision series are absent (#494) the
-    verdict is ``inconclusive`` with the early-stop reason and the summary says
-    so; this never raises for missing series. Re-running is idempotent.
+    By default stage 2 simulates the control and stage-1 survivors with a
+    ``DecisionSeriesProducer`` (#494); the holdout season is played only for
+    the selected arm. Writes ``paired.parquet`` (when arms were scored),
+    ``verdict.json``, ``per_unit.parquet`` (every simulated decision row, once,
+    after the decision) and ``summary.md``. Without arm models (or without
+    decision rows) the verdict is ``inconclusive`` with the early-stop reason;
+    this never raises for missing series. A previously decided experiment is
+    returned as ``None`` without simulating anything.
 
     Args:
         data_dir: Local data root.
         result: Stage-1 outcome from ``run_experiment`` / the proposal runner.
-        scorer: Decision-series source (default: ``per_unit.parquet`` rows).
+        scorer: Decision-series source (tests); default is the simulating
+            producer, or ``per_unit.parquet`` rows when ``result`` has no arms.
         loop: Loop config (tests).
 
     Returns:
@@ -433,9 +457,28 @@ def decide_and_summarise(
     if (results / "verdict.json").is_file():
         logger.info("exp run %s: verdict already written, skipping stage 2", exp_id)
         return None
-    chosen = scorer if scorer is not None else PerUnitDecisionScorer(data_dir, exp_id)
-    outcome = decide_experiment(data_dir, exp_id, result.screen, chosen, loop=loop)
     manifest = load_experiment_manifest(data_dir, exp_id)
+    producer: DecisionSeriesProducer | None = None
+    chosen = scorer
+    if chosen is None and result.arm_models:
+        selection, holdout = windows_from_manifest(manifest)
+        producer = DecisionSeriesProducer(
+            data_dir=data_dir,
+            experiment_id=exp_id,
+            control=result.arm_models[CONTROL_ARM],
+            arms={a: m for a, m in result.arm_models.items() if a != CONTROL_ARM},
+            selection=selection,
+            holdout=holdout,
+            horizon=manifest.horizon,
+        )
+        chosen = producer
+    if chosen is None:
+        chosen = PerUnitDecisionScorer(data_dir, exp_id)
+    outcome = decide_experiment(data_dir, exp_id, result.screen, chosen, loop=loop)
+    if producer is not None:
+        rows = producer.per_unit_rows()
+        if not rows.is_empty() and not (results / "per_unit.parquet").is_file():
+            write_experiment_results(data_dir, exp_id, per_unit=rows)
     summary = render_summary(manifest, result.screen, outcome)
     write_experiment_results(data_dir, exp_id, summary_md=summary)
     return outcome
