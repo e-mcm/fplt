@@ -9,4 +9,4 @@ Promote write-ups under `docs/*-promote.md` may still say `internal/...`; that m
 
 ## Companion eval notes still store-only
 
-This repo commits the promote write-ups, plans, and decision summaries listed in [`docs/README.md`](README.md). Older one-off eval notes (e.g. `defensive-contribution-eval-2025-26.md`, `cs-only-market-lambda-eval.md`, grid/board scoreboards) may remain only in Project store `docs/` until someone copies them deliberately. Prefer linking those as “Project store `docs/<name>.md`” rather than inventing empty stubs here.
+This repo commits the promote write-ups, plans, and decision summaries listed under Archive in [`docs/README.md`](../README.md). Older one-off eval notes (e.g. `defensive-contribution-eval-2025-26.md`, `cs-only-market-lambda-eval.md`, grid/board scoreboards) may remain only in Project store `docs/` until someone copies them deliberately. Prefer linking those as “Project store `docs/<name>.md`” rather than inventing empty stubs here.

@@ -58,4 +58,4 @@ gates:
 
 report:
   title: "Predicted XI override vs dc_layered_v4"
-  store_doc: availability-overlays-promote.md
+  store_doc: archive/availability-overlays-promote.md

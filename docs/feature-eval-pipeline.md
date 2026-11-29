@@ -230,7 +230,7 @@ Rules enforced at load and again at preflight (after tier / `--skip-decisions` c
 3. Prose in `question` / `description` / `change.notes` / `report.title` that names `season points`, `squad points`, `mean ppg`, or `realised points` while `claim` stays `forecasts` and decisions is off → **fail**. Reword to a forecast metric, or set `claim: squad_points` and turn decisions on.
 4. Equivalence kinds (`environment`, `refactor`) cannot set `claim: squad_points`.
 
-`claim: squad_points` still runs today’s chips-off-shaped `fplt decisions` line inside promote-eval (P4). It is **not** a substitute for decision-**policy** A/Bs (`force_play`, horizon, chip arm, lineup reopt) — those stay on `fplt decisions --chip-board` / `fplt sim-season` (see project `docs/promote-pipeline-unified.md`). A ModelSpec promote that only improves forecasts, then checks live transfers separately on the chip board, keeps `claim: forecasts` and leaves decisions off.
+`claim: squad_points` still runs today’s chips-off-shaped `fplt decisions` line inside promote-eval (P4). It is **not** a substitute for decision-**policy** A/Bs (`force_play`, horizon, chip arm, lineup reopt) — those stay on `fplt decisions --chip-board` / `fplt sim-season` (see [`archive/promote-pipeline-unified.md`](archive/promote-pipeline-unified.md)). A ModelSpec promote that only improves forecasts, then checks live transfers separately on the chip board, keeps `claim: forecasts` and leaves decisions off.
 
 Scaffold: `configs/evals/example_model_squad_points.yaml`. Current real EvalSpecs on main are forecast claims; none needed wiring to `decisions: true`.
 

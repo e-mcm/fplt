@@ -2,7 +2,7 @@
 
 A failed sanity gate writes one row per ``(capture_path, gate)``. Raw stays
 write-once; staging later skips quarantined captures
-(``docs/proposals/ops-hardening-issues.md`` §ops-06).
+(``docs/archive/proposals/ops-hardening-issues.md`` §ops-06).
 """
 
 from __future__ import annotations

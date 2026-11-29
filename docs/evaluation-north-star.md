@@ -8,14 +8,14 @@ A state-of-the-art claim has to be made at three separate levels: **forecasts**,
 
 Agreed as the guiding standard for whether the repo is achieving its aims. Additions below do not weaken the tiers; they constrain how we apply them:
 
-1. **RMSE is the headline for mean-seeking boards**; keep MAE as a secondary continuity metric so old A/Bs stay readable. Do not silently rewrite past claims. See [w9-mae-rmse-reading.md](w9-mae-rmse-reading.md) for how to read MAE/RMSE splits. Windows, interim written keeps, and the reference board live in [eval-protocol.md](eval-protocol.md).
+1. **RMSE is the headline for mean-seeking boards**; keep MAE as a secondary continuity metric so old A/Bs stay readable. Do not silently rewrite past claims. See [archive/w9-mae-rmse-reading.md](archive/w9-mae-rmse-reading.md) for how to read MAE/RMSE splits. Windows, interim written keeps, and the reference board live in [eval-protocol.md](eval-protocol.md).
 2. **Promote-eval (HAC / bootstrap / SPA / MCS, PIT, leakage)** remains the significance layer. This doc defines *what* to measure; that stack defines *whether a difference is real*.
 3. **FPL Review archives** only after a terms check. Until then, archive `ep_next` and OpenFPL every deadline; Tier B stays blocked on Review data.
 4. **OpenFPL comparisons** must label Deep/PPDA-degraded runs until Understat stages cleanly (FDB-55).
 5. **Share of attainable points** needs an explicit computable definition (constrained hindsight oracle), not an unbounded perfect-foresight ideal.
 6. **Live rank** is a multi-season consistency check, never a single-GW or single-season promotion gate.
 7. **Decision-sim north star is points-at-rank, not a fixed 2400.** Raw season points are not comparable across seasons (defcon, chip-rule changes, scoring inflation/deflation). Anchor: **2400** at end of **2024-25** ≈ overall rank **~573k** (top ~5%). Per-season bars = points at that rank on each season's end-of-season ladder. See §2. Does not replace Tier A–C relative aims or A/B promote-eval gates.
-8. **Keeps under the interim rule:** defcon-rate (`defcon_mode: rate` on `dc_layered_v4`) remains **provisional** after FDB-255 protocol reconfirm failed interim RMSE keep ([`defcon-rate-confirm.md`](defcon-rate-confirm.md); no silent un-flip). Within-horizon `mean_gw_delta` price forecast is **confirmed** under [`eval-protocol.md`](eval-protocol.md) §2.3 (FDB-256 — [`price-forecast-confirm.md`](price-forecast-confirm.md); prior promote [`price-within-horizon-promote.md`](price-within-horizon-promote.md)).
+8. **Keeps under the interim rule:** defcon-rate (`defcon_mode: rate` on `dc_layered_v4`) remains **provisional** after FDB-255 protocol reconfirm failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md); no silent un-flip). Within-horizon `mean_gw_delta` price forecast is **confirmed** under [`eval-protocol.md`](eval-protocol.md) §2.3 (FDB-256 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md); prior promote [`archive/price-within-horizon-promote.md`](archive/price-within-horizon-promote.md)).
 
 ---
 
@@ -70,7 +70,7 @@ Full-rules decision backtests — chips on, sell-on, real banking; same board ru
 | **2024-25** | Pre-defcon; classic chip set (2×WC, 1×FH/BB/TC) | **2400** |
 | **2025-26** | Defcon + dual-half chips (8 chips) | **2235** |
 
-Use the **per-season bar** when scoring a single season board (e.g. [stacked-prod-2400-board.md](./stacked-prod-2400-board.md)). Gap = season points − that season's bar.
+Use the **per-season bar** when scoring a single season board (e.g. [archive/stacked-prod-2400-board.md](./archive/stacked-prod-2400-board.md)). Gap = season points − that season's bar.
 
 #### Mean bar (dashboard rollup only)
 

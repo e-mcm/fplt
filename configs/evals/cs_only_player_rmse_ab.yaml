@@ -68,4 +68,4 @@ gates:
 
 report:
   title: "CS-only market λ player RMSE vs vanilla DC (prematch, strict PIT)"
-  store_doc: cs-only-player-rmse-promote.md
+  store_doc: archive/cs-only-player-rmse-promote.md

@@ -1,7 +1,7 @@
 # Unpromoted improvements backlog
 
 **Status:** Inventory for FDB-203 (2026-11-23). Production stays put in this task — plans only.  
-**Pipeline:** [promote-pipeline-unified.md](./promote-pipeline-unified.md) · repo `docs/feature-eval-pipeline.md` · [force-play-eval-promote.md](./force-play-eval-promote.md).  
+**Pipeline:** [promote-pipeline-unified.md](./promote-pipeline-unified.md) · repo [`docs/feature-eval-pipeline.md`](../feature-eval-pipeline.md) · [force-play-eval-promote.md](./force-play-eval-promote.md).  
 **Exclude:** optimised chips (live), `dc_layered_v2` production, `involvement_xg` soft-keep in v2, pure tooling (ensemble-sensitivity), closed hard drops with no new redesign (H=8+force_off; W7 closing **λ** prior as dropped arm).
 
 **Eval status:** `never` · `descriptive` (bakeoff, no keep) · `evaluated` (written call) · **`in flight`** (worker launched — do not duplicate).

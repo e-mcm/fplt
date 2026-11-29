@@ -85,7 +85,7 @@ FPLT_DATA_BUCKET=fplt-data
 FPLT_LAB_BUCKET=fplt-lab
 ```
 
-Install rclone at the version pinned in [`docs/ops-runbook.md`](../ops-runbook.md) (Tooling pins) — GHA uses `.github/actions/install-rclone` (checksum-verified release zip). On the Mac: `brew install rclone` (confirm `rclone version` matches the pin) or the matching release zip. Do **not** rely on Ubuntu apt rclone in Actions (`push-raw`); apt ships an ancient build that can 501 against R2. To use rclone by hand, define the remote once with these env vars (put them in your shell rc):
+Install rclone at the version pinned in [`docs/ops-runbook.md`](../../ops-runbook.md) (Tooling pins) — GHA uses `.github/actions/install-rclone` (checksum-verified release zip). On the Mac: `brew install rclone` (confirm `rclone version` matches the pin) or the matching release zip. Do **not** rely on Ubuntu apt rclone in Actions (`push-raw`); apt ships an ancient build that can 501 against R2. To use rclone by hand, define the remote once with these env vars (put them in your shell rc):
 
 ```bash
 export RCLONE_CONFIG_FPLT_TYPE=s3 RCLONE_CONFIG_FPLT_PROVIDER=Cloudflare \
