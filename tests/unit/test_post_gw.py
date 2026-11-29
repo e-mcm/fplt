@@ -213,6 +213,8 @@ def test_writes_once_and_skips_on_re_tick(tmp_path: Path) -> None:
     assert (run_path / "scorecard.parquet").is_file()
     assert (run_path / "attribution.parquet").is_file()
     assert (run_path / "summary.md").is_file()
+    assert (run_path / "brief.json").is_file()
+    assert (run_path / "brief.md").is_file()
     assert (run_path / "_SUCCESS").is_file()
     summary = (run_path / "summary.md").read_text(encoding="utf-8")
     assert "## Season to date" in summary

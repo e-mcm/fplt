@@ -1,0 +1,26 @@
+# Weekly experiment loop (`docs/proposals/experiment-loop.md`).
+# Thresholds and caps for brief → proposals → runner → promotion.
+
+# Ranked gaps kept in brief.json / brief.md (PR 1).
+top_n: 8
+
+# Max experiment specs an agent may propose per GW (PR 3).
+max_proposals: 3
+
+# Weekly GHA minutes budget for auto-run / runner (PR 7 / 12).
+budget_gha_minutes_per_week: 360
+
+# Auto-dispatch merged config-only proposals (PR 12). Off by default.
+auto_run: false
+
+# Live weeks of non-negative paired diff before primary promotion (PR 13).
+promotion_min_weeks: 6
+
+# Warn when a holdout season is touched more than this often (PR 6 / §9).
+max_holdout_touches: 10
+
+# Signal-screen FDR threshold (include rows with q ≤ this).
+signal_q_max: 0.1
+
+# Oracle-gain metric used for component shares in approx EV.
+oracle_share_metric: mse_mean

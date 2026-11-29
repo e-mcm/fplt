@@ -12,5 +12,6 @@ points PMFs live in ``fplt.store.points_pmf``. Ops-06 quarantine rows:
 timing panel tables: ``run_timing``. Residual signal screen (#402):
 ``signal_screen.SignalScreenSchema``. Two-stage screening (#408):
 ``two_stage_screening.TwoStageScreenSchema``. Sweeps (#409):
-``sweeps.ResponseCurveSchema`` / ``HeatmapSchema``.
+``sweeps.ResponseCurveSchema`` / ``HeatmapSchema``. Weekly loop brief
+(#441): ``loop_brief.LoopBrief``.
 """
