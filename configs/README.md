@@ -12,6 +12,8 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `ops/data_gates.yaml` | Capture sanity-gate thresholds (ops-06 / A10) | `fplt.data.gates.load_data_gates_config` |
 | `ops/drift_monitor.yaml` | Live vs backtest drift thresholds (ops-09; alert only) | `fplt.automation.drift.load_drift_monitor_config` |
 | `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
+| `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |
+| `experiments/proposals/` | Config-only proposal specs (`_template.yaml` + per-GW YAMLs) | proposer prompt `docs/agents/experiment-proposer.md` |
 | `boards/reference.yaml` | Frozen live-comparable board flags + deterministic HiGHS | `fplt.optimise.reference_board.load_reference_board` |
 | `evals/*.yaml` | Promote-eval / bakeoff specs | `fplt promote-eval` / `fplt bakeoff` |
 | `evals/results/registry.yaml` | Written promote calls (verdict ↔ EvalSpec ↔ audit ↔ hashes) | `fplt.backtest.results_registry` |

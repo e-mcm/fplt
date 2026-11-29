@@ -1,0 +1,57 @@
+# Experiment proposer
+
+Agent-agnostic prompt for the weekly experiment-loop **proposal** step
+(`docs/proposals/experiment-loop.md` §3 / #443).
+
+Use this after the GW proposal issue is open (label `experiment-proposal`,
+body = that GW's `brief.md`). Produce **config-only** experiment specs and one
+PR. Do not change library code, scoring rules, production lines, or data.
+
+## Inputs
+
+1. The GitHub issue body (`brief.md`) and its linked `brief.json` (R2 URI in the
+   issue footer). Prefer a local copy under `$FPLT_DATA_DIR/runs/run=<id>/` when
+   available.
+2. Idea register: `configs/experiments/register.yaml`.
+3. Spec template: `configs/experiments/proposals/_template.yaml`.
+4. Loop caps: `configs/loop.yaml` (`max_proposals`, default 3).
+5. Relevant model / pipeline specs under `configs/models/` and
+   `configs/ops/production.yaml` (read-only — never edit production here).
+
+## Hard rules
+
+- Propose at most `max_proposals` experiments for this GW.
+- Every proposal is a **PipelineSpec patch**: scalar override, component swap,
+  or sweep grid. Ideas that need new code become a normal issue/PR first; only
+  propose once that code is on `main`.
+- Each `gap_id` must appear in this GW's brief.
+- One PR referencing the proposal issue (`Refs #<issue>`). Do not stack unrelated
+  work.
+- Before opening the PR, run `fplt loop ideas check <spec>` for every new spec.
+  It fails when an equivalent resolved `pipeline_hash` vs the same `base`
+  already exists in the register, unless `rerun_reason` is set.
+
+## Steps
+
+1. Read the brief's ranked gaps and the register entries that touch those
+   `gap_id`s (`prior_attempts` / register history). Prefer high approx-EV gaps
+   that have not been over-fished.
+2. For each chosen gap, design one config-only intervention at the right stage
+   (usually the component named by the gap). Prefer a single-parameter patch or
+   a small sweep over a broad multi-slot change.
+3. Copy `_template.yaml` to
+   `configs/experiments/proposals/<season>-gw<N>-<slug>.yaml` and fill
+   `hypothesis`, `gap_ids`, `base`, `intervention`, `measures`,
+   `expected_effect`, `gates`, `est_cost_minutes`, and optional `rerun_reason`.
+4. Append one register row per idea (`idea_id`, `hypothesis`, `gap_ids`, `spec`,
+   `status: proposed`, `base`, `pipeline_hashes` from a successful
+   `fplt loop ideas check`).
+5. Open **one** PR with the new specs + register updates. Title like
+   `GW13 experiment proposals`; body links the issue and summarises each
+   hypothesis in one line.
+
+## Out of scope (this prompt)
+
+- `fplt exp validate` / CI job for `configs/experiments/**` (#444).
+- Running experiments, verdicts, budget ledger, auto-run, or production flips.
+- Editing `configs/ops/production.yaml`, releasing, or writing `fplt-data`.

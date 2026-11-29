@@ -13,5 +13,6 @@ timing panel tables: ``run_timing``. Residual signal screen (#402):
 ``signal_screen.SignalScreenSchema``. Two-stage screening (#408):
 ``two_stage_screening.TwoStageScreenSchema``. Sweeps (#409):
 ``sweeps.ResponseCurveSchema`` / ``HeatmapSchema``. Weekly loop brief
-(#441): ``loop_brief.LoopBrief``.
+(#441): ``loop_brief.LoopBrief``. Idea register + proposal specs (#443):
+``loop_ideas.IdeaRegister`` / ``ProposalSpec``.
 """
