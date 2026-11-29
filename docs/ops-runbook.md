@@ -413,7 +413,6 @@ chmod 600 ~/.config/fplt/env
 |---|---|---|
 | `FPLT_ENTRY_ID` | FPL manager entry for live squad plans | For live team |
 | `FPLT_FPL_API_TOKEN` | Bearer token from `x-api-authorization` (selling prices / FT) | For authenticated my-team |
-| `FPLT_FPL_SESSION` | Legacy `pl_profile` cookie | Unused by the current API |
 | `FPLT_API_FOOTBALL_KEY` | API-Sports key for injuries fetch/stage | For `make fetch-api-football` / GHA |
 | `FPLT_PRODUCTION_MODELS` | Comma-separated live model specs (overrides `configs/ops/production.yaml`) | Optional |
 | `FPLT_PLAN_HORIZON` | Automation plan horizon (overrides ops YAML; CLI still uses `DEFAULT_PLAN_HORIZON`) | Optional |
