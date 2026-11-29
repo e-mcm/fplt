@@ -29,6 +29,7 @@ from fplt.data.api_football import (
 from fplt.data.api_football import (
     load_id_maps as load_api_football_id_maps,
 )
+from fplt.data.outcomes import stage_outcomes
 from fplt.data.quarantine import pull_quarantine, quarantined_capture_paths
 from fplt.data.raw import ingest_raw, iter_snapshots
 from fplt.data.remote import Remote, RemoteObject, lsf, lsjson, pull, push_replace
@@ -395,6 +396,19 @@ def _side_ingest(store: DataStore, raw_root: Path) -> None:
     ingest_api_football(store, raw_root, af_players, af_teams)
 
 
+def _stage_derived(store: DataStore) -> None:
+    """Stage tables derived from other staged tables.
+
+    ``player_fixture_outcomes`` / ``fixture_outcomes`` come from the staged
+    stats and fixtures of data-checked gameweeks. No raw source feeds them, so
+    curate has to derive them or builds never carry them (#538). Both the
+    incremental and the full path call this after ingest, so the weekly parity
+    check compares like with like. ``DataStore.write`` collapses exact key
+    duplicates, so re-deriving over hydrated tables is idempotent.
+    """
+    stage_outcomes(store)
+
+
 def _publish_pointer(
     data_dir: Path,
     manifest: BuildManifest,
@@ -608,6 +622,7 @@ def _run_incremental(
             event_live_after=previous.raw_cutoff,
         )
         _side_ingest(store, raw_root)
+        _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
     quarantined = sorted(quarantined_capture_paths(root))
@@ -680,6 +695,7 @@ def _run_full(
     with timed_phase("curate/ingest", log=True, record=False):
         ingest_raw(store, raw_root)
         _side_ingest(store, raw_root)
+        _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
     quarantined = sorted(quarantined_capture_paths(root))

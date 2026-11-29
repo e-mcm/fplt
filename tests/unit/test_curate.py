@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 
 from fplt.automation.curate import (
     CurateParityError,
+    _stage_derived,
     capture_dirs_after,
     curated_latest_path,
     load_curated_latest,
@@ -31,6 +32,7 @@ from fplt.store.builds import (
     hydrate_staged_from_build,
     load_build_manifest,
 )
+from tests.builders import build_league
 
 _BOOTSTRAP = {
     "teams": [
@@ -641,6 +643,8 @@ def test_bootstrap_full_when_no_pointer(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
     monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    derived: list[DataStore] = []
+    monkeypatch.setattr("fplt.automation.curate._stage_derived", derived.append)
     result = run_curate(
         tmp_path,
         source="auto",
@@ -648,6 +652,7 @@ def test_bootstrap_full_when_no_pointer(
         notify_parity=False,
         code_sha="boot",
     )
+    assert len(derived) == 1  # full path derives outcomes after ingest
     assert result.full is True
     assert result.manifest is not None
     assert result.pointer_updated is True
@@ -711,6 +716,8 @@ def test_incremental_with_new_captures(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
     monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    derived: list[DataStore] = []
+    monkeypatch.setattr("fplt.automation.curate._stage_derived", derived.append)
 
     result = run_curate(
         tmp_path,
@@ -719,6 +726,7 @@ def test_incremental_with_new_captures(
         notify_parity=False,
         code_sha="p2",
     )
+    assert len(derived) == 1  # incremental path derives outcomes after ingest
     assert result.skipped_no_new is False
     assert result.full is False
     assert result.manifest is not None
@@ -1401,3 +1409,56 @@ def test_full_curate_summary_counts_missing_tables(
         caplog.text
     )
     assert "missing_tables=1" in caplog.text
+
+
+def test_stage_derived_builds_outcomes_for_data_checked_gws(tmp_path: Path) -> None:
+    """Regression (#538): curated builds never carried the outcomes tables."""
+    store = build_league(DataStore(tmp_path))
+    assert store.read("player_fixture_outcomes").is_empty()
+
+    _stage_derived(store)
+
+    player = store.read("player_fixture_outcomes")
+    fixture = store.read("fixture_outcomes")
+    assert not player.is_empty()
+    assert set(player["gw"].to_list()) == {1}  # gw 2 is not data_checked
+    assert set(fixture["gw"].to_list()) == {1}
+
+    _stage_derived(store)  # re-deriving over hydrated tables is idempotent
+    assert store.read("player_fixture_outcomes").height == player.height
+    assert store.read("fixture_outcomes").height == fixture.height
+
+
+def test_stage_derived_without_checked_gameweeks_is_a_noop(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    _stage_derived(store)
+    assert store.read("player_fixture_outcomes").is_empty()
+    assert store.read("fixture_outcomes").is_empty()
+
+
+def test_derived_outcomes_make_it_into_the_build(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    _stage_derived(store)
+    manifest = build_from_staged(tmp_path, code_sha="derived")
+    assert {"player_fixture_outcomes", "fixture_outcomes"} <= set(manifest.tables)
+
+
+def test_rederiving_over_a_hydrated_build_keeps_the_build_id(tmp_path: Path) -> None:
+    """Incremental curate hydrates the previous build and derives again.
+
+    The weekly full rebuild derives from scratch; the build ids must match or
+    parity fails once the outcomes tables are in the chain.
+    """
+    store = build_league(DataStore(tmp_path))
+    _stage_derived(store)
+    first = build_from_staged(tmp_path, code_sha="first")
+
+    clear_staged(tmp_path)
+    hydrate_staged_from_build(tmp_path, first.build_id)
+    _stage_derived(DataStore(tmp_path))
+    second = build_from_staged(tmp_path, code_sha="second")
+
+    assert second.build_id == first.build_id
+    assert _table_shas(tmp_path, second.build_id) == _table_shas(
+        tmp_path, first.build_id
+    )
