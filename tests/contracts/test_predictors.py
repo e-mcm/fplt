@@ -1,5 +1,8 @@
 """Every registered predictor honours the schema, the horizon, and the cutoff."""
 
+from __future__ import annotations
+
+import shutil
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -25,6 +28,35 @@ _ECHO = Path(__file__).parents[1] / "fixtures" / "openfpl_echo.py"
 _AS_OF = GWKey("2024-25", 1)
 _HORIZON = [GWKey("2024-25", 1), GWKey("2024-25", 2)]
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
+# Contract assertions are schema / horizon / seed / leakage — not MC SE.
+# Cap production 5k–10k sims so the parametrised suite stays cheap.
+_CONTRACT_N_SIMS = 40
+
+
+def _with_contract_params(spec: ModelSpec) -> ModelSpec:
+    """Apply contract-only overrides (echo OpenFPL; cheap ``n_sims``).
+
+    Recurses into ``forecast_combine`` members so nested layered arms are
+    capped too. Never raises an already-low ``n_sims`` (e.g. e2e's 32).
+    """
+    update: dict[str, object] = {}
+    params = dict(spec.params)
+    if spec.kind == "openfpl":
+        # The published ensemble is fetched on first real predict and is too
+        # large for this suite. The echo runner still exercises schema,
+        # horizon, and leakage.
+        params["command"] = [sys.executable, str(_ECHO), "length"]
+        update["params"] = params
+    n_sims = params.get("n_sims")
+    if isinstance(n_sims, int) and n_sims > _CONTRACT_N_SIMS:
+        params["n_sims"] = _CONTRACT_N_SIMS
+        update["params"] = params
+    if spec.components:
+        update["components"] = {
+            name: _with_contract_params(member)
+            for name, member in spec.components.items()
+        }
+    return spec.model_copy(update=update) if update else spec
 
 
 def _contract_specs() -> list[ModelSpec]:
@@ -39,15 +71,7 @@ def _contract_specs() -> list[ModelSpec]:
         if backend == "native" and not native_ok:
             # Optional fplt-mc wheel; CI installs it, local may not.
             continue
-        if spec.kind == "openfpl":
-            # The published ensemble is fetched on first real predict and is too
-            # large for this suite. The echo runner still exercises schema,
-            # horizon, and leakage.
-            params = dict(spec.params)
-            params["command"] = [sys.executable, str(_ECHO), "length"]
-            specs.append(spec.model_copy(update={"params": params}))
-        else:
-            specs.append(spec)
+        specs.append(_with_contract_params(spec))
     return specs
 
 
@@ -62,15 +86,30 @@ def _sorted(frame: pl.DataFrame) -> pl.DataFrame:
     return frame.sort(_KEYS)
 
 
+@pytest.fixture(scope="module")
+def contract_league_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the synthetic league once per worker; tests copy into tmp_path."""
+    root = tmp_path_factory.mktemp("contract_league")
+    build_league(DataStore(root))
+    return root
+
+
+@pytest.fixture
+def league_store(tmp_path: Path, contract_league_template: Path) -> DataStore:
+    """Fresh DataStore with the shared synthetic league copied in."""
+    dest = tmp_path / "league"
+    shutil.copytree(contract_league_template, dest)
+    return DataStore(dest)
+
+
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_predictions_match_the_schema_and_cover_the_horizon(
-    spec: ModelSpec, tmp_path: Path
+    spec: ModelSpec, league_store: DataStore
 ) -> None:
-    store = build_league(DataStore(tmp_path))
-    frame = _predict(spec, store)
+    frame = _predict(spec, league_store)
     checked = PredictionSchema.validate(frame)
     assert isinstance(checked, pl.DataFrame)
-    view = PITData(store).view(_AS_OF)
+    view = PITData(league_store).view(_AS_OF)
     expected = player_fixtures(view, _HORIZON).select(
         pl.col("season").alias("target_season"),
         pl.col("gw").alias("target_gw"),
@@ -83,18 +122,20 @@ def test_predictions_match_the_schema_and_cover_the_horizon(
 
 
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
-def test_predictions_are_deterministic(spec: ModelSpec, tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
-    first = _sorted(_predict(spec, store))
-    second = _sorted(_predict(spec, store))
+def test_predictions_are_deterministic(
+    spec: ModelSpec, league_store: DataStore
+) -> None:
+    first = _sorted(_predict(spec, league_store))
+    second = _sorted(_predict(spec, league_store))
     assert first.equals(second)
 
 
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
-def test_save_and_load_round_trip(spec: ModelSpec, tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path / "league"))
+def test_save_and_load_round_trip(
+    spec: ModelSpec, league_store: DataStore, tmp_path: Path
+) -> None:
     model = get_model(spec.kind)(spec)
-    view = PITData(store).view(_AS_OF)
+    view = PITData(league_store).view(_AS_OF)
     model.fit(view)
     expected = _sorted(model.predict(view, _HORIZON))
     dest = tmp_path / "artifact"
@@ -107,27 +148,80 @@ def test_save_and_load_round_trip(spec: ModelSpec, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_rows_after_the_cutoff_do_not_change_predictions(
-    spec: ModelSpec, tmp_path: Path
+    spec: ModelSpec, league_store: DataStore
 ) -> None:
-    store = build_league(DataStore(tmp_path))
-    cutoff = store.deadline(_AS_OF)
+    cutoff = league_store.deadline(_AS_OF)
     later = cutoff + timedelta(days=1)
-    status = store.read("player_status").with_columns(
+    status = league_store.read("player_status").with_columns(
         pl.lit(later).cast(pl.Datetime("us", "UTC")).alias("available_at"),
         (pl.col("ep_next") + 5).alias("ep_next"),
     )
-    store.write("player_status", status)
-    before = _sorted(_predict(spec, store))
+    league_store.write("player_status", status)
+    before = _sorted(_predict(spec, league_store))
     future_points = _future_values(
-        store, "player_fixture_stats", "total_points", cutoff
+        league_store, "player_fixture_stats", "total_points", cutoff
     )
-    _bump(store, "player_fixture_stats", "total_points", cutoff)
-    _bump(store, "player_status", "ep_next", cutoff)
-    assert _future_values(store, "player_fixture_stats", "total_points", cutoff) != (
-        future_points
-    )
-    after = _sorted(_predict(spec, store))
+    _bump(league_store, "player_fixture_stats", "total_points", cutoff)
+    _bump(league_store, "player_status", "ep_next", cutoff)
+    assert _future_values(
+        league_store, "player_fixture_stats", "total_points", cutoff
+    ) != (future_points)
+    after = _sorted(_predict(spec, league_store))
     assert after.equals(before)
+
+
+def test_contract_specs_keep_every_registered_predictor() -> None:
+    """T9 must not drop parametrised models while speeding the suite."""
+    kinds = set(registered_kinds())
+    native_ok = native_kernel_available()
+    expected: set[str] = set()
+    for spec in load_model_specs().values():
+        if spec.kind not in kinds:
+            continue
+        backend = str(spec.params.get("mc_backend", "python")).strip().lower()
+        if backend == "native" and not native_ok:
+            continue
+        expected.add(spec.name)
+    got = {spec.name for spec in _contract_specs()}
+    assert got == expected
+    assert "dc_layered_v4" in got
+    assert "openfpl_v1" in got
+    assert "rolling_mean_v1" in got
+    if native_ok:
+        assert "dc_layered_v4_native" in got
+
+
+def test_contract_n_sims_cap_preserves_low_and_nested() -> None:
+    """Cheap MC must cap production sims without raising e2e or skipping nest."""
+    by_name = {spec.name: spec for spec in _contract_specs()}
+    assert by_name["dc_layered_v4"].params["n_sims"] == _CONTRACT_N_SIMS
+    assert by_name["dc_layered_v4_e2e"].params["n_sims"] == 32
+    if "dc_layered_v4_native" in by_name:
+        native = by_name["dc_layered_v4_native"]
+        assert native.params["n_sims"] == _CONTRACT_N_SIMS
+        assert str(native.params.get("mc_backend")).strip().lower() == "native"
+    combine = by_name["forecast_combine_probs_v1"]
+    assert combine.components is not None
+    member = combine.components["dc_layered_v4"]
+    assert member.params["n_sims"] == _CONTRACT_N_SIMS
+
+
+def test_league_template_survives_store_mutation(
+    league_store: DataStore, contract_league_template: Path
+) -> None:
+    """Shared league copies must isolate leakage-style writes from the template."""
+    template = DataStore(contract_league_template)
+    cutoff = league_store.deadline(_AS_OF)
+    before = _future_values(template, "player_fixture_stats", "total_points", cutoff)
+    _bump(league_store, "player_fixture_stats", "total_points", cutoff)
+    assert (
+        _future_values(league_store, "player_fixture_stats", "total_points", cutoff)
+        != before
+    )
+    assert (
+        _future_values(template, "player_fixture_stats", "total_points", cutoff)
+        == before
+    )
 
 
 def _bump(store: DataStore, name: str, column: str, cutoff: object) -> None:
