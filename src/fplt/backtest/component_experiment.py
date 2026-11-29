@@ -710,6 +710,42 @@ def _resolve_arms(
     return out
 
 
+def resolve_arm_models(
+    base: str | PipelineSpec,
+    *,
+    component: str,
+    arms: Sequence[str | Mapping[str, Any]],
+    n_sims_override: int | None = None,
+    arm_labels: Sequence[str] | None = None,
+) -> dict[str, ModelSpec]:
+    """Resolve arm label -> layered ``ModelSpec`` (control included).
+
+    Uses the same arm resolution as ``run_component_experiment`` so stage 2
+    simulates exactly the models stage 1 screened, at production fidelity
+    unless ``n_sims_override`` is given.
+
+    Args:
+        base: ``production``, a ModelSpec name, or an inline ``PipelineSpec``.
+        component: Slot under test.
+        arms: Treatment arm patches.
+        n_sims_override: Optional absolute sim count (tests / smoke).
+        arm_labels: Optional explicit treatment labels.
+
+    Returns:
+        Mapping from arm label (``control`` first) to its ``ModelSpec``.
+    """
+    pipeline = base if isinstance(base, PipelineSpec) else load_base_pipeline(base)
+    resolved = _resolve_arms(
+        pipeline,
+        component=component,
+        arms=arms,
+        specs=load_model_specs(),
+        n_sims_override=n_sims_override,
+        arm_labels=arm_labels,
+    )
+    return {arm.label: arm.model for arm in resolved}
+
+
 def _maybe_override_sims(model: ModelSpec, n_sims: int | None) -> ModelSpec:
     if n_sims is None:
         return model
@@ -1112,6 +1148,7 @@ __all__ = [
     "load_base_pipeline",
     "measure_to_arm_metrics",
     "model_for_pipeline",
+    "resolve_arm_models",
     "parse_arm_patch",
     "parse_component_window",
     "run_component_experiment",
