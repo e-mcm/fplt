@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import polars as pl
@@ -24,6 +26,7 @@ from polars.exceptions import PolarsError
 
 from fplt.automation.production import ProductionOps
 from fplt.data.store import DataStore
+from fplt.models.spec import ModelSpec
 from fplt.schemas.plan import DecisionSchema
 from fplt.store.official import pointer_path
 from fplt.store.plan_runs import PLAN_TABLE
@@ -33,7 +36,13 @@ from fplt.utils.frames import require_dataframe
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["candidate_line_decisions", "line_gw_decisions"]
+__all__ = [
+    "ForecastGroup",
+    "candidate_line_decisions",
+    "line_gw_decisions",
+    "pointer_predict_id",
+    "split_forecast_lines",
+]
 
 _CHECKPOINT = "T-90m"
 # A bad candidate plan / schema never fails post_gw (degrade, like #389).
@@ -171,3 +180,81 @@ def _gw_outcomes(store: DataStore, key: GWKey) -> pl.DataFrame:
             pl.col("minutes").sum().cast(pl.Int64).alias("actual_minutes"),
         )
     )
+
+
+@dataclass(frozen=True)
+class ForecastGroup:
+    """Candidate lines that share one predict run (one forecast scoring pass).
+
+    Attributes:
+        model_id: ``ModelSpec.model_id`` of the shared predict run.
+        anchor: Line whose pointer is read for predictions / PMF.
+        selected: Decision rows per line in the group (``selected_lines`` flags).
+    """
+
+    model_id: str
+    anchor: str
+    selected: dict[str, pl.DataFrame] = field(
+        default_factory=lambda: dict[str, pl.DataFrame]()
+    )
+
+
+def pointer_predict_id(
+    data_dir: Path, key: GWKey, line: str, *, checkpoint: str = _CHECKPOINT
+) -> str | None:
+    """Return the ``predict_run_id`` of a line's official pointer, or ``None``."""
+    path = pointer_path(
+        data_dir, season=key.season, gw=key.gw, line=line, checkpoint=checkpoint
+    )
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8"))["predict_run_id"])
+    except _DEGRADE:
+        return None
+
+
+def split_forecast_lines(
+    data_dir: Path,
+    ops: ProductionOps,
+    key: GWKey,
+    specs: Mapping[str, ModelSpec],
+    line_decisions: Mapping[str, pl.DataFrame],
+) -> tuple[dict[str, pl.DataFrame], list[ForecastGroup]]:
+    """Split candidate lines into primary-shared lines and own-model groups.
+
+    One predict run is shared by every decision line of a spec (data model
+    §4.1), so a candidate that points at the primary's predict run has the
+    primary's forecasts: it only adds a ``selected_lines`` flag. Candidates
+    with a different predict run are scored once per run, keyed by the model.
+
+    Args:
+        data_dir: Local data root.
+        ops: Production config (``role=candidate`` lines are considered).
+        key: Gameweek being scored.
+        specs: Spec name to ``ModelSpec`` (for ``model_id``).
+        line_decisions: Candidate decision rows (``candidate_line_decisions``).
+
+    Returns:
+        ``(shared, groups)``: decision rows of lines sharing the primary's
+        predict run, and one ``ForecastGroup`` per other predict run. Lines
+        with no rows for ``key.gw`` or no pointer / spec are dropped.
+    """
+    primary_id = pointer_predict_id(data_dir, key, ops.primary_line().line)
+    shared: dict[str, pl.DataFrame] = {}
+    by_run: dict[str, ForecastGroup] = {}
+    for entry in ops.lines:
+        frame = line_decisions.get(entry.line)
+        if entry.role != "candidate" or frame is None or entry.spec not in specs:
+            continue
+        if frame.filter(pl.col("gw") == key.gw).is_empty():
+            continue
+        run_id = pointer_predict_id(data_dir, key, entry.line)
+        if run_id is None:
+            continue
+        if run_id == primary_id:
+            shared[entry.line] = frame
+            continue
+        group = by_run.setdefault(
+            run_id, ForecastGroup(specs[entry.spec].model_id, entry.line)
+        )
+        group.selected[entry.line] = frame
+    return shared, list(by_run.values())

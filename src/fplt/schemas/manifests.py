@@ -389,3 +389,9 @@ class ExperimentVerdict(BaseModel):
     gates: list[dict[str, Any]] = Field(default_factory=list[dict[str, Any]])
     computed_at: datetime
     eval_spec_hash: str | None = None
+    # Loop #446 (all optional; absent on pre-loop verdicts).
+    selected_arm: str | None = None
+    holdout_season: str | None = None
+    holdout_touches: int | None = None
+    stopped_at: str | None = None
+    reason: str | None = None
