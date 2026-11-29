@@ -313,23 +313,34 @@ def push_replace(remote: Remote, src: Path, object_key: str) -> None:
     )
 
 
-def lsf(remote: Remote, prefix: str, *, recursive: bool = True) -> list[str]:
+def lsf(
+    remote: Remote,
+    prefix: str,
+    *,
+    recursive: bool = True,
+    dirs_only: bool = False,
+) -> list[str]:
     """List relative object paths under ``prefix`` via ``rclone lsf``.
 
     Args:
         remote: rclone target (R2 or a local directory in tests).
         prefix: Object prefix under the bucket (e.g. ``official/season=…/gw=…``).
         recursive: When True, pass ``-R`` so nested keys are returned.
+        dirs_only: When True, list immediate sub-directories instead of files
+            (pass ``--dirs-only``; ignores ``recursive``).
 
     Returns:
-        Relative paths (files only), sorted. Empty when the prefix is missing.
+        Relative paths (files only, or directory names when ``dirs_only``),
+        sorted. Empty when the prefix is missing.
 
     Raises:
         RemoteError: rclone failed for a reason other than a missing prefix.
     """
     source = f"{remote.target.rstrip('/')}/{prefix.strip('/')}"
     args = ["lsf", source]
-    if recursive:
+    if dirs_only:
+        args.append("--dirs-only")
+    elif recursive:
         args.append("-R")
     start = time.perf_counter()
     try:
@@ -344,7 +355,7 @@ def lsf(remote: Remote, prefix: str, *, recursive: bool = True) -> list[str]:
     paths = sorted(
         line.strip().rstrip("/")
         for line in stdout.splitlines()
-        if line.strip() and not line.strip().endswith("/")
+        if line.strip() and (dirs_only or not line.strip().endswith("/"))
     )
     _emit_remote_timing(
         "lsf",
@@ -375,7 +386,18 @@ def lsjson(remote: Remote, prefix: str) -> list[RemoteObject]:
     # --fast-list: one paginated recursive listing instead of one request per
     # directory. raw/vaastav captures have ~8k player dirs each; without it,
     # listing raw/ took >60 min and timed out every curate run.
-    args = ["lsjson", source, "-R", "--files-only", "--fast-list"]
+    # --no-modtime / --no-mimetype: callers only use path + size. R2 has no
+    # cheap modtime, so rclone issues one HEAD per object (25k objects took
+    # 7004 s on 2026-11-29 and curate hit its 120-min timeout).
+    args = [
+        "lsjson",
+        source,
+        "-R",
+        "--files-only",
+        "--fast-list",
+        "--no-modtime",
+        "--no-mimetype",
+    ]
     start = time.perf_counter()
     try:
         with timed_phase("remote/lsjson"):

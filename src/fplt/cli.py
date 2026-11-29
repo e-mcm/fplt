@@ -1868,6 +1868,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.cli_exp_run import add_exp_run_parser
 
     add_exp_run_parser(exp_sub, log_flags)
+    from fplt.loop.exp_validate_cli import register_exp_validate_parser
+
+    register_exp_validate_parser(exp_sub, log_flags)
     exp_component = exp_sub.add_parser(
         "component",
         parents=[log_flags],
@@ -3262,6 +3265,11 @@ def _exp(args: argparse.Namespace) -> None:
         return
     if command == "component":
         _exp_component(args)
+        return
+    if command == "validate":
+        from fplt.loop.exp_validate_cli import run_exp_validate_cli
+
+        run_exp_validate_cli(args)
         return
     raise SystemExit(_not_implemented(f"exp {command}"))
 

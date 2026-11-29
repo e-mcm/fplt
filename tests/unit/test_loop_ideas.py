@@ -80,6 +80,7 @@ def _proposal_payload(**overrides: Any) -> dict[str, Any]:
             ],
         },
         "est_cost_minutes": 30,
+        "windows": {"primary": "2023-24", "confirm": "2024-25"},
         "rerun_reason": None,
     }
     payload.update(overrides)
