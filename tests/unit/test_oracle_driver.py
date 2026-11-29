@@ -146,7 +146,11 @@ def test_attribution_valid_and_deterministic() -> None:
     keys = ["season", "position", "price_band", "component", "metric"]
     assert first.sort(keys).equals(second.sort(keys))
     ErrorAttributionSchema.validate(first)
-    assert set(first["component"].unique().to_list()) == {"minutes", "scoreline"}
+    assert set(first["component"].unique().to_list()) == {
+        "minutes",
+        "scoreline",
+        "involvement",
+    }
     assert set(first["metric"].unique().to_list()) == {"rps", "log_score", "mse_mean"}
     assert first["n"].unique().to_list() == [3]  # one player per position x 3 GWs
 
@@ -175,6 +179,15 @@ def test_horizon_filter_excludes_other_horizons() -> None:
     tables = _tables()
     shifted = tables["minutes"].with_columns(pl.lit(3).alias("horizon"))
     assert _run({**tables, "minutes": shifted}).is_empty()
+
+
+def test_involvement_oracle_changes_with_realised_weights() -> None:
+    tables = _tables((1, 2))
+    out = _run(tables, components=("involvement",))
+    ErrorAttributionSchema.validate(out)
+    assert out["component"].unique().to_list() == ["involvement"]
+    # stored weights are 0.5 for everyone; realised goals sit with one player
+    assert float(np.abs(out["gain"].to_numpy()).max()) > 0.0
 
 
 def test_unsupported_component_raises() -> None:

@@ -10,9 +10,13 @@ The stored tables are summaries, not full distributions, so the control is a
 reconstruction rather than the original run: scorelines are independent
 Poissons on ``team_eg`` / ``opp_eg`` (no Dixon–Coles low-score correlation),
 minutes are a three-point draw (0, 30, long) matching ``p_played``, ``p_60``
-and ``xmins``, and the other-points grid is zero until ``other.parquet``
-lands. Control and oracle arms share every draw and the allocation stream
-(``seed_for``), so gains are paired and unbiased by the reconstruction noise.
+and ``xmins``, and the other-points grid is zero because no ``other`` component
+table is stored yet (so the ``other`` oracle is unsupported). The
+``involvement`` oracle swaps the stored goal/assist weights for the realised
+team-relative shares (``realised_involvement_weights``); players without a
+realised outcome row get zero weight. Control and oracle arms share every
+draw and the allocation stream (``seed_for``), so gains are paired and
+unbiased by the reconstruction noise.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from fplt.backtest.error_attribution import (
     oracle_fixture_pmf,
     oracle_gains,
     points_pmf_from_simulation,
+    realised_involvement_weights,
 )
 from fplt.backtest.intervals import DEFAULT_BOOTSTRAP_REPS, DEFAULT_BOOTSTRAP_SEED
 from fplt.backtest.points_scores import score_points_pmf
@@ -43,7 +48,7 @@ from fplt.utils.frames import require_dataframe
 from fplt.utils.rng import seed_for
 
 IntArray = NDArray[np.integer]
-SUPPORTED_COMPONENTS: tuple[str, ...] = ("minutes", "scoreline")
+SUPPORTED_COMPONENTS: tuple[str, ...] = ("minutes", "scoreline", "involvement")
 DEFAULT_N_SIMS = 2000
 _SHORT_MINUTES = 30
 
@@ -96,6 +101,7 @@ def _fixture_arms(
     home_eg: float,
     away_eg: float,
     realised_score: tuple[int, int],
+    realised_weights: pl.DataFrame,
     rules: Rules,
     n_sims: int,
 ) -> dict[str, pl.DataFrame]:
@@ -131,6 +137,7 @@ def _fixture_arms(
             fixture_id=fixture_id,
             realised_minutes=players["real_minutes"].to_numpy(),
             realised_scoreline=realised_score,
+            realised_weights=realised_weights,
         )
     return out
 
@@ -231,6 +238,9 @@ def oracle_attribution(
         )
         if players.is_empty():
             continue
+        scored_out = real.filter(
+            (pl.col("season") == season) & (pl.col("fixture_id") == fixture_id)
+        )
         eg = {bool(r["is_home"]): float(r["team_eg"]) for r in sides.to_dicts()}
         arms = _fixture_arms(
             model_id=model_id,
@@ -244,11 +254,9 @@ def oracle_attribution(
                 int(result["team_h_score"][0]),
                 int(result["team_a_score"][0]),
             ),
+            realised_weights=realised_involvement_weights(scored_out),
             rules=Rules.for_season(season),
             n_sims=n_sims,
-        )
-        scored_out = real.filter(
-            (pl.col("season") == season) & (pl.col("fixture_id") == fixture_id)
         )
         control.append(score_points_pmf(arms["control"], scored_out))
         for component in components:
