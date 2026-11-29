@@ -47,6 +47,8 @@ ORACLE_N_SIMS = 400
 ORACLE_BOOTSTRAP_REPS = 200
 _CP = "T-90m"
 _COMPONENT_TABLES = ("minutes", "scoreline", "involvement")
+# Optional full-fidelity outputs (#523); older runs lack them (reconstruction).
+_FULL_TABLES = ("scoreline_pmf", "minutes_pmf")
 _PANEL_SCHEMA: dict[str, pl.DataType] = {
     "season": pl.Utf8(),
     "gw": pl.Int64(),
@@ -152,7 +154,9 @@ def _component_frames(ctx: AnalysisContext) -> dict[str, pl.DataFrame]:
         if p.name.split("=", 1)[1].isdigit()
         and int(p.name.split("=", 1)[1]) <= ctx.key.gw
     )
-    parts: dict[str, list[pl.DataFrame]] = {n: [] for n in _COMPONENT_TABLES}
+    parts: dict[str, list[pl.DataFrame]] = {
+        n: [] for n in (*_COMPONENT_TABLES, *_FULL_TABLES)
+    }
     used = 0
     for gw in reversed(gws):
         if used >= MAX_ORACLE_GWS:
@@ -175,6 +179,13 @@ def _component_frames(ctx: AnalysisContext) -> dict[str, pl.DataFrame]:
         for name, file in tables.items():
             frame = pl.read_parquet(file).filter(pl.col("horizon") == 1)
             parts[name].append(frame)
+        for name in _FULL_TABLES:
+            if (base / f"{name}.parquet").is_file():
+                parts[name].append(
+                    pl.read_parquet(base / f"{name}.parquet").filter(
+                        pl.col("horizon") == 1
+                    )
+                )
         used += 1
     return {
         name: pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
@@ -196,8 +207,11 @@ def oracle_inputs(ctx: AnalysisContext) -> dict[str, pl.DataFrame] | None:
     from fplt.automation.post_gw import _optional_table, _player_meta  # noqa: PLC0415
 
     frames = _component_frames(ctx)
-    if any(f.is_empty() for f in frames.values()):
+    if any(frames[name].is_empty() for name in _COMPONENT_TABLES):
         return None
+    for name in _FULL_TABLES:
+        if frames[name].is_empty():
+            del frames[name]
     store = DataStore(ctx.data_dir)
     season, gw = ctx.key.season, ctx.key.gw
     raw = _optional_table(store, "player_fixture_outcomes")
@@ -244,5 +258,7 @@ def error_attribution_driver(ctx: AnalysisContext) -> pl.DataFrame:
             involvement=inputs["involvement"],
             outcomes=inputs["outcomes"],
             results=inputs["results"],
+            scoreline_pmf=inputs.get("scoreline_pmf"),
+            minutes_pmf=inputs.get("minutes_pmf"),
         )
     return require_dataframe(ErrorAttributionSchema.validate(out))
