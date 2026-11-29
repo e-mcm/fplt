@@ -342,6 +342,8 @@ def run_component_experiment(
     n_sims_override: int | None = None,
     screening_stage: ScreeningStageArg | None = None,
     stage1_n_sims: int | None = None,
+    skip_submit: bool = False,
+    arm_labels: Sequence[str] | None = None,
 ) -> ComponentExperimentResult:
     """Run a component A/B with cached upstream fits and Measure scoring.
 
@@ -363,6 +365,10 @@ def run_component_experiment(
         screening_stage: When ``stage1`` / ``stage2``, resolve ``n_sims`` via
             toolkit §4 fidelity rules and record both counts on the manifest.
         stage1_n_sims: Reduced stage-1 sim count (ignored for stage 2).
+        skip_submit: When true, write results into an already-submitted
+            experiment (``experiment_id`` required); do not mint a new one.
+        arm_labels: Optional explicit labels for treatment arms (must match
+            ``arms`` length); defaults to patch auto-labels.
 
     Returns:
         Experiment id, Measure + arm_metrics tables, and cache stats.
@@ -370,11 +376,14 @@ def run_component_experiment(
     Raises:
         ValueError: Unknown component slot, empty arms, or bad window.
         KeyError: Base / arm ModelSpec missing from the registry.
+        FileNotFoundError: ``skip_submit`` and the experiment is missing.
     """
     if component not in LAYERED_COMPONENT_SLOTS:
         raise ValueError(
             f"component must be one of {LAYERED_COMPONENT_SLOTS}, got {component!r}"
         )
+    if skip_submit and not experiment_id:
+        raise ValueError("skip_submit requires experiment_id")
     parsed = (
         window if isinstance(window, ParsedWindow) else parse_component_window(window)
     )
@@ -396,6 +405,7 @@ def run_component_experiment(
         arms=arms,
         specs=specs,
         n_sims_override=effective_sims,
+        arm_labels=arm_labels,
     )
     sha = code_sha if code_sha is not None else git_sha()
     lock_hash = lockfile_hash if lockfile_hash is not None else uv_lock_sha256()
@@ -494,34 +504,46 @@ def run_component_experiment(
                         spec_label=arm.label,
                     )
                 )
-            manifest = submit_experiment(
-                data_dir,
-                flavour="comparison",
-                question=(
-                    f"Component A/B on {component} over {window_label} "
-                    f"(base={_base_label(base_pipeline)})"
-                ),
-                arms=exp_arms,
-                windows=[
-                    ExperimentWindow(
-                        role="primary",
-                        seasons=[parsed.season],
-                        from_gw=parsed.from_gw,
-                        to_gw=parsed.to_gw,
-                    )
-                ],
-                horizon=1,
-                code_sha=sha,
-                lockfile_hash=lock_hash,
-                gates={},
-                metrics=["brier_played", "brier_60", "mean_rps", "mean_log_score"],
-                build_id=build_id,
-                submitted_by=submitted_by,
-                host=host_label,
-                experiment_id=experiment_id,
-                stage1_n_sims=recorded_stage1,
-                production_n_sims=production_n_sims,
-            )
+            if skip_submit:
+                if experiment_id is None:  # pragma: no cover - guarded above
+                    raise ValueError("skip_submit requires experiment_id")
+                from fplt.store.experiments import load_experiment_manifest
+
+                manifest = load_experiment_manifest(data_dir, experiment_id)
+            else:
+                manifest = submit_experiment(
+                    data_dir,
+                    flavour="comparison",
+                    question=(
+                        f"Component A/B on {component} over {window_label} "
+                        f"(base={_base_label(base_pipeline)})"
+                    ),
+                    arms=exp_arms,
+                    windows=[
+                        ExperimentWindow(
+                            role="primary",
+                            seasons=[parsed.season],
+                            from_gw=parsed.from_gw,
+                            to_gw=parsed.to_gw,
+                        )
+                    ],
+                    horizon=1,
+                    code_sha=sha,
+                    lockfile_hash=lock_hash,
+                    gates={},
+                    metrics=[
+                        "brier_played",
+                        "brier_60",
+                        "mean_rps",
+                        "mean_log_score",
+                    ],
+                    build_id=build_id,
+                    submitted_by=submitted_by,
+                    host=host_label,
+                    experiment_id=experiment_id,
+                    stage1_n_sims=recorded_stage1,
+                    production_n_sims=production_n_sims,
+                )
             write_experiment_results(
                 data_dir,
                 manifest.experiment_id,
@@ -628,9 +650,14 @@ def _resolve_arms(
     arms: Sequence[str | Mapping[str, Any]],
     specs: dict[str, ModelSpec],
     n_sims_override: int | None,
+    arm_labels: Sequence[str] | None = None,
 ) -> list[_ArmModel]:
     if not arms:
         raise ValueError("at least one treatment --arm is required")
+    if arm_labels is not None and len(arm_labels) != len(arms):
+        raise ValueError(
+            f"arm_labels length ({len(arm_labels)}) must match arms ({len(arms)})"
+        )
     control_pipe = base
     control_model = _maybe_override_sims(
         model_for_pipeline(control_pipe), n_sims_override
@@ -664,7 +691,10 @@ def _resolve_arms(
             if n_sims_override is not None
             else resolved.pipeline
         )
-        label = resolved.label
+        if arm_labels is not None:
+            label = str(arm_labels[index - 1])
+        else:
+            label = resolved.label
         if label in seen or label == CONTROL_ARM:
             label = f"arm{index}"
         seen.add(label)

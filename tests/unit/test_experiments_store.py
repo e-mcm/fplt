@@ -25,6 +25,7 @@ from fplt.store.experiments import (
     arm_reuse_key,
     bind_arm_run,
     experiment_status,
+    find_experiment_by_eval_hash,
     find_reusable_arm,
     fold_experiment_status,
     frozen_gates,
@@ -414,3 +415,37 @@ def test_write_screen_and_stage1_arm_resume(tmp_path: Path) -> None:
     assert load_stage1_arm_metrics(tmp_path, exp_id, "control") is None
     with pytest.raises(FileExistsError):
         mark_stage1_arm_complete(tmp_path, exp_id, "blend", arm_metrics=blend_rows)
+
+
+def test_find_experiment_by_eval_hash(tmp_path: Path) -> None:
+    digest = "c" * 64
+    assert find_experiment_by_eval_hash(tmp_path, digest) is None
+    assert find_experiment_by_eval_hash(tmp_path, "") is None
+    submit_experiment(
+        tmp_path,
+        flavour="ab",
+        question="find by hash?",
+        arms=[_arm("control"), _arm("treatment", role="treatment")],
+        windows=[_window()],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="b" * 64,
+        gates={},
+        eval_spec="demo",
+        eval_spec_hash=digest,
+        submitted_by="test",
+        host="test",
+        experiment_id="exp_20261129T120000Z_find01",
+        submitted_at=_TS,
+    )
+    assert (
+        find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
+    )
+    assert find_experiment_by_eval_hash(tmp_path, "d" * 64) is None
+    # Corrupt sibling experiment dir is skipped, match still found.
+    bad = tmp_path / "experiments" / "exp=exp_20261129T120000Z_badman"
+    bad.mkdir(parents=True)
+    (bad / "manifest.json").write_text("{not-json", encoding="utf-8")
+    assert (
+        find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
+    )

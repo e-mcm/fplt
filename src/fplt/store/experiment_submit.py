@@ -128,6 +128,8 @@ def submit_batch(
     host: str | None = None,
     submitted_at: datetime | None = None,
     batch_id: str | None = None,
+    stage1_n_sims: int | None = None,
+    production_n_sims: int | None = None,
 ) -> BatchSubmitResult:
     """Mint a batch and submit each EvalSpec as an ``ab`` experiment.
 
@@ -146,6 +148,8 @@ def submit_batch(
         host: Host label; default ``detect_host()``.
         submitted_at: Submit timestamp (UTC).
         batch_id: Optional explicit batch id (tests).
+        stage1_n_sims: Optional reduced Monte Carlo count for stage 1.
+        production_n_sims: Production ``n_sims`` recorded alongside stage 1.
 
     Returns:
         ``BatchSubmitResult`` with experiment ids and arm binds.
@@ -214,6 +218,8 @@ def submit_batch(
             submitted_by=submitted_by,
             host=host_label,
             submitted_at=when,
+            stage1_n_sims=stage1_n_sims,
+            production_n_sims=production_n_sims,
         )
         exp_id = manifest.experiment_id
         experiment_ids.append(exp_id)
