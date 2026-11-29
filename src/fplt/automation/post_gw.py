@@ -39,6 +39,11 @@ from fplt.automation.post_gw_lines import (
     candidate_line_decisions,
     split_forecast_lines,
 )
+from fplt.automation.post_gw_points import (
+    POINT_AGG_FILE,
+    POINT_SCORES_FILE,
+    line_point_eval,
+)
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -122,6 +127,8 @@ class AnalysisContext:
         model_id: Primary model id whose forecasts are analysed.
         line: Primary decision line name.
         n_scored_gws: Scored gameweeks in the season-to-date history.
+        forecast_scores: This GW's ``ForecastScoresSchema`` rows (earlier
+            GWs are read from prior post_gw runs by the drivers).
     """
 
     data_dir: Path
@@ -129,6 +136,7 @@ class AnalysisContext:
     model_id: str
     line: str
     n_scored_gws: int
+    forecast_scores: pl.DataFrame | None = None
 
 
 AnalysisDriver = Callable[[AnalysisContext], pl.DataFrame]
@@ -136,13 +144,17 @@ AnalysisDriver = Callable[[AnalysisContext], pl.DataFrame]
 
 
 def resolve_error_attribution_driver() -> AnalysisDriver | None:
-    """Return the default error-attribution driver (none until #486 lands)."""
-    return None
+    """Return the live oracle-gain attribution driver (#495)."""
+    from fplt.loop.post_gw_drivers import error_attribution_driver  # noqa: PLC0415
+
+    return error_attribution_driver
 
 
 def resolve_signal_screen_driver() -> AnalysisDriver | None:
-    """Return the default signal-screen driver (none until #487 lands)."""
-    return None
+    """Return the live PIT signal-screen driver (#495)."""
+    from fplt.loop.post_gw_drivers import signal_screen_driver  # noqa: PLC0415
+
+    return signal_screen_driver
 
 
 def _run_driver(
@@ -430,12 +442,14 @@ def run_post_gw(
         extra_selected=shared,
     )
     line_fscores, line_fagg = _line_forecast_evals(data_dir, key, groups)
+    point_scores, point_agg = line_point_eval(data_dir, key, prod, spec_map)
     ctx = AnalysisContext(
         data_dir=data_dir,
         key=key,
         model_id=model_id,
         line=primary.line,
         n_scored_gws=history.select(pl.col("gw").n_unique()).item(),
+        forecast_scores=forecast_scores,
     )
     err_attr = _run_driver(
         "error_attribution",
@@ -486,6 +500,8 @@ def run_post_gw(
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
         writer.write_parquet(LINE_FORECAST_SCORES_FILE, line_fscores)
         writer.write_parquet(LINE_FORECAST_AGG_FILE, line_fagg)
+        writer.write_parquet(POINT_SCORES_FILE, point_scores)
+        writer.write_parquet(POINT_AGG_FILE, point_agg)
         writer.write_parquet("line_comparison.parquet", line_cmp)
         writer.write_parquet("error_attribution.parquet", err_attr)
         writer.write_parquet("signal_screen.parquet", sig_screen)

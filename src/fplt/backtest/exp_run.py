@@ -32,6 +32,7 @@ from fplt.backtest.two_stage_screening import (
 )
 from fplt.loop.config import load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
+from fplt.models.pipeline_spec import PipelineSpec
 from fplt.models.spec import load_model_specs
 from fplt.schemas.experiment_results import ArmMetricsSchema
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
@@ -211,7 +212,6 @@ def run_experiment(
     control_model = models[loaded.control]
     production_n_sims = production_n_sims_from_params(control_model.params)
     eval_hash = hash_eval_spec_payload(loaded.model_dump(mode="json"))
-    arm_names = (CONTROL_ARM, *labels)
 
     existing_id = find_experiment_by_eval_hash(data_dir, eval_hash)
     if existing_id is not None:
@@ -238,6 +238,72 @@ def run_experiment(
         batch_id_resolved = batch.batch_id
         manifest = load_experiment_manifest(data_dir, exp_id)
 
+    return execute_stage1(
+        data_dir,
+        exp_id,
+        base=loaded.control,
+        component=component,
+        window=window,
+        patches=patches,
+        labels=labels,
+        batch_id=batch_id_resolved,
+        stage1_n_sims=cheap_sims,
+        production_n_sims=production_n_sims,
+        build_id=build_id,
+        manifest_build_id=manifest.build_id,
+        n_sims_override=n_sims_override,
+        code_sha=code_sha,
+        lockfile_hash=lockfile_hash,
+        submitted_by=submitted_by,
+        host=host,
+    )
+
+
+def execute_stage1(
+    data_dir: Path,
+    exp_id: str,
+    *,
+    base: str | PipelineSpec,
+    component: str,
+    window: str,
+    patches: Sequence[Mapping[str, Any]],
+    labels: Sequence[str],
+    batch_id: str,
+    stage1_n_sims: int | None,
+    production_n_sims: int | None,
+    build_id: str | None = None,
+    manifest_build_id: str | None = None,
+    n_sims_override: int | None = None,
+    code_sha: str | None = None,
+    lockfile_hash: str | None = None,
+    submitted_by: str = "exp-run",
+    host: str | None = None,
+) -> ExpRunResult:
+    """Run (or resume) the stage-1 screen for an already-submitted experiment.
+
+    Shared by ``run_experiment`` (EvalSpec) and the proposal runner. Re-runs
+    skip arms with a stage-1 marker and reuse results already on disk.
+
+    Args:
+        data_dir: Local data root.
+        exp_id: Submitted experiment id.
+        base: Control base (``production``, a ModelSpec name, or a pipeline).
+        component: Layered slot under test.
+        window: ``season`` / ``season:gw-gw`` label.
+        patches: Treatment arm patches (control is added).
+        labels: Treatment arm labels, one per patch.
+        batch_id: Batch id recorded on the result.
+        stage1_n_sims / production_n_sims: Frozen screening fidelity.
+        build_id: Pinned build for cache keys when the manifest has none.
+        manifest_build_id: ``build_id`` frozen on the manifest, if any.
+        n_sims_override: Absolute sim count (tests); wins over screening rules.
+        code_sha / lockfile_hash / submitted_by / host: Fingerprint and labels.
+
+    Returns:
+        Measure tables, skipped arms and cache stats.
+    """
+    arm_names = (CONTROL_ARM, *labels)
+
     results_root = experiment_dir(data_dir, exp_id) / "results"
     existing_metrics = results_root / "arm_metrics.parquet"
     existing_screen = results_root / "screen.parquet"
@@ -254,13 +320,13 @@ def run_experiment(
             write_experiment_results(data_dir, exp_id, screen=screen)
         logger.info("exp run %s resume: results already on disk", exp_id)
         return ExpRunResult(
-            batch_id=batch_id_resolved,
+            batch_id=batch_id,
             experiment_id=exp_id,
             arm_metrics=arm_metrics,
             screen=screen,
             skipped_arms=arm_names,
             cache=CacheStats(),
-            stage1_n_sims=cheap_sims,
+            stage1_n_sims=stage1_n_sims,
             production_n_sims=production_n_sims,
             resumed=True,
         )
@@ -271,24 +337,24 @@ def run_experiment(
         screen = _screen_from_metrics(arm_metrics)
         _write_stage1_results(data_dir, exp_id, arm_metrics, screen)
         return ExpRunResult(
-            batch_id=batch_id_resolved,
+            batch_id=batch_id,
             experiment_id=exp_id,
             arm_metrics=arm_metrics,
             screen=screen,
             skipped_arms=tuple(completed),
             cache=CacheStats(),
-            stage1_n_sims=cheap_sims,
+            stage1_n_sims=stage1_n_sims,
             production_n_sims=production_n_sims,
             resumed=True,
         )
 
     cache_build = build_id if build_id is not None else "local"
-    if manifest.build_id:
-        cache_build = manifest.build_id
+    if manifest_build_id:
+        cache_build = manifest_build_id
 
     scored = run_component_experiment(
         data_dir,
-        base=loaded.control,
+        base=base,
         component=component,
         arms=patches,
         window=window,
@@ -300,7 +366,7 @@ def run_experiment(
         host=host,
         n_sims_override=n_sims_override,
         screening_stage="stage1",
-        stage1_n_sims=cheap_sims,
+        stage1_n_sims=stage1_n_sims,
         skip_submit=True,
         arm_labels=labels,
     )
@@ -319,13 +385,13 @@ def run_experiment(
     # Component experiment already wrote arm_metrics; add screen only.
     write_experiment_results(data_dir, exp_id, screen=screen)
     return ExpRunResult(
-        batch_id=batch_id_resolved,
+        batch_id=batch_id,
         experiment_id=exp_id,
         arm_metrics=arm_metrics,
         screen=screen,
         skipped_arms=tuple(completed),
         cache=scored.cache,
-        stage1_n_sims=cheap_sims,
+        stage1_n_sims=stage1_n_sims,
         production_n_sims=production_n_sims,
         resumed=False,
         phases=dict(scored.phases),

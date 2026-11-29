@@ -115,6 +115,81 @@ class ForecastScoreAggSchema(pa.DataFrameModel):
         coerce = True
 
 
+POINT_SCORE_METRICS: tuple[str, ...] = ("rmse", "mean_bias", "brier_played")
+
+
+class ForecastPointScoresSchema(pa.DataFrameModel):
+    """Point-forecast score for one player-fixture of one line's model (#496).
+
+    For lines with no ``points_pmf`` (``shadow_predict``, PMF-less baselines):
+    only the mean ``mu_hat`` (and optionally ``p_played``) is scored.
+    ``line`` is the anchor line of the predict run; ``p_played`` is null when
+    the model does not publish it.
+    """
+
+    line: str
+    model_id: str
+    season: str
+    gw: int = pa.Field(ge=1, le=38)
+    player_key: int
+    fixture_id: int
+    y: int
+    mu_hat: float
+    sq_err: float = pa.Field(ge=0.0)
+    p_played: float = pa.Field(nullable=True, ge=0.0, le=1.0)
+    y_played: int = pa.Field(ge=0, le=1)
+    schema_version: int = pa.Field(ge=1)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["line", "season", "gw", "player_key", "fixture_id"]  # noqa: RUF012
+
+
+class ForecastPointAggSchema(pa.DataFrameModel):
+    """Per-GW or season-to-date (``gw`` null) aggregation of point scores."""
+
+    line: str
+    model_id: str
+    season: str
+    gw: int = pa.Field(ge=1, le=38, nullable=True)
+    metric: str = pa.Field(isin=list(POINT_SCORE_METRICS))
+    value: float
+    n: int = pa.Field(ge=0)
+    schema_version: int = pa.Field(ge=1)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["line", "season", "gw", "metric"]  # noqa: RUF012
+
+
+FORECAST_POINT_SCORES_COLUMNS: dict[str, pl.DataType] = {
+    "line": pl.Utf8(),
+    "model_id": pl.Utf8(),
+    "season": pl.Utf8(),
+    "gw": pl.Int64(),
+    "player_key": pl.Int64(),
+    "fixture_id": pl.Int64(),
+    "y": pl.Int64(),
+    "mu_hat": pl.Float64(),
+    "sq_err": pl.Float64(),
+    "p_played": pl.Float64(),
+    "y_played": pl.Int64(),
+    "schema_version": pl.Int64(),
+}
+
+FORECAST_POINT_AGG_COLUMNS: dict[str, pl.DataType] = {
+    "line": pl.Utf8(),
+    "model_id": pl.Utf8(),
+    "season": pl.Utf8(),
+    "gw": pl.Int64(),
+    "metric": pl.Utf8(),
+    "value": pl.Float64(),
+    "n": pl.Int64(),
+    "schema_version": pl.Int64(),
+}
+
 FORECAST_SCORES_COLUMNS: dict[str, pl.DataType] = {
     "model_id": pl.Utf8(),
     "season": pl.Utf8(),
@@ -163,10 +238,15 @@ FORECAST_SCORE_AGG_COLUMNS: dict[str, pl.DataType] = {
 
 __all__ = [
     "AGG_METRICS",
+    "FORECAST_POINT_AGG_COLUMNS",
+    "FORECAST_POINT_SCORES_COLUMNS",
     "FORECAST_SCORE_AGG_COLUMNS",
     "FORECAST_SCORE_EVENTS",
     "FORECAST_SCORES_COLUMNS",
     "SCHEMA_VERSION",
+    "POINT_SCORE_METRICS",
+    "ForecastPointAggSchema",
+    "ForecastPointScoresSchema",
     "ForecastScoreAggSchema",
     "ForecastScoresSchema",
 ]
