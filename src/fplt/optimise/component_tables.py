@@ -6,6 +6,7 @@ full horizon. Opaque models write none. ``exp_goals`` is display-only.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ import numpy as np
 import polars as pl
 
 from fplt.data.pit import PITView
-from fplt.models.distributions import ScorelineDist
+from fplt.models.distributions import MinutesDist, ScorelineDist
 from fplt.models.universe import player_fixtures
 from fplt.optimise.explain import LayeredExplainParts, minutes_summary_from_pmf
 from fplt.schemas.explain import PLAYER_DEPTH_COLUMNS, PlayerDepthSchema
@@ -22,22 +23,38 @@ from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.run_components import (
     COMPONENT_INVOLVEMENT_COLUMNS,
     COMPONENT_MINUTES_COLUMNS,
+    COMPONENT_MINUTES_PMF_COLUMNS,
+    COMPONENT_OTHER_COLUMNS,
     COMPONENT_SCORELINE_COLUMNS,
+    COMPONENT_SCORELINE_PMF_COLUMNS,
     ComponentInvolvementSchema,
+    ComponentMinutesPmfSchema,
     ComponentMinutesSchema,
+    ComponentOtherSchema,
+    ComponentScorelinePmfSchema,
     ComponentScorelineSchema,
 )
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class RunComponentTables:
-    """Validated minutes / scoreline / involvement frames for one predict run."""
+    """Validated minutes / scoreline / involvement frames for one predict run.
+
+    The optional ``scoreline_pmf`` / ``minutes_pmf`` / ``other`` frames are the
+    full-fidelity simulator inputs (#523). They are additive and ``None`` when
+    unavailable (older callers, opaque ``other``, or a build failure).
+    """
 
     minutes: pl.DataFrame
     scoreline: pl.DataFrame
     involvement: pl.DataFrame
+    scoreline_pmf: pl.DataFrame | None = None
+    minutes_pmf: pl.DataFrame | None = None
+    other: pl.DataFrame | None = None
 
 
 def build_run_component_tables(
@@ -88,10 +105,22 @@ def build_run_component_tables(
     score_dist: ScorelineDist = parts.score.predict(view, fixture_rows)
     eg = score_dist.expected_goals()
     pf = asked.select("player_key", "fixture_id")
-    mins = minutes_summary_from_pmf(parts.minutes.predict(view, pf))
+    minutes_dist = parts.minutes.predict(view, pf)
+    mins = minutes_summary_from_pmf(minutes_dist)
     weights = parts.involvement.predict(view, pf)
     keys = _keys(run_id=run_id, as_of=as_of, deadline_utc=deadline_utc)
+    full = _full_outputs(
+        view,
+        parts=parts,
+        asked=pf,
+        annotated=annotated,
+        fixture_rows=fixture_rows,
+        score_dist=score_dist,
+        minutes_dist=minutes_dist,
+        keys=keys,
+    )
     return RunComponentTables(
+        **full,
         minutes=_ok(
             ComponentMinutesSchema,
             annotated.join(mins, on=["player_key", "fixture_id"], how="inner")
@@ -125,6 +154,100 @@ def build_run_component_tables(
             .select(list(COMPONENT_INVOLVEMENT_COLUMNS)),
         ),
     )
+
+
+def _full_outputs(
+    view: PITView,
+    *,
+    parts: LayeredExplainParts,
+    asked: pl.DataFrame,
+    annotated: pl.DataFrame,
+    fixture_rows: pl.DataFrame,
+    score_dist: ScorelineDist,
+    minutes_dist: MinutesDist,
+    keys: list[pl.Expr],
+) -> dict[str, pl.DataFrame | None]:
+    """Build the additive full-fidelity tables; ``None`` on any failure (#523)."""
+    try:
+        grid = np.asarray(score_dist.pmf)
+        fixture_idx, home, away = np.nonzero(grid > 0)
+        score_pmf = pl.DataFrame(
+            {
+                "fixture_id": np.asarray(score_dist.fixture_ids, dtype=np.int64)[
+                    fixture_idx
+                ],
+                "home_goals": home.astype(np.int64),
+                "away_goals": away.astype(np.int64),
+                "probability": grid[fixture_idx, home, away],
+            }
+        ).join(
+            fixture_rows.select(
+                "fixture_id", pl.col("gw").cast(pl.Int64).alias("target_gw")
+            ),
+            on="fixture_id",
+        )
+        row, col = np.nonzero(minutes_dist.pmf > 0)
+        minutes_pmf = (
+            minutes_dist.keys[row]
+            .with_columns(
+                pl.Series("minutes_bin", np.asarray(minutes_dist.bins)[col]),
+                pl.Series("probability", minutes_dist.pmf[row, col]),
+            )
+            .join(
+                annotated.select(
+                    "player_key", "fixture_id", "team_key", "target_season", "target_gw"
+                ),
+                on=["player_key", "fixture_id"],
+            )
+        )
+        other = None
+        if parts.other is not None:
+            other = (
+                parts.other.predict(view, asked)
+                .join(
+                    annotated.select(
+                        "player_key",
+                        "fixture_id",
+                        "team_key",
+                        "target_season",
+                        "target_gw",
+                    ),
+                    on=["player_key", "fixture_id"],
+                )
+                .with_columns(
+                    (
+                        pl.col("bonus")
+                        + pl.col("saves")
+                        + pl.col("cards")
+                        + pl.col("defensive_contribution")
+                        + pl.col("other")
+                    ).alias("total")
+                )
+            )
+        score_pmf = score_pmf.with_columns(
+            pl.lit(annotated["target_season"][0]).alias("target_season"), *keys
+        )
+        return {
+            "scoreline_pmf": _ok(
+                ComponentScorelinePmfSchema,
+                score_pmf.select(list(COMPONENT_SCORELINE_PMF_COLUMNS)),
+            ),
+            "minutes_pmf": _ok(
+                ComponentMinutesPmfSchema,
+                minutes_pmf.with_columns(*keys).select(
+                    list(COMPONENT_MINUTES_PMF_COLUMNS)
+                ),
+            ),
+            "other": None
+            if other is None
+            else _ok(
+                ComponentOtherSchema,
+                other.with_columns(*keys).select(list(COMPONENT_OTHER_COLUMNS)),
+            ),
+        }
+    except Exception:  # noqa: BLE001 - additive tables must not fail a run
+        logger.warning("full component outputs skipped", exc_info=True)
+        return {}
 
 
 def depth_rows_from_component_tables(

@@ -13,7 +13,8 @@ from typing import Literal
 import pandera.polars as pa
 import polars as pl
 
-from fplt.schemas.l2 import L2StandardKeys, L2TeamFixtureKeys
+from fplt.schemas.components import MINUTE_BUCKETS
+from fplt.schemas.l2 import L2AsOfTargetKeys, L2StandardKeys, L2TeamFixtureKeys
 
 ExpGoalsMethod = Literal["sim_mean", "team_eg_x_weight"]
 EXP_GOALS_METHODS: tuple[str, ...] = ("sim_mean", "team_eg_x_weight")
@@ -86,6 +87,101 @@ class ComponentInvolvementSchema(L2StandardKeys):
             "fixture_id",
         ]  # noqa: RUF012
 
+
+_PMF_UNIQUE_BASE = ["run_id", "as_of_season", "as_of_gw", "fixture_id"]
+
+
+class ComponentScorelinePmfSchema(L2AsOfTargetKeys):
+    """Full joint scoreline PMF at fixture grain (one row per nonzero cell).
+
+    The distribution the simulator draws scorelines from (toolkit §2.2,
+    #523): ``probability`` is ``P(home_goals, away_goals)``. Additive to
+    ``ComponentScorelineSchema``, which stays the summary.
+    """
+
+    home_goals: int = pa.Field(ge=0)
+    away_goals: int = pa.Field(ge=0)
+    probability: float = pa.Field(gt=0, le=1)
+
+    class Config(L2AsOfTargetKeys.Config):
+        unique = [*_PMF_UNIQUE_BASE, "home_goals", "away_goals"]  # noqa: RUF012
+
+
+class ComponentMinutesPmfSchema(L2StandardKeys):
+    """Full binned minutes PMF at player–fixture grain (nonzero bins only).
+
+    ``probability`` is ``P(minutes == minutes_bin)`` from the minutes
+    component's ``MinutesDist``.
+    """
+
+    minutes_bin: int = pa.Field(ge=0)
+    probability: float = pa.Field(gt=0, le=1)
+
+    class Config(L2StandardKeys.Config):
+        unique = [*_PMF_UNIQUE_BASE, "player_key", "minutes_bin"]  # noqa: RUF012
+
+
+class ComponentOtherSchema(L2StandardKeys):
+    """Other-points grid at player–fixture × minutes-bucket grain.
+
+    Mirrors ``OtherPointsSchema`` (points already signed) plus ``total``, the
+    sum the simulator adds for the drawn minutes bucket. The base grid only:
+    match-conditioned offsets are applied per simulated scoreline.
+    """
+
+    minutes_bucket: str = pa.Field(isin=list(MINUTE_BUCKETS))
+    bonus: float
+    saves: float
+    cards: float
+    defensive_contribution: float
+    other: float
+    total: float
+
+    class Config(L2StandardKeys.Config):
+        unique = [*_PMF_UNIQUE_BASE, "player_key", "minutes_bucket"]  # noqa: RUF012
+
+
+_KEY_COLUMNS: dict[str, pl.DataType] = {
+    "run_id": pl.Utf8(),
+    "as_of_season": pl.Utf8(),
+    "as_of_gw": pl.Int64(),
+    "deadline_utc": pl.Datetime(time_zone="UTC"),
+    "target_season": pl.Utf8(),
+    "target_gw": pl.Int64(),
+    "horizon": pl.Int64(),
+    "fixture_id": pl.Int64(),
+}
+
+COMPONENT_SCORELINE_PMF_COLUMNS: dict[str, pl.DataType] = {
+    **_KEY_COLUMNS,
+    "schema_version": pl.Int64(),
+    "home_goals": pl.Int64(),
+    "away_goals": pl.Int64(),
+    "probability": pl.Float64(),
+}
+
+COMPONENT_MINUTES_PMF_COLUMNS: dict[str, pl.DataType] = {
+    **_KEY_COLUMNS,
+    "player_key": pl.Int64(),
+    "team_key": pl.Int64(),
+    "schema_version": pl.Int64(),
+    "minutes_bin": pl.Int64(),
+    "probability": pl.Float64(),
+}
+
+COMPONENT_OTHER_COLUMNS: dict[str, pl.DataType] = {
+    **_KEY_COLUMNS,
+    "player_key": pl.Int64(),
+    "team_key": pl.Int64(),
+    "schema_version": pl.Int64(),
+    "minutes_bucket": pl.Utf8(),
+    "bonus": pl.Float64(),
+    "saves": pl.Float64(),
+    "cards": pl.Float64(),
+    "defensive_contribution": pl.Float64(),
+    "other": pl.Float64(),
+    "total": pl.Float64(),
+}
 
 COMPONENT_MINUTES_COLUMNS: dict[str, pl.DataType] = {
     "run_id": pl.Utf8(),
