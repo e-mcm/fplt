@@ -7,11 +7,9 @@ Authoritative architecture is **[`design.md`](design.md)**. Everything else here
 | Doc | Audience | Use when |
 |---|---|---|
 | [`design.md`](design.md) | Humans + agents | Contracts, PIT, schemas, models, optimiser, GHA+CLI orchestration §8, storage layout |
-| [`ops-runbook.md`](ops-runbook.md) | Ops / agents | Live alert → one-command fix (ops-01..ops-11), season rollover, hand-run GW |
-| [`dagster-cadence-and-setup.md`](dagster-cadence-and-setup.md) | Historic | Pre-removal Dagster cadence notes; prefer design §8 + ops-runbook |
+| [`ops-runbook.md`](ops-runbook.md) | Ops / agents | Live alert → one-command fix (ops-01..ops-11), local secrets, heartbeats, season rollover, hand-run GW |
 | [`blank-week-prod-plan.md`](blank-week-prod-plan.md) | Ops / agents | Empty-squad / blank-week `fplt plan` with production model + live defaults |
 | [`next-gw-actions.md`](next-gw-actions.md) | Ops / agents | Logged-in squad: browser auth → production `fplt predict` → next-deadline `fplt plan` (not `apply --confirm`) |
-| [`../deploy/README.md`](../deploy/README.md) § Season rollover | Ops / agents | `fplt preflight` / `fplt idmap suggest` checklist (ops-07) |
 | [`feature-eval-pipeline.md`](feature-eval-pipeline.md) | Modelling / agents | Promote-eval, bakeoffs, control vs treatment, keep/drop |
 | [`evaluation-north-star.md`](evaluation-north-star.md) | Eval / agents | Forecast / decision / live aims; RMSE headline; points-at-rank bars (2400 / 2235) |
 | [`eval-protocol.md`](eval-protocol.md) | Eval / agents | Windows, interim written keep, reference board, HiGHS; `claim: squad_points` decisions gate |
@@ -57,4 +55,4 @@ Board parquet/logs stay in the Project store (`internal/…`), not this reposito
 
 - Start from [`AGENTS.md`](../AGENTS.md) + the design sections named by the issue.
 - Prefer updating these files over inventing parallel docs under `src/` or Project store.
-- Repo layout cheat-sheet: root [`README.md`](../README.md). Per-directory maps: `configs/`, `scripts/`, `src/fplt/`, `tests/`, `deploy/`, `external/`, `mc/` ([`mc/README.md`](../mc/README.md) — `fplt-mc` native kernel; agents must not compile).
+- Repo layout cheat-sheet: root [`README.md`](../README.md). Per-directory maps: `configs/`, `scripts/`, `src/fplt/`, `tests/`, `external/`, `mc/` ([`mc/README.md`](../mc/README.md) — `fplt-mc` native kernel; agents must not compile).

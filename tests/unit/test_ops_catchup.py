@@ -279,12 +279,12 @@ def test_cli_ops_catchup_exits_on_remote_error(
     get_settings.cache_clear()
 
 
-def test_makefile_and_deploy_readme_document_ops_catchup() -> None:
+def test_makefile_and_ops_runbook_document_ops_catchup() -> None:
     makefile = (_ROOT / "Makefile").read_text(encoding="utf-8")
-    readme = (_ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+    runbook = (_ROOT / "docs" / "ops-runbook.md").read_text(encoding="utf-8")
     design = (_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
     assert "ops-catchup:" in makefile
     assert "fplt ops-catchup" in makefile
-    assert "make ops-catchup" in readme
-    assert "Post-travel" in readme or "downtime catch-up" in readme
+    assert "make ops-catchup" in runbook
+    assert "Post-travel" in runbook or "downtime catch-up" in runbook
     assert "make ops-catchup" in design

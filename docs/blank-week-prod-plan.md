@@ -93,4 +93,4 @@ Or `uv run fplt ops-catchup` when the daemon was down (also plans missing checke
 - Leave `FPLT_ENTRY_ID` set and expect a blank draft.
 - Assert model quality in pytest; this path is decision output only.
 
-See also: [`design.md`](design.md) §10 (optimiser / squad state), [`dagster-cadence-and-setup.md`](dagster-cadence-and-setup.md) (ops models + sensors), `configs/ops/production.yaml`.
+See also: [`design.md`](design.md) §8 / §10 (GHA+CLI orchestration / optimiser / squad state), [`ops-runbook.md`](ops-runbook.md), `configs/ops/production.yaml`.

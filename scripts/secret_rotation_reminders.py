@@ -127,7 +127,7 @@ def issue_body(entry: dict[str, Any]) -> str:
 
     Returns:
         Markdown body with cadence, secrets list, and a pointer to
-        ``deploy/README.md``.
+        ``docs/ops-runbook.md``.
     """
     secrets_val = entry.get("secrets")
     secrets: list[Any] = (
@@ -151,7 +151,7 @@ def issue_body(entry: dict[str, Any]) -> str:
         parts.extend([notes, ""])
     parts.extend(
         [
-            "Inventory and owner steps: `deploy/README.md` (ops-11).",
+            "Inventory and owner steps: `docs/ops-runbook.md` (ops-11).",
             "After rotating, bump `next_due` in "
             "`configs/ops/secret_rotation.yaml` and close this issue.",
         ]

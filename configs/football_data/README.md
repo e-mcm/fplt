@@ -16,7 +16,7 @@
 |---|---|---|
 | GHA `.github/workflows/football_data.yml` | 1st of month 06:00 UTC + `workflow_dispatch` | `snapshots` → `raw/football_data/season=…/captured_at=YYYY-MM-DD/E0.csv` |
 | Local `make fetch-football-data` | On demand | Legacy `season=…/E0.csv`, or `CAPTURED_AT=YYYY-MM-DD` for a refresh |
-| Dagster `match_odds_sensor` | every 30 min (daemon) | Stages when a new `E0.csv` appears under raw |
+| Local / ops restage | on demand / ops-tick | Stages when a new `E0.csv` appears under raw |
 
 Raw is write-once: never overwrite an existing path. Monthly GHA uses a new
 `captured_at=` day so the growing season CSV can land again. Later captures win
@@ -32,8 +32,8 @@ make fetch-football-data SEASON=2024-25 CAPTURED_AT=2025-11-01
 # equivalent: python scripts/fetch_football_data.py --out "$FPLT_DATA_DIR/raw" \
 #   --season 2024-25 --captured-at 2025-11-01
 
-# Stage match_odds (Dagster match_odds_ingest job / match_odds_sensor).
-make dagster-dev
+# Stage match_odds (library / ops tick):
+# uv run python -c "from fplt.data.football_data import ingest_football_data; …"
 ```
 
 Each E0 match stages up to two `match_odds` rows:
@@ -52,7 +52,7 @@ Offline tests use `tests/fixtures/football_data/E0.csv`.
 
 ```bash
 make fetch-football-data SEASON=2024-25   # write-once; skips if raw exists
-# Stage (Dagster job or library):
+# Stage (library):
 python -c "
 from pathlib import Path
 from fplt.data.football_data import default_team_map_path, ingest_football_data, load_team_names

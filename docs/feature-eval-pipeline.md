@@ -654,7 +654,7 @@ Player metrics stay on per-GW win counts, mean xPts versus mean actual, and posi
 | **Deadline odds** | A staging PR only after a book and a capture time exist. | A fetcher aimed at football-data closing files. |
 | **Thresholds** | After FDB-73. The intervals are an input. | Inventing ε from W9 alone. |
 | **P5** | Commit the recorded odds spec and `defcon_other_2025_26`. Extend the pens EvalSpec with coverage. | Running them is not a blocker for P1+P2. |
-| **P6** | None. No Dagster job in v1. | Hydra, a second `src/fpl` tree, MLflow. |
+| **P6** | None. No GHA/CLI job in v1. | Hydra, a second `src/fpl` tree, MLflow. |
 
 P1 and P2 ship together: a compare run that skips the vacuous-A/B check will happily score two identical predictions. The scaffold examples keep loading; `allow_multi_lever` is how.
 
@@ -729,7 +729,7 @@ Missing: per-deadline refit, a gameweek axis (a slice is a column filter on that
 | **Tecton** | The same feature-store pitch, plus monitoring. | The same hole as Feast, plus a hosted platform. |
 | **Great Expectations** | Expectations on a table you hand it. | Does not run the model’s odds join or the scoring-YAML season check. We would compute the rate, then assert it. Pandera already gates schemas. |
 | **SageMaker / Vertex model registry** | Champion/challenger alias and an approval step in front of an endpoint. | The challenger is assumed to be the new model. For pens and defcon, production is the treatment. The split is online traffic, not a squad replay. |
-| **Kubeflow, ZenML, Metaflow, Kedro** | DAGs. | Dagster is already the orchestrator, and v1 of this command is not a job. No `ModelSpec`, no `available_at`. |
+| **Kubeflow, ZenML, Metaflow, Kedro** | DAGs. | Orchestration is already GHA + `fplt` CLI, and v1 of this command is not a job. No `ModelSpec`, no `available_at`. |
 | **whylogs / WhyLabs, NannyML, Arize Phoenix** | Profiles, drift, label-free performance estimates, LLM traces. | We have actuals and a paired refit. Different product. |
 | **sklearn `TimeSeriesSplit`** | An expanding or rolling index splitter. | No deadlines, no `PITView`, no FPL metrics. Our walk-forward is the stricter version of the same idea. |
 | **socceraction, OpenFPL, penaltyblog, vaastav, football-data.co.uk** | VAEP, a trained FPL ensemble, a Dixon–Coles fitter, a historical dump, closing prices. | None of them is a promote step. OpenFPL stays a 2024-25+ benchmark. |

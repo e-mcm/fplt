@@ -27,7 +27,7 @@ Standalone capture / bootstrap helpers. Prefer **`make …`** or **`uv run fplt 
 - **Raw is write-once.** Never overwrite an existing capture path.
 - Snapshot / fetch scripts must stay network-thin and fixture-testable; unit tests use `tests/fixtures/`, never live HTTP.
 - Secrets (`FPLT_API_FOOTBALL_KEY`, etc.) come from env / `~/.config/fplt/env` — never argv, never commit.
-- Cadence for GHA vs local: [`docs/design.md`](../docs/design.md) §8; historic notes in [`docs/dagster-cadence-and-setup.md`](../docs/dagster-cadence-and-setup.md).
+- Cadence for GHA vs local: [`docs/design.md`](../docs/design.md) §8; operator steps in [`docs/ops-runbook.md`](../docs/ops-runbook.md).
 
 ## Agents
 

@@ -122,7 +122,6 @@ def test_notify_call_sites_name_a_runbook_anchor() -> None:
         assert slug in slugs, f"notify-failure → #{slug}"
 
 
-def test_docs_and_deploy_readme_link_the_runbook() -> None:
-    for rel in ("docs/README.md", "deploy/README.md"):
-        text = (_REPO / rel).read_text(encoding="utf-8")
-        assert "ops-runbook.md" in text, rel
+def test_docs_index_links_the_runbook() -> None:
+    text = (_REPO / "docs" / "README.md").read_text(encoding="utf-8")
+    assert "ops-runbook.md" in text

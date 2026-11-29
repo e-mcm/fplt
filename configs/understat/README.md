@@ -15,16 +15,15 @@
    `team_id`) and add `understat_team_id: fpl_team_code` under `teams`.
 2. **Unmapped players** — staged rows keep `player_key` null. After you decide
    the FPL element `code`, add `understat_player_id: player_key` under
-   `players` and re-run the `understat_ingest` Dagster job (writes collapse on
-   the table keys, so remapped rows replace the nulls). For candidates:
+   `players` and re-run Understat ingest (writes collapse on the table keys,
+   so remapped rows replace the nulls). For candidates:
 
    ```bash
    uv run fplt idmap suggest --source understat --season 2024-25 --out /tmp/us.yaml
    ```
 
    Review the high-confidence fragment in a PR; nothing is auto-merged.
-   Season checklist: [`deploy/README.md`](../../deploy/README.md) § Season
-   rollover.
+   Season checklist: [`docs/ops-runbook.md`](../../docs/ops-runbook.md#season-rollover).
 
 FPL element and team `id`s change every season; **codes do not**. Never map to
 season-local `element_id` / team `id`.
@@ -36,8 +35,8 @@ season-local `element_id` / team `id`.
 make fetch-understat SEASON=2024-25
 # equivalent: python scripts/fetch_understat.py --out "$FPLT_DATA_DIR/raw" --season 2024-25
 
-# Stage player matches + understat_team_matches (Dagster understat_ingest job).
-make dagster-dev
+# Stage player matches + understat_team_matches:
+# uv run python -c "from fplt.data.understat import ingest_understat; ingest_understat()"
 ```
 
 `teams/captured_at=.../teams.json.gz` holds league-page `teamsData` (Deep,
