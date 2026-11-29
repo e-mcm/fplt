@@ -93,6 +93,7 @@ class LayeredExplainParts:
     score: Any
     minutes: Any
     involvement: Any
+    other: Any = None
 
 
 @dataclass(frozen=True)
@@ -743,7 +744,12 @@ def layered_explain_parts(model: object) -> LayeredExplainParts | None:
     involvement = getattr(model, "involvement_model", None)
     if score is None or minutes is None or involvement is None:
         return None
-    return LayeredExplainParts(score=score, minutes=minutes, involvement=involvement)
+    return LayeredExplainParts(
+        score=score,
+        minutes=minutes,
+        involvement=involvement,
+        other=getattr(model, "other_model", None),
+    )
 
 
 def load_layered_explain_parts(
