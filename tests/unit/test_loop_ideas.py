@@ -17,6 +17,8 @@ from fplt.loop.ideas import (
     check_proposal,
     check_proposal_path,
     default_register_path,
+    dump_register,
+    find_duplicate_entries,
     format_ideas_table,
     intervention_to_patches,
     list_ideas,
@@ -25,12 +27,14 @@ from fplt.loop.ideas import (
     resolve_proposal_hashes,
     transition_status,
 )
+from fplt.loop.ideas_cli import run_ideas_cli
 from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.schemas.loop_ideas import (
     STATUS_TRANSITIONS,
     IdeaEntry,
     IdeaRegister,
     InterventionSpec,
+    ProposalGates,
     ProposalSpec,
 )
 
@@ -384,3 +388,116 @@ def test_load_errors(tmp_path: Path) -> None:
         load_idea_register(broken)
     with pytest.raises(FileNotFoundError, match="proposal spec"):
         load_proposal_spec(tmp_path / "nope.yaml")
+
+
+def test_sweep_hash_resolution_and_empty_hash_set() -> None:
+    """Sweep interventions resolve via expand_grid; empty hash sets skip dupes."""
+    sweep = ProposalSpec.model_validate(
+        _proposal_payload(
+            intervention={
+                "sweep": {
+                    "planner.horizon": [3, 5],
+                }
+            }
+        )
+    )
+    hashes = resolve_proposal_hashes(sweep, base_loader=lambda _: _base_pipeline())
+    assert len(hashes) == 2
+    assert (
+        find_duplicate_entries(
+            IdeaRegister(ideas=[]), base="production", pipeline_hashes=[]
+        )
+        == []
+    )
+    dumped = dump_register(IdeaRegister(ideas=[]))
+    assert dumped["schema_version"] == 1
+    assert dumped["ideas"] == []
+
+
+def test_default_base_loader_used_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """resolve_proposal_hashes falls back to load_base_pipeline."""
+    from fplt.loop import ideas as ideas_mod
+
+    calls: list[str] = []
+
+    def _fake_loader(name: str):
+        calls.append(name)
+        return _base_pipeline()
+
+    monkeypatch.setattr(
+        "fplt.backtest.component_experiment.load_base_pipeline",
+        _fake_loader,
+    )
+    proposal = ProposalSpec.model_validate(_proposal_payload())
+    hashes = resolve_proposal_hashes(proposal)  # no base_loader kwarg
+    assert calls == ["production"]
+    assert len(hashes) == 1
+    # Also exercise the module-private wrapper directly.
+    assert ideas_mod._default_base_loader("production") is not None
+
+
+def test_sweep_and_gates_validation_edges() -> None:
+    """Intervention sweep path/value guards and ProposalGates require content."""
+    with pytest.raises(ValidationError, match="non-empty"):
+        InterventionSpec.model_validate({"sweep": {}})
+    with pytest.raises(ValidationError, match="paths must be non-empty"):
+        InterventionSpec.model_validate({"sweep": {"   ": [1]}})
+    with pytest.raises(ValidationError, match="at least one value"):
+        InterventionSpec.model_validate({"sweep": {"planner.horizon": []}})
+    with pytest.raises(ValidationError, match="primary and/or"):
+        ProposalGates.model_validate({"type": "superiority"})
+    none_ok = ProposalGates.model_validate({"type": "none"})
+    assert none_ok.type == "none"
+
+
+def test_cli_list_default_register_and_load_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """list with default register path; load failure exits 1."""
+    empty = IdeaRegister(schema_version=1, ideas=[])
+    reg = tmp_path / "register.yaml"
+    _write_yaml(reg, empty.model_dump(mode="json"))
+    monkeypatch.setattr(
+        "fplt.loop.ideas_cli.default_register_path",
+        lambda: reg,
+    )
+    run_ideas_cli(SimpleNamespace(ideas_command="list", register=None, status=None))
+    assert "no ideas" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as exited:
+        run_ideas_cli(
+            SimpleNamespace(
+                ideas_command="list",
+                register=tmp_path / "missing.yaml",
+                status=None,
+            )
+        )
+    assert exited.value.code == 1
+    assert "idea register" in capsys.readouterr().err
+
+
+def test_cli_check_success_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Successful check prints hash count."""
+    from fplt.loop import ideas_cli
+
+    monkeypatch.setattr(
+        ideas_cli,
+        "check_proposal_path",
+        lambda *_a, **_k: ["abc", "def"],
+    )
+    run_ideas_cli(
+        SimpleNamespace(
+            ideas_command="check",
+            spec=tmp_path / "ok.yaml",
+            register=None,
+        )
+    )
+    assert "ok: 2 treatment hash(es)" in capsys.readouterr().out
