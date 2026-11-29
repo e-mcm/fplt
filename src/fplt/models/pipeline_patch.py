@@ -103,6 +103,28 @@ def apply_patch(
     )
 
 
+def patchable_paths(
+    base: PipelineSpec,
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+) -> dict[str, Any]:
+    """Return every dotted leaf path ``apply_patch`` accepts, with its value.
+
+    Component slots (``model.components.<slot>``) also accept a registered
+    ModelSpec name; those slot paths are listed by their leaves here.
+
+    Args:
+        base: Pipeline whose resolved dump is flattened.
+        specs: Optional ModelSpec registry (defaults to ``load_model_specs()``).
+
+    Returns:
+        Path -> current value, sorted by path.
+    """
+    loaded = specs if specs is not None else load_model_specs()
+    flat = _flatten(_working_dump(base, specs=loaded))
+    return dict(sorted(flat.items()))
+
+
 def expand_grid(
     base: PipelineSpec,
     grid: Mapping[str, Sequence[Any]],
