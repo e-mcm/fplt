@@ -9,6 +9,13 @@ PR. Do not change library code, scoring rules, production lines, or data.
 
 ## Inputs
 
+0. **Context pack (read first):** `context.md` / `context.json` next to `brief.json` in the
+   GW's post-GW run (`fplt loop context --season S --gw N`; pulled with
+   `fplt data pull --experiments`). It carries the resolved primary pipeline and
+   its patchable dotted paths, season-to-date scores and calibration, the line
+   comparison, miss clusters, the brief, register attempts and recent verdicts,
+   the remaining weekly budget and the `loop.yaml` caps. Use its patchable paths
+   verbatim in `intervention`; it contains no holdout-season outcomes.
 1. The GitHub issue body (`brief.md`) and its linked `brief.json` (R2 URI in the
    issue footer). Prefer a local copy under `$FPLT_DATA_DIR/runs/run=<id>/` when
    available.
@@ -38,7 +45,7 @@ PR. Do not change library code, scoring rules, production lines, or data.
    `configs/experiments/register.yaml` (idempotent; invalid transitions and
    unknown `idea_id`s are printed as `rejected:` and left alone). Commit the
    result in this PR, and mention any rejections in the PR body.
-2. Read the brief's ranked gaps and the register entries that touch those
+2. Read the context pack, then the brief's ranked gaps and the register entries that touch those
    `gap_id`s (`prior_attempts` / register history). Prefer high approx-EV gaps
    that have not been over-fished.
 3. For each chosen gap, design one config-only intervention at the right stage

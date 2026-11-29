@@ -13,6 +13,8 @@ import yaml
 
 from fplt.data.remote import Remote
 from fplt.loop import runner
+from fplt.loop.ideas import load_idea_register
+from fplt.loop.ideas_sync import sync_register
 from fplt.schemas.loop_budget import BudgetLedger, BudgetRun
 from fplt.schemas.manifests import (
     ExperimentArm,
@@ -51,7 +53,9 @@ def _manifest(run_id: str | None = None) -> ExperimentManifest:
     )
 
 
-def _register(tmp_path: Path, spec: str = "2026-27-gw13-blend") -> Path:
+def _register(
+    tmp_path: Path, spec: str = "2026-27-gw13-blend", status: str = "running"
+) -> Path:
     path = tmp_path / "register.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -62,7 +66,7 @@ def _register(tmp_path: Path, spec: str = "2026-27-gw13-blend") -> Path:
                         "idea_id": "idea-1",
                         "hypothesis": "h",
                         "spec": f"configs/experiments/proposals/{spec}.yaml",
-                        "status": "running",
+                        "status": status,
                     }
                 ],
             }
@@ -311,3 +315,100 @@ def test_publish_refuses_data_bucket(tmp_path: Path) -> None:
         runner.publish_experiment(
             tmp_path, "exp_1", spec="s", minutes=1.0, lab=data_remote
         )
+
+
+_VERDICT_ROW = {
+    "idea_id": "idea-1",
+    "status": "keep",
+    "experiment_id": "exp_1",
+    "decided_at": _TS.isoformat(),
+}
+
+
+@pytest.mark.parametrize(
+    ("current", "expected"),
+    [
+        ("proposed", ["queued", "running", "keep"]),
+        ("queued", ["running", "keep"]),
+        ("running", ["keep"]),
+        ("keep", ["keep"]),
+        ("rejected", ["keep"]),
+    ],
+)
+def test_lifecycle_rows_emit_legal_ordered_sequence(
+    current: str, expected: list[str]
+) -> None:
+    rows = runner.lifecycle_rows(_VERDICT_ROW, current)
+    assert [r["status"] for r in rows] == expected
+    stamps = [datetime.fromisoformat(r["decided_at"]) for r in rows]
+    assert stamps == sorted(stamps)
+    assert len(set(stamps)) == len(stamps)
+    assert rows[-1] == _VERDICT_ROW
+    assert {r["experiment_id"] for r in rows} == {"exp_1"}
+
+
+def test_current_idea_status_prefers_updates_then_register(tmp_path: Path) -> None:
+    reg = _register(tmp_path, status="proposed")
+    jsonl = tmp_path / "u.jsonl"
+    assert runner.current_idea_status("idea-1", jsonl, register_path=reg) == "proposed"
+    assert runner.current_idea_status("nope", jsonl, register_path=reg) == "proposed"
+    jsonl.write_text(
+        "garbage\n"
+        + json.dumps({**_VERDICT_ROW, "status": "queued"})
+        + "\n"
+        + json.dumps({**_VERDICT_ROW, "idea_id": "other", "status": "running"})
+        + "\n",
+        encoding="utf-8",
+    )
+    assert runner.current_idea_status("idea-1", jsonl, register_path=reg) == "queued"
+
+
+@pytest.mark.parametrize("start", ["proposed", "queued", "running"])
+def test_publish_emits_ordered_legal_rows_and_sync_applies_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str
+) -> None:
+    data = tmp_path / "data"
+    bucket = _FakeBucket(tmp_path / "lab")
+    bucket.install(monkeypatch)
+    _seed_experiment(data, overall="keep", run_id=None)
+    reg = _register(tmp_path, status=start)
+    runner.publish_experiment(
+        data,
+        "exp_1",
+        spec="2026-27-gw13-blend",
+        minutes=1.0,
+        lab=_lab(),
+        now=_TS,
+        register_path=reg,
+    )
+    updates = bucket.root / runner.REGISTER_UPDATES_KEY
+    statuses = [json.loads(x)["status"] for x in updates.read_text().splitlines()]
+    order = ["queued", "running", "keep"]
+    assert statuses == order[order.index(start) + 1 if start != "proposed" else 0 :]
+    result = sync_register(updates, reg)
+    assert result.rejected == []
+    assert result.applied == ["idea-1"] * len(statuses)
+    assert load_idea_register(reg).ideas[0].status == "keep"
+
+
+def test_publish_twice_does_not_re_emit_intermediate_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    bucket = _FakeBucket(tmp_path / "lab")
+    bucket.install(monkeypatch)
+    _seed_experiment(data, overall="keep", run_id=None)
+    reg = _register(tmp_path, status="proposed")
+    for _ in range(2):
+        runner.publish_experiment(
+            data,
+            "exp_1",
+            spec="2026-27-gw13-blend",
+            minutes=1.0,
+            lab=_lab(),
+            now=_TS,
+            register_path=reg,
+        )
+    updates = bucket.root / runner.REGISTER_UPDATES_KEY
+    statuses = [json.loads(x)["status"] for x in updates.read_text().splitlines()]
+    assert statuses == ["queued", "running", "keep", "keep"]
