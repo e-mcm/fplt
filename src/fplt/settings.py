@@ -22,7 +22,6 @@ _ENTRY_ID_UNSET = "FPLT_ENTRY_ID is not set (GitHub: environment 'r2' secret)"
 # Credential fields held as ``SecretStr`` (or already so). Used for log redaction.
 _SECRET_FIELD_NAMES: tuple[str, ...] = (
     "fpl_api_token",
-    "fpl_session",
     "api_football_key",
     "r2_access_key_id",
     "r2_secret_access_key",
@@ -87,8 +86,7 @@ class Settings(BaseSettings):
     ``/api/my-team/{entry_id}/`` when available (authoritative live squad)
     and is **required for ``fplt apply --confirm``** (``POST /transfers/``,
     lineup). Planning with ``FPLT_ENTRY_ID`` does not need it: missing or
-    expired tokens fall back to ``public_squad_state``. ``fpl_session`` is
-    the retired ``pl_profile`` cookie and is still sent when set.
+    expired tokens fall back to ``public_squad_state``.
     ``api_football_key`` is the API-Sports key for injuries ingest
     (``FPLT_API_FOOTBALL_KEY``); the fetch script also accepts
     ``API_FOOTBALL_KEY`` / ``APISPORTS_KEY``. ``r2_*`` / ``data_bucket`` /
@@ -110,7 +108,6 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     entry_id: int | None = None
     fpl_api_token: SecretStr | None = None
-    fpl_session: SecretStr | None = None
     api_football_key: SecretStr | None = None
     # Cloudflare R2 (unset data_bucket ⇒ snapshots-branch fetch behaviour).
     r2_account_id: str | None = None

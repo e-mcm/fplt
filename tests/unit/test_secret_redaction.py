@@ -22,7 +22,6 @@ from fplt.utils.logging import (
 _FAKE_JWT = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.sig"
 _FAKE_API_KEY = "api-football-secret-key-001"
 _FAKE_R2_SECRET = "r2-secret-access-key-xyz"
-_FAKE_SESSION = "pl_profile_cookie_value"
 _FAKE_NTFY = "https://ntfy.sh/fplt-secret-topic"
 _FAKE_SMTP_PW = "smtp-password-value"
 _FAKE_ACCESS_KEY = "AKIAFAKEACCESS"
@@ -32,7 +31,6 @@ def _settings_with_fakes() -> Settings:
     return Settings(
         entry_id=1,
         fpl_api_token=f"Bearer {_FAKE_JWT}",
-        fpl_session=_FAKE_SESSION,
         api_football_key=_FAKE_API_KEY,
         r2_access_key_id=_FAKE_ACCESS_KEY,
         r2_secret_access_key=SecretStr(_FAKE_R2_SECRET),
@@ -46,7 +44,6 @@ def _assert_no_secrets(blob: str) -> None:
         _FAKE_JWT,
         _FAKE_API_KEY,
         _FAKE_R2_SECRET,
-        _FAKE_SESSION,
         _FAKE_NTFY,
         _FAKE_SMTP_PW,
         _FAKE_ACCESS_KEY,
@@ -188,10 +185,9 @@ def test_ops_path_debug_logs_never_leak_secrets() -> None:
         )
         logger.debug("settings repr %s", repr(settings))
         logger.debug(
-            "ntfy=%s smtp=%s session=%s r2=%s access=%s",
+            "ntfy=%s smtp=%s r2=%s access=%s",
             _FAKE_NTFY,
             _FAKE_SMTP_PW,
-            _FAKE_SESSION,
             _FAKE_R2_SECRET,
             _FAKE_ACCESS_KEY,
         )

@@ -549,7 +549,7 @@ def resolve_squad_state(
 
     1. ``entry_json`` when provided (CLI ``--entry-json``).
     2. When ``FPLT_ENTRY_ID`` is set:
-       a. Token/session present and ``my-team`` succeeds → use it
+       a. Token present and ``my-team`` succeeds → use it
           (authoritative). Also derive ``public_squad_state`` and log a
           WARNING on bank / FT / selling-price mismatch.
        b. No token, or ``my-team`` raises 401/403/expired →
@@ -628,9 +628,7 @@ def resolve_squad_state(
         if as_of_gw <= public.last_finished:
             raise PastGameweekSquadError(as_of_gw, public.last_finished)
 
-    token_set = bool(secret_value(cfg.fpl_api_token)) or bool(
-        secret_value(cfg.fpl_session)
-    )
+    token_set = bool(secret_value(cfg.fpl_api_token))
     if token_set:
         loader = load_current_team if load_team is None else load_team
         try:
@@ -676,7 +674,7 @@ def resolve_squad_state(
         )
 
     logger.info(
-        "no FPL token/session; using public_squad_state entry_id=%s",
+        "no FPL token; using public_squad_state entry_id=%s",
         cfg.entry_id,
     )
     return _from_public(

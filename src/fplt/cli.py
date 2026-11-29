@@ -3349,9 +3349,9 @@ def _plan(args: argparse.Namespace) -> None:
         if use_resolve:
             # Same helper as automation catch_up / pre_deadline.
             logger.info(
-                "resolving squad (entry_id=%s session=%s entry_json=%s)",
+                "resolving squad (entry_id=%s token=%s entry_json=%s)",
                 settings.entry_id,
-                "set" if secret_value(settings.fpl_session) else "unset",
+                "set" if secret_value(settings.fpl_api_token) else "unset",
                 args.entry_json,
             )
             view = PITData(DataStore(data_dir)).view(GWKey(args.season, args.gw))

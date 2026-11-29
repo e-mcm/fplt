@@ -27,7 +27,7 @@ from fplt.data.fpl_client import FPLAPIError, FPLClient
 from fplt.data.remote import Remote, RemoteError, lsf
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer, RunKind
-from fplt.settings import Settings, get_settings, secret_value
+from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
     build_manifest_path,
     hydrate_staged_from_build,
@@ -207,7 +207,7 @@ def entry_state_digest(
     if cfg.entry_id is None:
         return None
     owns = api is None
-    fpl = api or FPLClient(session=secret_value(cfg.fpl_session), api_token=None)
+    fpl = api or FPLClient(api_token=None)
     try:
         history = fpl.entry_history(cfg.entry_id)
         transfers = fpl.entry_transfers(cfg.entry_id)
