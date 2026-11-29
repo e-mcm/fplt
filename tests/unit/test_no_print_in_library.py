@@ -13,6 +13,7 @@ _ALLOWED_RELATIVE = frozenset(
         "cli.py",
         "cli_exp_run.py",
         "loop/ideas_cli.py",  # thin CLI surface for ``fplt loop ideas`` (#443)
+        "loop/exp_validate_cli.py",  # thin CLI surface for ``fplt exp validate`` (#444)
     }
 )
 _ALLOWED_PREFIXES = ("ui/",)
@@ -55,4 +56,5 @@ def test_allowed_modules_still_exist() -> None:
     assert (_SRC_ROOT / "cli.py").is_file()
     assert (_SRC_ROOT / "cli_exp_run.py").is_file()
     assert (_SRC_ROOT / "loop" / "ideas_cli.py").is_file()
+    assert (_SRC_ROOT / "loop" / "exp_validate_cli.py").is_file()
     assert (_SRC_ROOT / "ui").is_dir()

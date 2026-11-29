@@ -33,6 +33,9 @@ gates:
     stage: season
     metric: season_points
 est_cost_minutes: 45
+windows:
+  primary: 2023-24
+  confirm: 2024-25
 """
 
 
@@ -75,6 +78,16 @@ def test_proposals_panel_joins_brief_and_specs(tmp_path: Path) -> None:
     assert len(blend_rows) == 2  # gap_ids expanded
     assert all(s["validation"] == "ok" for s in blend_rows)
     assert blend_rows[0]["est_gha_minutes"] == 45.0
+    # windows is required by ProposalSpec (#444): a spec without it is flagged.
+    (exp / "nowin.yaml").write_text(
+        _VALID_SPEC.replace("windows:\n  primary: 2023-24\n  confirm: 2024-25\n", ""),
+        encoding="utf-8",
+    )
+    nowin = [
+        s for s in scan_experiment_specs(tmp_path) if s["path"].endswith("nowin.yaml")
+    ]
+    assert nowin
+    assert all(s["validation"].startswith("invalid:") for s in nowin)
 
     brief = LoopBrief(
         schema_version=BRIEF_SCHEMA_VERSION,
