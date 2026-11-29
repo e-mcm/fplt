@@ -32,6 +32,7 @@ from fplt.automation.biggest_misses import (
 )
 from fplt.automation.cycle import current_season
 from fplt.automation.notify import notify_recommendation
+from fplt.automation.post_gw_lines import candidate_line_decisions
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -318,7 +319,10 @@ def run_post_gw(
     Args:
         line_decisions: Optional map of line name → decision rows (season
             history through ``key.gw``) for shadow comparison (#392). The
-            primary line is always scored from ``decisions`` / ledger.
+            primary line is always scored from ``decisions`` / ledger. When
+            ``None``, candidate lines are loaded from their T-90m official
+            pointers (``fplt.automation.post_gw_lines``, #496); pass ``{}``
+            to score the primary only.
         error_attribution_driver: Optional hook producing an
             ``ErrorAttributionSchema`` table (#486); resolved lazily via
             ``resolve_error_attribution_driver`` when ``None``.
@@ -382,6 +386,9 @@ def run_post_gw(
         rank_change=rank_change,
         entry_history=entry_history,
     )
+    if line_decisions is None:
+        # #496: candidate lines come from their official pointers / plan runs.
+        line_decisions = candidate_line_decisions(data_dir, prod, key, store=store)
     line_cmp = _line_comparison(
         primary_line=primary.line,
         primary_decisions=model_frame.filter(pl.col("gw") <= key.gw),
@@ -522,6 +529,7 @@ def run_pending_post_gw(
     notify: bool = True,
     remote_by_fp: set[str] | frozenset[str] | None = None,
     decisions: pl.DataFrame | None = None,
+    line_decisions: Mapping[str, pl.DataFrame] | None = None,
     post: Any | None = None,
     push: bool = True,
 ) -> list[PostGwResult]:
@@ -542,6 +550,7 @@ def run_pending_post_gw(
                     settings=settings,
                     notify=notify,
                     decisions=decisions,
+                    line_decisions=line_decisions,
                     post=post,
                     push=push,
                 )
