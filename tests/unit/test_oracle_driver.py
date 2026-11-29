@@ -12,8 +12,10 @@ import pytest
 from fplt.backtest.oracle_driver import (
     minutes_samples,
     oracle_attribution,
+    realised_other_points,
     scoreline_samples,
     stored_draws,
+    stored_other_grid,
 )
 from fplt.schemas.error_attribution import ErrorAttributionSchema
 from fplt.schemas.run_components import (
@@ -21,6 +23,7 @@ from fplt.schemas.run_components import (
     COMPONENT_MINUTES_COLUMNS,
     COMPONENT_SCORELINE_COLUMNS,
 )
+from fplt.scoring.rules import MatchStats, Rules
 from fplt.types import GWKey
 
 _DL = datetime(2024, 8, 16, 17, tzinfo=UTC)
@@ -194,7 +197,7 @@ def test_involvement_oracle_changes_with_realised_weights() -> None:
 
 def test_unsupported_component_raises() -> None:
     with pytest.raises(ValueError, match="unsupported oracle components"):
-        _run(_tables(), components=("other",))
+        _run(_tables(), components=("bogus",))
 
 
 @pytest.mark.slow
@@ -296,3 +299,121 @@ def test_stored_pmfs_replace_reconstruction() -> None:
         **pmfs,
     )
     assert float(np.abs(only["gain"].to_numpy()).max()) < 1e-9
+
+
+def _players_frame() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "player_key": [1, 2],
+            "position": ["MID", "GK"],
+            "side": ["home", "away"],
+            "real_minutes": [90, 90],
+            "real_goals": [1, 0],
+            "real_assists": [0, 0],
+            "real_pts": [0, 0],
+        }
+    )
+
+
+def test_realised_other_points_is_pts_minus_match_part() -> None:
+    rules = Rules.for_season("2024-25")
+    mid = rules.score(
+        MatchStats(
+            position="MID",
+            minutes=90,
+            goals_scored=1,
+            clean_sheets=1,
+            goals_conceded=0,
+        )
+    )
+    gk = rules.score(
+        MatchStats(position="GK", minutes=90, goals_conceded=1, clean_sheets=0)
+    )
+    frame = _players_frame().with_columns(
+        pl.Series("real_pts", [mid + 3, gk - 1], dtype=pl.Int64)
+    )
+    # Home side conceded 0 (clean sheet for the MID); away side conceded 1.
+    out = realised_other_points(frame, rules, conceded_home=0, conceded_away=1)
+    # Away GK conceded home_score=... (conceded_away=1): other is exactly -1.
+    assert out.tolist() == [3.0, -1.0]
+
+
+def _other(fixture_id: int, gw: int, totals: dict[int, float]) -> pl.DataFrame:
+    keys = _keys(fixture_id, gw)
+    return pl.DataFrame(
+        [
+            {
+                **keys,
+                "player_key": pk,
+                "team_key": 0,
+                "minutes_bucket": bucket,
+                "bonus": total,
+                "saves": 0.0,
+                "cards": 0.0,
+                "defensive_contribution": 0.0,
+                "other": 0.0,
+                "total": total,
+            }
+            for pk, total in totals.items()
+            for bucket in ("0", "1-59", "60+")
+        ]
+    )
+
+
+def test_stored_other_grid_cases() -> None:
+    grid = _other(101, 1, {1: 1.5, 2: 0.5})
+    base = {"as_of": GWKey("2024-25", 1), "fixture_id": 101}
+    got = stored_other_grid(grid, player_keys=np.array([2, 1]), **base)
+    assert got is not None
+    assert got.tolist() == [[0.5] * 3, [1.5] * 3]
+    assert stored_other_grid(None, player_keys=np.array([1]), **base) is None
+    assert (
+        stored_other_grid(
+            grid, as_of=GWKey("2024-25", 1), fixture_id=9, player_keys=np.array([1])
+        )
+        is None
+    )
+    assert stored_other_grid(grid, player_keys=np.array([1, 3]), **base) is None
+    partial = grid.filter(pl.col("minutes_bucket") != "60+")
+    assert stored_other_grid(partial, player_keys=np.array([1]), **base) is None
+
+
+def test_other_oracle_skipped_without_stored_grid() -> None:
+    out = _run(_tables(), components=("other",))
+    ErrorAttributionSchema.validate(out)
+    assert out.is_empty()
+
+
+@pytest.mark.slow
+def test_other_oracle_zero_gain_for_perfect_stored_grid_and_nonzero_otherwise() -> None:
+    tables = _tables()
+    # Player 1 earned 3 bonus points on top of the match-derived points.
+    tables["outcomes"] = tables["outcomes"].with_columns(
+        pl.when(pl.col("player_key") == 1)
+        .then(pl.col("pts") + 3)
+        .otherwise(pl.col("pts"))
+        .alias("pts")
+    )
+    rules = Rules.for_season("2024-25")
+    frame = pl.DataFrame(
+        {
+            "player_key": [p[0] for p in _PLAYERS],
+            "position": [p[2] for p in _PLAYERS],
+            "side": ["home", "home", "away", "away"],
+            "real_minutes": [p[6] for p in _PLAYERS],
+            "real_goals": [p[8] for p in _PLAYERS],
+            "real_assists": [0] * 4,
+            "real_pts": [p[7] + (3 if p[0] == 1 else 0) for p in _PLAYERS],
+        }
+    )
+    real = realised_other_points(frame, rules, conceded_home=0, conceded_away=1)
+    pmfs = _pmfs(101, 1, _REAL_MINUTES)
+    perfect = _other(
+        101, 1, {p[0]: float(r) for p, r in zip(_PLAYERS, real, strict=True)}
+    )
+    out = _run(tables, components=("other",), other=perfect, **pmfs)
+    assert not out.is_empty()
+    assert float(np.abs(out["gain"].to_numpy()).max()) < 1e-9
+    wrong = _other(101, 1, {p[0]: 0.0 for p in _PLAYERS})
+    out = _run(tables, components=("other",), other=wrong, **pmfs)
+    assert float(np.abs(out["gain"].to_numpy()).max()) > 0
