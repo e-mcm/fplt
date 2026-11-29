@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request
 
@@ -20,6 +20,7 @@ from fplt.automation.notify import notify
 from fplt.automation.runbook import OPS_03_WORKFLOW_FAILURE
 from fplt.data.remote import Remote, lsf, pull, push, push_replace
 from fplt.loop.ideas import load_idea_register
+from fplt.loop.ideas_sync import read_updates
 from fplt.schemas.loop_budget import BudgetLedger, BudgetRun
 from fplt.schemas.manifests import ExperimentVerdict
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
@@ -30,6 +31,9 @@ STATUS_PREFIX = "status/experiments"
 BUDGET_KEY = f"{STATUS_PREFIX}/budget.json"
 REGISTER_UPDATES_KEY = f"{STATUS_PREFIX}/register_updates.jsonl"
 _VERDICT_STATUSES = ("keep", "revert", "inconclusive")
+# Lifecycle steps that precede a verdict (STATUS_TRANSITIONS: proposed -> queued
+# -> running -> verdict), in order.
+_PRE_VERDICT_STATUSES = ("queued", "running")
 
 
 def iso_week_key(when: datetime) -> str:
@@ -97,6 +101,68 @@ def register_update_row(
             }
     logger.warning("no idea-register entry for spec %s; skipping update", spec)
     return None
+
+
+def current_idea_status(
+    idea_id: str, updates_path: Path, *, register_path: Path | None = None
+) -> str:
+    """Return the idea's effective status: its latest update row, else the register's.
+
+    Args:
+        idea_id: Idea to look up.
+        updates_path: Local ``register_updates.jsonl`` (may be absent; malformed
+            lines are ignored).
+        register_path: Idea register override (default: the repo register).
+
+    Returns:
+        Status string (``proposed`` when the idea is not in the register).
+    """
+    updates, _ = read_updates(updates_path)
+    for update in reversed(updates):
+        if update.idea_id == idea_id:
+            return update.status
+    for idea in load_idea_register(register_path).ideas:
+        if idea.idea_id == idea_id:
+            return idea.status
+    return "proposed"
+
+
+def lifecycle_rows(
+    verdict_row: dict[str, str], current_status: str
+) -> list[dict[str, str]]:
+    """Expand a verdict row into the legal sequence from ``current_status``.
+
+    ``STATUS_TRANSITIONS`` rejects a verdict for an idea still at ``proposed`` or
+    ``queued``, so the missing ``queued`` / ``running`` rows are emitted first,
+    stamped one second apart (ending one second before the verdict) so
+    ``fplt loop ideas sync`` applies them in order.
+
+    Args:
+        verdict_row: Row from ``register_update_row``.
+        current_status: Effective status before publishing.
+
+    Returns:
+        Intermediate rows (possibly none) followed by ``verdict_row``.
+    """
+    if current_status not in _PRE_VERDICT_STATUSES and current_status != "proposed":
+        return [verdict_row]
+    start = (
+        0
+        if current_status == "proposed"
+        else _PRE_VERDICT_STATUSES.index(current_status) + 1
+    )
+    steps = _PRE_VERDICT_STATUSES[start:]
+    decided = datetime.fromisoformat(verdict_row["decided_at"])
+    rows: list[dict[str, str]] = []
+    for offset, status in enumerate(steps, start=-len(steps)):
+        rows.append(
+            {
+                **verdict_row,
+                "status": status,
+                "decided_at": (decided + timedelta(seconds=offset)).isoformat(),
+            }
+        )
+    return [*rows, verdict_row]
 
 
 def format_verdict_line(experiment_id: str, spec: str, overall: str | None) -> str:
@@ -175,8 +241,13 @@ def publish_experiment(
     )
     if row is not None:
         updates = data_dir / REGISTER_UPDATES_KEY
+        rows = lifecycle_rows(
+            row,
+            current_idea_status(row["idea_id"], updates, register_path=register_path),
+        )
         with updates.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, sort_keys=True) + "\n")
+            for item in rows:
+                fh.write(json.dumps(item, sort_keys=True) + "\n")
         push_replace(lab, updates, REGISTER_UPDATES_KEY)
     line = format_verdict_line(experiment_id, spec, overall)
     notify(
