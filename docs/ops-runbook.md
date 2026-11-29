@@ -61,9 +61,9 @@ Composite action: `.github/actions/notify-failure`.
 
 | | |
 |---|---|
-| **Means** | A job on `main` that writes or reads R2 saw empty `R2_*` / `DATA_BUCKET` and **failed** (no soft skip). Usually the job is missing `environment: r2`, or the `r2` environment secrets were rotated / deleted. Capture still landed on the `snapshots` branch when dual-write ran. |
-| **Urgency** | **Urgent** for `snapshot` / `ops-tick` inside T−6h (bucket is falling behind the branch). Otherwise **high** until the next successful upload / parity. |
-| **Fix** | Confirm the failing job sets `environment: r2`, then check Repo → Settings → Environments → `r2` has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (and repo variable `DATA_BUCKET`). Re-run: `gh run rerun <run-id> --failed` or `gh workflow run snapshot.yml`. Backfill missed captures from the `snapshots` tip per [`archive/proposals/r2-data-bucket-plan.md`](archive/proposals/r2-data-bucket-plan.md) §2.6. |
+| **Means** | A job on `main` that writes or reads R2 saw empty `R2_*` / `DATA_BUCKET` and **failed** (no soft skip). Usually the job is missing `environment: r2`, or the `r2` environment secrets were rotated / deleted. Capture no longer dual-writes to the `snapshots` branch (#461) — a failed R2 upload means the capture is not durable until re-run. |
+| **Urgency** | **Urgent** for `snapshot` / `ops-tick` inside T−6h. Otherwise **high** until the next successful upload. |
+| **Fix** | Confirm the failing job sets `environment: r2`, then check Repo → Settings → Environments → `r2` has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (and repo variable `DATA_BUCKET`). Re-run: `gh run rerun <run-id> --failed` or `gh workflow run snapshot.yml`. The frozen `snapshots` branch is a read-only archive only (never deleted); do not resume branch publish. |
 
 Soft skip of missing R2 credentials is allowed **only off `main`** (PR / feature branches). Lint: `scripts/check_workflow_r2_environment.py`.
 
@@ -458,8 +458,9 @@ cadence remains GHA `ops-tick` / `make ops-tick`.
 
 Both ops workflows share `concurrency: group: ops` (no overlapping ticks) and
 check out the moving **`prod`** tag via `.github/actions/checkout-prod` (falls
-back to the default branch when the tag is missing). Capture dual-write
-(branch + R2) is unchanged. `ops-tick` is deadline-aware (ops-02):
+back to the default branch when the tag is missing). Capture uploads to
+R2 only; the `snapshots` branch is a frozen read-only archive (#461).
+`ops-tick` is deadline-aware (ops-02):
 `due_checkpoints` drives T−24h / T−6h / T−90m / T−30m plan+refresh windows
 (missed minutes catch up on the next tick; apply at T−90m is stubbed until
 ops-05). The no-plan alarm retries at T−3h and sends an urgent ntfy at T−2h
@@ -473,7 +474,7 @@ mutable state file). Alerts jobs notify on main-job `failure` **or**
 **Promote / roll back `prod`:** `gh workflow run release.yml -f ref=main` (or
 `make release ARGS='--ref …'`). Refused during the freeze window, on red CI, or
 when smoke fails. Rollback: `ref=prod-YYYYMMDD-<sha>`. See
-[`docs/ops-runbook.md`](../docs/ops-runbook.md).
+this runbook.
 
 **Live gate (#439):** `configs/ops/production.yaml` on the checked-out `prod`
 tag must have `live: true` before a scheduled tick plans on GitHub-hosted
@@ -508,7 +509,7 @@ gh workflow run ops-catchup.yml -f force_live=true -f no_notify=true
 ## Heartbeats and failure alerts (ops-03)
 
 Every scheduled workflow (`snapshot`, `understat`, `api_football`,
-`football_data`, `ops-tick`, `raw_parity`, `secret-rotation-reminder`,
+`football_data`, `ops-tick`, `secret-rotation-reminder`,
 `auth-check`, nightly `ci.yml`) plus dispatch-only `ops-catchup` pings a
 dead-man's switch on success and POSTs a short ntfy alert on failure.
 Capture / ops schedules declare `concurrency` with `cancel-in-progress: false`
@@ -532,8 +533,8 @@ named `r2` — every job that reads them must set `environment: r2` (lint:
 | `.github/actions/push-raw` | capture jobs after raw write | pinned rclone copy+check to R2; soft-skips off main when secrets unset; fails on main; `uploaded=true` only after success |
 
 `alerts` is a separate job (`needs: <main>`, `if: always()`) with a fresh
-checkout. Capture jobs may switch to the `snapshots` branch for publish, which
-would otherwise drop `.github/actions/`.
+checkout. Capture jobs stay on the workflow ref (R2 upload only; no branch
+publish — #461).
 
 ### Repo secrets (never log these)
 
@@ -546,7 +547,6 @@ would otherwise drop `.github/actions/`.
 | `HC_PING_URL_FOOTBALL_DATA` | ping URL for `football_data` |
 | `HC_PING_URL_OPS_TICK` | ping URL for `ops-tick` |
 | `HC_PING_URL_OPS_CATCHUP` | ping URL for `ops-catchup` |
-| `HC_PING_URL_RAW_PARITY` | ping URL for `raw_parity` (dual-write; drop after A9) |
 | `HC_PING_URL_SECRET_ROTATION` | ping URL for `secret-rotation-reminder` |
 | `HC_PING_URL_AUTH_CHECK` | ping URL for `auth-check` (ops-01 daily token monitor) |
 | `HC_PING_URL_CI` | ping URL for nightly full CI (`ci.yml` schedule / dispatch) |
@@ -560,7 +560,6 @@ would otherwise drop `.github/actions/`.
 | `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
 | `fplt-football-data` | `football_data.yml` | 35 days | 7 days | `0 6 1 * *` |
 | `fplt-ops-tick` | `ops-tick.yml` | 15 min | 45 min | `7,22,37,52 * * * *` |
-| `fplt-raw-parity` | `raw_parity.yml` | 8 days | 2 days | `0 6 * * 1` |
 | `fplt-secret-rotation` | `secret-rotation-reminder.yml` | 2 days | 1 day | `0 9 * * *` |
 | `fplt-auth-check` | `auth-check.yml` | 1 day | 12 h | `17 8 * * *` |
 | `fplt-ci` | `ci.yml` (nightly full matrix) | 1 day | 12 h | `17 5 * * *` |
@@ -633,12 +632,11 @@ GitHub's 6 h default). Sized at roughly 2–3× expected p95 wall time:
 |---|---|---|
 | `ops-tick` / `tick` | 90 | > 5× production HiGHS `time_limit_s` (600s) for chip-board solves |
 | `ops-catchup` / `catchup` | 180 | Multi-GW catch-up; > 15× one solver budget |
-| Capture `capture` jobs | 20–30 (vaastav 90) | Snapshot / fetch + R2 + branch publish; vaastav full mirror needs headroom (#353) |
+| Capture `capture` jobs | 20–30 (vaastav 90) | Snapshot / fetch + R2 upload; vaastav full mirror needs headroom (#353) |
 | Capture / ops `alerts` | 5 | Heartbeat + ntfy only |
 | `ci` lint / tests / builds | 5–90 | Lint 20; production-governance 10; linux test 60; macOS mc build 90 |
 | `mc-release` | 15–90 | Same order as CI mc builds |
 | `deps-equivalence` | 180 | Runtime equivalence board (ops-12) |
-| `raw-parity` | 30 | Branch tip vs R2 one-way check |
 | `secret-rotation-reminder` / `remind` | 10 | Issue create only |
 | `secret-rotation-reminder` / `alerts` | 5 | Heartbeat + ntfy |
 
@@ -660,7 +658,7 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 
 | Name | Kind | Scope / used by | Rotation |
 |---|---|---|---|
-| `R2_ACCOUNT_ID` | secret | Capture + ops + raw-parity (Cloudflare account id) | Yearly with R2 tokens |
+| `R2_ACCOUNT_ID` | secret | Capture + ops (Cloudflare account id) | Yearly with R2 tokens |
 | `R2_ACCESS_KEY_ID` | secret | Same; `fplt-gha-writer` Access Key ID | Yearly |
 | `R2_SECRET_ACCESS_KEY` | secret | Same; `fplt-gha-writer` secret | Yearly |
 | `API_FOOTBALL_KEY` | secret | `api_football.yml` (aliases below also accepted) | On API-Sports plan change / yearly review |
@@ -676,7 +674,6 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 | `HC_PING_URL_FOOTBALL_DATA` | secret | Ping for `football_data` | Yearly / if leaked |
 | `HC_PING_URL_OPS_TICK` | secret | Ping for `ops-tick` | Yearly / if leaked |
 | `HC_PING_URL_OPS_CATCHUP` | secret | Ping for `ops-catchup` | Yearly / if leaked |
-| `HC_PING_URL_RAW_PARITY` | secret | Ping for `raw_parity` (dual-write; drop after A9) | Yearly / if leaked |
 | `HC_PING_URL_SECRET_ROTATION` | secret | Ping for `secret-rotation-reminder` | Yearly / if leaked |
 | `HC_PING_URL_CI` | secret | Ping for nightly full CI (`ci.yml`) | Yearly / if leaked |
 | `GITHUB_TOKEN` | auto | Default Actions token (`mc-release` Pages publish; reminder issues) | GitHub-managed |

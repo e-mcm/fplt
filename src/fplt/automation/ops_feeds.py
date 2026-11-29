@@ -47,8 +47,6 @@ def refresh_ops_feeds(
     data_dir: Path | None = None,
     *,
     source: RawSource = "auto",
-    remote: str = "origin",
-    branch: str = "snapshots",
     settings: Settings | None = None,
 ) -> FeedRefreshResult:
     """Fetch raw captures and restage FPL / Understat / API-Football feeds.
@@ -60,9 +58,7 @@ def refresh_ops_feeds(
     Args:
         data_dir: Root with ``raw/`` and ``staged/``. Defaults to
             ``Settings.data_dir``.
-        source: Raw fetch source: ``auto``, ``bucket``, or ``branch``.
-        remote: Git remote (or local path in tests) for the snapshots branch.
-        branch: Branch that holds write-once captures (default ``snapshots``).
+        source: Raw fetch source: ``auto`` or ``bucket`` (identical; R2 only).
         settings: Optional settings for bucket credentials. Defaults to
             ``get_settings()``.
 
@@ -70,26 +66,18 @@ def refresh_ops_feeds(
         Fetch and ingest counts for the operator status print.
 
     Raises:
-        SnapshotFetchError: The snapshots branch could not be cloned, or
-            ``source=bucket`` with no data bucket configured.
+        SnapshotFetchError: No data bucket / R2 credentials configured.
         RemoteError: An rclone pull against the bucket failed.
     """
     cfg = get_settings() if settings is None else settings
     root = cfg.data_dir if data_dir is None else data_dir
     raw_root = root / "raw"
 
-    logger.info(
-        "ops_feeds: fetch_raw source=%s remote=%s branch=%s",
-        source,
-        remote,
-        branch,
-    )
+    logger.info("ops_feeds: fetch_raw source=%s", source)
     new_files = fetch_raw(
         raw_root,
         cfg,
         source=source,
-        remote=remote,
-        branch=branch,
     )
 
     logger.info("ops_feeds: pull quarantine skip list")

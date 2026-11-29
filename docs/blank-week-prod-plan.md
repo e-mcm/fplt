@@ -71,15 +71,15 @@ uv run fplt plan --model "$MODEL" --season "$SEASON" --gw "$GW" --horizon 3 --re
 
 ## Data prerequisites
 
-Staged FPL tables + enough history for the production stack (vaastav + `snapshots` ingest). Typical one-shot:
+Staged FPL tables + enough history for the production stack (vaastav + R2 raw ingest). Typical one-shot:
 
 ```bash
 uv run python -c "
 from pathlib import Path
-from fplt.data.snapshots import fetch_snapshots
+from fplt.data.snapshots import fetch_raw
 from fplt.data.store import DataStore
 from fplt.data.raw import ingest_raw
-fetch_snapshots(Path('data/raw'), remote='origin')  # or https://github.com/e-mcm/fplt.git
+fetch_raw(Path('data/raw'))  # requires FPLT_DATA_BUCKET + R2 credentials
 ingest_raw(DataStore(Path('data')), Path('data/raw'))
 "
 make bootstrap-vaastav   # once / when seasons missing

@@ -20,10 +20,8 @@ def test_refresh_ops_feeds_calls_fetch_and_ingests(
         settings: object = None,
         *,
         source: str = "auto",
-        remote: str = "origin",
-        branch: str = "snapshots",
     ) -> list[Path]:
-        calls.append(f"fetch:{source}:{remote}:{branch}")
+        calls.append(f"fetch:{source}")
         return [dest / "a.json.gz"]
 
     monkeypatch.setattr("fplt.automation.ops_feeds.fetch_raw", fetch)
@@ -61,10 +59,10 @@ def test_refresh_ops_feeds_calls_fetch_and_ingests(
         lambda *a, **k: calls.append("api_football") or 4,
     )
 
-    result = refresh_ops_feeds(source="branch", remote="/tmp/r", branch="snapshots")
+    result = refresh_ops_feeds(source="bucket")
     assert result == FeedRefreshResult(1, 2, 3, 4)
     assert calls == [
-        "fetch:branch:/tmp/r:snapshots",
+        "fetch:bucket",
         "pull_quarantine",
         "ingest_raw",
         "vaastav",

@@ -230,8 +230,8 @@ def test_release_workflow_refuses_on_red_ci_freeze_or_smoke() -> None:
     assert "Run freeze + smoke gates" in step_names
 
 
-def test_dual_write_capture_workflows_untouched() -> None:
-    """Foundation must not strip branch+R2 dual-write from capture jobs."""
+def test_capture_workflows_r2_only_no_branch_publish() -> None:
+    """Capture jobs upload via push-raw only; no snapshots-branch publish (#461)."""
     for name in (
         "snapshot.yml",
         "understat.yml",
@@ -241,13 +241,9 @@ def test_dual_write_capture_workflows_untouched() -> None:
     ):
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
         assert "push-raw" in text, name
-        assert "Publish to the snapshots branch" in text, name
-        # Dot-path guard must run before the worktree publish (#339 / #350).
-        assert "reject_raw_dot_paths.py" in text, name
-        assert "git worktree" in text, name
-        guard_at = text.index("reject_raw_dot_paths.py")
-        worktree_at = text.index("git worktree")
-        assert guard_at < worktree_at, name
+        assert "Publish to the snapshots branch" not in text, name
+        assert "git worktree" not in text, name
+        assert "HEAD:snapshots" not in text, name
 
 
 def test_vaastav_workflow_keeps_cache_outside_raw() -> None:
@@ -256,8 +252,6 @@ def test_vaastav_workflow_keeps_cache_outside_raw() -> None:
     assert '--cache-dir "$RUNNER_TEMP/vaastav_cache"' in text
     assert '--status-dir "$RUNNER_TEMP/status"' in text
     assert '--out "$RUNNER_TEMP/raw"' in text
-    # Publish copies only non-dot top-level entries (#339 / #350).
-    assert 'for entry in "$RUNNER_TEMP/raw"/*' in text
 
 
 def test_vaastav_capture_timeout_is_90() -> None:

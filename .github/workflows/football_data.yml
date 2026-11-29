@@ -21,8 +21,6 @@ permissions:
 
 jobs:
   capture:
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: r2
@@ -30,7 +28,9 @@ jobs:
       uploaded: ${{ steps.upload.outputs.uploaded }}
       source_ok: ${{ steps.capture.outputs.source_ok }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0  # zizmor: ignore[artipacked] job git-pushes with GITHUB_TOKEN
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Check required secrets are non-empty
         uses: ./.github/actions/check-nonempty-env
@@ -103,37 +103,6 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           DATA_BUCKET: ${{ vars.DATA_BUCKET }}
-
-      - name: Publish to the snapshots branch
-        if: always()
-        run: |
-          set -euo pipefail
-          if [ -z "$(find "$RUNNER_TEMP/raw" -type f -name 'E0.csv' 2>/dev/null | head -n 1)" ]; then
-            echo "nothing new to publish"
-            exit 0
-          fi
-          # Defence in depth (#339): refuse '.'-prefixed path components.
-          python3 scripts/reject_raw_dot_paths.py "$RUNNER_TEMP/raw"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          # Publish via worktree so the main checkout stays on this ref (#350);
-          # push-raw's post step still needs .github/actions here.
-          wt="$RUNNER_TEMP/snapshots-wt"
-          git fetch origin snapshots || true
-          if git rev-parse --verify origin/snapshots >/dev/null 2>&1; then
-            git worktree add -B snapshots "$wt" origin/snapshots
-          else
-            git worktree add --orphan -b snapshots "$wt"
-          fi
-          mkdir -p "$wt/data/raw"
-          cp -a "$RUNNER_TEMP/raw/." "$wt/data/raw/"
-          git -C "$wt" add data/raw
-          if git -C "$wt" diff --cached --quiet; then
-            echo "football_data snapshots already present"
-            exit 0
-          fi
-          git -C "$wt" commit -m "Capture football-data E0 CSV (${CAPTURED_AT})"
-          git -C "$wt" push origin HEAD:snapshots
 
   alerts:
     needs: capture

@@ -417,8 +417,7 @@ def check_one_way(src: Path, remote: Remote, prefix: str) -> None:
     """Assert every file under ``src`` exists under ``prefix`` with the same size.
 
     Uses ``rclone check --one-way`` (source → dest). Extra objects under the
-    prefix are ignored — the dual-write parity gate only requires the branch tip
-    to be present in the bucket.
+    prefix are ignored — the source tree must be present in the bucket.
 
     Args:
         src: Local directory to treat as the source of truth for the check.
