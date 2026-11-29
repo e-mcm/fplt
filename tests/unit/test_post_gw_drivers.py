@@ -164,10 +164,10 @@ def test_error_attribution_passes_caps_and_components(
     out = drv.error_attribution_driver(_ctx(tmp_path, 2, None))
     ErrorAttributionSchema.validate(out)
     assert seen["model_id"] == MODEL_ID
-    assert seen["components"] == ("minutes", "scoreline")
+    assert seen["components"] == ("minutes", "scoreline", "involvement")
     assert seen["n_sims"] == drv.ORACLE_N_SIMS
     assert seen["bootstrap_reps"] == drv.ORACLE_BOOTSTRAP_REPS
-    assert set(out["component"]) == {"minutes", "scoreline"}
+    assert set(out["component"]) == {"minutes", "scoreline", "involvement"}
 
 
 def test_error_attribution_empty_without_components(tmp_path: Path) -> None:
@@ -211,7 +211,7 @@ def test_run_post_gw_end_to_end_feeds_brief(
     attr = pl.read_parquet(path / "error_attribution.parquet")
     screen = pl.read_parquet(path / "signal_screen.parquet")
     assert not attr.is_empty()
-    assert set(attr["component"]) == {"minutes", "scoreline"}
+    assert set(attr["component"]) == {"minutes", "scoreline", "involvement"}
     assert not screen.is_empty()
     brief = json.loads((path / "brief.json").read_text(encoding="utf-8"))
     kinds = {g["kind"] for g in brief["gaps"]}

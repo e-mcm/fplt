@@ -220,7 +220,7 @@ def oracle_inputs(ctx: AnalysisContext) -> dict[str, pl.DataFrame] | None:
 
 
 def error_attribution_driver(ctx: AnalysisContext) -> pl.DataFrame:
-    """Attribute season-to-date points-PMF error to minutes and scoreline.
+    """Attribute season-to-date points-PMF error to minutes, scoreline and involvement.
 
     Args:
         ctx: Post-GW analysis context.
