@@ -653,9 +653,9 @@ The following workflows are the authoritative ops surface (same text as prior de
 | Every GHA job | `timeout-minutes` (ops-11) | Explicit job timeout (no 6 h default). Lint: `scripts/check_workflow_timeouts.py` in `make check` / CI. Ops timeouts exceed production HiGHS `time_limit_s` budgets. |
 | CI concurrency + nightly full matrix (#305) | `ci.yml` push/PR + schedule `17 5 * * *` + `workflow_dispatch` | Cancel superseded **PR** runs only (`cancel-in-progress` gated on `pull_request`; non-PR group uses `github.sha`). Nightly / dispatch forces native builds + tests on linux-x86_64 and macos-arm64 regardless of paths. `notify-failure` on main push/schedule/dispatch failure; heartbeat `HC_PING_URL_CI` on schedule/dispatch success. Capture schedules use `concurrency` with `cancel-in-progress: false`. Lint: `scripts/check_workflow_concurrency.py`. |
 | Nightly performance bench (#312) | GHA `bench.yml` schedule `27 4 * * *` + `workflow_dispatch` (main only) | Fixed e2e fixture world (`tests.builders_e2e`) fit/predict/plan via `fplt.utils.timing`, `make mc-bench` / `scripts/mc_bench.py --json`, synthetic horizon-9 `points_pmf` memory bench (#372), CI-shaped pytest suite duration + top-25 (`scripts/pytest_profile.py`). Write-once `fplt-lab/bench/date=<UTC>/results.json`; rolling median baseline at read time (`configs/ops/bench.yaml`, including `rss_warn_pct` / `runner_memory_gb`). ntfy when a tracked phase is >X% slower than baseline for K consecutive nights — **never** fails PRs on timing. `fplt perf-report --trend`. Ops ticks append a **WARNING** to `$GITHUB_STEP_SUMMARY` when `total_s` exceeds `ops_budget_pct` of `OPS_TIMEOUT_MINUTES` / job timeout; timed phases also WARN on peak RSS. Heartbeat `HC_PING_URL_BENCH`. Library: `fplt.automation.bench`; assembler: `scripts/nightly_bench.py`. |
-| Secret rotation reminder | schedule daily + `workflow_dispatch` | Opens a GitHub issue a week before each `next_due` in `configs/ops/secret_rotation.yaml`. Heartbeat `HC_PING_URL_SECRET_ROTATION`. Inventory + Modal/Cloudflare spend-cap owner steps: `deploy/README.md`. |
+| Secret rotation reminder | schedule daily + `workflow_dispatch` | Opens a GitHub issue a week before each `next_due` in `configs/ops/secret_rotation.yaml`. Heartbeat `HC_PING_URL_SECRET_ROTATION`. Inventory + Modal/Cloudflare spend-cap owner steps: `docs/ops-runbook.md`. |
 
-Missed heartbeats are the dead-man's switch for silent cron disable (including GitHub's ~60-day inactivity gate on public scheduled workflows). **Choice: runbook, not keepalive** — re-enable the workflow; see `deploy/README.md`. CI keeps running on `main`; ops jobs do not follow `main` HEAD.
+Missed heartbeats are the dead-man's switch for silent cron disable (including GitHub's ~60-day inactivity gate on public scheduled workflows). **Choice: runbook, not keepalive** — re-enable the workflow; see `docs/ops-runbook.md`. CI keeps running on `main`; ops jobs do not follow `main` HEAD.
 
 The pre-deadline run can always be launched manually via `gh workflow run ops-tick.yml` or `make ops-tick`.
 
@@ -665,7 +665,7 @@ Live unattended models and planner horizon come from `configs/ops/production.yam
 
 ### 8.6 Running locally
 
-- Secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) load from `~/.config/fplt/env` (or `FPLT_ENV_FILE`) via `deploy/launchd/run-with-env.sh` / `Settings`. Operator steps: `deploy/README.md`.
+- Secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) load from `~/.config/fplt/env` (or `FPLT_ENV_FILE`) via `Settings`. Operator steps: `docs/ops-runbook.md`.
 - Post-downtime one-shot: `make ops-catchup` / `fplt ops-catchup` runs fetch → restage → Understat/API-Football ingest → `catch_up` → status. Regular cadence: `make ops-tick` / `fplt ops-tick` (also GHA). Alert → one-command fix, season rollover, and hand-run GW: `docs/ops-runbook.md`.
 - Multi-model eval: `make eval-board SEASON=2024-25` (`fplt.backtest.eval_board`) runs walk-forward backtests for `rolling_mean_v1`, `ep_next_v1`, `dc_layered_v1`, `dc_layered_v2`, `dc_layered_v3`, `dc_layered_v4`, and `lgbm_direct_v1` into the prediction ledger (viewed via `fplt ui` / `make ui`). OpenFPL (`openfpl_v1`) is optional — include it with `--with-openfpl`, `--openfpl-model-dir`, or a `model_dir` other than the fetched default checkout, and only for seasons from 2024-25 onwards. Live `fplt predict` refuses to record an all-zero frame. Walk-forward backtests still record a cold start, such as a rolling mean before any appearances.
 - Fair compare (CLI): `make compare-models SEASON=2024-25` / `uv run fplt compare …` runs the same core set under shared windows in walk-forward and fixed-parameter modes and writes `$FPLT_DATA_DIR/compare/.../summary.json` (see §7.1).
@@ -781,7 +781,6 @@ fplt/
 │   ├── ui/                      # `fplt ui` / `make ui` (Streamlit; §7.7)
 │   └── cli.py                   # `fplt backtest`, `fplt compare`, `fplt predict`, ...
 ├── external/openfpl/            # isolated env; ensemble fetched into OpenFPL/
-├── deploy/{launchd/, docker-compose.yml}
 └── tests/{unit/, contracts/, integration/, fixtures/}
 ```
 

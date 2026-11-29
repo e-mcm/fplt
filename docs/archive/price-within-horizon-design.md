@@ -126,7 +126,7 @@ Future board flag (not required for v1 library): treatment passes `mean_gw_delta
 | `docs/design.md` §7.3 / §10 | Honest gap → optional forecast; PIT note |
 | Tests | Unit: flat≡None; δ accumulation; owned sell-on per step; PIT step-0 lock |
 
-Out of scope for first PRs: CLI flags, Dagster assets, EvalSpec, chip-board args.
+Out of scope for first PRs: CLI flags, orchestration wiring, EvalSpec, chip-board args.
 
 ---
 

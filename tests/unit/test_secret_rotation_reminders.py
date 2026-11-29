@@ -68,7 +68,7 @@ def test_issue_title_and_body_are_stable() -> None:
     assert title == "[ops-11] Rotate secrets: r2-tokens (due 2027-01-15)"
     body = issue_body(entry)
     assert "`R2_ACCESS_KEY_ID`" in body
-    assert "deploy/README.md" in body
+    assert "docs/ops-runbook.md" in body
     assert "Rotate together." in body
 
 

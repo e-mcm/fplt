@@ -16,4 +16,4 @@ Everything else (`raw/`, `curated/`, `staged/`, …) is local/R2 data and is git
 - Derived trees (`staged/`, `features/`, `artifacts/`, `predictions/`, `plans/`, ledger, …) are rebuildable; curated builds are the durable snapshot of staged.
 - Paths come from `fplt.settings` — never hardcode `./data` in new code.
 
-Bootstrap historical seasons: `make bootstrap-vaastav` (via `scripts/bootstrap_vaastav.py` / `vaastav.yml` and R2). Capture cadence: [`docs/dagster-cadence-and-setup.md`](../docs/dagster-cadence-and-setup.md).
+Bootstrap historical seasons: `make bootstrap-vaastav` (via `scripts/bootstrap_vaastav.py` / `vaastav.yml` and R2). Capture cadence: [`docs/design.md`](../docs/design.md) §8 / [`docs/ops-runbook.md`](../docs/ops-runbook.md).

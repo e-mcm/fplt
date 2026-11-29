@@ -21,7 +21,7 @@ D1 shipped SAA lineup selection (`ScenarioBundle` → `select_lineup_scenarios`)
 
 **Non-goals (this PR)**
 
-- Persist samples to disk / Dagster asset (D1 deferred).
+- Persist samples to disk / staged asset (D1 deferred).
 - Joint transfer SAA inside the multi-period MILP objective.
 - Flip live default to SAA (needs promote keep).
 - Change `n_sims` used by `predict` / RMSE boards.

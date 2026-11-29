@@ -471,9 +471,9 @@ def test_actions_never_echo_secret_env_names_in_run_scripts() -> None:
             assert "echo $NTFY_URL" not in stripped
 
 
-def test_deploy_readme_documents_checks_and_runbook_choice() -> None:
-    """deploy/README.md lists check periods/grace and records runbook vs keepalive."""
-    text = (_REPO / "deploy" / "README.md").read_text(encoding="utf-8")
+def test_ops_runbook_documents_checks_and_runbook_choice() -> None:
+    """ops-runbook.md lists check periods/grace and records runbook vs keepalive."""
+    text = (_REPO / "docs" / "ops-runbook.md").read_text(encoding="utf-8")
     for name in (
         "fplt-snapshot",
         "fplt-understat",

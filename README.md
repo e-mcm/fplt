@@ -2,7 +2,7 @@
 
 Fantasy Premier League points prediction and team selection.
 
-`fplt` predicts points per player per gameweek with composable, versioned models, benchmarks them against each other and external models (e.g. OpenFPL) on point-in-time walk-forward backtests, and turns predictions into squad, captaincy and transfer recommendations. Dagster runs the whole cycle automatically after each gameweek and before each deadline.
+`fplt` predicts points per player per gameweek with composable, versioned models, benchmarks them against each other and external models (e.g. OpenFPL) on point-in-time walk-forward backtests, and turns predictions into squad, captaincy and transfer recommendations. GitHub Actions plus the `fplt` CLI run the whole cycle automatically after each gameweek and before each deadline.
 
 - Architecture: [`docs/design.md`](docs/design.md)
 - Docs index (cadence, eval pipeline, archives, …): [`docs/README.md`](docs/README.md)
@@ -30,7 +30,6 @@ uv sync                      # install
 cp .env.example .env         # optional: FPLT_DATA_DIR only — never paste the API token here
 uv run fplt auth from-browser --entry-id YOUR_ID   # pull token from local Chrome/Firefox
 make check                   # lint, types, fast tests
-make dagster-dev             # Dagster UI at http://localhost:3000
 ```
 
 Useful env vars (all optional except where noted; see `.env.example`):
@@ -65,7 +64,6 @@ Logged-in next-deadline actions (production model, not a guessed season/GW, and 
 |---|---|
 | Lint, type-check, fast tests | `make check` |
 | Full tests + coverage | `make test` |
-| Dagster UI (dev) | `make dagster-dev` |
 | Backtest models | `uv run fplt backtest --models dc_layered_v1 lgbm_direct_v1 --season 2025-26` |
 | Compare models (walk-forward + fixed) | `make compare-models SEASON=2024-25` or `uv run fplt compare --season 2024-25` |
 | Layered component metrics + `n_sims` sweep | `make eval-components SEASON=2024-25` or `uv run fplt eval-components --season 2024-25` |
@@ -103,7 +101,6 @@ docs/            design + focused companions (see docs/README.md)
 scripts/         standalone capture / bootstrap (GHA + make targets)
 src/fplt/        library: data, schemas, features, scoring, models, backtest, optimise, ui, orchestration
 external/        isolated environments for external models (OpenFPL)
-deploy/          launchd service templates, docker-compose (see deploy/README.md)
 tests/           unit, contracts (incl. leakage), integration, recorded fixtures
 data/            default $FPLT_DATA_DIR layout notes (contents gitignored)
 ```
@@ -112,7 +109,7 @@ Most of those directories have a short README (or `docs/` index) aimed at humans
 
 ## Data
 
-Data lives in `$FPLT_DATA_DIR` (default `./data`, gitignored). Raw FPL API snapshots are captured by `.github/workflows/snapshot.yml` and stored on the `snapshots` branch; local Dagster ingests them.
+Data lives in `$FPLT_DATA_DIR` (default `./data`, gitignored). Raw FPL API snapshots are captured by `.github/workflows/snapshot.yml` (and dual-written to R2); local `fplt` CLI / GHA ops ticks stage and plan from them.
 
 Historical seasons come from [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League). One command places season directories (`2021-22` …) where `import_available` expects them — directly under `$FPLT_DATA_DIR`, each with `gws/merged_gw.csv`:
 
@@ -121,7 +118,7 @@ make bootstrap-vaastav
 # or: uv run python scripts/bootstrap_vaastav.py
 ```
 
-That clones a sparse checkout into `$FPLT_DATA_DIR/.vaastav` (skipped when `--source` points at an existing vaastav `data/` tree) and copies seasons from `2021-22` onward. Use `--force` to refresh seasons already on disk. Dagster's staged ingest then picks them up via `import_available`. Per-gameweek `value` is staged as `player_status.price` at that GW's deadline (news/chance stay unknown).
+That clones a sparse checkout into `$FPLT_DATA_DIR/.vaastav` (skipped when `--source` points at an existing vaastav `data/` tree) and copies seasons from `2021-22` onward. Use `--force` to refresh seasons already on disk. Staged ingest then picks them up via `import_available` (`fplt` CLI / ops tick). Per-gameweek `value` is staged as `player_status.price` at that GW's deadline (news/chance stay unknown).
 
 ### Prediction championship (multi-arm bakeoff)
 
@@ -171,6 +168,6 @@ make chip-decision-board SEASON=2024-25 RULES_SEASON=2025-26 MODELS='rolling_mea
 
 ## Running unattended
 
-`deploy/launchd/` contains service definitions for `dagster-webserver` and `dagster-daemon` so sensors run whenever the machine is on. The post-gameweek sensor processes every missing gameweek, so downtime self-heals; the pre-deadline refresh can also be launched manually from the UI.
+Orchestration is **GitHub Actions** calling the `fplt` CLI (`docs/design.md` §8). Scheduled capture workflows write raw snapshots; `ops-tick` / `ops-catchup` stage, plan, and alert. Cadence, heartbeats, and secret inventory: [`docs/ops-runbook.md`](docs/ops-runbook.md).
 
-Wire live-squad and alert secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) via `~/.config/fplt/env` (launchd) or `deploy/.env` (compose) — see [`deploy/README.md`](deploy/README.md). Never commit those values.
+Wire live-squad and alert secrets (`FPLT_ENTRY_ID`, `FPLT_FPL_API_TOKEN`, `FPLT_NTFY_URL`, SMTP) via `~/.config/fplt/env` (mode `600`) — see [`docs/ops-runbook.md`](docs/ops-runbook.md#local-secrets-configfpltenv). Never commit those values.

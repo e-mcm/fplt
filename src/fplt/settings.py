@@ -69,8 +69,8 @@ def secret_value(value: SecretStr | str | None) -> str | None:
 def user_env_file() -> Path:
     """Return the out-of-repo secrets file path.
 
-    Honours ``FPLT_ENV_FILE`` (same as ``deploy/launchd/run-with-env.sh``),
-    otherwise ``~/.config/fplt/env``. Prefer ``fplt auth set`` over editing
+    Honours ``FPLT_ENV_FILE``, otherwise ``~/.config/fplt/env``. Prefer
+    ``fplt auth set`` / ``fplt auth from-browser`` over editing
     the repo ``.env``.
     """
     override = os.environ.get("FPLT_ENV_FILE")
