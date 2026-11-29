@@ -224,7 +224,7 @@ Availability and news cannot be recovered after the fact, so capture runs indepe
 
 - A standalone script `scripts/snapshot.py` (stdlib + `httpx` only) runs every **15 minutes** on **GitHub Actions cron**, throttling writes: every 15 minutes in the last 3 hours before a deadline, every hour in the 3–6 hour window, otherwise when the last snapshot is more than 12 hours old. After a GW is `data_checked` it also captures `event/{gw}/live`. Sibling workflows (`understat.yml`, `api_football.yml`, `football_data.yml`, `vaastav.yml`) follow the same publish pattern for their sources.
 - **Dual-write (migration):** each capture job uploads new objects to R2 `fplt-data/raw/` (write-once, `--immutable`) **and** publishes onto the orphan `snapshots` git branch (path layout as `data/raw/...`). Both sinks run even if the other fails, so a single R2 outage never loses a capture. GHA jobs that read `secrets.R2_*` set `environment: r2` (environment secrets; lint `scripts/check_workflow_r2_environment.py`). Missing R2 credentials **fail on `main`** and soft-skip only off main / on `pull_request`; capture heartbeats require `push-raw` `uploaded=true` (#278).
-- **Curate after capture (#345):** `snapshot.yml` job `curate` (`needs: capture`, `if: always() && needs.capture.result == 'success'`, `environment: r2`, concurrency group `curate` with `cancel-in-progress: false`) runs `fplt data curate --source bucket` (incremental). A curation failure never fails the capture job. Weekly full rebuild + sha parity: `curate-full.yml` (`fplt data curate --full`). Timing: `remote/pull`, `ingest`, `curate/hydrate`, `curate/build`, `remote/push`.
+- **Curate after capture (#345):** its own workflow `curate.yml` (cron `5,20,35,50 * * * *`, offset from `snapshot.yml`; `environment: r2`; concurrency group `curate`, `cancel-in-progress: false`) runs `fplt data curate --source bucket` (incremental). It is deliberately not a job in `snapshot.yml`: there it held the snapshot concurrency group and queued captures were superseded while it ran. A curation failure never affects capture. Weekly full rebuild + sha parity: `curate-full.yml` (`fplt data curate --full`). Timing: `remote/pull`, `ingest`, `curate/hydrate`, `curate/build`, `remote/push`.
 - **Parity (during dual-write):** `fplt data parity` clones the `snapshots` tip and runs `rclone check --one-way` against `fplt-data/raw` (missing/different keys → non-zero). Weekly GHA: `.github/workflows/raw_parity.yml`.
 - **Cut-over:** after clean parity, branch publish stops; the bucket is the only sink. The `snapshots` branch is kept forever as a **read-only archive** — never deleted (it is raw data). Local pull switches from the branch to `rclone` from `fplt-data` (see rollout Stage A).
 - `ops-catchup` / local CLI pulls new raw into `$FPLT_DATA_DIR/raw` (bucket when `FPLT_DATA_BUCKET` is set; else the `snapshots` branch) and restages.
@@ -594,7 +594,7 @@ Season rank alone is a noisy live check (evaluation north star §3). Cache Overa
 
 Production orchestration is **GitHub Actions workflows** calling the **`fplt` CLI**. All logic lives in library modules under `src/fplt/` and must be callable and tested without GHA (`make ops-tick`, `make ops-catchup`, `uv run fplt …`). Workflows are thin: checkout, secrets, invoke CLI, heartbeat / ntfy.
 
-Key workflows: `snapshot.yml` (capture + curate), `ops-tick.yml`, `ops-catchup.yml`, capture feeds (`understat.yml`, `api_football.yml`, `football_data.yml`, …), `curate-full.yml`, `bench.yml`, `release.yml`, `auth-check.yml`.
+Key workflows: `snapshot.yml` (capture), `curate.yml` (incremental curate), `ops-tick.yml`, `ops-catchup.yml`, capture feeds (`understat.yml`, `api_football.yml`, `football_data.yml`, …), `curate-full.yml`, `bench.yml`, `release.yml`, `auth-check.yml`.
 
 ### 8.2 Cadence (summary)
 
@@ -606,7 +606,7 @@ Key workflows: `snapshot.yml` (capture + curate), `ops-tick.yml`, `ops-catchup.y
 | GW `data_checked` (results final) | `ops-tick` (`post_gw`, #393/#394/#395) | Write-once analysis run (`purpose=post_gw`): scorecard + decision attribution + biggest misses (`predictable_at_T90`) + `forecast_scores` / aggregations + `summary.md` + ntfy; skip when `by_fp` already has the fingerprint |
 | Next deadline within checkpoint windows | `ops-tick` checkpoints (ops-02) | Archive benchmarks; re-predict; re-optimise; notify. Late refresh when plan is stale vs availability signals |
 | Workflow failure / cancel | GHA `alerts` / `notify-failure` | ntfy (workflow, job, run URL; no logs) |
-| Snapshot curate (GHA `snapshot.yml` job `curate`) | after successful `capture` | Incremental `fplt data curate` → curated build → `status/curated/latest.json` |
+| Curate (GHA `curate.yml`) | every 15 min, offset +5 min from snapshot | Incremental `fplt data curate` → curated build → `status/curated/latest.json` |
 | Weekly curated full rebuild (GHA `curate-full.yml`) | schedule `0 7 * * 1` + `workflow_dispatch` | `fplt data curate --full` |
 | Ops tick (GHA `ops-tick.yml`) | schedule `7,22,37,52 * * * *` + `workflow_dispatch` | Checks out moving tag `prod`. `fplt ops-tick`: curated hydrate → auth → catch_up → checkpoints (T−24h / T−6h / T−90m / T−30m) → status. See full ops-tick paragraph below |
 | Ops catch-up (GHA `ops-catchup.yml`) | `workflow_dispatch` | `fplt ops-catchup` one-shot recovery |
@@ -638,7 +638,7 @@ The following workflows are the authoritative ops surface (same text as prior de
 
 | Trigger | Type | Action |
 |---|---|---|
-| Snapshot curate (GHA `snapshot.yml` job `curate`) | after successful `capture` | Incremental `fplt data curate`: previous build + raw captures newer than `raw_cutoff` → curated build → `status/curated/latest.json`. Concurrency group `curate`. Failure never blocks capture (#345). |
+| Curate (GHA `curate.yml`) | every 15 min, offset +5 min from snapshot | Incremental `fplt data curate`: previous build + raw captures newer than `raw_cutoff` → curated build → `status/curated/latest.json`. Concurrency group `curate`. Failure never blocks capture (#345). |
 | Weekly curated full rebuild (GHA `curate-full.yml`) | schedule `0 7 * * 1` + `workflow_dispatch` | `fplt data curate --full`: copy all of `raw/`, stage from scratch, require table-sha parity with the latest pointer (mismatch → fail + ntfy). Only job that copies all of raw (#345). Heartbeat `HC_PING_URL_CURATE_FULL`. |
 | Scheduled GHA success (`snapshot`, `understat`, `api_football`, `football_data`, `ops-tick`, `raw_parity`, `auth-check`, `curate-full`; plus `ops-catchup` on dispatch) | workflow `alerts` job | Ping healthchecks.io URL from `HC_PING_URL_*` secrets (ops-03; soft skip when unset) |
 | Scheduled GHA failure | workflow `alerts` job | Short ntfy POST via `NTFY_URL` (workflow, job, run URL; no logs; soft skip when unset). `simulate_failure` workflow_dispatch input forces one alert |

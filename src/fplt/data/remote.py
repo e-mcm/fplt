@@ -372,7 +372,10 @@ def lsjson(remote: Remote, prefix: str) -> list[RemoteObject]:
         RemoteError: rclone failed for a reason other than a missing prefix.
     """
     source = f"{remote.target.rstrip('/')}/{prefix.strip('/')}"
-    args = ["lsjson", source, "-R", "--files-only"]
+    # --fast-list: one paginated recursive listing instead of one request per
+    # directory. raw/vaastav captures have ~8k player dirs each; without it,
+    # listing raw/ took >60 min and timed out every curate run.
+    args = ["lsjson", source, "-R", "--files-only", "--fast-list"]
     start = time.perf_counter()
     try:
         with timed_phase("remote/lsjson"):

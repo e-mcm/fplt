@@ -443,3 +443,19 @@ def test_local_rclone_pull_push_immutable(tmp_path: Path) -> None:
     (src / "b.txt").write_text("other", encoding="utf-8")
     with pytest.raises(RemoteError, match="immutable"):
         push(remote, src, "raw")
+
+
+def test_lsjson_uses_fast_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: per-directory listing of raw/ (thousands of vaastav player
+    dirs) took >60 min and timed out every curate run on 2026-11-28."""
+    seen: list[list[str]] = []
+
+    def fake(args: list[str], *, env: dict[str, str]) -> str:
+        seen.append(args)
+        return "[]"
+
+    monkeypatch.setattr(remote_mod, "_rclone_stdout", fake)
+    remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    assert lsjson(remote, "raw") == []
+    assert "--fast-list" in seen[0]
+    assert seen[0][:2] == ["lsjson", "fplt:fplt-data/raw"]
