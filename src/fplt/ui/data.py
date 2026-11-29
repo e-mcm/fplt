@@ -33,6 +33,7 @@ from fplt.backtest.experiment_speed import experiment_timing_path
 from fplt.data.benchmark_projections import read_benchmark_archive
 from fplt.data.quarantine import load_quarantine
 from fplt.schemas.loop_brief import LoopBrief
+from fplt.schemas.loop_context import LoopContext
 from fplt.schemas.manifests import (
     AppliedRecord,
     ExperimentVerdict,
@@ -251,6 +252,33 @@ class DashboardStore:
                 logger.debug("skip brief %s: %s", path, exc)
                 continue
             by_gw[(brief.season, brief.gw)] = brief
+        return [by_gw[key] for key in sorted(by_gw)]
+
+    def loop_context_packs(self) -> list[tuple[LoopContext, str]]:
+        """Load local idea-generation context packs (latest run per season/GW).
+
+        Returns:
+            ``(LoopContext, context.md text)`` pairs, newest season/GW last.
+            A pack without ``context.md`` pairs with an empty string.
+        """
+        root = self.data_dir / "runs"
+        if not root.is_dir():
+            return []
+        by_gw: dict[tuple[str, int], tuple[LoopContext, str]] = {}
+        for run_path in sorted(root.glob("run=*")):
+            path = run_path / "context.json"
+            if not path.is_file():
+                continue
+            try:
+                ctx = LoopContext.model_validate(
+                    json.loads(path.read_text(encoding="utf-8"))
+                )
+                md_path = run_path / "context.md"
+                md = md_path.read_text(encoding="utf-8") if md_path.is_file() else ""
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                logger.debug("skip context pack %s: %s", path, exc)
+                continue
+            by_gw[(ctx.season, ctx.gw)] = (ctx, md)
         return [by_gw[key] for key in sorted(by_gw)]
 
     def experiment_snapshot(self, experiment_id: str) -> ExperimentSnapshot:
