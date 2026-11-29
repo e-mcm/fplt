@@ -64,7 +64,7 @@ See [`docs/benchmark-archives.md`](benchmark-archives.md).
 uv run fplt predict --model openfpl_v1 --season 2024-25 --gw 1 --horizon 1
 make eval-board SEASON=2024-25 ARGS='--with-openfpl --from-gw 1 --to-gw 1'
 make compare-models SEASON=2024-25 ARGS='--with-openfpl --test-from-gw 1 --test-to-gw 1'
-make leaderboard
+make ui
 ```
 
 `fplt plan` raises when the ledger has no rows for that model and deadline,

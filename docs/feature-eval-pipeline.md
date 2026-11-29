@@ -817,7 +817,7 @@ BAKEOFF  ≥3 ModelSpecs, shared window; SPA/MCS + RMSE rank (MAE secondary). No
 - Numeric keep/drop thresholds for improvement levers before FDB-73.
 - An external eval library as the runner (§13). The metric loop stays `compare` / `eval-components` / `decisions`. `statsmodels` and `arch` are the interval layer only.
 - Network in tests. Quality asserts in pytest.
-- Replacing the Streamlit leaderboard.
+- Replacing ``fplt ui`` (the old ``apps/leaderboard.py`` board was removed in #458).
 
 ---
 
