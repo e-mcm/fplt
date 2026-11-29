@@ -313,7 +313,23 @@ def test_push_replace_refuses_immutable_prefixes(tmp_path: Path) -> None:
         push_replace(remote, src, "raw/foo.json")
     lab = Remote(target="fplt:fplt-lab", kind="lab", env={})
     with pytest.raises(ValueError, match="mutable rewrite"):
-        push_replace(lab, src, "status/status.json")
+        push_replace(lab, src, "catalog/x.json")
+    with pytest.raises(ValueError, match="mutable rewrite"):
+        push_replace(lab, src, "experiments/exp=1/manifest.json")
+
+
+def test_push_replace_lab_status_allowed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(
+        remote_mod, "_rclone", lambda args, *, env: seen.setdefault("args", args)
+    )
+    src = tmp_path / "budget.json"
+    src.write_text("{}", encoding="utf-8")
+    lab = Remote(target="fplt:fplt-lab", kind="lab", env={})
+    push_replace(lab, src, "status/experiments/budget.json")
+    assert seen["args"][2] == "fplt:fplt-lab/status/experiments/budget.json"  # type: ignore[index]
 
 
 def test_rclone_nonzero_exit_raises_remote_error(
