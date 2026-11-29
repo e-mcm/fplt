@@ -1,0 +1,167 @@
+"""Lazy decision-level scorer for ``decide_experiment`` (issue #494, 3/3).
+
+``DecisionSeriesProducer`` implements the ``DecisionScorer`` protocol by
+simulating each arm (``simulate_arm_gw_nets``) on demand. Selection windows
+are only played for stage-1 survivors; the holdout season is only played in
+``holdout_series`` for the single selected arm, so it cannot be touched during
+selection. Every simulated row is kept so the caller can persist the
+``PerUnitDiffSchema`` table once, after the decision, with
+``write_experiment_results(per_unit=producer.per_unit_rows())``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import polars as pl
+
+from fplt.backtest.component_experiment import CONTROL_ARM
+from fplt.backtest.decision_series import (
+    per_unit_decision_rows,
+    simulate_arm_gw_nets,
+)
+from fplt.models.spec import ModelSpec
+from fplt.schemas.experiment_results import PerUnitDiffSchema
+from fplt.schemas.manifests import ExperimentManifest
+from fplt.types import GWKey
+from fplt.utils.rng import seed_for
+
+_EMPTY_ROWS = {
+    "treatment_arm": pl.Utf8,
+    "control_arm": pl.Utf8,
+    "window": pl.Utf8,
+    "metric": pl.Utf8,
+    "unit_season": pl.Utf8,
+    "unit_gw": pl.Int64,
+    "player_key": pl.Int64,
+    "diff": pl.Float64,
+    "stage": pl.Utf8,
+    "schema_version": pl.Int64,
+}
+
+
+@dataclass(frozen=True)
+class DecisionWindow:
+    """One season slice to play: ``season`` gameweeks ``from_gw..to_gw``."""
+
+    season: str
+    from_gw: int
+    to_gw: int
+
+
+def windows_from_manifest(
+    manifest: ExperimentManifest,
+) -> tuple[list[DecisionWindow], DecisionWindow | None]:
+    """Split manifest windows into selection windows and the holdout.
+
+    Selection windows are every non-holdout role (primary, confirm, ...), one
+    per season. The holdout is the last season of the ``holdout`` window,
+    matching ``decide_experiment``.
+
+    Returns:
+        ``(selection_windows, holdout_or_None)``.
+    """
+    selection: list[DecisionWindow] = []
+    holdout: DecisionWindow | None = None
+    for window in manifest.windows:
+        if window.role == "holdout":
+            holdout = DecisionWindow(window.seasons[-1], window.from_gw, window.to_gw)
+        else:
+            selection.extend(
+                DecisionWindow(s, window.from_gw, window.to_gw) for s in window.seasons
+            )
+    return selection, holdout
+
+
+@dataclass
+class DecisionSeriesProducer:
+    """``DecisionScorer`` that simulates arms lazily on PIT data.
+
+    Attributes:
+        data_dir: Local data root (``staged/`` mirror).
+        experiment_id: Seeds the shared paired-evaluation stream.
+        control: Control arm ``ModelSpec``.
+        arms: Treatment arm label to resolved ``ModelSpec``.
+        selection: Windows scored for selection (``window == "primary"``).
+        holdout: Holdout window, scored only by ``holdout_series``.
+        horizon: Planner look-ahead.
+    """
+
+    data_dir: Path
+    experiment_id: str
+    control: ModelSpec
+    arms: Mapping[str, ModelSpec]
+    selection: Sequence[DecisionWindow]
+    holdout: DecisionWindow | None
+    horizon: int
+    _nets: dict[tuple[str, DecisionWindow], pl.DataFrame] = field(
+        default_factory=dict[tuple[str, DecisionWindow], pl.DataFrame], repr=False
+    )
+    _rows: dict[tuple[str, str], pl.DataFrame] = field(
+        default_factory=dict[tuple[str, str], pl.DataFrame], repr=False
+    )
+
+    def selection_series(self, arms: Sequence[str]) -> Mapping[str, list[float]]:
+        """Return primary-window diffs per arm (arms without data omitted)."""
+        out = {a: self._series(a, "primary", self.selection) for a in arms}
+        return {a: s for a, s in out.items() if s}
+
+    def holdout_series(self, arm: str) -> list[float]:
+        """Return the holdout diffs for one arm (empty without a holdout)."""
+        if self.holdout is None:
+            return []
+        return self._series(arm, "holdout", [self.holdout])
+
+    def per_unit_rows(self) -> pl.DataFrame:
+        """Return every simulated row so far as validated ``PerUnitDiffSchema``."""
+        if not self._rows:
+            return PerUnitDiffSchema.validate(pl.DataFrame(schema=_EMPTY_ROWS))
+        return pl.concat(list(self._rows.values()))
+
+    def _series(
+        self, arm: str, window: str, windows: Sequence[DecisionWindow]
+    ) -> list[float]:
+        if arm not in self.arms:
+            return []
+        parts: list[pl.DataFrame] = []
+        for win in windows:
+            key = (arm, f"{window}:{win.season}")
+            if key not in self._rows:
+                self._rows[key] = per_unit_decision_rows(
+                    treatment_arm=arm,
+                    control_arm=CONTROL_ARM,
+                    window=window,
+                    season=win.season,
+                    treatment=self._arm_nets(self.arms[arm], arm, win),
+                    control=self._arm_nets(self.control, CONTROL_ARM, win),
+                )
+            parts.append(self._rows[key])
+        if not parts:
+            return []
+        return pl.concat(parts).sort("unit_season", "unit_gw")["diff"].to_list()
+
+    def _arm_nets(
+        self, spec: ModelSpec, label: str, win: DecisionWindow
+    ) -> pl.DataFrame:
+        key = (label, win)
+        if key not in self._nets:
+            self._nets[key] = simulate_arm_gw_nets(
+                self.data_dir,
+                spec,
+                win.season,
+                win.from_gw,
+                win.to_gw,
+                self.horizon,
+                eval_seed=self._eval_seed(win.season),
+            )
+        return self._nets[key]
+
+    def _eval_seed(self, season: str) -> int:
+        """Shared (CRN) seed for every arm in a season, derived via ``seed_for``."""
+        rng = seed_for(self.experiment_id, GWKey(season, 1), 0)
+        return int(rng.integers(2**31 - 1))
+
+
+__all__ = ["DecisionSeriesProducer", "DecisionWindow", "windows_from_manifest"]
