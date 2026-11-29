@@ -17,6 +17,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.data.remote import Remote, RemoteError, lsf, pull, r2_credentials_complete
+from fplt.loop.runner import REGISTER_UPDATES_KEY
 from fplt.schemas.manifests import CuratedLatestPointer, ExperimentManifest
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import build_manifest_path, load_build_manifest, table_sha_path
@@ -44,11 +45,13 @@ class ExperimentPullResult:
         experiment_ids: Experiments (within ``since``) mirrored locally.
         run_ids: Post-GW run ids whose briefs were mirrored.
         n_written: New local files across experiments and briefs.
+        register_updates: True when ``register_updates.jsonl`` was mirrored.
     """
 
     experiment_ids: tuple[str, ...]
     run_ids: tuple[str, ...]
     n_written: int
+    register_updates: bool = False
 
 
 def require_lab_remote(settings: Settings | None = None) -> Remote:
@@ -74,8 +77,9 @@ def pull_experiments(
     Experiments whose manifest ``submitted_at`` is at or after ``since`` are
     pulled whole (manifest, events, measure tables, verdict, summary). Briefs
     are the ``brief.json`` / ``brief.md`` of ``purpose=post_gw`` runs in the
-    data catalog that finished at or after ``since``. Idempotent: existing
-    local files are never rewritten.
+    data catalog that finished at or after ``since``. Also replaces
+    ``register_updates.jsonl`` (see ``pull_register_updates``). Idempotent:
+    existing experiment and brief files are never rewritten.
 
     Args:
         data_dir: Local data root.
@@ -103,6 +107,7 @@ def pull_experiments(
         experiment_ids=tuple(exp_ids),
         run_ids=tuple(run_ids),
         n_written=written + n_briefs,
+        register_updates=pull_register_updates(data_dir, lab),
     )
     logger.info(
         "pulled experiments=%d briefs=%d new=%d",
@@ -111,6 +116,39 @@ def pull_experiments(
         result.n_written,
     )
     return result
+
+
+def pull_register_updates(data_dir: Path, lab: Remote) -> bool:
+    """Replace the local ``register_updates.jsonl`` with the ``fplt-lab`` copy.
+
+    The file is appended to by ``fplt exp publish``, so an ``--immutable`` pull
+    would fail or go stale; it is fetched to a scratch dir and swapped in.
+
+    Args:
+        data_dir: Local data root.
+        lab: Lab-bucket remote (read only).
+
+    Returns:
+        True when the file exists remotely and the local copy was replaced.
+
+    Raises:
+        RemoteError: A transfer failed (other than the file being absent).
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        try:
+            pull(lab, REGISTER_UPDATES_KEY, scratch)
+        except RemoteError as exc:
+            if "not found" in str(exc).lower():
+                return False
+            raise
+        fetched = scratch / Path(REGISTER_UPDATES_KEY).name
+        if not fetched.is_file():
+            return False
+        dest = data_dir / REGISTER_UPDATES_KEY
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(fetched.read_bytes())
+    return True
 
 
 def _remote_experiment_ids(lab: Remote) -> list[str]:
