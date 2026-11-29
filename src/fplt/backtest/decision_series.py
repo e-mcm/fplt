@@ -10,11 +10,26 @@ hardcoded here.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import polars as pl
 
+from fplt.backtest.produce_ledger import produce_ledger
+from fplt.data.pit import PITData
+from fplt.data.store import DataStore
+from fplt.models.contracts import PointsPredictor
+from fplt.models.spec import ModelSpec
+from fplt.optimise.decisions import (
+    actual_rows_from_ledger,
+    candidates_as_of,
+    prediction_rows_from_ledger,
+    simulate_decisions,
+)
 from fplt.optimise.realised import summarise_decisions
+from fplt.optimise.state import load_squad_state
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
+from fplt.types import GWKey
 
 DECISION_STAGE = "decision"
 DECISION_METRIC = "season_points"
@@ -40,6 +55,118 @@ def gw_net_points(decisions: pl.DataFrame) -> pl.DataFrame:
     weeks = sorted(int(g) for g in decisions["gw"].unique().to_list())
     nets = summarise_decisions(decisions)["per_gw"][0]
     return pl.DataFrame({"gw": weeks, "net_points": nets}).cast(pl.Int64)
+
+
+def attach_outcomes(predictions: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
+    """Fill ledger actuals from staged ``player_fixture_outcomes`` rows.
+
+    Mirrors the ``Store.ledger`` join (``target_season``, ``target_gw``,
+    ``player_key``, ``fixture_id``) for an in-memory prediction frame; the
+    newest outcomes row per key wins. Outcomes score decisions only, they
+    never feed a model.
+
+    Args:
+        predictions: ``LedgerSchema`` rows with null actuals.
+        outcomes: Staged ``player_fixture_outcomes`` rows (may be empty).
+
+    Returns:
+        ``predictions`` with ``actual_pts`` / ``actual_minutes`` filled where an
+        outcomes row exists; unchanged when ``outcomes`` is empty.
+    """
+    if outcomes.is_empty():
+        return predictions
+    latest = outcomes.sort("available_at").unique(
+        subset=["season", "gw", "player_key", "fixture_id"], keep="last"
+    )
+    joined = predictions.drop("actual_pts", "actual_minutes").join(
+        latest.select(
+            pl.col("season").alias("target_season"),
+            pl.col("gw").alias("target_gw"),
+            "player_key",
+            "fixture_id",
+            pl.col("pts").alias("actual_pts"),
+            pl.col("minutes").alias("actual_minutes"),
+        ),
+        on=["target_season", "target_gw", "player_key", "fixture_id"],
+        how="left",
+    )
+    return joined.select(predictions.columns)
+
+
+def simulate_arm_gw_nets(
+    data_dir: Path,
+    spec: ModelSpec,
+    season: str,
+    from_gw: int,
+    to_gw: int,
+    horizon: int,
+    *,
+    eval_seed: int | None = None,
+    model: PointsPredictor | None = None,
+) -> pl.DataFrame:
+    """Play one arm through ``from_gw..to_gw`` and return per-GW net points.
+
+    Predictions come from ``produce_ledger`` (walk-forward, PIT via ``PITData``,
+    content-addressed cache; ``eval_seed`` shares fixture noise across arms),
+    candidates from ``candidates_as_of(PITView)``, and the season is played with
+    ``simulate_decisions`` chips off from an empty 1000-bank draft, as
+    ``run_decisions`` does. Scoring uses the season's rules via
+    ``summarise_decisions``.
+
+    Args:
+        data_dir: Local data root with ``staged/``.
+        spec: Resolved arm ``ModelSpec``.
+        season: Season to play (``primary`` or ``holdout`` window).
+        from_gw: First gameweek.
+        to_gw: Last gameweek, inclusive.
+        horizon: Planner look-ahead (also the prediction ``steps``).
+        eval_seed: Paired-evaluation seed (``paired_eval_seed``); ``None`` keeps
+            the production ``seed_for`` streams.
+        model: Optional pre-built predictor (tests).
+
+    Returns:
+        ``gw``, ``net_points`` (see ``gw_net_points``); empty when the arm has
+        no predictions or no scored outcomes.
+    """
+    produced = produce_ledger(
+        data_dir,
+        spec,
+        season,
+        mode="walk_forward",
+        test_from_gw=from_gw,
+        test_to_gw=to_gw,
+        steps=horizon,
+        eval_seed=eval_seed,
+        model=model,
+    )
+    store = DataStore(data_dir)
+    ledger = attach_outcomes(produced.frame, store.read("player_fixture_outcomes"))
+    predictions = prediction_rows_from_ledger(ledger, spec.model_id, season)
+    actuals = actual_rows_from_ledger(ledger, spec.model_id, season)
+    if predictions.is_empty() or actuals.is_empty():
+        return gw_net_points(pl.DataFrame())
+    gameweeks = list(range(from_gw, to_gw + 1))
+    pit = PITData(store)
+    pools = [
+        candidates_as_of(pit.view(GWKey(season, gw))).with_columns(
+            pl.lit(gw).alias("gw")
+        )
+        for gw in gameweeks
+    ]
+    draft = load_squad_state().model_copy(
+        update={"owned": [], "bank": 1000, "free_transfers": 1}
+    )
+    decisions = simulate_decisions(
+        pl.concat(pools),
+        predictions,
+        actuals,
+        draft,
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+        horizon=horizon,
+    )
+    return gw_net_points(decisions)
 
 
 def per_unit_decision_rows(
@@ -93,6 +220,8 @@ def per_unit_decision_rows(
 __all__ = [
     "DECISION_METRIC",
     "DECISION_STAGE",
+    "attach_outcomes",
     "gw_net_points",
     "per_unit_decision_rows",
+    "simulate_arm_gw_nets",
 ]
