@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from fplt.ui.pages import last_week, overview, this_week
+from fplt.ui.pages import experiments, last_week, overview, this_week
 
 
 def main() -> None:
@@ -25,6 +25,11 @@ def main() -> None:
             last_week.render,
             title="Last week",
             url_path="last-week",
+        ),
+        st.Page(
+            experiments.render,
+            title="Experiments",
+            url_path="experiments",
         ),
         st.Page(overview.render, title="Overview", url_path="overview"),
     ]

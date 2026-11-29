@@ -545,3 +545,50 @@ def test_dashboard_store_benchmarks_ops_helpers(tmp_path: Path) -> None:
     freshness = store.status_freshness_rows()
     assert any(r["key"] == "fpl_api" for r in freshness)
     assert store.status_last_error() == "boom"
+
+
+def test_experiment_snapshot_skips_corrupt_verdict_and_timing(tmp_path: Path) -> None:
+    from fplt.backtest.experiment_speed import experiment_timing_path
+    from fplt.schemas.manifests import ExperimentArm, ExperimentWindow
+    from fplt.store.experiments import experiment_dir, submit_experiment
+
+    exp_id = "exp_20261126T120000Z_badjson"
+    submit_experiment(
+        tmp_path,
+        flavour="comparison",
+        question="corrupt results?",
+        arms=[
+            ExperimentArm(
+                arm="control", role="control", spec_hash="a" * 64, spec_label="c"
+            ),
+            ExperimentArm(
+                arm="t", role="treatment", spec_hash="a" * 64, spec_label="t"
+            ),
+        ],
+        windows=[
+            ExperimentWindow(role="primary", seasons=["2024-25"], from_gw=1, to_gw=5)
+        ],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="b" * 64,
+        gates={},
+        submitted_by="test",
+        host="test",
+        experiment_id=exp_id,
+        submitted_at=_TS,
+    )
+    results = experiment_dir(tmp_path, exp_id) / "results"
+    (results / "verdict.json").write_text("{not-json", encoding="utf-8")
+    (results / "summary.md").write_text("# summary only\n", encoding="utf-8")
+    timing = experiment_timing_path(tmp_path, exp_id)
+    timing.parent.mkdir(parents=True, exist_ok=True)
+    timing.write_text("{bad", encoding="utf-8")
+    store = DashboardStore(tmp_path)
+    snap = store.experiment_snapshot(exp_id)
+    assert snap.verdict is None
+    assert snap.report_md is not None
+    assert "summary only" in snap.report_md
+
+    timing.write_text("[1, 2, 3]", encoding="utf-8")
+    snap2 = store.experiment_snapshot(exp_id)
+    assert snap2.timing is None

@@ -148,6 +148,7 @@ def test_ui_app_imports_last_week_page() -> None:
     assert callable(app.last_week.render)
     assert callable(app.this_week.render)
     assert callable(app.overview.render)
+    assert callable(app.experiments.render)
 
 
 def test_ui_app_main_configures_navigation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,8 +172,9 @@ def test_ui_app_main_configures_navigation(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(app, "overview", SimpleNamespace(render=lambda: None))
     monkeypatch.setattr(app, "this_week", SimpleNamespace(render=lambda: None))
     monkeypatch.setattr(app, "last_week", SimpleNamespace(render=lambda: None))
+    monkeypatch.setattr(app, "experiments", SimpleNamespace(render=lambda: None))
     app.main()
     fake_st.set_page_config.assert_called_once()
-    assert fake_st.Page.call_count == 3
+    assert fake_st.Page.call_count == 4
     fake_st.navigation.assert_called_once()
     nav.run.assert_called_once()
