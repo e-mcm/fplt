@@ -72,6 +72,7 @@ Specs-only plans committed from the Project store. Not yet design-canonical — 
 | [`proposals/fplt-ui-design.md`](proposals/fplt-ui-design.md) | UI / dashboard design proposal |
 | [`proposals/weekly-ui-milestone.md`](proposals/weekly-ui-milestone.md) | Milestone: scheduled ingest → weekly official runs → R2 → laptop UI |
 | [`proposals/model-improvement-toolkit.md`](proposals/model-improvement-toolkit.md) | Model improvement toolkit: error attribution, signal screen, fast component experiments, two-stage screening, optimiser levers |
+| [`proposals/experiment-loop.md`](proposals/experiment-loop.md) | Weekly experiment loop: post-GW brief → agent proposals → kick-off → GHA runner → UI results → (optional) challenger |
 | [`proposals/weekly-lines-and-post-gw.md`](proposals/weekly-lines-and-post-gw.md) | Weekly model tiers (primary / shadow lines / prediction-only), post-GW analysis, forecast evaluation statistics |
 
 ## Standing rules (agents)
