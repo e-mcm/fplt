@@ -2709,7 +2709,8 @@ def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
             result = pull_experiments(data_dir, require_lab_remote(), data, since=bound)
             print(
                 f"experiments pull: experiments={list(result.experiment_ids)} "
-                f"briefs={list(result.run_ids)} new_files={result.n_written}"
+                f"briefs={list(result.run_ids)} new_files={result.n_written} "
+                f"register_updates={result.register_updates}"
             )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
