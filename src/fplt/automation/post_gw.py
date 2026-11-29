@@ -45,6 +45,7 @@ from fplt.backtest.other_points_measurement import minutes_bucket
 from fplt.data.overall_rank import OverallRankSnapshot, load_latest_overall_rank
 from fplt.data.raw import iter_snapshots, read_json
 from fplt.data.store import DataStore
+from fplt.loop.brief import build_brief, write_brief
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import spec_hash
 from fplt.optimise.attainable import component_regret
@@ -354,6 +355,16 @@ def run_post_gw(
             writer.copy_file("summary.md", tmp)
         finally:
             tmp.unlink(missing_ok=True)
+        # #441 / loop §2: ranked weekly brief from season-to-date tables.
+        brief = build_brief(
+            season=key.season,
+            gw=key.gw,
+            run_id=writer.run_id,
+            forecast_score_agg=forecast_agg,
+            biggest_misses=misses,
+            line_comparison=line_cmp,
+        )
+        write_brief(writer.path, brief, writer=writer)
         run_id = writer.run_id
     if push:
         maybe_push_run(data_dir, run_id, settings=cfg)

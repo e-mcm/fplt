@@ -1624,6 +1624,38 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Lab root for --trend (default: FPLT_LAB_DIR or ./lab)",
     )
+    loop = sub.add_parser(
+        "loop",
+        parents=[log_flags],
+        help="Weekly experiment loop (brief → proposals → runner)",
+    )
+    loop_sub = loop.add_subparsers(dest="loop_command")
+    loop_brief = loop_sub.add_parser(
+        "brief",
+        parents=[log_flags],
+        help=(
+            "Rank season-to-date gaps into brief.json + brief.md "
+            "on the post_gw analysis run (#441)"
+        ),
+    )
+    loop_brief.add_argument("--season", required=True, help="Season key (e.g. 2025-26)")
+    loop_brief.add_argument(
+        "--gw",
+        type=int,
+        required=True,
+        metavar="N",
+        help="Gameweek of the post_gw analysis run",
+    )
+    loop_brief.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    loop_brief.add_argument(
+        "--config",
+        type=Path,
+        help="Override configs/loop.yaml",
+    )
     data = sub.add_parser(
         "data",
         parents=[log_flags],
@@ -2092,6 +2124,10 @@ def _dispatch(args: argparse.Namespace) -> None:
         logger.info("fplt data")
         _data(args)
         return
+    if args.command == "loop":
+        logger.info("fplt loop")
+        _loop(args)
+        return
     if args.command == "catalog":
         logger.info("fplt catalog")
         _catalog(args)
@@ -2350,6 +2386,39 @@ def _idmap_suggest(args: argparse.Namespace) -> None:
     if args.out is not None:
         write_candidates_yaml(Path(args.out), candidates, source=source)
         print(f"wrote {args.out}")
+
+
+def _loop(args: argparse.Namespace) -> None:
+    command = getattr(args, "loop_command", None)
+    if command == "brief":
+        _loop_brief(args)
+        return
+    raise SystemExit(_not_implemented(f"loop {command}"))
+
+
+def _loop_brief(args: argparse.Namespace) -> None:
+    from fplt.loop.brief import run_loop_brief
+    from fplt.loop.config import load_loop_config
+
+    data_dir = (
+        Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
+    )
+    config = load_loop_config(Path(args.config) if args.config is not None else None)
+    try:
+        brief = run_loop_brief(
+            data_dir,
+            season=str(args.season),
+            gw=int(args.gw),
+            config=config,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+    print(
+        f"wrote brief.json + brief.md "
+        f"({len(brief.gaps)} gaps) for {brief.season} GW{brief.gw}"
+        + (f" run={brief.run_id}" if brief.run_id else "")
+    )
 
 
 def _data(args: argparse.Namespace) -> None:
