@@ -52,4 +52,10 @@ gates:
   alpha: 0.05
 
 est_cost_minutes: 45
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
 rerun_reason: null
