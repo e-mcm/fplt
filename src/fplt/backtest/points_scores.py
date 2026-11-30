@@ -39,13 +39,19 @@ def _dense_pmf(bins: NDArray[np.integer], probs: FloatArray) -> FloatArray:
 
 
 def randomised_pit(pmf: FloatArray, y: int, rng: np.random.Generator) -> float:
-    """Randomised PIT ``F̂(y−1) + V·p̂(y)`` with ``V ~ U(0,1)`` (Czado et al.)."""
+    """Randomised PIT ``F̂(y−1) + V·p̂(y)`` with ``V ~ U(0,1)`` (Czado et al.).
+
+    The result is clamped to ``[0, 1]``: a dense PMF whose mass sums to
+    ``1 + ε`` (float round-off) would otherwise yield ``u = 1.0000000000000002``
+    and fail ``ForecastScoresSchema`` (first real experiment run, stage 1).
+    """
     dense = np.asarray(pmf, dtype=np.float64).reshape(-1)
     if dense.shape != (_WIDTH,):
         raise ValueError(f"pmf must have length {_WIDTH}, got {dense.shape}")
     idx = _clip(y) - POINTS_PMF_MIN
     cdf_before = 0.0 if idx == 0 else float(np.sum(dense[:idx]))
-    return float(cdf_before + float(rng.uniform()) * float(dense[idx]))
+    u = cdf_before + float(rng.uniform()) * float(dense[idx])
+    return float(min(1.0, max(0.0, u)))
 
 
 def pmf_event_probs(pmf: FloatArray) -> dict[str, float]:
