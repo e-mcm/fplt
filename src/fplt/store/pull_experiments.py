@@ -20,7 +20,12 @@ from fplt.data.remote import Remote, RemoteError, lsf, pull, r2_credentials_comp
 from fplt.loop.runner import REGISTER_UPDATES_KEY
 from fplt.schemas.manifests import CuratedLatestPointer, ExperimentManifest
 from fplt.settings import Settings, get_settings
-from fplt.store.builds import build_manifest_path, load_build_manifest, table_sha_path
+from fplt.store.builds import (
+    build_manifest_path,
+    hydrate_staged_from_build,
+    load_build_manifest,
+    table_sha_path,
+)
 from fplt.store.catalog import read_runs_catalog
 from fplt.store.experiments import experiment_dir
 from fplt.store.pull_official import OfficialPullError, pull_build
@@ -213,7 +218,9 @@ def _pull_briefs(
     return run_ids, written
 
 
-def pull_build_latest(data_dir: Path, data: Remote) -> str:
+def pull_build_latest(
+    data_dir: Path, data: Remote, *, hydrate_staged: bool = False
+) -> str:
     """Make the latest curated build (every table) available locally.
 
     Reads ``status/curated/latest.json`` from the data bucket (it is mutable, so
@@ -223,6 +230,10 @@ def pull_build_latest(data_dir: Path, data: Remote) -> str:
     Args:
         data_dir: Local data root.
         data: Data-bucket remote (read only).
+        hydrate_staged: Also copy every build table into ``staged/``. Models and
+            the experiment harness read ``staged/`` through ``DataStore`` /
+            ``PITData``, not ``curated/``; without this a fresh runner has no
+            staged data. It replaces the local staged copy of each build table.
 
     Returns:
         The latest ``build_id``.
@@ -241,6 +252,8 @@ def pull_build_latest(data_dir: Path, data: Remote) -> str:
     write_curated_latest(data_dir, pointer)
     if not _build_complete(data_dir, pointer.build_id):
         pull_build(data_dir, data, pointer.build_id)
+    if hydrate_staged:
+        hydrate_staged_from_build(data_dir, pointer.build_id)
     return pointer.build_id
 
 
