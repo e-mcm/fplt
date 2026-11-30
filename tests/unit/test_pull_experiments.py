@@ -18,6 +18,7 @@ from fplt.automation.curate import curated_latest_path, write_curated_latest
 from fplt.cli import main
 from fplt.data import remote as remote_mod
 from fplt.data.remote import Remote, RemoteError
+from fplt.data.store import DataStore
 from fplt.loop.runner import REGISTER_UPDATES_KEY
 from fplt.schemas.manifests import (
     AsOfDeadline,
@@ -39,6 +40,7 @@ from fplt.store.pull_experiments import (
 )
 from fplt.store.pull_official import OfficialPullError
 from fplt.store.runs import RunWriter, run_dir
+from fplt.types import GWKey
 
 _NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 _SINCE = _NOW - timedelta(days=14)
@@ -523,3 +525,83 @@ def test_pull_experiments_pulls_register_updates(
     result = pull_experiments(local, lab, data, since=_SINCE)
     assert result.register_updates is True
     assert (local / REGISTER_UPDATES_KEY).read_text(encoding="utf-8") == "x\n"
+
+
+def _seed_build_with_gameweeks(bucket: Path) -> str:
+    """A build whose ``gameweeks`` table has 2023-24 gw1 (vaastav history)."""
+    build_id = _seed_build(bucket)
+    gameweeks = pl.DataFrame(
+        {
+            "season": ["2023-24"],
+            "gw": [1],
+            "deadline_time": [datetime(2023, 8, 11, 17, 30, tzinfo=UTC)],
+            "finished": [True],
+            "data_checked": [True],
+            "available_at": [datetime(2023, 8, 1, tzinfo=UTC)],
+            "source": ["vaastav"],
+        }
+    )
+    entry = write_table(bucket, "gameweeks", gameweeks)
+    from fplt.store.builds import load_build_manifest
+
+    old = load_build_manifest(bucket, build_id)
+    tables = {
+        **old.tables,
+        "gameweeks": BuildTableEntry(
+            sha=entry.sha, rows=entry.rows, schema_hash=entry.schema_hash
+        ),
+    }
+    (bucket / "curated" / "builds" / f"build={build_id}.json").unlink()
+    write_build_manifest(bucket, old.model_copy(update={"tables": tables}))
+    return build_id
+
+
+def test_pull_build_latest_hydrates_staged_for_experiments(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+) -> None:
+    """Regression: the first real experiment run failed with
+    ``no gameweek 2023-24 gw1``. The build was pulled into ``curated/`` but the
+    harness reads ``staged/``, which a fresh runner never had."""
+    _lab_dir, data_dir, _lab, data, local = buckets
+    _seed_build_with_gameweeks(data_dir)
+    gw = GWKey("2023-24", 1)
+
+    pull_build_latest(local, data)  # default: curated/ only, as before
+    with pytest.raises(KeyError, match="no gameweek 2023-24 gw1"):
+        DataStore(local).deadline(gw)
+
+    pull_build_latest(local, data, hydrate_staged=True)
+    assert DataStore(local).deadline(gw) == datetime(2023, 8, 11, 17, 30, tzinfo=UTC)
+    assert DataStore(local).read("players").height == 1
+
+
+def test_cli_data_pull_build_hydrate_staged(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _lab_dir, data_dir, lab, data, local = buckets
+    build_id = _seed_build_with_gameweeks(data_dir)
+    _cli_env(monkeypatch, local, lab, data)
+    try:
+        main(["data", "pull", "--build", "latest", "--hydrate-staged"])
+    finally:
+        get_settings.cache_clear()
+    assert f"build pull: build_id={build_id}" in capsys.readouterr().out
+    assert (local / "staged" / "gameweeks" / "part.parquet").is_file()
+
+
+def test_cli_hydrate_staged_requires_build(
+    buckets: tuple[Path, Path, Remote, Remote, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _lab_dir, _data_dir, lab, data, local = buckets
+    _cli_env(monkeypatch, local, lab, data)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            main(["data", "pull", "--experiments", "--hydrate-staged"])
+    finally:
+        get_settings.cache_clear()
+    assert exc.value.code == 2
+    assert "--hydrate-staged needs --build latest" in capsys.readouterr().err

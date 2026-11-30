@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$FPLT_DATA_DIR"
-          uv run fplt data pull --build latest
+          uv run fplt data pull --build latest --hydrate-staged
 
       - name: Run experiment
         id: run

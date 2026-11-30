@@ -1726,6 +1726,14 @@ def main(argv: list[str] | None = None) -> None:
         help="Pull the latest curated build (all tables) if missing locally",
     )
     data_pull.add_argument(
+        "--hydrate-staged",
+        action="store_true",
+        help=(
+            "With --build: also copy the build tables into staged/ (what "
+            "models and experiments read); replaces local staged copies"
+        ),
+    )
+    data_pull.add_argument(
         "selector",
         nargs="?",
         choices=["latest"],
@@ -2629,6 +2637,9 @@ def _data_pull(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         raise SystemExit(2)
+    if args.hydrate_staged and not args.build:
+        print("fplt data pull: --hydrate-staged needs --build latest", file=sys.stderr)
+        raise SystemExit(2)
     if args.experiments or args.build:
         _data_pull_lab_and_build(args)
     if not args.official:
@@ -2703,7 +2714,9 @@ def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
         bound = parse_since(str(args.since)) if args.experiments else None
         data = require_data_remote()
         if args.build:
-            build_id = pull_build_latest(data_dir, data)
+            build_id = pull_build_latest(
+                data_dir, data, hydrate_staged=bool(args.hydrate_staged)
+            )
             print(f"build pull: build_id={build_id}")
         if bound is not None:
             result = pull_experiments(data_dir, require_lab_remote(), data, since=bound)
