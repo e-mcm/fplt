@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Merge queue: the queue runs `gate` on a temporary merge-group branch (the PR
+  # plus everything queued ahead of it). Without this trigger a queued PR waits
+  # forever for a required check that never starts.
+  merge_group:
+    types: [checks_requested]
   # Nightly full matrix (linux + macos native) regardless of paths (#305).
   schedule:
     - cron: "17 5 * * *"
@@ -54,6 +59,8 @@ jobs:
           fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "merge_group" ]; then
+            BASE="${{ github.event.merge_group.base_sha }}"
           else
             BASE="${{ github.event.before }}"
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
