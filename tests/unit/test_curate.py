@@ -452,7 +452,8 @@ def test_full_parity_mismatch_raises(
     prior_build = build_from_staged(prior, code_sha="prior")
 
     root = tmp_path / "full"
-    _write_bootstrap(root / "raw", index=1)
+    # Same capture stamp as the prior build, but GW1 is data-checked here.
+    _write_checked_bootstrap(root / "raw", index=0, checked_from=0)
     shutil.copytree(prior / "curated", root / "curated")
     write_curated_latest(
         root,
@@ -467,7 +468,13 @@ def test_full_parity_mismatch_raises(
     monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
 
-    with pytest.raises(CurateParityError, match="parity failed"):
+    pushed: list[str] = []
+    monkeypatch.setattr(
+        "fplt.store.builds._push_if_configured", lambda _d, b: pushed.append(b)
+    )
+    with pytest.raises(
+        CurateParityError, match=r"parity failed.*gameweeks: sha differs"
+    ):
         run_curate(
             root,
             full=True,
@@ -475,6 +482,7 @@ def test_full_parity_mismatch_raises(
             notify_parity=False,
             data_remote=None,
         )
+    assert pushed == []  # a failed full build is never published
 
 
 def test_load_curated_latest_missing(tmp_path: Path) -> None:
@@ -605,7 +613,7 @@ def test_publish_pointer_unchanged_and_updated(
 
 
 def test_compare_parity_missing_prior(tmp_path: Path) -> None:
-    from fplt.automation.curate import _compare_parity
+    from fplt.automation.curate import _parity_diff
 
     _write_bootstrap(tmp_path / "raw", index=0)
     ingest_raw(DataStore(tmp_path), tmp_path / "raw")
@@ -616,7 +624,9 @@ def test_compare_parity_missing_prior(tmp_path: Path) -> None:
         raw_cutoff=datetime(2024, 8, 10, tzinfo=UTC),
         code_sha="x",
     )
-    assert _compare_parity(manifest, fake, tmp_path) is False
+    assert _parity_diff(manifest, fake, tmp_path) == [
+        f"pointer build {fake.build_id} manifest is missing"
+    ]
 
 
 def test_incremental_requires_data_remote(tmp_path: Path) -> None:
@@ -818,7 +828,8 @@ def test_full_parity_notifies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     prior_build = build_from_staged(prior, code_sha="prior")
 
     root = tmp_path / "full"
-    _write_bootstrap(root / "raw", index=1)
+    # Same capture stamp as the prior build, but GW1 is data-checked here.
+    _write_checked_bootstrap(root / "raw", index=0, checked_from=0)
     shutil.copytree(prior / "curated", root / "curated")
     write_curated_latest(
         root,
@@ -1006,8 +1017,7 @@ def test_full_uses_previous_cutoff_when_raw_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When raw_cutoff is epoch, pointer watermark is preserved."""
-    from fplt.automation.curate import _EPOCH
-
+    _epoch = datetime(1970, 1, 1, tzinfo=UTC)
     _write_bootstrap(tmp_path / "raw", index=0)
     ingest_raw(DataStore(tmp_path), tmp_path / "raw")
     first = build_from_staged(tmp_path, code_sha="e")
@@ -1028,7 +1038,7 @@ def test_full_uses_previous_cutoff_when_raw_epoch(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
     monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
-    monkeypatch.setattr("fplt.automation.curate.raw_cutoff", lambda _d: _EPOCH)
+    monkeypatch.setattr("fplt.automation.curate.raw_cutoff", lambda _d: _epoch)
 
     result = run_curate(
         tmp_path,
@@ -1462,3 +1472,189 @@ def test_rederiving_over_a_hydrated_build_keeps_the_build_id(tmp_path: Path) -> 
     assert _table_shas(tmp_path, second.build_id) == _table_shas(
         tmp_path, first.build_id
     )
+
+
+def _write_checked_bootstrap(raw: Path, *, index: int, checked_from: int) -> None:
+    """Bootstrap whose GW1 flips to ``data_checked`` at ``checked_from``."""
+    stamp = _stamp(index)
+    dest = raw / "fpl_api" / "season=2024-25" / f"captured_at={stamp}"
+    dest.mkdir(parents=True, exist_ok=True)
+    payload = json.loads(json.dumps(_BOOTSTRAP))
+    payload["elements"][0]["now_cost"] = 100 + index
+    done = index >= checked_from
+    payload["events"][0]["finished"] = done
+    payload["events"][0]["data_checked"] = done
+    fixtures = json.loads(json.dumps(_FIXTURES))
+    fixtures[0]["finished"] = done
+    fixtures[0]["team_h_score"] = 2 if done else None
+    fixtures[0]["team_a_score"] = 1 if done else None
+    with gzip.open(dest / "bootstrap_static.json.gz", "wt", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    with gzip.open(dest / "fixtures.json.gz", "wt", encoding="utf-8") as handle:
+        json.dump(fixtures, handle)
+
+
+def _chain_step(root: Path, previous_build: str | None, cutoff: datetime | None) -> str:
+    """One incremental curate step over ``root/raw`` after ``cutoff``."""
+    clear_staged(root)
+    if previous_build is not None:
+        hydrate_staged_from_build(root, previous_build)
+    store = DataStore(root)
+    snaps = [
+        s
+        for s in iter_snapshots(root / "raw")
+        if cutoff is None or s.captured_at > cutoff
+    ]
+    ingest_raw(store, root / "raw", snapshots=snaps, event_live_after=cutoff)
+    _stage_derived(store)
+    return build_from_staged(root, code_sha="inc").build_id
+
+
+def test_incremental_chain_with_outcomes_matches_full(tmp_path: Path) -> None:
+    """Chain of per-capture curates equals one full rebuild, outcomes included.
+
+    ``event_live`` is re-captured every step (as in production) and GW1 flips
+    to ``data_checked`` mid-chain, so outcomes are derived at different stats
+    ``available_at`` values along the chain.
+    """
+    full_root = tmp_path / "full"
+    inc_root = tmp_path / "inc"
+    for i in range(5):
+        _write_checked_bootstrap(full_root / "raw", index=i, checked_from=2)
+        _write_event_live(full_root / "raw", index=i)
+    full_store = DataStore(full_root)
+    ingest_raw(full_store, full_root / "raw")
+    _stage_derived(full_store)
+    full = build_from_staged(full_root, code_sha="full")
+    assert "player_fixture_outcomes" in full.tables
+
+    # Replay the chain: one new capture per step, staged on top of the
+    # previous build (what ``_run_incremental`` does).
+    build: str | None = None
+    for i in range(5):
+        _write_checked_bootstrap(inc_root / "raw", index=i, checked_from=2)
+        _write_event_live(inc_root / "raw", index=i)
+        cutoff = datetime(2024, 8, 10 + i - 1, 12, 0, tzinfo=UTC) if i else None
+        build = _chain_step(inc_root, build, cutoff)
+    assert build is not None
+    assert _table_shas(inc_root, build) == _table_shas(full_root, full.build_id)
+
+
+def test_parity_diff_names_each_differing_table(tmp_path: Path) -> None:
+    from fplt.automation.curate import _parity_diff
+
+    _write_bootstrap(tmp_path / "raw", index=0)
+    ingest_raw(DataStore(tmp_path), tmp_path / "raw")
+    base = build_from_staged(tmp_path, code_sha="a")
+    pointer = CuratedLatestPointer(
+        build_id=base.build_id,
+        created_at=base.created_at,
+        raw_cutoff=datetime(2024, 8, 10, tzinfo=UTC),
+        code_sha="a",
+    )
+    assert _parity_diff(base, pointer, tmp_path) == []
+
+    teams = base.tables["teams"]
+    changed = base.model_copy(
+        update={
+            "tables": {
+                **{k: v for k, v in base.tables.items() if k != "players"},
+                "teams": teams.model_copy(update={"sha": "0" * 64, "rows": 99}),
+                "gameweeks_extra": teams,
+            }
+        }
+    )
+    assert _parity_diff(changed, pointer, tmp_path) == [
+        "gameweeks_extra: only in full build",
+        "players: only in pointer build",
+        f"teams: sha differs full_rows=99 pointer_rows={teams.rows}",
+    ]
+
+
+def test_build_from_staged_push_false_skips_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pushed: list[str] = []
+    monkeypatch.setattr(
+        "fplt.store.builds._push_if_configured", lambda _d, b: pushed.append(b)
+    )
+    _write_bootstrap(tmp_path / "raw", index=0)
+    ingest_raw(DataStore(tmp_path), tmp_path / "raw")
+    first = build_from_staged(tmp_path, code_sha="a", push=False)
+    again = build_from_staged(tmp_path, code_sha="a", push=False)  # existing build
+    assert again.build_id == first.build_id
+    assert pushed == []
+    build_from_staged(tmp_path, code_sha="a")
+    assert pushed == [first.build_id]
+
+
+def test_drop_captures_after_prunes_only_newer_dirs(tmp_path: Path) -> None:
+    from fplt.automation.curate import _drop_captures_after
+
+    raw = tmp_path / "raw"
+    for i in range(3):
+        _write_bootstrap(raw, index=i)
+        _write_event_live(raw, index=i)
+    cutoff = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)  # keeps stamps 0 and 1
+    dropped = _drop_captures_after(raw, cutoff)
+    assert dropped == [
+        "fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z",
+        "fpl_api/season=2024-25/event_live/gw=1/captured_at=2024-08-12T12-00-00Z",
+    ]
+    assert [s.captured_at.day for s in iter_snapshots(raw)] == [10, 11]
+    assert len(iter_event_live(raw)) == 2
+    assert _drop_captures_after(tmp_path / "missing", cutoff) == []
+
+
+def test_full_rebuild_ignores_captures_newer_than_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (2026-11-30): the first weekly full run failed parity.
+
+    Raw kept growing while the full rebuild copied it, so it ingested a capture
+    step the pointer's build did not have and every table sha differed. The
+    full rebuild must stop at the pointer's ``raw_cutoff``.
+    """
+    prior_root = tmp_path / "prior"
+    for i in range(2):
+        _write_checked_bootstrap(prior_root / "raw", index=i, checked_from=0)
+        _write_event_live(prior_root / "raw", index=i)
+    prior_store = DataStore(prior_root)
+    ingest_raw(prior_store, prior_root / "raw")
+    _stage_derived(prior_store)
+    prior = build_from_staged(prior_root, code_sha="prior")
+
+    root = tmp_path / "full"
+    # Capture 2 landed in raw after the pointer was written.
+    for i in range(3):
+        _write_checked_bootstrap(root / "raw", index=i, checked_from=0)
+        _write_event_live(root / "raw", index=i)
+    shutil.copytree(prior_root / "curated", root / "curated")
+    cutoff = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)
+    write_curated_latest(
+        root,
+        CuratedLatestPointer(
+            build_id=prior.build_id,
+            created_at=prior.created_at,
+            raw_cutoff=cutoff,
+            code_sha="prior",
+        ),
+    )
+    monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
+    monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
+    )
+    result = run_curate(
+        root,
+        full=True,
+        source="auto",
+        notify_parity=False,
+        data_remote=None,
+        code_sha="prior",
+    )
+    assert result.parity_ok is True
+    assert result.manifest is not None
+    assert result.manifest.build_id == prior.build_id
+    assert result.pointer.raw_cutoff == cutoff

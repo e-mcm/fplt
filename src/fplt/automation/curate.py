@@ -63,7 +63,6 @@ _REMOTE_POINTER_KEY = "status/curated/latest.json"
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
 )
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class CurateParityError(RuntimeError):
@@ -437,17 +436,61 @@ def _table_shas(manifest: BuildManifest) -> dict[str, str]:
     return {name: entry.sha for name, entry in sorted(manifest.tables.items())}
 
 
-def _compare_parity(
+def _parity_diff(
     full: BuildManifest,
     previous: CuratedLatestPointer,
     data_dir: Path,
-) -> bool:
-    """Return True when ``full`` table shas match the pointer's build."""
+) -> list[str]:
+    """Describe how ``full`` differs from the pointer's build (empty = parity).
+
+    One line per table whose sha differs (or that exists on one side only),
+    with both row counts, so a failed weekly run says *which* tables moved.
+    """
     try:
         prior = load_build_manifest(data_dir, previous.build_id)
     except FileNotFoundError:
-        return False
-    return _table_shas(full) == _table_shas(prior)
+        return [f"pointer build {previous.build_id} manifest is missing"]
+    lines: list[str] = []
+    for name in sorted(set(full.tables) | set(prior.tables)):
+        mine, theirs = full.tables.get(name), prior.tables.get(name)
+        if mine is None:
+            lines.append(f"{name}: only in pointer build")
+        elif theirs is None:
+            lines.append(f"{name}: only in full build")
+        elif mine.sha != theirs.sha:
+            lines.append(
+                f"{name}: sha differs full_rows={mine.rows} pointer_rows={theirs.rows}"
+            )
+    return lines
+
+
+def _drop_captures_after(raw_root: Path, cutoff: datetime) -> list[str]:
+    """Delete local capture dirs with ``captured_at`` after ``cutoff``.
+
+    The weekly full rebuild copies all of ``raw/`` over ~20 min while capture
+    keeps writing, so it can see captures the incremental chain has not
+    consumed yet. Parity is only defined at the pointer's ``raw_cutoff``
+    (2026-11-30: the first full run ingested one extra capture step, so every
+    table sha differed). This prunes the scratch mirror, never the bucket.
+
+    Args:
+        raw_root: Local ``raw/`` mirror created by the full rebuild.
+        cutoff: Pointer ``raw_cutoff`` (inclusive upper bound to keep).
+
+    Returns:
+        Pruned capture dirs relative to ``raw_root``.
+    """
+    if not raw_root.is_dir():
+        return []
+    files = [
+        path.relative_to(raw_root).as_posix()
+        for path in raw_root.rglob("*")
+        if path.is_file()
+    ]
+    dropped = capture_dirs_after(files, cutoff)
+    for rel in dropped:
+        shutil.rmtree(raw_root / rel)
+    return dropped
 
 
 def run_curate(
@@ -688,6 +731,14 @@ def _run_full(
             pull(data_remote, "raw", raw_dest)
         else:
             fetch_raw(root / "raw", cfg, source=source)
+        if previous is not None:
+            dropped = _drop_captures_after(root / "raw", previous.raw_cutoff)
+            logger.info(
+                "curate full: ignoring %d capture dirs newer than pointer "
+                "raw_cutoff=%s",
+                len(dropped),
+                previous.raw_cutoff.isoformat(),
+            )
 
     clear_staged(root)
     store = DataStore(root)
@@ -704,16 +755,20 @@ def _run_full(
             root,
             quarantined_captures=quarantined,
             code_sha=code_sha,
+            # With a pointer the build must match it before anything is pushed;
+            # a parity-ok build is the pointer's build, already in the bucket.
+            push=previous is None,
         )
     _log_tables("build", {n: e.rows for n, e in manifest.tables.items()})
 
     parity_ok: bool | None = None
     if previous is not None:
-        parity_ok = _compare_parity(manifest, previous, root)
-        if not parity_ok:
+        diff = _parity_diff(manifest, previous, root)
+        parity_ok = not diff
+        if diff:
             msg = (
                 f"curate full parity failed: build_id={manifest.build_id} "
-                f"vs pointer={previous.build_id}"
+                f"vs pointer={previous.build_id}: {'; '.join(diff)}"
             )
             logger.error(msg)
             if notify_parity:
@@ -726,8 +781,8 @@ def _run_full(
             raise CurateParityError(msg)
 
     cutoff = raw_cutoff(root)
-    if cutoff == _EPOCH and previous is not None:
-        cutoff = previous.raw_cutoff
+    if previous is not None:
+        cutoff = max(cutoff, previous.raw_cutoff)
     pointer, updated = _publish_pointer(
         root,
         manifest,
