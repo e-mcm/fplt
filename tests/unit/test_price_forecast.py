@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import polars as pl
 import pytest
@@ -391,3 +392,122 @@ def _candidate_pool() -> pl.DataFrame:
             )
             key += 1
     return pl.DataFrame(rows)
+
+
+def _status_source(
+    rows: list[tuple[int, int, datetime]], deadlines: list[datetime]
+) -> tuple[_MemorySource, datetime]:
+    """Build a source from (player_key, price, available_at) rows."""
+    n = len(rows)
+    status = pl.DataFrame(
+        {
+            "season": ["2026-27"] * n,
+            "player_key": [r[0] for r in rows],
+            "price": [r[1] for r in rows],
+            "available_at": [r[2] for r in rows],
+            "status": ["a"] * n,
+            "news": [""] * n,
+            "news_added": [None] * n,
+            "ep_next": [None] * n,
+            "chance_of_playing": [None] * n,
+            "chance_of_playing_this_round": [None] * n,
+            "penalties_order": [None] * n,
+            "source": ["test"] * n,
+        }
+    )
+    gws = pl.DataFrame(
+        {
+            "season": ["2026-27"] * len(deadlines),
+            "gw": list(range(1, len(deadlines) + 1)),
+            "deadline_time": deadlines,
+            "available_at": deadlines,
+        }
+    )
+    source = _MemorySource(
+        {"gameweeks": gws, "player_status": status},
+        {i + 1: d for i, d in enumerate(deadlines)},
+    )
+    return source, deadlines[-1]
+
+
+def _reference_deadline_prices(
+    rows: list[tuple[int, int, datetime]], deadlines: list[datetime]
+) -> dict[tuple[int, int], int]:
+    """Brute-force latest price at or before each deadline."""
+    out: dict[tuple[int, int], int] = {}
+    for key in {r[0] for r in rows}:
+        mine = sorted((r for r in rows if r[0] == key), key=lambda r: r[2])
+        for gw, deadline in enumerate(deadlines, start=1):
+            seen = [r for r in mine if r[2] <= deadline]
+            if seen:
+                out[(key, gw)] = seen[-1][1]
+    return out
+
+
+def test_pit_deadline_prices_matches_bruteforce_with_many_snapshots() -> None:
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    deadlines = [t0 + timedelta(days=7 * i) for i in range(4)]
+    rows = [
+        (
+            key,
+            50 + (key + snap // 7) % 5,
+            t0 - timedelta(days=1) + timedelta(hours=snap),
+        )
+        for key in range(1, 6)
+        for snap in range(0, 24 * 21, 3)
+        # Player 5 first appears after the GW1 deadline: no GW1 row for them.
+        if key != 5 or snap > 24 * 8
+    ]
+    source, cutoff = _status_source(rows, deadlines)
+    view = PITView(as_of=GWKey("2026-27", 4), cutoff=cutoff, _source=source)
+    got = {
+        (int(k), int(g)): int(p)
+        for k, g, p in pit_deadline_prices(view)
+        .select("player_key", "gw", "list_price")
+        .iter_rows()
+    }
+    assert got == _reference_deadline_prices(rows, deadlines)
+    assert (5, 1) not in got
+
+
+def test_pit_deadline_prices_no_snapshot_before_any_deadline_is_empty() -> None:
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    source, cutoff = _status_source([(1, 50, t0 + timedelta(days=3))], [t0])
+    view = PITView(as_of=GWKey("2026-27", 1), cutoff=cutoff, _source=source)
+    prices = pit_deadline_prices(view)
+    assert prices.is_empty()
+    assert prices.columns == ["player_key", "gw", "list_price", "deadline_time"]
+
+
+def test_pit_deadline_prices_does_not_cross_join_snapshots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: snapshots x deadlines cross join OOM-killed the ops runner.
+
+    Live ops stages a ``player_status`` snapshot per tick, so the table grows
+    without bound. The intermediate frame must stay at players x deadlines.
+    """
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    deadlines = [t0 + timedelta(days=7 * i) for i in range(6)]
+    players, snaps = 40, 300
+    rows = [
+        (key, 50, t0 + timedelta(minutes=15 * s))
+        for s in range(snaps)
+        for key in range(players)
+    ]
+    source, cutoff = _status_source(rows, deadlines)
+    view = PITView(as_of=GWKey("2026-27", 6), cutoff=cutoff, _source=source)
+    heights: list[int] = []
+    original = pl.DataFrame.join
+
+    def spy(self: pl.DataFrame, other: pl.DataFrame, *args: Any, **kwargs: Any) -> Any:
+        out = original(self, other, *args, **kwargs)
+        if kwargs.get("how") == "cross":
+            heights.append(out.height)
+        return out
+
+    monkeypatch.setattr(pl.DataFrame, "join", spy)
+    prices = pit_deadline_prices(view)
+    assert prices.height == players * len(deadlines)
+    assert heights
+    assert max(heights) <= players * len(deadlines)
