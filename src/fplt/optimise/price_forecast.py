@@ -10,6 +10,7 @@ Default planning leaves forecasts off (``plan_squad`` ``price_forecast=None``).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Literal
 
@@ -22,6 +23,8 @@ from fplt.utils.frames import require_dataframe
 PriceForecastMethod = Literal["flat", "mean_gw_delta"]
 
 _DEFAULT_DELTA_LOOKBACK = 3
+
+_log = logging.getLogger(__name__)
 
 
 def pit_deadline_prices(view: PITView) -> pl.DataFrame:
@@ -62,6 +65,12 @@ def pit_deadline_prices(view: PITView) -> pl.DataFrame:
         )
     # Only deadlines that have already occurred (or are the as-of deadline).
     past = gameweeks.filter(pl.col("deadline_time") <= view.cutoff)
+    # Logged before the join so a runner kill leaves the input size behind.
+    _log.info(
+        "pit_deadline_prices status_rows=%s past_deadlines=%s",
+        status.height,
+        past.height,
+    )
     if past.is_empty():
         return pl.DataFrame(
             schema={
@@ -71,21 +80,25 @@ def pit_deadline_prices(view: PITView) -> pl.DataFrame:
                 "deadline_time": pl.Datetime(time_zone="UTC"),
             }
         )
-    joined = status.join(past, how="cross").filter(
-        pl.col("available_at") <= pl.col("deadline_time")
+    # Per-player backward as-of join. A cross join of every snapshot with every
+    # past deadline is O(snapshots x deadlines): live ops stages a snapshot per
+    # tick, so it grew to tens of millions of rows and OOM-killed the runner.
+    grid = (
+        status.select("player_key")
+        .unique()
+        .join(past.select("gw", "deadline_time"), how="cross")
+        .sort("deadline_time")
     )
-    if joined.is_empty():
-        return pl.DataFrame(
-            schema={
-                "player_key": pl.Int64(),
-                "gw": pl.Int64(),
-                "list_price": pl.Int64(),
-                "deadline_time": pl.Datetime(time_zone="UTC"),
-            }
-        )
     latest = (
-        joined.sort("available_at")
-        .unique(subset=["player_key", "gw"], keep="last")
+        grid.join_asof(
+            status.sort("available_at", maintain_order=True),
+            left_on="deadline_time",
+            right_on="available_at",
+            by="player_key",
+            strategy="backward",
+            check_sortedness=False,
+        )
+        .drop_nulls("price")
         .select(
             "player_key",
             "gw",
