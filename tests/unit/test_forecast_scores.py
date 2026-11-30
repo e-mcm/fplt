@@ -106,6 +106,42 @@ def test_randomised_pit_reproducible_under_seed_for() -> None:
     assert a != pytest.approx(c)
 
 
+def test_randomised_pit_clamped_when_pmf_mass_exceeds_one_by_roundoff() -> None:
+    """Regression: the first real experiment run died on ``pit_u`` 1.0000000000000002.
+
+    A dense PMF whose mass sums to ``1 + ε`` put the cumulative mass below the
+    top bin above 1.0, so ``ForecastScoresSchema`` (``pit_u <= 1``) rejected it.
+    """
+    dense = np.zeros(POINTS_PMF_MAX - POINTS_PMF_MIN + 1, dtype=np.float64)
+    top = POINTS_PMF_MAX
+    top_idx = top - POINTS_PMF_MIN
+    dense[0] = 1.0
+    dense[1] = 2.2e-16  # 1.0 + 2.2e-16 == 1.0000000000000002 in float64
+    dense[top_idx] = 1e-300
+    assert float(np.sum(dense[:top_idx])) > 1.0  # the setup really over-fills
+    for seed in range(20):
+        u = randomised_pit(dense, top, np.random.default_rng(seed))
+        assert 0.0 <= u <= 1.0
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    st.lists(st.floats(min_value=0.0, max_value=1.0), min_size=1, max_size=40),
+    st.integers(min_value=POINTS_PMF_MIN, max_value=POINTS_PMF_MAX),
+    st.integers(min_value=0, max_value=2**31 - 1),
+)
+def test_randomised_pit_always_in_unit_interval(
+    masses: list[float], y: int, seed: int
+) -> None:
+    dense = np.zeros(POINTS_PMF_MAX - POINTS_PMF_MIN + 1, dtype=np.float64)
+    for i, m in enumerate(masses):
+        dense[i] = m
+    if dense.sum() > 0:
+        dense /= dense.sum()
+    u = randomised_pit(dense, y, np.random.default_rng(seed))
+    assert 0.0 <= u <= 1.0
+
+
 @pytest.mark.slow
 def test_calibrated_pit_is_uniform_ks() -> None:
     """PIT of a calibrated synthetic forecast is uniform (KS, 10k draws)."""
