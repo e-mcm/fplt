@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    import pytest
+
     from fplt.data.remote import Remote
     from fplt.settings import Settings
 
@@ -38,6 +40,18 @@ logger = logging.getLogger(__name__)
 
 def _load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _disable_run_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make fixture run writers offline (no bucket push).
+
+    ``write_plan_run`` auto-pushes via ``maybe_push_run`` when a bucket is set.
+    The fixture patches ``Remote.from_settings`` to a local *data*-kind remote,
+    so an adhoc stub run with ``FPLT_LAB_BUCKET`` set (as in bench.yml) hits the
+    lab/data push guard. The real lab push happens later, in ``_push_lab``.
+    """
+    monkeypatch.delenv("FPLT_LAB_BUCKET", raising=False)
+    monkeypatch.delenv("FPLT_DATA_BUCKET", raising=False)
 
 
 def _run_fixture(data_dir: Path, bucket_dir: Path) -> dict[str, float]:
@@ -90,6 +104,7 @@ def _run_fixture(data_dir: Path, bucket_dir: Path) -> dict[str, float]:
         monkeypatch.setenv("FPLT_MC_BACKEND", "python")
         monkeypatch.setenv("JOB_STARTED_AT", str(int(NOW_T90M.timestamp()) - 30))
         monkeypatch.delenv("FPLT_ENTRY_ID", raising=False)
+        _disable_run_push(monkeypatch)
         get_settings.cache_clear()
         ops = e2e_production_ops(min_prior_seasons=3)
         monkeypatch.setattr("fplt.automation.ops_tick.load_production_ops", lambda: ops)
