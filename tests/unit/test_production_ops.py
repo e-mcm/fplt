@@ -21,7 +21,7 @@ def test_committed_production_yaml_defaults() -> None:
     ops = load_production_ops()
     assert ops.models == ["dc_layered_v4_native"]
     assert ops.plan_horizon == 3
-    assert ops.live is False  # #439: owner flips live: true in a separate PR
+    assert ops.live is True  # #439 cut-over: owner-approved go-live flip
     assert ops.min_prior_seasons == 3
     assert default_production_path().is_file()
     assert default_production_path().name == "production.yaml"
