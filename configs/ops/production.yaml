@@ -5,7 +5,7 @@
 # tag (`gh workflow run release.yml`). Do not flip via a repo variable.
 # Emergency stop (immediate, no PR): repo variable OPS_PAUSE=true.
 # Manual dispatch can still pass force_live=true.
-live: false
+live: true
 #
 # Override without a PR via env (takes precedence over this file):
 #   FPLT_PRODUCTION_MODELS=dc_layered_v4_native   # comma-separated
