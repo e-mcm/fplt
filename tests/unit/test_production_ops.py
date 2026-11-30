@@ -509,9 +509,13 @@ def test_min_run_interval_and_max_build_age_validation(tmp_path: Path) -> None:
 
 
 def test_committed_catch_up_scope_defaults() -> None:
-    """#369: catch-up starts at GW1 of the current season, bounded per tick."""
+    """#369: catch-up / post_gw start at GW12, bounded per tick.
+
+    GW1-11 were backfilled predict-only and have no saved decisions, so post_gw
+    errored for each of them on every tick.
+    """
     ops = load_production_ops()
-    assert ops.catch_up_from_gw == 1
+    assert ops.catch_up_from_gw == 12
     assert ops.max_catch_up_per_tick == 4
 
 

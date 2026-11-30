@@ -16,6 +16,7 @@ from fplt.automation.plan_index import (
     plan_index_remotes,
     resolve_plan_catalog,
 )
+from fplt.automation.production import load_production_ops
 from fplt.data.remote import Remote
 from fplt.data.store import DataStore
 from fplt.schemas.catalog import CATALOG_RUN_COLUMNS, CatalogRunSchema
@@ -171,6 +172,16 @@ def _predict_catalog(
     ]
     frame = CatalogRunSchema.validate(pl.DataFrame(rows, schema=CATALOG_RUN_COLUMNS))
     return require_dataframe(frame)
+
+
+@pytest.fixture(autouse=True)
+def _catch_up_from_first_gw(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests use GW1-4 fixtures; the committed ``catch_up_from_gw``
+    (first live-planned GW) is a production choice they do not exercise."""
+    monkeypatch.setattr(
+        "fplt.automation.cycle.load_production_ops",
+        lambda: load_production_ops().model_copy(update={"catch_up_from_gw": 1}),
+    )
 
 
 def test_catalog_has_plans_matches_spec_season_gw_horizon() -> None:

@@ -53,7 +53,11 @@ min_prior_seasons: 3
 # Predict-only for past GWs (ledger / drift); plans are for the upcoming
 # deadline via checkpoints / pre_deadline / run_now. Bounded per tick so
 # one run cannot burn the job timeout; the rest continues on the next tick.
-catch_up_from_gw: 1
+# Also the first GW post_gw scores. GW1-11 were backfilled predict-only by the
+# first live ticks and have no saved decisions, so post_gw failed for each of
+# them on every tick; 12 is the first GW the owner wants analysed (its
+# predictions backfill once it is data_checked).
+catch_up_from_gw: 12
 max_catch_up_per_tick: 4
 # #346 run identity: outside checkpoints, at most one run per line per
 # this many minutes (price/news churn must not re-predict every tick).
