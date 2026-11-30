@@ -386,9 +386,15 @@ def missing_required_tables(manifest: BuildManifest) -> list[str]:
     return missing
 
 
-def _side_ingest(store: DataStore, raw_root: Path) -> None:
-    """Stage vaastav / understat / api-football from whatever raw is local."""
-    import_available(store, store.root)
+def _side_ingest(
+    store: DataStore, raw_root: Path, *, until: datetime | None = None
+) -> None:
+    """Stage vaastav / understat / api-football from whatever raw is local.
+
+    ``until`` bounds only the vaastav capture choice; understat / api-football
+    ingest has no capture bound (no live raw for them yet, so no parity effect).
+    """
+    import_available(store, store.root, until=until)
     player_keys, team_keys = load_id_maps(default_id_maps_path())
     ingest_understat(store, raw_root, player_keys, team_keys)
     af_players, af_teams = load_api_football_id_maps(api_football_id_maps_path())
@@ -432,10 +438,6 @@ def _publish_pointer(
     return pointer, True
 
 
-def _table_shas(manifest: BuildManifest) -> dict[str, str]:
-    return {name: entry.sha for name, entry in sorted(manifest.tables.items())}
-
-
 def _parity_diff(
     full: BuildManifest,
     previous: CuratedLatestPointer,
@@ -462,35 +464,6 @@ def _parity_diff(
                 f"{name}: sha differs full_rows={mine.rows} pointer_rows={theirs.rows}"
             )
     return lines
-
-
-def _drop_captures_after(raw_root: Path, cutoff: datetime) -> list[str]:
-    """Delete local capture dirs with ``captured_at`` after ``cutoff``.
-
-    The weekly full rebuild copies all of ``raw/`` over ~20 min while capture
-    keeps writing, so it can see captures the incremental chain has not
-    consumed yet. Parity is only defined at the pointer's ``raw_cutoff``
-    (2026-11-30: the first full run ingested one extra capture step, so every
-    table sha differed). This prunes the scratch mirror, never the bucket.
-
-    Args:
-        raw_root: Local ``raw/`` mirror created by the full rebuild.
-        cutoff: Pointer ``raw_cutoff`` (inclusive upper bound to keep).
-
-    Returns:
-        Pruned capture dirs relative to ``raw_root``.
-    """
-    if not raw_root.is_dir():
-        return []
-    files = [
-        path.relative_to(raw_root).as_posix()
-        for path in raw_root.rglob("*")
-        if path.is_file()
-    ]
-    dropped = capture_dirs_after(files, cutoff)
-    for rel in dropped:
-        shutil.rmtree(raw_root / rel)
-    return dropped
 
 
 def run_curate(
@@ -731,21 +704,20 @@ def _run_full(
             pull(data_remote, "raw", raw_dest)
         else:
             fetch_raw(root / "raw", cfg, source=source)
-        if previous is not None:
-            dropped = _drop_captures_after(root / "raw", previous.raw_cutoff)
-            logger.info(
-                "curate full: ignoring %d capture dirs newer than pointer "
-                "raw_cutoff=%s",
-                len(dropped),
-                previous.raw_cutoff.isoformat(),
-            )
 
     clear_staged(root)
     store = DataStore(root)
     raw_root = root / "raw"
     with timed_phase("curate/ingest", log=True, record=False):
-        ingest_raw(store, raw_root)
-        _side_ingest(store, raw_root)
+        # Capture keeps writing while the full path copies raw/, so with a
+        # pointer only stage what the pointer's build could have seen.
+        until = previous.raw_cutoff if previous is not None else None
+        if until is None:
+            ingest_raw(store, raw_root)
+        else:
+            snaps = [s for s in iter_snapshots(raw_root) if s.captured_at <= until]
+            ingest_raw(store, raw_root, snapshots=snaps, event_live_until=until)
+        _side_ingest(store, raw_root, until=until)
         _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
@@ -782,7 +754,8 @@ def _run_full(
 
     cutoff = raw_cutoff(root)
     if previous is not None:
-        cutoff = max(cutoff, previous.raw_cutoff)
+        # Staging stopped at the pointer's cutoff; local raw may hold newer dirs.
+        cutoff = previous.raw_cutoff
     pointer, updated = _publish_pointer(
         root,
         manifest,

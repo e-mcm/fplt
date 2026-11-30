@@ -1588,22 +1588,43 @@ def test_build_from_staged_push_false_skips_push(
     assert pushed == [first.build_id]
 
 
-def test_drop_captures_after_prunes_only_newer_dirs(tmp_path: Path) -> None:
-    from fplt.automation.curate import _drop_captures_after
-
+def test_ingest_raw_event_live_until_is_inclusive_upper_bound(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     for i in range(3):
         _write_bootstrap(raw, index=i)
         _write_event_live(raw, index=i)
-    cutoff = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)  # keeps stamps 0 and 1
-    dropped = _drop_captures_after(raw, cutoff)
-    assert dropped == [
-        "fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z",
-        "fpl_api/season=2024-25/event_live/gw=1/captured_at=2024-08-12T12-00-00Z",
-    ]
-    assert [s.captured_at.day for s in iter_snapshots(raw)] == [10, 11]
-    assert len(iter_event_live(raw)) == 2
-    assert _drop_captures_after(tmp_path / "missing", cutoff) == []
+    until = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)
+    store = DataStore(tmp_path)
+    count = ingest_raw(
+        store,
+        raw,
+        snapshots=[s for s in iter_snapshots(raw) if s.captured_at <= until],
+        event_live_until=until,
+    )
+    assert count == 4  # 2 bootstraps + 2 event_live; capture 2 is ignored
+    assert store.read("player_fixture_stats").height == 2
+
+
+def test_vaastav_until_ignores_newer_captures(tmp_path: Path) -> None:
+    from fplt.data import vaastav
+
+    base = tmp_path / "raw" / "vaastav"
+    for stamp in ("2024-08-10T12-00-00Z", "2024-08-12T12-00-00Z"):
+        (base / f"captured_at={stamp}").mkdir(parents=True)
+    orig = vaastav.is_complete_vaastav_capture
+    vaastav.is_complete_vaastav_capture = lambda _p: True  # type: ignore[assignment]
+    try:
+        until = datetime(2024, 8, 11, tzinfo=UTC)
+        assert [p.name for p in vaastav.iter_vaastav_captures(tmp_path / "raw")] == [
+            "captured_at=2024-08-10T12-00-00Z",
+            "captured_at=2024-08-12T12-00-00Z",
+        ]
+        assert [
+            p.name for p in vaastav.iter_vaastav_captures(tmp_path / "raw", until=until)
+        ] == ["captured_at=2024-08-10T12-00-00Z"]
+        assert vaastav.latest_season_dirs(tmp_path, until=until) == {}
+    finally:
+        vaastav.is_complete_vaastav_capture = orig
 
 
 def test_full_rebuild_ignores_captures_newer_than_pointer(
@@ -1630,6 +1651,7 @@ def test_full_rebuild_ignores_captures_newer_than_pointer(
         _write_checked_bootstrap(root / "raw", index=i, checked_from=0)
         _write_event_live(root / "raw", index=i)
     shutil.copytree(prior_root / "curated", root / "curated")
+    before = sorted(p for p in (root / "raw").rglob("*") if p.is_file())
     cutoff = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)
     write_curated_latest(
         root,
@@ -1655,6 +1677,7 @@ def test_full_rebuild_ignores_captures_newer_than_pointer(
         code_sha="prior",
     )
     assert result.parity_ok is True
+    assert sorted(p for p in (root / "raw").rglob("*") if p.is_file()) == before
     assert result.manifest is not None
     assert result.manifest.build_id == prior.build_id
     assert result.pointer.raw_cutoff == cutoff
