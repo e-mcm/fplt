@@ -57,6 +57,17 @@ def league_dir(tmp_path: Path, _league_template: Path) -> Path:
     return dest
 
 
+@pytest.fixture(autouse=True)
+def _catch_up_from_first_gw(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests use small GW1-3 leagues; the committed ``catch_up_from_gw``
+    (first live-planned GW) is a production choice, not what they exercise.
+    Tests that need another value still override ``load_production_ops``."""
+    monkeypatch.setattr(
+        "fplt.automation.cycle.load_production_ops",
+        lambda: load_production_ops().model_copy(update={"catch_up_from_gw": 1}),
+    )
+
+
 def test_production_models_are_dc_layered_v4_native_at_default_horizon() -> None:
     """Unattended plans use native MC production at the live planner horizon."""
     ops = load_production_ops()
@@ -307,7 +318,7 @@ def test_catch_up_is_bounded_per_tick(
     _stub_predict_only(monkeypatch)
     monkeypatch.setattr(
         "fplt.automation.cycle.load_production_ops",
-        lambda: _ops_with(max_catch_up_per_tick=1),
+        lambda: _ops_with(max_catch_up_per_tick=1, catch_up_from_gw=1),
     )
     try:
         assert catch_up(league_dir, [_MODEL], horizon=1) == [GWKey("2024-25", 1)]
