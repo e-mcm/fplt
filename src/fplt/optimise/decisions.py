@@ -1027,6 +1027,7 @@ def _with_explain_sections(
         append_explain_sections,
         explain_plan_markdown,
         load_layered_explain_parts,
+        load_plan_stored_depth,
     )
     from fplt.scoring.rules import Rules
     from fplt.types import GWKey
@@ -1054,13 +1055,33 @@ def _with_explain_sections(
         if spec.model_id == model_id:
             model_name = name
             break
-    parts = (
-        load_layered_explain_parts(
-            data_dir, model_name, season, gameweek, fit_if_missing=False
+    step0 = solved.picks.filter(pl.col("step") == 0)["player_key"].to_list()
+    stored_depth = (
+        load_plan_stored_depth(
+            data_dir,
+            model_name=model_name,
+            season=season,
+            gameweek=gameweek,
+            player_keys=[int(key) for key in step0],
         )
         if model_name is not None
         else None
     )
+    parts = (
+        load_layered_explain_parts(
+            data_dir, model_name, season, gameweek, fit_if_missing=False
+        )
+        if model_name is not None and stored_depth is None
+        else None
+    )
+    if stored_depth is None and parts is None:
+        logger.warning(
+            "plan depth unavailable for model_id=%s %s GW%s: no stored component "
+            "tables and no loadable model artifact",
+            model_id,
+            season,
+            gameweek,
+        )
     try:
         explain = explain_plan_markdown(
             solved,
@@ -1073,6 +1094,7 @@ def _with_explain_sections(
             names=names,
             view=view,
             parts=parts,
+            stored_depth=stored_depth,
         )
     except (ValueError, KeyError) as exc:
         # Board build can still raise (e.g. missing columns); keep plan report.

@@ -491,6 +491,7 @@ def explain_plan_markdown(
     names: Mapping[int, str] | None = None,
     view: PITView | None = None,
     parts: LayeredExplainParts | None = None,
+    stored_depth: pl.DataFrame | None = None,
 ) -> str:
     """Build decision + forecast (+ optional depth) markdown for a plan.
 
@@ -511,6 +512,8 @@ def explain_plan_markdown(
         names: Optional display names.
         view: PIT view for fixture / involvement depth.
         parts: Layered components when available.
+        stored_depth: Optional ``PlayerDepthSchema`` rows rebuilt from the
+            predict run's component tables (preferred over ``parts``).
 
     Returns:
         Markdown with decision explain, optional why-depth, then forecast board.
@@ -538,6 +541,7 @@ def explain_plan_markdown(
             parts=parts,
             decision=decision,
             xi_keys=xi_keys,
+            stored_depth=stored_depth,
         )
         if why:
             sections.append(why)
@@ -988,6 +992,60 @@ def _depth_from_stored_components(
     )
 
 
+def load_plan_stored_depth(
+    data_dir: Path,
+    *,
+    model_name: str,
+    season: str,
+    gameweek: int,
+    player_keys: Sequence[int],
+) -> pl.DataFrame | None:
+    """Rebuild plan-report depth rows from stored predict-run components.
+
+    Never raises: the plan report must survive any failure here. The reason
+    for ``None`` is logged so a blank depth table is explainable.
+
+    Args:
+        data_dir: Data root with ``runs/``.
+        model_name: YAML spec name (the predict run's ``spec_label``).
+        season: Season label.
+        gameweek: Act-on gameweek.
+        player_keys: Players to cover (kept and sold).
+
+    Returns:
+        ``PlayerDepthSchema`` rows, or ``None`` when no usable stored tables.
+    """
+    try:
+        depth = _depth_from_stored_components(
+            data_dir,
+            model_name=model_name,
+            season=season,
+            gameweek=gameweek,
+            player_keys=player_keys,
+        )
+    except Exception as exc:  # noqa: BLE001 — depth is best-effort
+        logger.warning("stored component depth failed for %s: %s", model_name, exc)
+        return None
+    if depth is None:
+        logger.info(
+            "no stored component tables for %s %s GW%s (opaque or no predict run)",
+            model_name,
+            season,
+            gameweek,
+        )
+        return None
+    if depth.is_empty():
+        logger.warning(
+            "stored component tables for %s %s GW%s cover none of the %d players",
+            model_name,
+            season,
+            gameweek,
+            len(player_keys),
+        )
+        return None
+    return depth
+
+
 def format_player_depth(
     explain: PlayerDepthExplain,
     names: Mapping[int, str] | None = None,
@@ -1056,44 +1114,95 @@ def _plan_why_markdown(
     parts: LayeredExplainParts | None,
     decision: DecisionExplain | None,
     xi_keys: Sequence[int],
+    stored_depth: pl.DataFrame | None = None,
 ) -> str:
-    """Week-1 transfer-pair + XI depth for plan reports."""
+    """Week-1 transfer-pair + XI depth for plan reports.
+
+    Depth source order: stored predict-run components, then ``parts``, then
+    fixture labels only; the intro line says which one was used.
+    """
+    transfers = (
+        list(decision.transfers.iter_rows(named=True))
+        if decision is not None and not decision.transfers.is_empty()
+        else []
+    )
+    if stored_depth is not None:
+        wanted = {int(key) for key in xi_keys}
+        for row in transfers:
+            wanted.add(int(row["player_key_out"]))
+            wanted.add(int(row["player_key_in"]))
+        stored_depth = _stored_depth_with_pit_fallback(
+            stored_depth,
+            view=view,
+            wanted=sorted(wanted),
+            gameweek=gameweek,
+            season=season,
+        )
+        source = "λ / shares / xMins from the predict run's stored components."
+    elif parts is not None:
+        source = "λ / shares / xMins from the loaded layered model artifact."
+    else:
+        source = (
+            "λ / shares / xMins unavailable (no stored components or model "
+            "artifact for this run; opaque models never have them)."
+        )
     blocks: list[str] = [
         "### Why (fixture / involvement depth)",
         "",
-        (
-            "Act-on week transfers and XI. Fixture labels always; λ / shares / "
-            "xMins when layered components are loaded."
-        ),
+        f"Act-on week transfers and XI. Fixture labels from PIT; {source}",
         "",
     ]
-    if decision is not None and not decision.transfers.is_empty():
-        for row in decision.transfers.iter_rows(named=True):
-            pair = build_transfer_pair_depth(
+    for row in transfers:
+        pair = build_transfer_pair_depth(
+            view,
+            player_out=int(row["player_key_out"]),
+            player_in=int(row["player_key_in"]),
+            target_gw=gameweek,
+            predictions=predictions,
+            rules=rules,
+            parts=parts,
+            season=season,
+            stored_depth=stored_depth,
+        )
+        blocks.append(format_transfer_pair_depth(pair, names).rstrip())
+        blocks.append("")
+    if xi_keys:
+        if stored_depth is not None:
+            depth = _checked_player_depth(
+                stored_depth.filter(pl.col("player_key").is_in(list(xi_keys)))
+            )
+        else:
+            depth = _player_depth_rows(
                 view,
-                player_out=int(row["player_key_out"]),
-                player_in=int(row["player_key_in"]),
+                player_keys=list(xi_keys),
                 target_gw=gameweek,
-                predictions=predictions,
-                rules=rules,
                 parts=parts,
                 season=season,
             )
-            blocks.append(format_transfer_pair_depth(pair, names).rstrip())
-            blocks.append("")
-    if xi_keys:
-        depth = _player_depth_rows(
-            view,
-            player_keys=list(xi_keys),
-            target_gw=gameweek,
-            parts=parts,
-            season=season,
-        )
         blocks.append("#### Starting XI depth")
         blocks.append("")
         blocks.append(_format_depth_table(depth, names))
     text = "\n".join(blocks).rstrip()
     return text + "\n" if text.strip() else ""
+
+
+def _stored_depth_with_pit_fallback(
+    stored: pl.DataFrame,
+    *,
+    view: PITView,
+    wanted: Sequence[int],
+    gameweek: int,
+    season: str,
+) -> pl.DataFrame:
+    """Add fixture-label-only rows for ``wanted`` players absent from ``stored``."""
+    have = {int(key) for key in stored["player_key"].to_list()}
+    missing = [key for key in wanted if key not in have]
+    if not missing:
+        return stored
+    extra = _player_depth_rows(
+        view, player_keys=missing, target_gw=gameweek, parts=None, season=season
+    )
+    return pl.concat([stored, extra.select(stored.columns)], how="vertical_relaxed")
 
 
 def _player_depth_rows(
@@ -1522,6 +1631,7 @@ __all__ = [
     "format_transfer_pair_depth",
     "layered_explain_parts",
     "load_layered_explain_parts",
+    "load_plan_stored_depth",
     "minutes_summary_from_pmf",
     "run_explain",
     "xmins_from_minutes_pmf",
