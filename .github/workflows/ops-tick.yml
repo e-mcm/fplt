@@ -134,7 +134,7 @@ jobs:
           FPLT_NTFY_URL: ${{ secrets.FPLT_NTFY_URL }}
           FPLT_PRODUCTION_MODELS: ${{ vars.FPLT_PRODUCTION_MODELS }}
           FPLT_PLAN_HORIZON: ${{ vars.FPLT_PLAN_HORIZON }}
-          FPLT_LOG_FORMAT: json
+          FPLT_LOG_FORMAT: text
           OPS_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.source || 'auto' }}
           JOB_STARTED_AT: ${{ env.JOB_STARTED_AT }}
           OPS_TIMEOUT_MINUTES: "90"
@@ -152,8 +152,22 @@ jobs:
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.run_now }}" = "true" ]; then
             args+=(--run-now)
           fi
-          uv run fplt ops-tick "${args[@]}"
+          uv run fplt ops-tick "${args[@]}" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
           # Timing table is appended to $GITHUB_STEP_SUMMARY by fplt.automation.ops_timing.
+
+      # Summary + ::error annotations from timing artifacts and the tee'd console
+      # (fplt.automation.ci_report). Never fails the job.
+      - name: Job report
+        if: always() && steps.gate.outputs.enabled == 'true'
+        continue-on-error: true
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          CI_JOB_STATUS: ${{ job.status }}
+          JOB_STARTED_AT: ${{ env.JOB_STARTED_AT }}
+        run: >-
+          uv run --no-sync python -m fplt.automation.ci_report
+          --workflow ops-tick --console-log "$RUNNER_TEMP/console.log"
+          --timeout-minutes 90
 
   alerts:
     needs: tick

@@ -85,13 +85,13 @@ jobs:
         id: run
         env:
           FPLT_DATA_DIR: ${{ github.workspace }}/data
-          FPLT_LOG_FORMAT: json
+          FPLT_LOG_FORMAT: text
           SPEC: ${{ inputs.spec }}
         run: |
           set -euo pipefail
           # Stage 1 today; stage 2 / holdout / verdict.json land in the same
           # command (#446). A missing verdict publishes as "NO VERDICT".
-          uv run fplt exp run "$SPEC" | tee "$RUNNER_TEMP/exp_run.out"
+          uv run fplt exp run "$SPEC" 2>&1 | tee -a "$RUNNER_TEMP/console.log" | tee "$RUNNER_TEMP/exp_run.out"
           exp_id="$(sed -n 's/^experiment_id=//p' "$RUNNER_TEMP/exp_run.out" | tail -n 1)"
           test -n "$exp_id"
           echo "experiment_id=${exp_id}" >> "$GITHUB_OUTPUT"
@@ -110,7 +110,21 @@ jobs:
         run: |
           set -euo pipefail
           minutes="$(( ($(date +%s) - JOB_STARTED_AT + 59) / 60 ))"
-          uv run fplt exp publish "$EXPERIMENT_ID" --spec "$SPEC" --minutes "$minutes"
+          uv run fplt exp publish "$EXPERIMENT_ID" --spec "$SPEC" --minutes "$minutes" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
+
+      # Summary + ::error annotations from timing artifacts and the tee'd console
+      # (fplt.automation.ci_report). Never fails the job.
+      - name: Job report
+        if: always()
+        continue-on-error: true
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          CI_JOB_STATUS: ${{ job.status }}
+          JOB_STARTED_AT: ${{ env.JOB_STARTED_AT }}
+        run: >-
+          uv run --no-sync python -m fplt.automation.ci_report
+          --workflow experiment --console-log "$RUNNER_TEMP/console.log"
+          --timeout-minutes 360
 
   alerts:
     needs: run
