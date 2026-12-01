@@ -9,7 +9,7 @@ A. everything jointly, weights ``exp(-xi_global × age)`` → home advantage, ρ
 B. home advantage and ρ held at the stage-A values, attack / defence refit with
    weights ``exp(-xi_team × age)`` and a Gaussian penalty toward
    ``(a_long, d_long)`` (``long_prior_strength``, reusing the penalty form of
-   ``_neg_log_likelihood``).
+   ``_nll_and_grad``).
 
 The existing new-team / promoted shrink, attack-mean rescale and the whole
 predict path (market CS borrow etc.) are inherited unchanged. The shrink still
@@ -40,7 +40,7 @@ from fplt.models.components.score.dixon_coles import (
     MatchScoreModel,
     _finished,
     _match_counts,
-    _neg_log_likelihood,
+    _nll_and_grad,
     _promoted_teams,
     _shrink_ratings,
 )
@@ -174,10 +174,10 @@ def _minimise(
     fit_flags: tuple[bool, bool],
     prior: tuple[np.ndarray, np.ndarray, float] | None = None,
 ) -> np.ndarray:
-    """L-BFGS-B over ``_neg_log_likelihood`` with the single-scale settings."""
+    """L-BFGS-B over ``_nll_and_grad`` (analytic jac), single-scale settings."""
     attack_prior, defence_prior, strength = prior if prior else (None, None, 0.0)
     result = minimize(
-        _neg_log_likelihood,
+        _nll_and_grad,
         start,
         args=(
             goals[0],
@@ -195,6 +195,7 @@ def _minimise(
             strength,
         ),
         method="L-BFGS-B",
+        jac=True,
         bounds=bounds,
         options={"maxiter": 300, "ftol": 1e-8},
     )

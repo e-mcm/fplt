@@ -86,7 +86,7 @@ def _dc_correction(
     return 1.0
 
 
-def _neg_log_likelihood(
+def _nll_and_grad(
     params: np.ndarray,
     home_goals: np.ndarray,
     away_goals: np.ndarray,
@@ -101,12 +101,18 @@ def _neg_log_likelihood(
     attack_prior: np.ndarray | None = None,
     defence_prior: np.ndarray | None = None,
     prior_strength: float = 0.0,
-) -> float:
-    """Weighted negative log-likelihood; ρ / HA may sit in ``params``.
+) -> tuple[float, np.ndarray]:
+    """Weighted negative log-likelihood and its analytic gradient.
 
-    When ``prior_strength`` > 0 and market ratings are supplied, adds
-    ``0.5 · strength · (Σ(a − a0)² + Σ(d − d0)²)``. Home advantage and ρ
-    are never penalised.
+    ρ / HA may sit in ``params``. When ``prior_strength`` > 0 and market
+    ratings are supplied, adds ``0.5 · strength · (Σ(a − a0)² + Σ(d − d0)²)``.
+    Home advantage and ρ are never penalised.
+
+    Used with ``minimize(..., jac=True)`` so L-BFGS-B does not
+    finite-difference ``2·n_teams`` (+HA, ρ) coordinates per step. Where a
+    clip is active (λ below 1e-6, τ below 1e-10) the clipped term is constant,
+    so its gradient is zero; inside the rating / HA bounds λ ≥ 0.032 and the
+    λ clip never binds.
     """
     attack = params[:n_teams]
     defence = params[n_teams : 2 * n_teams]
@@ -116,10 +122,10 @@ def _neg_log_likelihood(
         offset += 1
     if fit_rho:
         rho = float(params[offset])
-    lambda_h = attack[home_idx] * defence[away_idx] * home_advantage
-    lambda_a = attack[away_idx] * defence[home_idx]
-    lambda_h = np.clip(lambda_h, 1e-6, None)
-    lambda_a = np.clip(lambda_a, 1e-6, None)
+    raw_h = attack[home_idx] * defence[away_idx] * home_advantage
+    raw_a = attack[away_idx] * defence[home_idx]
+    lambda_h = np.clip(raw_h, 1e-6, None)
+    lambda_a = np.clip(raw_a, 1e-6, None)
     home_lp = poisson.logpmf(home_goals, lambda_h)
     away_lp = poisson.logpmf(away_goals, lambda_a)
     log_p = home_lp + away_lp
@@ -133,6 +139,30 @@ def _neg_log_likelihood(
     tau[home_one] = 1 + lambda_a[home_one] * rho
     tau[both_one] = 1 - rho
     nll = -float(np.sum(weights * (log_p + np.log(np.clip(tau, 1e-10, None)))))
+    # d log τ / d(λ_h, λ_a, ρ) per match; zero off the four cells or when clipped.
+    inv_tau = np.where(tau >= 1e-10, 1.0 / np.maximum(tau, 1e-10), 0.0)
+    dtau_h = np.zeros(len(home_goals))
+    dtau_a = np.zeros(len(home_goals))
+    dtau_rho = np.zeros(len(home_goals))
+    dtau_h[both_zero] = -lambda_a[both_zero] * rho
+    dtau_a[both_zero] = -lambda_h[both_zero] * rho
+    dtau_rho[both_zero] = -lambda_h[both_zero] * lambda_a[both_zero]
+    dtau_h[away_one] = rho
+    dtau_rho[away_one] = lambda_h[away_one]
+    dtau_a[home_one] = rho
+    dtau_rho[home_one] = lambda_a[home_one]
+    dtau_rho[both_one] = -1.0
+    # dNLL/dλ per match: Poisson (y/λ − 1) plus the τ term; 0 where λ clipped.
+    g_h = -weights * (home_goals / lambda_h - 1 + dtau_h * inv_tau) * (raw_h >= 1e-6)
+    g_a = -weights * (away_goals / lambda_a - 1 + dtau_a * inv_tau) * (raw_a >= 1e-6)
+    grad_attack, grad_defence = _rating_grad(
+        g_h, g_a, attack, defence, home_idx, away_idx, home_advantage, n_teams
+    )
+    grad = [grad_attack, grad_defence]
+    if fit_home:
+        grad.append(np.array([np.sum(g_h * attack[home_idx] * defence[away_idx])]))
+    if fit_rho:
+        grad.append(np.array([-np.sum(weights * dtau_rho * inv_tau)]))
     if prior_strength > 0 and attack_prior is not None and defence_prior is not None:
         nll += (
             0.5
@@ -142,7 +172,32 @@ def _neg_log_likelihood(
                 + float(np.sum((defence - defence_prior) ** 2))
             )
         )
-    return nll
+        grad[0] = grad[0] + prior_strength * (attack - attack_prior)
+        grad[1] = grad[1] + prior_strength * (defence - defence_prior)
+    return nll, np.concatenate(grad)
+
+
+def _rating_grad(
+    g_h: np.ndarray,
+    g_a: np.ndarray,
+    attack: np.ndarray,
+    defence: np.ndarray,
+    home_idx: np.ndarray,
+    away_idx: np.ndarray,
+    home_advantage: float,
+    n_teams: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Chain per-match ``dL/dλ_h``, ``dL/dλ_a`` back to attack and defence.
+
+    ``λ_h = a[home] · d[away] · HA`` and ``λ_a = a[away] · d[home]``.
+    """
+    grad_attack = np.bincount(
+        home_idx, g_h * defence[away_idx] * home_advantage, minlength=n_teams
+    ) + np.bincount(away_idx, g_a * defence[home_idx], minlength=n_teams)
+    grad_defence = np.bincount(
+        away_idx, g_h * attack[home_idx] * home_advantage, minlength=n_teams
+    ) + np.bincount(home_idx, g_a * attack[away_idx], minlength=n_teams)
+    return grad_attack, grad_defence
 
 
 class MatchScoreModel:
@@ -270,7 +325,7 @@ class MatchScoreModel:
             start = np.append(start, self._rho)
             bounds.append(_RHO_BOUNDS)
         result = minimize(
-            _neg_log_likelihood,
+            _nll_and_grad,
             start,
             args=(
                 indexed["team_h_score"].to_numpy().astype(np.float64),
@@ -288,6 +343,7 @@ class MatchScoreModel:
                 prior_strength,
             ),
             method="L-BFGS-B",
+            jac=True,
             bounds=bounds,
             options={"maxiter": 300, "ftol": 1e-8},
         )
@@ -570,18 +626,37 @@ def _fit_history_market_ratings(
     start = np.ones(2 * n_teams, dtype=np.float64)
     bounds: list[tuple[float, float]] = [(0.2, 3.0)] * (2 * n_teams)
 
-    def _market_sse(params: np.ndarray) -> float:
+    # Unusable rows get zero weight and zero residual, so they drop out of
+    # both the value and the gradient.
+    fit_w = np.where(usable, weights, 0.0)
+    target_h = np.where(usable, market_h, 0.0)
+    target_a = np.where(usable, market_a, 0.0)
+
+    def _market_sse(params: np.ndarray) -> tuple[float, np.ndarray]:
         attack = params[:n_teams]
         defence = params[n_teams:]
         pred_h = attack[home_idx] * defence[away_idx] * home_advantage
         pred_a = attack[away_idx] * defence[home_idx]
-        residual = (pred_h - market_h) ** 2 + (pred_a - market_a) ** 2
-        return 0.5 * float(np.sum(weights[usable] * residual[usable]))
+        res_h = np.where(usable, pred_h - target_h, 0.0)
+        res_a = np.where(usable, pred_a - target_a, 0.0)
+        value = 0.5 * float(np.sum(fit_w * (res_h**2 + res_a**2)))
+        grad_attack, grad_defence = _rating_grad(
+            fit_w * res_h,
+            fit_w * res_a,
+            attack,
+            defence,
+            home_idx,
+            away_idx,
+            home_advantage,
+            n_teams,
+        )
+        return value, np.concatenate([grad_attack, grad_defence])
 
     result = minimize(
         _market_sse,
         start,
         method="L-BFGS-B",
+        jac=True,
         bounds=bounds,
         options={"maxiter": 300, "ftol": 1e-8},
     )
