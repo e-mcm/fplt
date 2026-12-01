@@ -318,6 +318,21 @@ def test_stage1_min_gws_guard_and_pairing() -> None:
     assert not ok.insufficient
 
 
+def test_stage1_pairs_on_season_and_gw_across_seasons() -> None:
+    """Two-season window: same GW numbers in each season stay separate pairs (#600)."""
+    arm_metrics = _metrics_frame()
+    first = _by_gw_frame({"control": [0.25] * 5, "treatment": [0.2] * 5})
+    second = _by_gw_frame({"control": [0.3] * 5, "treatment": [0.2] * 5})
+    second = second.with_columns(pl.lit("2025-26").alias("season"))
+    by_gw = pl.concat([second, first])  # out of season order on purpose
+    # 10 paired deadlines, not 5 collapsed GW numbers.
+    (short,) = stage1_scores_from_arm_metrics(arm_metrics, by_gw, min_gws=11)
+    assert short.insufficient
+    (score,) = stage1_scores_from_arm_metrics(arm_metrics, by_gw, min_gws=10)
+    assert not score.insufficient
+    assert score.effect == pytest.approx((5 * 0.05 + 5 * 0.1) / 10)
+
+
 def test_stage1_uses_the_selected_metric_only() -> None:
     arm_metrics = _metrics_frame()
     other = _by_gw_frame(

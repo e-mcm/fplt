@@ -89,7 +89,8 @@ logger = logging.getLogger(__name__)
 ScreeningStageArg = Literal["stage1", "stage2"]
 
 _WINDOW_RE = re.compile(
-    r"^(?P<season>\d{4}-\d{2})(?::(?P<from_gw>\d{1,2})-(?P<to_gw>\d{1,2}))?$"
+    r"^(?P<start>\d{4}-\d{2})(?:\.\.(?P<end>\d{4}-\d{2}))?"
+    r"(?::(?P<from_gw>\d{1,2})-(?P<to_gw>\d{1,2}))?$"
 )
 _ARM_KV_RE = re.compile(r"^([A-Za-z_][\w.]*)=(.+)$")
 CONTROL_ARM = "control"
@@ -97,21 +98,37 @@ CONTROL_ARM = "control"
 
 @dataclass(frozen=True)
 class ParsedWindow:
-    """Season + inclusive GW range for a component experiment."""
+    """Ordered seasons + inclusive GW range (shared by every season)."""
 
-    season: str
+    seasons: tuple[str, ...]
     from_gw: int
     to_gw: int
 
+    def __post_init__(self) -> None:
+        """Reject an empty season list (nothing to label or score)."""
+        if not self.seasons:
+            raise ValueError("ParsedWindow needs at least one season")
+
     def as_ofs(self) -> list[GWKey]:
-        """Return ``GWKey`` deadlines covering ``from_gw``…``to_gw``."""
-        return [GWKey(self.season, gw) for gw in range(self.from_gw, self.to_gw + 1)]
+        """Return ``GWKey`` deadlines season by season, ``from_gw``…``to_gw``."""
+        return [
+            GWKey(season, gw)
+            for season in self.seasons
+            for gw in range(self.from_gw, self.to_gw + 1)
+        ]
 
     def label(self) -> str:
-        """Stable window label for Measure / arm_metrics rows."""
+        """Stable window label for Measure / arm_metrics rows.
+
+        Single-season labels are unchanged (``2024-25``, ``2024-25:1-19``) so
+        existing experiment ids do not move; ranges read ``2017-18..2022-23``.
+        """
+        seasons = self.seasons[0]
+        if len(self.seasons) > 1:
+            seasons = f"{seasons}..{self.seasons[-1]}"
         if self.from_gw == 1 and self.to_gw == 38:
-            return self.season
-        return f"{self.season}:{self.from_gw}-{self.to_gw}"
+            return seasons
+        return f"{seasons}:{self.from_gw}-{self.to_gw}"
 
 
 @dataclass
@@ -163,23 +180,44 @@ SCORE_SLOT_METRICS = (
 )
 
 
+def _season_start_year(season: str) -> int:
+    """Start year of ``YYYY-YY``; the end must be start + 1 (mod 100)."""
+    start, end = int(season[:4]), int(season[5:])
+    if end != (start + 1) % 100:
+        raise ValueError(f"season {season!r} must span consecutive years")
+    return start
+
+
 def parse_component_window(raw: str) -> ParsedWindow:
-    """Parse ``season`` or ``season:gw-gw`` into a ``ParsedWindow``.
+    """Parse ``season[..season][:gw-gw]`` into a ``ParsedWindow``.
+
+    A range ``YYYY-YY..YYYY-YY`` is inclusive and its GW range applies to
+    every season.
 
     Args:
-        raw: CLI ``--window`` value (e.g. ``2024-25`` or ``2024-25:1-10``).
+        raw: CLI ``--window`` value (e.g. ``2024-25``, ``2024-25:1-10`` or
+            ``2017-18..2022-23:1-19``).
 
     Returns:
-        Parsed season and inclusive GW bounds (default ``1``…``38``).
+        Parsed ordered seasons and inclusive GW bounds (default ``1``…``38``).
 
     Raises:
-        ValueError: Malformed window or ``from_gw`` > ``to_gw``.
+        ValueError: Malformed window or season label, reversed season range,
+            or ``from_gw`` > ``to_gw``.
     """
     cleaned = raw.strip()
     match = _WINDOW_RE.match(cleaned)
     if match is None:
-        raise ValueError(f"window must be 'YYYY-YY' or 'YYYY-YY:gw-gw', got {raw!r}")
-    season = match.group("season")
+        raise ValueError(
+            "window must be 'YYYY-YY[..YYYY-YY]' optionally followed by ':gw-gw', "
+            f"got {raw!r}"
+        )
+    first = _season_start_year(match.group("start"))
+    end_raw = match.group("end")
+    last = first if end_raw is None else _season_start_year(end_raw)
+    if last < first:
+        raise ValueError(f"season range is reversed: {raw!r}")
+    seasons = tuple(f"{y}-{(y + 1) % 100:02d}" for y in range(first, last + 1))
     from_raw, to_raw = match.group("from_gw"), match.group("to_gw")
     from_gw = 1 if from_raw is None else int(from_raw)
     to_gw = 38 if to_raw is None else int(to_raw)
@@ -187,7 +225,7 @@ def parse_component_window(raw: str) -> ParsedWindow:
         raise ValueError(f"gameweeks must be in 1..38, got {from_gw}-{to_gw}")
     if from_gw > to_gw:
         raise ValueError(f"from_gw ({from_gw}) must be <= to_gw ({to_gw})")
-    return ParsedWindow(season=season, from_gw=from_gw, to_gw=to_gw)
+    return ParsedWindow(seasons=seasons, from_gw=from_gw, to_gw=to_gw)
 
 
 def parse_arm_patch(raw: str, *, component: str) -> dict[str, Any]:
@@ -376,7 +414,7 @@ def run_component_experiment(
         component: Slot under test (``minutes``, ``score``, …).
         arms: Treatment arm patches (control is always added). Each entry is a
             CLI string (see ``parse_arm_patch``) or a flat mapping.
-        window: ``season[:gw-gw]`` string or a ``ParsedWindow``.
+        window: ``season[..season][:gw-gw]`` string or a ``ParsedWindow``.
         code_sha: Git HEAD; default ``git_sha()``.
         lockfile_hash: ``uv.lock`` digest; default ``uv_lock_sha256()``.
         build_id: Curated build id stamped into cache keys.
@@ -586,7 +624,7 @@ def run_component_experiment(
                     windows=[
                         ExperimentWindow(
                             role="primary",
-                            seasons=[parsed.season],
+                            seasons=list(parsed.seasons),
                             from_gw=parsed.from_gw,
                             to_gw=parsed.to_gw,
                         )

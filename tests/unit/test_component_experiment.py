@@ -55,7 +55,7 @@ def _league(tmp_path: Path) -> Path:
 
 def test_parse_component_window_forms() -> None:
     full = parse_component_window("2024-25")
-    assert full.season == "2024-25"
+    assert full.seasons == ("2024-25",)
     assert full.from_gw == 1
     assert full.to_gw == 38
     assert full.label() == "2024-25"
@@ -72,6 +72,57 @@ def test_parse_component_window_forms() -> None:
         parse_component_window("2024-25:0-1")
     with pytest.raises(ValueError, match="1..38"):
         parse_component_window("2024-25:1-99")
+
+
+def test_parse_component_window_season_range() -> None:
+    """Inclusive season ranges, optional shared GW range, stable labels (#600)."""
+    span = parse_component_window("2017-18..2022-23")
+    assert span.seasons == (
+        "2017-18",
+        "2018-19",
+        "2019-20",
+        "2020-21",
+        "2021-22",
+        "2022-23",
+    )
+    assert (span.from_gw, span.to_gw) == (1, 38)
+    assert span.label() == "2017-18..2022-23"
+    assert len(span.as_ofs()) == 6 * 38
+    part = parse_component_window(" 2023-24..2024-25:1-2 ")
+    assert part.label() == "2023-24..2024-25:1-2"
+    assert [(k.season, k.gw) for k in part.as_ofs()] == [
+        ("2023-24", 1),
+        ("2023-24", 2),
+        ("2024-25", 1),
+        ("2024-25", 2),
+    ]
+    # A one-season range collapses to the single-season label.
+    assert parse_component_window("2024-25..2024-25:1-19").label() == "2024-25:1-19"
+    # Century wrap keeps the two-digit end label.
+    assert parse_component_window("2098-99..2099-00").seasons == ("2098-99", "2099-00")
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        ("2022-23..2017-18", "reversed"),
+        ("2017-19..2022-23", "consecutive"),
+        ("2017-18..2022-24", "consecutive"),
+        ("2024-26", "consecutive"),
+        ("2017-18..2022-23:5-1", "from_gw"),
+        ("2017-18..2022-23:0-3", "1..38"),
+        ("2017-18...2022-23", "window must"),
+        ("2017-18..", "window must"),
+    ],
+)
+def test_parse_component_window_range_errors(raw: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        parse_component_window(raw)
+
+
+def test_parsed_window_requires_a_season() -> None:
+    with pytest.raises(ValueError, match="at least one season"):
+        ParsedWindow((), 1, 38)
 
 
 def test_parse_arm_patch_json_kv_and_spec(tmp_path: Path) -> None:
@@ -223,7 +274,7 @@ def test_run_rejects_bad_component_and_empty_arms(tmp_path: Path) -> None:
             base="dc_layered_v4",
             component="minutes",
             arms=[],
-            window=ParsedWindow("2024-25", 1, 1),
+            window=ParsedWindow(("2024-25",), 1, 1),
             n_sims_override=40,
         )
     with pytest.raises(ValueError, match="skip_submit requires experiment_id"):
@@ -266,7 +317,7 @@ def test_score_component_arm_and_deadline_helpers(tmp_path: Path) -> None:
         base="dc_layered_v4",
         component="score",
         arms=[{"model.components.score.params.xi": 0.001}],
-        window=ParsedWindow("2024-25", 1, 1),
+        window=ParsedWindow(("2024-25",), 1, 1),
         code_sha=_SHA,
         lockfile_hash=_LOCK,
         build_id="score_build",

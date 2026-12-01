@@ -572,6 +572,8 @@ Control is the off state and treatment is the on state. Production stays whichev
 
 **Multi-arm bakeoff (championship ranking).** For several ModelSpecs on one shared window — a dose of one knob via EvalSpec `arms:`, or a prediction championship via `fplt bakeoff` / `BakeoffSpec` — reuse the same `compare` produce path and ledger cache; report SPA/MCS and an **RMSE** rank table (MAE still in the metric table). That readout is descriptive and is not a `keep` (confirmation needs a fresh window). Decision season totals stay on `fplt decisions`. Do not invent a second eval framework.
 
+**Experiment windows (#600).** Component experiment / proposal windows (`fplt exp component --window`, ProposalSpec `windows.primary` / `confirm`) are strings parsed by `parse_component_window`: `YYYY-YY`, `YYYY-YY:gw-gw`, or an inclusive season range `YYYY-YY..YYYY-YY` optionally followed by `:gw-gw` applied to every season (e.g. `2017-18..2022-23:1-19`). Deadlines run season by season in order; per-GW paired series stay keyed on `(season, gw)`; the manifest's `ExperimentWindow.seasons` lists every season. Single-season labels are unchanged; ranges label as `2017-18..2022-23[:gw-gw]`. `fplt exp validate` rejects a proposal when the standing holdout season falls inside any parsed screening season. A range only scores seasons that are staged (vaastav staging currently starts at 2021-22).
+
 ### 7.5 Benchmarks
 
 Internal: `rolling_mean` baseline, `fpl_ep_next` (from snapshots; only for snapshot-backed GWs), direct LightGBM, each layered variant.
