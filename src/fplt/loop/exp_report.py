@@ -20,6 +20,7 @@ import html
 import json
 import logging
 import math
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -313,6 +314,29 @@ def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "~"
 
 
+_LABEL_BREAKS = "[=_"
+
+
+def _short_arm_labels(arms: list[str]) -> dict[str, str]:
+    """Map arm labels to short, still-distinct labels for the phone table.
+
+    Strips the prefix shared by every label (cut at a ``[``, ``=`` or ``_``
+    boundary so tokens stay whole) and a shared trailing ``]``. Labels that
+    would collapse to duplicates or empty strings keep their full text, so a
+    clipped column can no longer show identical-looking rows.
+    """
+    if len(arms) < 2:
+        return {arm: arm for arm in arms}
+    prefix = os.path.commonprefix(arms)
+    cut = max((prefix.rfind(ch) for ch in _LABEL_BREAKS), default=-1) + 1
+    shorts = [arm[cut:] for arm in arms]
+    if all(label.endswith("]") for label in shorts):
+        shorts = [label[:-1] for label in shorts]
+    if any(not label for label in shorts) or len(set(shorts)) != len(shorts):
+        return {arm: arm for arm in arms}
+    return dict(zip(arms, shorts, strict=True))
+
+
 def _runtime_line(report: ExperimentReport) -> str:
     parts: list[str] = []
     if report.runtime_s is not None:
@@ -342,10 +366,11 @@ def _text_lines(report: ExperimentReport, max_arms: int, max_other: int) -> list
             report.arms,
             key=lambda a: (a.role != _CONTROL, _delta(report, a, key) or 0.0),
         )
+        names = _short_arm_labels([a.arm for a in report.arms if a.role != _CONTROL])
         for a in shown[:max_arms]:
             d = None if a.role == _CONTROL else _delta(report, a, key)
             lines.append(
-                f"{_clip(a.arm, _LABEL_W):<{_LABEL_W}} "
+                f"{_clip(names.get(a.arm, a.arm), _LABEL_W):<{_LABEL_W}} "
                 f"{_num(a.values.get(key), 4):>7} "
                 f"{('-' if d is None else _num(d, 4, signed=True)):>8} "
                 f"{('-' if a.role == _CONTROL else _num(a.p, 3)):>5}  {a.out}"
@@ -355,7 +380,8 @@ def _text_lines(report: ExperimentReport, max_arms: int, max_other: int) -> list
         others = sorted({k for a in report.arms for k in a.values} - {key})
         for other in others[:max_other]:
             cells = [
-                f"{_clip(a.arm, 10)} {_num(_delta(report, a, other), 4, signed=True)}"
+                f"{_clip(names.get(a.arm, a.arm), 10)} "
+                f"{_num(_delta(report, a, other), 4, signed=True)}"
                 for a in shown
                 if a.role != _CONTROL and other in a.values
             ]
