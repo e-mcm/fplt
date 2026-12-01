@@ -26,6 +26,7 @@ from fplt.models.distributions import MinutesDist
 from fplt.models.spec import artifact_dir, get_model, load_model_specs
 from fplt.models.universe import player_fixtures
 from fplt.optimise.decisions import candidates_as_of
+from fplt.optimise.lineup import select_lineup_expected
 from fplt.optimise.plan import (
     DEFAULT_PLAN_HORIZON,
     GameweekPlan,
@@ -33,7 +34,6 @@ from fplt.optimise.plan import (
     ensure_plan_chip_column,
     next_free_transfers,
 )
-from fplt.optimise.squad import select_squad
 from fplt.optimise.state import SquadState, load_squad_state
 from fplt.schemas.explain import (
     FORECAST_BOARD_COLUMNS,
@@ -347,14 +347,16 @@ def build_decision_explain(
     baseline_xi: float | None
     net: float | None
     try:
-        baseline = select_squad(
+        # Keeping the current fifteen needs no budget or club-limit check: it is
+        # a lineup problem over players already owned. (A ``select_squad`` over
+        # the owned pool at list prices broke whenever price rises pushed the
+        # fifteen over GBP 100m, which blanked the baseline on live squads.)
+        baseline = select_lineup_expected(
             owned_pool.select("player_key", "position", "team_key", "price", "xpts")
         )
-        baseline_xi = float(baseline.total_xpts)
+        baseline_xi = _xi_total(baseline.players)
         net = planned_xi_xpts - baseline_xi - hit
     except ValueError as exc:
-        # Keep-squad select_squad uses list prices and a £100m budget; live
-        # squads with bank≈0 can fail even when the plan itself is valid.
         baseline_xi = None
         net = None
         constraints = (*constraints, f"baseline unavailable: {exc}")
