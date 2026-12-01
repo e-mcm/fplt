@@ -60,7 +60,9 @@ _HEADER_VALUE_RE = re.compile(
     r"\b\s*[:=]\s*)(?:Bearer\s+)?([^\s,;\"']+)"
 )
 # Query params that commonly carry credentials.
-_QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:token|key)=)([^&\s\"']+)")
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:token|key|x-amz-signature|x-amz-credential|x-amz-security-token)=)([^&\s\"']+)"
+)
 
 
 def derived_secret_forms(value: str) -> list[str]:

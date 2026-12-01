@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from fplt.data.remote import Remote, RemoteError, r2_credentials_complete
+from fplt.loop.exp_delivery import add_report_args, notify_secrets, report_expire
 from fplt.loop.runner import publish_experiment
 from fplt.settings import get_settings
 
@@ -32,6 +33,7 @@ def register_exp_publish_parser(
         "--minutes", type=float, required=True, help="Wall-clock minutes consumed"
     )
     pub.add_argument("--data-dir", type=Path, help="Override FPLT_DATA_DIR")
+    add_report_args(pub, no_report=True)
 
 
 def run_exp_publish_cli(args: argparse.Namespace) -> None:
@@ -55,6 +57,8 @@ def run_exp_publish_cli(args: argparse.Namespace) -> None:
             minutes=float(args.minutes),
             lab=lab,
             ntfy_url=ntfy,
+            report_expire=report_expire(args),
+            secrets=notify_secrets(cfg),
         )
     except (RemoteError, FileNotFoundError) as exc:
         print(str(exc), file=sys.stderr)

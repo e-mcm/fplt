@@ -1,0 +1,96 @@
+name: experiment-summary
+
+# Re-send the phone summary of an already-finished experiment (#582): pull its
+# artifacts from fplt-lab (read-only), render the text body + HTML report, upload
+# results/report.html to fplt-lab (write-once) and send ntfy with a pre-signed
+# link. Thin wrapper over `fplt exp summary --pull --notify`; logic lives in
+# fplt.loop.exp_report / fplt.loop.exp_delivery. Never runs an experiment, never
+# touches fplt-data (no data bucket variable here) or the prod tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment_id:
+        description: Finished experiment id, e.g. exp_20261201T033224Z_281563
+        type: string
+        required: true
+      ref:
+        description: Git ref to check out
+        type: string
+        default: main
+      report_expire_hours:
+        description: Lifetime of the pre-signed report link in hours (max 168)
+        type: string
+        default: "168"
+
+concurrency:
+  group: experiment-summary
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  summary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: r2
+    steps:
+      - name: Record job start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check required secrets are non-empty
+        uses: ./.github/actions/check-nonempty-env
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_NTFY_URL: ${{ secrets.FPLT_NTFY_URL }}
+        with:
+          names: R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY FPLT_NTFY_URL
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: Install rclone (pinned static binary, cached)
+        uses: ./.github/actions/install-rclone
+
+      - name: Send experiment summary (lab only)
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_LOG_FORMAT: text
+          FPLT_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FPLT_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FPLT_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_LAB_BUCKET: ${{ vars.LAB_BUCKET }}
+          FPLT_NTFY_URL: ${{ secrets.FPLT_NTFY_URL }}
+          EXPERIMENT_ID: ${{ inputs.experiment_id }}
+          REPORT_EXPIRE_HOURS: ${{ inputs.report_expire_hours }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPERIMENT_ID" =~ ^exp_[A-Za-z0-9_]+$ ]] || { echo "bad experiment_id"; exit 1; }
+          mkdir -p "$FPLT_DATA_DIR"
+          uv run fplt exp summary "$EXPERIMENT_ID" --pull --notify --report-expire-hours "$REPORT_EXPIRE_HOURS" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
+
+      # Summary + ::error annotations from the tee'd console (fplt.automation.ci_report).
+      # Never fails the job. The console holds the text body only, never the link.
+      - name: Job report
+        if: always()
+        continue-on-error: true
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          CI_JOB_STATUS: ${{ job.status }}
+          JOB_STARTED_AT: ${{ env.JOB_STARTED_AT }}
+        run: >-
+          uv run --no-sync python -m fplt.automation.ci_report
+          --workflow experiment-summary --console-log "$RUNNER_TEMP/console.log"
+          --timeout-minutes 20

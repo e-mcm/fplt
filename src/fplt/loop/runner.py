@@ -19,6 +19,7 @@ from urllib.request import Request
 from fplt.automation.notify import notify
 from fplt.automation.runbook import OPS_03_WORKFLOW_FAILURE
 from fplt.data.remote import Remote, lsf, pull, push, push_replace
+from fplt.loop.exp_delivery import DEFAULT_EXPIRE, send_summary
 from fplt.loop.ideas import load_idea_register
 from fplt.loop.ideas_sync import read_updates
 from fplt.schemas.loop_budget import BudgetLedger, BudgetRun
@@ -190,6 +191,8 @@ def publish_experiment(
     now: datetime | None = None,
     post: Callable[[Request], object] | None = None,
     register_path: Path | None = None,
+    report_expire: timedelta | None = DEFAULT_EXPIRE,
+    secrets: tuple[str, ...] = (),
 ) -> str:
     """Push an experiment to ``fplt-lab`` and record budget, register and ntfy.
 
@@ -203,6 +206,9 @@ def publish_experiment(
         now: Clock override (UTC).
         post: ntfy HTTP sender override (tests).
         register_path: Idea register override (tests).
+        report_expire: Lifetime of the pre-signed report link (at most 7 days);
+            ``None`` sends only the one-line ntfy message.
+        secrets: Strings to redact from the rendered summary.
 
     Returns:
         The summary line that was (or would be) sent.
@@ -250,11 +256,25 @@ def publish_experiment(
                 fh.write(json.dumps(item, sort_keys=True) + "\n")
         push_replace(lab, updates, REGISTER_UPDATES_KEY)
     line = format_verdict_line(experiment_id, spec, overall)
-    notify(
-        ntfy_url,
-        "fplt experiment",
-        line,
-        post,
-        runbook_anchor=OPS_03_WORKFLOW_FAILURE,
-    )
+    # Rich summary first (text body + pre-signed report link); any failure there
+    # falls back to the one-liner so a rendering bug never fails the publish.
+    if report_expire is None or not send_summary(
+        lab,
+        data_dir,
+        experiment_id,
+        ntfy_url=ntfy_url,
+        title=line,
+        spec=spec,
+        minutes=minutes,
+        expire=report_expire,
+        secrets=secrets,
+        post=post,
+    ):
+        notify(
+            ntfy_url,
+            "fplt experiment",
+            line,
+            post,
+            runbook_anchor=OPS_03_WORKFLOW_FAILURE,
+        )
     return line

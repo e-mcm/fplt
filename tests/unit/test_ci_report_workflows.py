@@ -1,4 +1,4 @@
-"""Lint: the five long-running workflows end with a never-failing job report."""
+"""Lint: the long-running workflows end with a never-failing job report."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ _CASES = {
     "curate.yml": ("curate", "curate"),
     "curate-full.yml": ("curate_full", "curate-full"),
     "experiment.yml": ("run", "experiment"),
+    "experiment-summary.yml": ("summary", "experiment-summary"),
 }
 
 
