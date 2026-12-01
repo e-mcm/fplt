@@ -21,6 +21,7 @@ from typing import Any, Literal, cast
 import numpy as np
 import polars as pl
 
+from fplt.backtest.component_eval import scoreline_fixture_metrics
 from fplt.backtest.experiment_speed import (
     n_sims_for_screening_stage,
     production_n_sims_from_params,
@@ -139,6 +140,9 @@ class ComponentExperimentResult:
     stage1_n_sims: int | None = None
     production_n_sims: int | None = None
     timing_path: Path | None = None
+
+
+_SCORE_METRICS = ("rps", "logloss", "brier_cs_home", "brier_cs_away")
 
 
 def parse_component_window(raw: str) -> ParsedWindow:
@@ -856,6 +860,10 @@ def _score_arm(
         detail = _minutes_detail_rows(model.minutes_model, view, store, as_of)
         if not detail.is_empty():
             component_summaries.append(_component_eval_from_detail(detail, arm_label))
+    elif component == "score":
+        scored = scoreline_fixture_metrics(model.score_model, view, as_of, store)
+        if scored is not None:
+            component_summaries.append(_score_eval_from_fixtures(scored, arm_label))
     else:
         component_summaries.append(pl.DataFrame(schema=COMPONENT_EVAL_COLUMNS))
 
@@ -927,11 +935,13 @@ def _score_measures(
             )
     if forecast_scores:
         scores = pl.concat(list(forecast_scores), how="vertical_relaxed")
-        if not scores.is_empty():
+        # The aggregator keys on the first ``model_id`` only, so score each arm
+        # separately or every treatment is silently dropped.
+        for arm_scores in scores.partition_by("model_id", maintain_order=True):
             frames.append(
                 get_measure("forecast_scores").score(
                     "prediction",
-                    scores,
+                    arm_scores,
                     pl.DataFrame(),
                     window=window_label,
                     slices=["all"],
@@ -1063,6 +1073,22 @@ def _component_eval_from_detail(detail: pl.DataFrame, arm: str) -> pl.DataFrame:
                     "n": n,
                 }
             )
+    return pl.DataFrame(rows, schema=COMPONENT_EVAL_COLUMNS)
+
+
+def _score_eval_from_fixtures(scored: pl.DataFrame, arm: str) -> pl.DataFrame:
+    """One-deadline ``score`` component_eval rows (mean per metric over fixtures)."""
+    rows = [
+        {
+            "component": "score",
+            "metric": metric,
+            "model_name": arm,
+            "slice": "overall",
+            "value": float(scored[metric].mean()),  # type: ignore[arg-type]
+            "n": scored.height,
+        }
+        for metric in _SCORE_METRICS
+    ]
     return pl.DataFrame(rows, schema=COMPONENT_EVAL_COLUMNS)
 
 

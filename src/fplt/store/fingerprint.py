@@ -84,6 +84,9 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
     "dixon_coles": frozenset(
         {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
     ),
+    "dixon_coles_twoscale": frozenset(
+        {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
+    ),
     "empirical_minutes": frozenset(
         {"players", "fixtures", "player_status", "player_fixture_stats"}
     ),

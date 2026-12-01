@@ -13,6 +13,7 @@ import pytest
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
+    ComponentExperimentResult,
     ParsedWindow,
     load_base_pipeline,
     measure_to_arm_metrics,
@@ -448,3 +449,169 @@ def test_exp_component_handler_errors(tmp_path: Path) -> None:
             )
         )
     assert exc.value.code == 1
+
+
+def test_score_slot_arm_metrics_keep_every_treatment_arm(tmp_path: Path) -> None:
+    """Regression: only the first arm's forecast scores used to survive.
+
+    The score slot has no component-stage rows, so arm_metrics came from the
+    prediction-stage aggregate alone, which kept the control and dropped every
+    treatment (stage 1 then had nothing to compare).
+    """
+    result = run_component_experiment(
+        _league(tmp_path),
+        base="dc_layered_v4",
+        component="score",
+        arms=[
+            {"model.components.score.params.xi": 0.01},
+            {"model.components.score.params.xi": 0.02},
+        ],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    assert len(result.arms) == 3
+    assert set(result.arm_metrics["arm"].to_list()) == set(result.arms)
+
+
+def _run_score_experiment(
+    tmp_path: Path,
+) -> tuple[Path, ComponentExperimentResult]:
+    data_dir = _league(tmp_path)
+    result = run_component_experiment(
+        data_dir,
+        base="dc_layered_v4",
+        component="score",
+        arms=[
+            {"model.components.score.params.xi": 0.01},
+            {"model.components.score.params.xi": 0.02},
+        ],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    return data_dir, result
+
+
+def test_score_slot_emits_component_score_metrics_for_every_arm(
+    tmp_path: Path,
+) -> None:
+    """Regression: the score slot never produced component:score rows.
+
+    Stage 1 therefore could not read ``rps`` / ``logloss`` / ``brier_cs_*`` for
+    any arm, though proposals list them as measures and gate on rps. Values
+    must match what ``fplt eval-components`` computes for the same spec.
+    """
+    from fplt.backtest.component_eval import run_component_eval
+
+    data_dir, result = _run_score_experiment(tmp_path)
+    comp = result.arm_metrics.filter(pl.col("stage") == "components")
+    metrics = ("rps", "logloss", "brier_cs_home", "brier_cs_away")
+    for metric in metrics:
+        rows = comp.filter(pl.col("metric") == metric)
+        assert set(rows["arm"].to_list()) == set(result.arms)
+        assert rows["value"].null_count() == 0
+        assert (rows["n"] > 0).all()
+    control = model_for_pipeline(load_base_pipeline("dc_layered_v4"))
+    for arm, xi in ((result.arms[1], 0.01), (result.arms[2], 0.02)):
+        base_spec = control.components["score"]
+        spec = base_spec.model_copy(
+            update={"name": "xi_check", "params": {**base_spec.params, "xi": xi}}
+        )
+        evaluated = run_component_eval(
+            data_dir,
+            "2024-25",
+            from_gw=1,
+            to_gw=1,
+            score_models=[],
+            minutes_model=[],
+            involvement_model=[],
+            sims=[],
+            output_dir=tmp_path / f"eval_{arm}",
+            extra_score_specs=[spec],
+        ).summary
+        for metric in metrics:
+            expected = evaluated.filter(pl.col("metric") == metric)["value"][0]
+            got = comp.filter((pl.col("arm") == arm) & (pl.col("metric") == metric))[
+                "value"
+            ][0]
+            assert got == pytest.approx(expected, rel=1e-6)
+
+
+def test_score_slot_stage1_screen_uses_component_rps(tmp_path: Path) -> None:
+    """Stage-1 metric selection picks component:score rps over prediction."""
+    from fplt.backtest.exp_run import _pick_stage1_metric_frame
+
+    _, result = _run_score_experiment(tmp_path)
+    stage, metric, frame = _pick_stage1_metric_frame(result.arm_metrics)
+    assert (stage, metric) == ("components", "rps")
+    assert set(frame["arm"].to_list()) == set(result.arms)
+
+
+def test_score_eval_from_fixtures_and_empty_outcomes(tmp_path: Path) -> None:
+    """Row builder averages per metric; no finished fixtures yields None."""
+    from fplt.backtest import component_experiment as mod
+    from fplt.backtest.component_eval import scoreline_fixture_metrics
+    from fplt.data.pit import PITData
+    from fplt.models.spec import get_component, load_model_specs
+    from fplt.types import GWKey
+
+    scored = pl.DataFrame(
+        {
+            "fixture_id": [1, 2],
+            "rps": [0.1, 0.3],
+            "logloss": [1.0, 2.0],
+            "brier_cs_home": [0.0, 0.5],
+            "brier_cs_away": [0.25, 0.25],
+        }
+    )
+    rows = mod._score_eval_from_fixtures(scored, "arm")
+    by_metric = {r["metric"]: r for r in rows.iter_rows(named=True)}
+    assert by_metric["rps"]["value"] == pytest.approx(0.2)
+    assert by_metric["brier_cs_home"]["n"] == 2
+    assert set(rows["component"].to_list()) == {"score"}
+
+    store = DataStore(_league(tmp_path))
+    key = GWKey("2024-25", 1)
+    view = PITData(store).view(key)
+    # Unknown gameweek: no fixtures at all.
+    assert (
+        scoreline_fixture_metrics(MagicMock(), view, GWKey("2024-25", 38), store)
+        is None
+    )
+    # Fixtures exist but none finished: nothing to score against.
+    spec = load_model_specs()["dixon_coles_1x2_v1"]
+    fitted = get_component(spec.kind)(spec)
+    fitted.fit(view)
+    unfinished = MagicMock()
+    unfinished.read.return_value = store.read("fixtures").filter(pl.lit(False))
+    assert scoreline_fixture_metrics(fitted, view, key, unfinished) is None
+
+
+def test_minutes_slot_component_rows_unchanged(tmp_path: Path) -> None:
+    """Minutes slot still reports only minutes component metrics."""
+    result = run_component_experiment(
+        _league(tmp_path),
+        base="dc_layered_v4",
+        component="minutes",
+        arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    metrics = set(
+        result.arm_metrics.filter(pl.col("stage") == "components")["metric"].to_list()
+    )
+    assert metrics == {"brier_played", "brier_60", "log_played", "log_60"}
