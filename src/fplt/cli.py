@@ -973,6 +973,14 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Write rows/summary parquet + summary.json here",
     )
+    team_xg_cov = sub.add_parser(
+        "team-xg-coverage",
+        parents=[log_flags],
+        help="Per-season share of fixtures with complete Opta team xG",
+    )
+    team_xg_cov.add_argument(
+        "--build-id", help="Curated build id (default: latest local build)"
+    )
     pruning_loss = sub.add_parser(
         "pruning-loss",
         parents=[log_flags],
@@ -2264,6 +2272,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "pruning-loss":
         _pruning_loss(args)
+        return
+    if args.command == "team-xg-coverage":
+        _team_xg_coverage(args)
         return
     if args.command == "ensemble-sensitivity":
         _ensemble_sensitivity(args)
@@ -3736,6 +3747,24 @@ def _ensemble_sensitivity(args: argparse.Namespace) -> None:
         raise SystemExit(2) from exc
     print(format_ensemble_sensitivity_board(report.summary))
     print(f"wrote {paths['json']}")
+
+
+def _team_xg_coverage(args: argparse.Namespace) -> None:
+    from datetime import UTC, datetime
+
+    from fplt.analysis.team_xg_coverage import team_xg_coverage
+    from fplt.data.pit import PITView
+    from fplt.store.builds import latest_build_id
+    from fplt.types import GWKey
+
+    data_dir = get_settings().data_dir
+    build_id = args.build_id or latest_build_id(data_dir)
+    if build_id is None:
+        raise SystemExit("no curated build found; pass --build-id")
+    view = PITView.from_build(
+        data_dir, build_id, deadline=datetime.now(UTC), as_of=GWKey("coverage", 1)
+    )
+    print(team_xg_coverage(view))
 
 
 def _pruning_loss(args: argparse.Namespace) -> None:
