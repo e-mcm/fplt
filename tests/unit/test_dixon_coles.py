@@ -451,3 +451,51 @@ def _two_season_promotion(store: DataStore) -> DataStore:
         ),
     )
     return store
+
+
+def test_max_age_days_drops_old_fixtures_and_matches_a_trimmed_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hard cutoff fits exactly the fixtures inside the window."""
+    store = _season(DataStore(tmp_path / "full"))
+    base = {"xi": 0.0, "home_advantage": 1.2, "rho": -0.05}
+    cut = ModelSpec(
+        name="dc_cut", kind="dixon_coles", params={**base, "max_age_days": 10.0}
+    )
+    full = ModelSpec(name="dc_full", kind="dixon_coles", params=base)
+    as_of = GWKey(_SEASON, 4)
+
+    cut_model = MatchScoreModel(cut)
+    cut_model.fit(PITData(store).view(as_of))
+    uncut = MatchScoreModel(full)
+    uncut.fit(PITData(store).view(as_of))
+
+    import fplt.models.components.score.dixon_coles as dc_mod
+
+    original = dc_mod._finished
+    monkeypatch.setattr(
+        dc_mod,
+        "_finished",
+        lambda view: original(view).filter(pl.col("fixture_id") != 1),
+    )
+    ref = MatchScoreModel(full)
+    ref.fit(PITData(store).view(as_of))
+    monkeypatch.setattr(dc_mod, "_finished", original)
+
+    # Fixture 1 is 14 days older than fixture 3; 10-day window drops only it.
+    for team, value in ref._attack.items():
+        assert cut_model._attack[team] == pytest.approx(value, rel=1e-4)
+    # And it differs from the uncut fit, so the cutoff is not a no-op.
+    assert any(
+        abs(uncut._attack[t] - cut_model._attack[t]) > 1e-4 for t in uncut._attack
+    )
+
+
+def test_max_age_days_none_is_unchanged_and_nonpositive_is_rejected() -> None:
+    from pydantic import ValidationError
+
+    from fplt.models.component_params import DixonColesParams
+
+    assert DixonColesParams().max_age_days is None
+    with pytest.raises(ValidationError):
+        DixonColesParams(max_age_days=0.0)
