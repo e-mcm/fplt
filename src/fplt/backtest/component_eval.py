@@ -35,7 +35,7 @@ from fplt.backtest.horizons import DEFAULT_SKILL_STEPS
 from fplt.backtest.walk_forward import allowed_seasons, should_refit
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
-from fplt.models.distributions import MinutesDist
+from fplt.models.distributions import MAX_GOALS, MinutesDist, ScorelineDist
 from fplt.models.spec import ModelSpec, get_component, get_model, load_model_specs
 from fplt.models.universe import player_fixtures
 from fplt.schemas.component_eval import (
@@ -57,6 +57,12 @@ _DEFAULT_SCORE = ("dixon_coles_v1", "poisson_score_v1", "odds_poisson_v1")
 _DEFAULT_MINUTES = ("empirical_minutes_v1",)
 _DEFAULT_INVOLVEMENT = ("involvement_shares_v1",)
 _EPS = 1e-12
+SCORE_JOINT_METRICS = (
+    "scoreline_logloss",
+    "goals_logloss_home",
+    "goals_logloss_away",
+    "total_goals_rps",
+)
 
 
 @dataclass(frozen=True)
@@ -280,8 +286,10 @@ def scoreline_fixture_metrics(
 
     Returns:
         One row per finished fixture with ``fixture_id``, ``rps``, ``logloss``,
-        ``brier_cs_home`` and ``brier_cs_away``; ``None`` when the gameweek has
-        no fixtures or none finished.
+        ``brier_cs_home``, ``brier_cs_away`` and the joint-based
+        ``scoreline_logloss``, ``goals_logloss_home``, ``goals_logloss_away``,
+        ``total_goals_rps`` (see ``score_joint_metrics``); ``None`` when the
+        gameweek has no fixtures or none finished.
     """
     fixtures = _target_fixtures(view, as_of)
     if fixtures.is_empty():
@@ -305,8 +313,69 @@ def scoreline_fixture_metrics(
             "logloss": _outcome_logloss(p_home, p_draw, p_away, home, away),
             "brier_cs_home": (dist.p_clean_sheet("home")[idx] - (away == 0.0)) ** 2,
             "brier_cs_away": (dist.p_clean_sheet("away")[idx] - (home == 0.0)) ** 2,
+            **score_joint_metrics(dist, idx, home, away),
         }
     )
+
+
+def score_joint_metrics(
+    dist: ScorelineDist, idx: list[int], home: np.ndarray, away: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Score realised results against the full scoreline joint.
+
+    ``ScorelineDist`` truncates at ``MAX_GOALS`` and renormalises, so a realised
+    count beyond the grid has no modelled mass: it gets the ``_EPS`` floor
+    (a large but finite penalty) instead of ``-log 0``.
+
+    Args:
+        dist: Predicted scoreline joint.
+        idx: Row of ``dist`` for each realised fixture, shape ``(N,)``.
+        home: Realised home goals, shape ``(N,)``.
+        away: Realised away goals, shape ``(N,)``.
+
+    Returns:
+        ``scoreline_logloss`` (-log P(exact score)), ``goals_logloss_home`` /
+        ``goals_logloss_away`` (-log of each side's marginal) and
+        ``total_goals_rps`` (sum over thresholds of the squared gap between the
+        predicted and realised total-goals CDFs), each shape ``(N,)``.
+    """
+    rows = np.asarray(idx, dtype=np.intp)
+    # A missing score (NaN) is treated like one beyond the grid: floored.
+    beyond = 10 * MAX_GOALS
+    h = np.nan_to_num(home, nan=beyond).astype(np.intp)
+    a = np.nan_to_num(away, nan=beyond).astype(np.intp)
+    grid = MAX_GOALS + 1
+    inside = (h < grid) & (a < grid)
+    pmf = dist.pmf[rows]
+    joint = np.where(
+        inside,
+        pmf[np.arange(len(rows)), np.minimum(h, grid - 1), np.minimum(a, grid - 1)],
+        0.0,
+    )
+
+    def _marginal(side: str, goals: np.ndarray) -> np.ndarray:
+        marg = dist.marginal(side)[rows]  # pyright: ignore[reportArgumentType]
+        ok = goals < grid
+        return np.where(
+            ok, marg[np.arange(len(rows)), np.minimum(goals, grid - 1)], 0.0
+        )
+
+    total_pmf = np.zeros((len(rows), 2 * MAX_GOALS + 1))
+    for i in range(grid):
+        total_pmf[:, i : i + grid] += pmf[:, i, :]
+    thresholds = np.arange(2 * MAX_GOALS + 1)
+    observed_cdf = (h + a)[:, None] <= thresholds[None, :]
+    total_rps = ((np.cumsum(total_pmf, axis=1) - observed_cdf) ** 2).sum(axis=1)
+
+    def _nll(prob: np.ndarray) -> np.ndarray:
+        return -np.log(np.clip(prob, _EPS, 1.0))
+
+    return {
+        "scoreline_logloss": _nll(joint),
+        "goals_logloss_home": _nll(_marginal("home", h)),
+        "goals_logloss_away": _nll(_marginal("away", a)),
+        "total_goals_rps": total_rps,
+    }
 
 
 def _eval_scorelines(
@@ -325,6 +394,7 @@ def _eval_scorelines(
         logloss_vals: list[float] = []
         cs_home_vals: list[float] = []
         cs_away_vals: list[float] = []
+        joint_vals: dict[str, list[float]] = {m: [] for m in SCORE_JOINT_METRICS}
         for index, as_of in enumerate(as_ofs):
             view = _view(pit, as_of, spec)
             if should_refit(spec, index):
@@ -341,6 +411,8 @@ def _eval_scorelines(
             logloss_vals.extend(logloss)
             cs_home_vals.extend(cs_home)
             cs_away_vals.extend(cs_away)
+            for name in SCORE_JOINT_METRICS:
+                joint_vals[name].extend(scored[name].to_list())
             if collect_per_match:
                 fixture_ids = joined["fixture_id"].to_list()
                 for i, fixture_id in enumerate(fixture_ids):
@@ -349,6 +421,7 @@ def _eval_scorelines(
                         ("logloss", float(logloss[i])),
                         ("brier_cs_home", float(cs_home[i])),
                         ("brier_cs_away", float(cs_away[i])),
+                        *((m, float(scored[m][i])) for m in SCORE_JOINT_METRICS),
                     ):
                         per_match.append(
                             {
@@ -367,6 +440,10 @@ def _eval_scorelines(
         )
         rows.append(
             _metric("score", "brier_cs_away", spec.name, "overall", cs_away_vals)
+        )
+        rows.extend(
+            _metric("score", name, spec.name, "overall", joint_vals[name])
+            for name in SCORE_JOINT_METRICS
         )
     return rows, per_match
 

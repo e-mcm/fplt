@@ -21,7 +21,10 @@ from typing import Any, Literal, cast
 import numpy as np
 import polars as pl
 
-from fplt.backtest.component_eval import scoreline_fixture_metrics
+from fplt.backtest.component_eval import (
+    SCORE_JOINT_METRICS,
+    scoreline_fixture_metrics,
+)
 from fplt.backtest.experiment_speed import (
     n_sims_for_screening_stage,
     production_n_sims_from_params,
@@ -147,7 +150,13 @@ class ComponentExperimentResult:
     """Per-deadline arm metrics (``ArmMetricsByGwSchema``) behind ``arm_metrics``."""
 
 
-_SCORE_METRICS = ("rps", "logloss", "brier_cs_home", "brier_cs_away")
+_SCORE_METRICS = (
+    "rps",
+    "logloss",
+    "brier_cs_home",
+    "brier_cs_away",
+    *SCORE_JOINT_METRICS,
+)
 
 
 def parse_component_window(raw: str) -> ParsedWindow:

@@ -11,6 +11,7 @@ import polars as pl
 import pytest
 
 import fplt.models.composite  # noqa: F401 — registers dc_layered
+from fplt.backtest.component_eval import SCORE_JOINT_METRICS
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     ComponentExperimentResult,
@@ -521,7 +522,16 @@ def test_score_slot_emits_component_score_metrics_for_every_arm(
 
     data_dir, result = _run_score_experiment(tmp_path)
     comp = result.arm_metrics.filter(pl.col("stage") == "components")
-    metrics = ("rps", "logloss", "brier_cs_home", "brier_cs_away")
+    metrics = (
+        "rps",
+        "logloss",
+        "brier_cs_home",
+        "brier_cs_away",
+        "scoreline_logloss",
+        "goals_logloss_home",
+        "goals_logloss_away",
+        "total_goals_rps",
+    )
     for metric in metrics:
         rows = comp.filter(pl.col("metric") == metric)
         assert set(rows["arm"].to_list()) == set(result.arms)
@@ -578,12 +588,17 @@ def test_score_eval_from_fixtures_and_empty_outcomes(tmp_path: Path) -> None:
             "logloss": [1.0, 2.0],
             "brier_cs_home": [0.0, 0.5],
             "brier_cs_away": [0.25, 0.25],
+            "scoreline_logloss": [3.0, 5.0],
+            "goals_logloss_home": [1.0, 1.0],
+            "goals_logloss_away": [1.0, 1.0],
+            "total_goals_rps": [0.5, 0.5],
         }
     )
     rows = mod._score_eval_from_fixtures(scored, "arm")
     by_metric = {r["metric"]: r for r in rows.iter_rows(named=True)}
     assert by_metric["rps"]["value"] == pytest.approx(0.2)
     assert by_metric["brier_cs_home"]["n"] == 2
+    assert by_metric["scoreline_logloss"]["value"] == pytest.approx(4.0)
     assert set(rows["component"].to_list()) == {"score"}
 
     store = DataStore(_league(tmp_path))
@@ -686,8 +701,14 @@ def test_gw_arm_metrics_two_deadlines_weighted_mean_equals_aggregate() -> None:
             {
                 m: [v, v + 0.1]
                 for m, v in zip(
-                    ("rps", "logloss", "brier_cs_home", "brier_cs_away"),
-                    (0.2 + gw / 10, 1.0, 0.1, 0.1),
+                    (
+                        "rps",
+                        "logloss",
+                        "brier_cs_home",
+                        "brier_cs_away",
+                        *SCORE_JOINT_METRICS,
+                    ),
+                    (0.2 + gw / 10, 1.0, 0.1, 0.1, 3.0, 1.0, 1.0, 0.5),
                     strict=True,
                 )
             }
