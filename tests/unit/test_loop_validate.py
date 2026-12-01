@@ -185,6 +185,48 @@ def test_reject_holdout_in_screening_window(tmp_path: Path) -> None:
     assert any(i.rule == "holdout_window" for i in result.issues)
 
 
+@pytest.mark.parametrize(
+    "windows",
+    [
+        {"primary": "2025-26:1-19"},
+        {"primary": "2023-24", "confirm": "2024-25..2025-26"},
+        {"primary": "2017-18..2025-26:1-10"},
+    ],
+)
+def test_reject_holdout_inside_parsed_screening_window(
+    tmp_path: Path, windows: dict[str, str]
+) -> None:
+    """Regression (#600): raw-string compare let GW-sliced / range windows through."""
+    result = _validate(
+        _payload(windows=windows),
+        register_path=_empty_register(tmp_path),
+        holdout_season="2025-26",
+    )
+    assert not result.ok
+    (issue,) = [i for i in result.issues if i.rule == "holdout_window"]
+    assert "2025-26" in issue.message
+
+
+def test_range_window_without_holdout_passes(tmp_path: Path) -> None:
+    result = _validate(
+        _payload(windows={"primary": "2017-18..2022-23:1-19", "confirm": "2024-25"}),
+        register_path=_empty_register(tmp_path),
+        holdout_season="2025-26",
+    )
+    assert result.ok
+
+
+def test_malformed_screening_window_is_an_issue(tmp_path: Path) -> None:
+    result = _validate(
+        _payload(windows={"primary": "2023-24..2021-22"}),
+        register_path=_empty_register(tmp_path),
+        holdout_season="2025-26",
+    )
+    assert not result.ok
+    (issue,) = [i for i in result.issues if i.rule == "holdout_window"]
+    assert "reversed" in issue.message
+
+
 def test_reject_cost_over_budget(tmp_path: Path) -> None:
     """est_cost_minutes above weekly budget fails."""
     result = _validate(

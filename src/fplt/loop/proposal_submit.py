@@ -210,7 +210,7 @@ def _windows(proposal: ProposalSpec, holdout: str) -> list[ExperimentWindow]:
         out.append(
             ExperimentWindow(
                 role=role,
-                seasons=[parsed.season],
+                seasons=list(parsed.seasons),
                 from_gw=parsed.from_gw,
                 to_gw=parsed.to_gw,
             )
