@@ -28,7 +28,13 @@ from fplt.schemas.two_stage_screening import (
 from fplt.utils.frames import require_dataframe
 
 StopStage = Literal["control", "stage1", "stage2"]
-StopReason = Literal["control", "stage1_fail", "stage2_cap", "stage2_complete"]
+StopReason = Literal[
+    "control",
+    "stage1_fail",
+    "stage1_insufficient_gws",
+    "stage2_cap",
+    "stage2_complete",
+]
 
 STAGE1_MEASURE_STAGES: tuple[str, ...] = ("components", "prediction")
 STAGE2_MEASURE_STAGES: tuple[str, ...] = ("decision", "season")
@@ -67,6 +73,8 @@ class ArmStageScore:
     arm: str
     effect: float
     p_value: float
+    insufficient: bool = False
+    """True when the paired series was too short to test (``p_value`` is NaN)."""
 
 
 def is_stage1_measure_stage(stage: str) -> bool:
@@ -132,6 +140,7 @@ def scores_from_paired_series(
     margin: float = 0.0,
     bootstrap_reps: int = 200,
     bootstrap_seed: int = 0,
+    min_gws: int = 0,
 ) -> tuple[ArmStageScore, ...]:
     """Build ``ArmStageScore`` rows from paired per-GW series.
 
@@ -140,12 +149,23 @@ def scores_from_paired_series(
         margin: Superiority margin for the one-sided p-value.
         bootstrap_reps: Bootstrap reps for the interval helper.
         bootstrap_seed: Base seed; offset per arm for independence.
+        min_gws: Minimum paired GWs to test. A shorter series is not tested:
+            the score carries ``insufficient=True`` and a NaN p-value (a HAC
+            p-value on a handful of GWs is not meaningful).
 
     Returns:
         Sorted tuple of scores (by arm name).
     """
     rows: list[ArmStageScore] = []
     for i, arm in enumerate(sorted(series_by_arm)):
+        if len(series_by_arm[arm]) < min_gws:
+            effect = _mean_or_nan(series_by_arm[arm])
+            rows.append(
+                ArmStageScore(
+                    arm=arm, effect=effect, p_value=float("nan"), insufficient=True
+                )
+            )
+            continue
         effect, p_value = one_sided_margin_pvalue(
             series_by_arm[arm],
             margin=margin,
@@ -154,6 +174,14 @@ def scores_from_paired_series(
         )
         rows.append(ArmStageScore(arm=arm, effect=effect, p_value=p_value))
     return tuple(rows)
+
+
+def _mean_or_nan(values: Sequence[float]) -> float:
+    """Mean of ``values``, NaN when empty or non-finite."""
+    series = np.asarray(list(values), dtype=np.float64)
+    if series.size == 0 or not np.isfinite(series).all():
+        return float("nan")
+    return float(np.mean(series))
 
 
 def select_stage2_arms(
@@ -273,7 +301,9 @@ def run_two_stage_screen(
         in_stage2 = arm in selected
         if not passed:
             stop_stage: StopStage = "stage1"
-            stop_reason: StopReason = "stage1_fail"
+            stop_reason: StopReason = (
+                "stage1_insufficient_gws" if score.insufficient else "stage1_fail"
+            )
         elif not in_stage2:
             stop_stage = "stage1"
             stop_reason = "stage2_cap"

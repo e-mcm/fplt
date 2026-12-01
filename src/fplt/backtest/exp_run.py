@@ -39,14 +39,14 @@ from fplt.backtest.promote_eval import EvalSpec
 from fplt.backtest.two_stage_screening import (
     ArmStageScore,
     ScreeningConfig,
-    one_sided_margin_pvalue,
     run_two_stage_screen,
+    scores_from_paired_series,
 )
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import PipelineSpec
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.schemas.experiment_results import ArmMetricsSchema
+from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.experiment_submit import load_eval_ref, submit_batch
 from fplt.store.experiments import (
@@ -56,6 +56,7 @@ from fplt.store.experiments import (
     is_stage1_arm_complete,
     load_experiment_manifest,
     load_stage1_arm_metrics,
+    load_stage1_arm_metrics_by_gw,
     mark_stage1_arm_complete,
     write_experiment_results,
 )
@@ -147,14 +148,35 @@ def treatment_patches_from_eval(
 
 def stage1_scores_from_arm_metrics(
     arm_metrics: pl.DataFrame,
+    arm_metrics_by_gw: pl.DataFrame | None = None,
     *,
     control_arm: str = CONTROL_ARM,
     margin: float = 0.0,
+    min_gws: int = 8,
 ) -> list[ArmStageScore]:
-    """Derive stage-1 ``ArmStageScore`` rows from aggregate arm metrics.
+    """Derive stage-1 ``ArmStageScore`` rows from paired per-GW series.
 
-    Uses the first available loss metric (lower-better) so
-    ``effect = control − treatment``.
+    The aggregate ``arm_metrics`` only picks the screening metric (first of
+    ``_STAGE1_METRIC_CANDIDATES`` with values). The test itself runs on
+    ``arm_metrics_by_gw``: per deadline ``d_t = control − treatment`` (every
+    candidate is a loss, lower is better, so positive means treatment better),
+    inner-joined on ``(season, gw)``, then HAC via ``scores_from_paired_series``.
+    An arm with fewer than ``min_gws`` paired GWs (or no per-GW rows, e.g. a
+    legacy experiment) is flagged ``insufficient`` rather than given a
+    meaningless p-value.
+
+    Args:
+        arm_metrics: ``ArmMetricsSchema`` aggregate rows (metric selection).
+        arm_metrics_by_gw: ``ArmMetricsByGwSchema`` rows, or ``None``.
+        control_arm: Control arm label.
+        margin: Pre-declared superiority margin.
+        min_gws: Minimum paired GWs required to test an arm.
+
+    Returns:
+        One score per treatment arm that has an aggregate value.
+
+    Raises:
+        ValueError: No stage-1 metric, or the control arm is missing.
     """
     if arm_metrics.is_empty():
         return []
@@ -164,18 +186,41 @@ def stage1_scores_from_arm_metrics(
         raise ValueError(
             f"arm_metrics missing control arm {control_arm!r} for {stage}/{metric}"
         )
-    control_val = float(control_rows["value"][0])
-    scores: list[ArmStageScore] = []
-    for arm in sorted(set(frame["arm"].to_list()) - {control_arm}):
-        arm_rows = frame.filter(pl.col("arm") == arm)
-        if arm_rows.is_empty() or arm_rows["value"][0] is None:
-            continue
-        treatment_val = float(arm_rows["value"][0])
-        # Single-window aggregate → one paired observation.
-        d_t = [control_val - treatment_val]
-        effect, p_value = one_sided_margin_pvalue(d_t, margin=margin)
-        scores.append(ArmStageScore(arm=arm, effect=effect, p_value=p_value))
-    return scores
+    arms = [
+        arm
+        for arm in sorted(set(frame["arm"].to_list()) - {control_arm})
+        if frame.filter(pl.col("arm") == arm)["value"][0] is not None
+    ]
+    series = _paired_series_by_arm(
+        arm_metrics_by_gw, stage=stage, metric=metric, arms=arms, control=control_arm
+    )
+    return list(scores_from_paired_series(series, margin=margin, min_gws=min_gws))
+
+
+def _paired_series_by_arm(
+    by_gw: pl.DataFrame | None,
+    *,
+    stage: str,
+    metric: str,
+    arms: Sequence[str],
+    control: str,
+) -> dict[str, list[float]]:
+    """Per-arm ``control − treatment`` series over shared ``(season, gw)``."""
+    series: dict[str, list[float]] = {arm: [] for arm in arms}
+    if by_gw is None or by_gw.is_empty():
+        return series
+    rows = by_gw.filter((pl.col("stage") == stage) & (pl.col("metric") == metric))
+    ctrl = rows.filter(pl.col("arm") == control).select(
+        "season", "gw", pl.col("value").alias("control_value")
+    )
+    for arm in arms:
+        paired = (
+            rows.filter(pl.col("arm") == arm)
+            .join(ctrl, on=["season", "gw"], how="inner")
+            .sort("season", "gw")
+        )
+        series[arm] = (paired["control_value"] - paired["value"]).to_list()
+    return series
 
 
 def run_experiment(
@@ -340,7 +385,7 @@ def execute_stage1(
                 TwoStageScreenSchema.validate(pl.read_parquet(existing_screen))
             )
         else:
-            screen = _screen_from_metrics(arm_metrics)
+            screen = _screen_from_metrics(arm_metrics, _read_by_gw(results_root))
             write_experiment_results(data_dir, exp_id, screen=screen)
         logger.info("exp run %s resume: results already on disk", exp_id)
         return ExpRunResult(
@@ -359,8 +404,9 @@ def execute_stage1(
     completed = [a for a in arm_names if is_stage1_arm_complete(data_dir, exp_id, a)]
     if len(completed) == len(arm_names):
         arm_metrics = _assemble_stage1_metrics(data_dir, exp_id, arm_names)
-        screen = _screen_from_metrics(arm_metrics)
-        _write_stage1_results(data_dir, exp_id, arm_metrics, screen)
+        by_gw = _assemble_stage1_by_gw(data_dir, exp_id, arm_names)
+        screen = _screen_from_metrics(arm_metrics, by_gw)
+        _write_stage1_results(data_dir, exp_id, arm_metrics, screen, by_gw)
         return ExpRunResult(
             batch_id=batch_id,
             experiment_id=exp_id,
@@ -397,17 +443,20 @@ def execute_stage1(
         arm_labels=labels,
     )
     arm_metrics = scored.arm_metrics
+    by_gw = scored.arm_metrics_by_gw
     for arm in arm_names:
         if is_stage1_arm_complete(data_dir, exp_id, arm):
             continue
         rows = arm_metrics.filter(pl.col("arm") == arm)
+        gw_rows = by_gw.filter(pl.col("arm") == arm)
         mark_stage1_arm_complete(
             data_dir,
             exp_id,
             arm,
             arm_metrics=rows if not rows.is_empty() else None,
+            arm_metrics_by_gw=gw_rows if not gw_rows.is_empty() else None,
         )
-    screen = _screen_from_metrics(arm_metrics)
+    screen = _screen_from_metrics(arm_metrics, by_gw)
     # Component experiment already wrote arm_metrics; add screen only.
     write_experiment_results(data_dir, exp_id, screen=screen)
     return ExpRunResult(
@@ -500,8 +549,18 @@ def _pick_stage1_metric_frame(
     )
 
 
-def _screen_from_metrics(arm_metrics: pl.DataFrame) -> pl.DataFrame:
-    scores = stage1_scores_from_arm_metrics(arm_metrics)
+def _screen_from_metrics(
+    arm_metrics: pl.DataFrame, by_gw: pl.DataFrame | None = None
+) -> pl.DataFrame:
+    min_gws = load_loop_config().stage1_min_gws
+    scores = stage1_scores_from_arm_metrics(arm_metrics, by_gw, min_gws=min_gws)
+    short = [s.arm for s in scores if s.insufficient]
+    if short:
+        logger.warning(
+            "stage 1: insufficient paired GWs (min %d) for arms %s; not tested",
+            min_gws,
+            short,
+        )
     return require_dataframe(
         run_two_stage_screen(scores, config=ScreeningConfig(), stage2_scores=None)
     )
@@ -540,14 +599,44 @@ def _assemble_stage1_metrics(
     return require_dataframe(ArmMetricsSchema.validate(pl.concat(frames)))
 
 
+def _read_by_gw(results_root: Path) -> pl.DataFrame | None:
+    """Read ``results/arm_metrics_by_gw.parquet`` when present (legacy: ``None``)."""
+    path = results_root / "arm_metrics_by_gw.parquet"
+    if not path.is_file():
+        return None
+    return require_dataframe(ArmMetricsByGwSchema.validate(pl.read_parquet(path)))
+
+
+def _assemble_stage1_by_gw(
+    data_dir: Path, experiment_id: str, arms: Sequence[str]
+) -> pl.DataFrame | None:
+    """Concatenate per-arm stage-1 per-GW markers (else the results file)."""
+    frames = [
+        f
+        for arm in arms
+        if (f := load_stage1_arm_metrics_by_gw(data_dir, experiment_id, arm))
+        is not None
+    ]
+    if frames:
+        return require_dataframe(pl.concat(frames))
+    return _read_by_gw(experiment_dir(data_dir, experiment_id) / "results")
+
+
 def _write_stage1_results(
     data_dir: Path,
     experiment_id: str,
     arm_metrics: pl.DataFrame,
     screen: pl.DataFrame,
+    by_gw: pl.DataFrame | None = None,
 ) -> None:
     root = experiment_dir(data_dir, experiment_id) / "results"
     kwargs: dict[str, Any] = {}
+    if (
+        by_gw is not None
+        and not by_gw.is_empty()
+        and not (root / "arm_metrics_by_gw.parquet").is_file()
+    ):
+        kwargs["arm_metrics_by_gw"] = by_gw
     if not (root / "arm_metrics.parquet").is_file():
         kwargs["arm_metrics"] = arm_metrics
     if not (root / "screen.parquet").is_file():

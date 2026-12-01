@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 from fplt.backtest.exp_run import (
+    _assemble_stage1_by_gw,
     _assemble_stage1_metrics,
+    _read_by_gw,
     _write_stage1_results,
     eval_window_label,
     run_experiment,
@@ -29,7 +35,7 @@ from fplt.backtest.promote_eval import (
 )
 from fplt.cli import main
 from fplt.data.store import DataStore
-from fplt.schemas.experiment_results import ArmMetricsSchema
+from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.experiments import (
@@ -218,13 +224,130 @@ def test_stage1_component_slot_errors_and_fallback(tmp_path: Path) -> None:
         stage1_component_slot(missing)
 
 
+def _by_gw_frame(
+    series: dict[str, list[float]],
+    *,
+    metric: str = "brier_60",
+    stage: str = "components",
+) -> pl.DataFrame:
+    """Per-GW arm metrics (``ArmMetricsByGwSchema``) from ``arm -> values``."""
+    rows = [
+        {
+            "arm": arm,
+            "season": "2024-25",
+            "gw": gw,
+            "metric": metric,
+            "value": value,
+            "n": 20,
+            "stage": stage,
+            "schema_version": SCHEMA_VERSION,
+        }
+        for arm, values in series.items()
+        for gw, value in enumerate(values, start=1)
+    ]
+    return ArmMetricsByGwSchema.validate(pl.DataFrame(rows))
+
+
+def _noise(n: int, seed: int = 0) -> list[float]:
+    rng = np.random.default_rng(seed)
+    return [float(x) for x in rng.normal(0.0, 0.01, size=n)]
+
+
 def test_stage1_scores_from_arm_metrics_loss_orientation() -> None:
-    arm_metrics = _metrics_frame()
+    arm_metrics = _metrics_frame(
+        arms=["control", "better", "worse"], values=[0.25, 0.2, 0.3]
+    )
     ArmMetricsSchema.validate(arm_metrics)
-    scores = stage1_scores_from_arm_metrics(arm_metrics)
-    assert len(scores) == 1
-    assert scores[0].arm == "treatment"
-    assert scores[0].effect == pytest.approx(0.05)
+    noise = _noise(12)
+    control = [0.25 + e for e in noise]
+    by_gw = _by_gw_frame(
+        {
+            "control": control,
+            "better": [
+                c - 0.05 + e / 2 for c, e in zip(control, _noise(12, 1), strict=True)
+            ],
+            "worse": [
+                c + 0.05 + e / 2 for c, e in zip(control, _noise(12, 2), strict=True)
+            ],
+        }
+    )
+    scores = {s.arm: s for s in stage1_scores_from_arm_metrics(arm_metrics, by_gw)}
+    assert scores["better"].effect == pytest.approx(0.05, abs=0.01)
+    assert scores["worse"].effect == pytest.approx(-0.05, abs=0.01)
+    assert not scores["better"].insufficient
+    assert np.isfinite(scores["better"].p_value)
+    assert scores["better"].p_value < 0.01  # clearly better: small one-sided p
+    assert scores["worse"].p_value > 0.99  # clearly worse: p near one
+
+
+def test_stage1_single_aggregate_no_longer_nan_for_every_arm() -> None:
+    """Regression: one aggregate value per arm gave p=NaN for every arm."""
+    arm_metrics = _metrics_frame()
+    with_series = stage1_scores_from_arm_metrics(
+        arm_metrics,
+        _by_gw_frame(
+            {
+                "control": [0.25 + e for e in _noise(10)],
+                "treatment": [0.2 + e for e in _noise(10, 3)],
+            }
+        ),
+    )
+    assert np.isfinite(with_series[0].p_value)
+    assert with_series[0].effect == pytest.approx(0.05, abs=0.02)
+    # Without a per-GW series the arm is flagged, not silently NaN-tested.
+    legacy = stage1_scores_from_arm_metrics(arm_metrics)
+    assert legacy[0].insufficient
+    assert np.isnan(legacy[0].p_value)
+
+
+def test_stage1_min_gws_guard_and_pairing() -> None:
+    arm_metrics = _metrics_frame()
+    short = _by_gw_frame({"control": [0.25] * 7, "treatment": [0.2] * 7})
+    (score,) = stage1_scores_from_arm_metrics(arm_metrics, short, min_gws=8)
+    assert score.insufficient
+    assert score.effect == pytest.approx(0.05)
+    assert np.isnan(score.p_value)
+    # Only GWs present in both arms pair up (treatment missing GW 1).
+    gappy = _by_gw_frame({"control": [0.25] * 9, "treatment": [0.2] * 9}).filter(
+        ~((pl.col("arm") == "treatment") & (pl.col("gw") == 1))
+    )
+    (partial,) = stage1_scores_from_arm_metrics(arm_metrics, gappy, min_gws=9)
+    assert partial.insufficient
+    (ok,) = stage1_scores_from_arm_metrics(arm_metrics, gappy, min_gws=8)
+    assert not ok.insufficient
+
+
+def test_stage1_uses_the_selected_metric_only() -> None:
+    arm_metrics = _metrics_frame()
+    other = _by_gw_frame(
+        {"control": [0.25] * 10, "treatment": [0.9] * 10}, metric="rps"
+    )
+    (score,) = stage1_scores_from_arm_metrics(arm_metrics, other)
+    assert score.insufficient  # no brier_60 rows -> nothing paired
+
+
+@settings(max_examples=30, deadline=None)
+@given(
+    delta=st.floats(min_value=0.02, max_value=0.2),
+    seed=st.integers(min_value=0, max_value=1000),
+    n=st.integers(min_value=8, max_value=30),
+)
+def test_stage1_effect_sign_follows_series_mean(
+    delta: float, seed: int, n: int
+) -> None:
+    arm_metrics = _metrics_frame(arms=["control", "up", "down"], values=[0.3, 0.2, 0.4])
+    base = [0.3 + e for e in _noise(n, seed)]
+    by_gw = _by_gw_frame(
+        {
+            "control": base,
+            "up": [b - delta for b in base],
+            "down": [b + delta for b in base],
+        }
+    )
+    scores = {s.arm: s for s in stage1_scores_from_arm_metrics(arm_metrics, by_gw)}
+    assert scores["up"].effect == pytest.approx(delta)
+    assert scores["down"].effect == pytest.approx(-delta)
+    assert scores["up"].effect > 0 > scores["down"].effect
 
 
 def test_stage1_scores_edge_cases() -> None:
@@ -271,6 +394,18 @@ def test_exp_run_e2e_schema_cache_and_resume(tmp_path: Path) -> None:
     root = experiment_dir(data_dir, first.experiment_id)
     assert (root / "results" / "arm_metrics.parquet").is_file()
     assert (root / "results" / "screen.parquet").is_file()
+    by_gw = ArmMetricsByGwSchema.validate(
+        pl.read_parquet(root / "results" / "arm_metrics_by_gw.parquet")
+    )
+    assert set(by_gw["arm"]) == {"control", "treatment"}
+    assert set(by_gw["gw"]) == {1}  # the builder window is a single GW
+    # The one-GW window cannot be tested: explicit reason, no silent NaN p.
+    treated = first.screen.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert treated["stop_reason"] == "stage1_insufficient_gws"
+    assert treated["stage1_p"] is None
+    assert treated["stage1_effect"] is not None
+    for arm in ("control", "treatment"):
+        assert (root / "stage1" / f"arm={arm}" / "arm_metrics_by_gw.parquet").is_file()
     manifest = load_experiment_manifest(data_dir, first.experiment_id)
     assert manifest.stage1_n_sims == 40
     assert manifest.flavour == "ab"
@@ -343,6 +478,66 @@ def test_exp_run_resume_rebuilds_missing_screen(tmp_path: Path) -> None:
     TwoStageScreenSchema.validate(second.screen)
 
 
+def test_exp_run_resume_screens_on_stored_per_gw_series(tmp_path: Path) -> None:
+    """A resumed screen reads ``arm_metrics_by_gw.parquet`` (real p, no NaN)."""
+    data_dir = _league(tmp_path)
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="resume_series")
+    kwargs: dict[str, Any] = {
+        "evals_dir": evals,
+        "code_sha": _SHA,
+        "lockfile_hash": _LOCK,
+        "build_id": "build_resume_series",
+        "n_sims_override": 40,
+        "stage1_n_sims": 40,
+        "host": "test",
+        "submitted_by": "test",
+    }
+    first = run_experiment(data_dir, "resume_series", **kwargs)
+    results = experiment_dir(data_dir, first.experiment_id) / "results"
+    metric = first.arm_metrics.filter(pl.col("stage") == "components")
+    chosen = metric.filter(pl.col("metric") == "brier_60")
+    assert not chosen.is_empty()
+    control = [0.25 + e for e in _noise(12)]
+    synthetic = _by_gw_frame(
+        {"control": control, "treatment": [c - 0.05 for c in control]}
+    )
+    (results / "arm_metrics_by_gw.parquet").unlink()
+    synthetic.write_parquet(results / "arm_metrics_by_gw.parquet")
+    (results / "screen.parquet").unlink()
+    second = run_experiment(data_dir, "resume_series", **kwargs)
+    row = second.screen.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert row["stage1_p"] is not None
+    assert row["stage1_effect"] == pytest.approx(0.05)
+    assert row["stop_reason"] != "stage1_insufficient_gws"
+
+
+def test_exp_run_legacy_results_without_per_gw_series(tmp_path: Path) -> None:
+    """Experiments from before per-GW storage resume as 'insufficient'."""
+    data_dir = _league(tmp_path)
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="legacy_series")
+    kwargs: dict[str, Any] = {
+        "evals_dir": evals,
+        "code_sha": _SHA,
+        "lockfile_hash": _LOCK,
+        "build_id": "build_legacy_series",
+        "n_sims_override": 40,
+        "stage1_n_sims": 40,
+        "host": "test",
+        "submitted_by": "test",
+    }
+    first = run_experiment(data_dir, "legacy_series", **kwargs)
+    results = experiment_dir(data_dir, first.experiment_id) / "results"
+    (results / "arm_metrics_by_gw.parquet").unlink()
+    (results / "screen.parquet").unlink()
+    second = run_experiment(data_dir, "legacy_series", **kwargs)
+    row = second.screen.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert row["stop_reason"] == "stage1_insufficient_gws"
+
+
 def test_exp_run_resume_from_arm_markers(tmp_path: Path) -> None:
     data_dir = _league(tmp_path)
     evals = tmp_path / "evals"
@@ -404,6 +599,9 @@ def test_exp_run_partial_arm_marker_skip(tmp_path: Path) -> None:
     (root / "results" / "screen.parquet").unlink()
     (root / "stage1" / "arm=treatment" / "_SUCCESS").unlink()
     (root / "stage1" / "arm=treatment" / "arm_metrics.parquet").unlink(missing_ok=True)
+    (root / "stage1" / "arm=treatment" / "arm_metrics_by_gw.parquet").unlink(
+        missing_ok=True
+    )
     timing = root / "logs" / "timing.json"
     if timing.is_file():
         timing.unlink()
@@ -468,7 +666,19 @@ def test_assemble_and_write_stage1_helpers(tmp_path: Path) -> None:
             }
         )
     )
-    _write_stage1_results(data_dir, exp_id, assembled, screen)
+    assert _assemble_stage1_by_gw(data_dir, exp_id, ["control", "treatment"]) is None
+    gw = _by_gw_frame({"control": [0.25] * 3, "treatment": [0.2] * 3})
+    for arm in ("control", "treatment"):
+        stage1 = root / "stage1" / f"arm={arm}"
+        gw.filter(pl.col("arm") == arm).write_parquet(
+            stage1 / "arm_metrics_by_gw.parquet"
+        )
+    assembled_gw = _assemble_stage1_by_gw(data_dir, exp_id, ["control", "treatment"])
+    assert assembled_gw is not None
+    assert assembled_gw.height == 6
+    _write_stage1_results(data_dir, exp_id, assembled, screen, assembled_gw)
+    assert (root / "results" / "arm_metrics_by_gw.parquet").is_file()
+    assert _read_by_gw(root / "results") is not None
     assert (root / "results" / "arm_metrics.parquet").is_file()
     assert (root / "results" / "screen.parquet").is_file()
     # Second call is a no-op when both files exist.
