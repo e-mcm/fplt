@@ -1,6 +1,6 @@
 # Score model (Dixon–Coles) improvement programme
 
-**Status:** proposal (2026-12-01). **Tracker:** none yet (issues to be cut from §6).
+**Status:** proposal (2026-12-01). Decisions recorded 2026-12-01: the xG option (§2.2), the score-slot windows (§3.3) and the gate shape (§3.3). **Tracker:** none yet (issues to be cut from §5).
 **Builds on:**
 - `docs/design.md` §5.4 (`TeamScoreModel` row), §7.3 (component metrics);
 - `docs/eval-protocol.md` (windows, written keeps, SPA/MCS budget);
@@ -42,7 +42,7 @@ Code: `src/fplt/models/components/score/dixon_coles.py`. Production score node: 
 | # | Change | Status | Evidence | Cost |
 |---|---|---|---|---|
 | 2.1 | Two timescales: long memory for HA, ρ and long-run ratings; short memory for form | Built (`dixon_coles_twoscale`), sweep pending | Practitioner standard; Ley et al. (2019) tune the decay half-life as a key parameter | Run sweep |
-| 2.2 | Fit on xG as well as goals | **Decision proposed below** | Brechot & Flepp (2020); Wheatcroft (2020a, b); FiveThirtyEight SPI | S |
+| 2.2 | Fit on xG as well as goals | **Decided: blended target (A)**; source coverage to verify | Brechot & Flepp (2020); Wheatcroft (2020a, b); FiveThirtyEight SPI | S |
 | 2.3 | State-space ratings (random walk, filtered) | New | Rue & Salvesen (2000); Owen (2011); Koopman & Lit (2015); Macrì-Demartino et al. (2025) | L |
 | 2.4 | Promoted-team prior plus effective-weight shrink | New | Weakness 1–2 above | S |
 | 2.5 | Lineup-aware strength (scale attack by available xG involvement) | New | Uses predicted XI and involvement shares already in the pipeline | M |
@@ -68,7 +68,7 @@ Three options were considered:
 - The best-known public club rating, FiveThirtyEight's SPI, used a **blend** of adjusted goals, shot-based xG, non-shot xG and raw goals, not xG alone.
 - **I found no peer-reviewed head-to-head of A vs B vs C inside a Dixon–Coles framework.** The choice among them has to be settled on our own data.
 
-**Recommendation: A now, C later as part of 2.3.**
+**Decision (2026-12-01): A now, C later as part of 2.3.**
 
 - **A nests both production and B.** α = 0 is today's model and α = 1 is pure xG, so a single α sweep answers both "does xG help?" and "how much?". Pure xG drops real, persistent finishing and goalkeeping effects (the best attacks over-perform xG for years), so we shouldn't assume α = 1.
 - **A is exactly nested, so it's testable.** With the objective below, α = 0 gives the same argmax as today, so an equivalence test against `dixon_coles` is possible:
@@ -82,11 +82,21 @@ Three options were considered:
 - **α and ξ interact.** xG is less noisy than goals, so the best memory with xG is probably shorter (the usual signal-to-noise and Kalman-gain argument). Sweep α × ξ, or α × `xi_team` on the twoscale kind, rather than α alone.
 
 **Specification for A** (new opt-in param, e.g. `xg_target_blend`, default 0 so existing spec hashes are unchanged):
-- **Source:** `understat_team_matches.xg` (`available_at = kickoff + 3h`, the same PIT gate as results). It includes penalties (≈0.76 xG each) and there is no team-level npxG staged. v1 uses xG with penalties; npxG plus a separate penalty rate is a follow-up.
-- **Join:** Understat `match_id` → `fixture_id` via (season, team_key, kickoff date). Add a coverage diagnostic, per the "hard investigation → utility" rule.
-- **Missing xG:** the row falls back to goals (effective α = 0) and is counted in a per-fit coverage stat. Coverage must be reported by season so a "win" can't come from coverage differences.
+- **Sources.** Understat has been unavailable for an extended period, so we can't assume `understat_team_matches` is populated. Candidate sources, in order of preference:
+
+  | Source | Seasons | Status | Notes |
+  |---|---|---|---|
+  | **Opta team xG** = sum of `player_fixture_stats.expected_goals` over a team's players in a fixture | 2022-23 onward (vaastav history + FPL API live capture) | Staged, captured every GW; no Understat dependency | Same source `involvement_xg` prefers. Excludes own goals (correct for a "chances created" target). xG against = the opponent's sum. Includes penalties. |
+  | Understat `understat_team_matches.xg` | Up to 2014-15 onward, **if captured** | Unknown: check staged row counts per season and `status/understat_unavailable.json` (`ops-runbook.md`) | Join `match_id` → `fixture_id` via (season, team_key, kickoff date). Includes penalties; no team npxG staged. |
+  | Shots-based proxy from football-data E0 CSVs (`HS`/`AS`/`HST`/`AST`) | Many seasons back | In write-once raw only; **not staged** | Needs a new staged table + pandera schema with `available_at` (AGENTS.md §2). Proxy = a·SoT + b·(shots − SoT), coefficients fitted PIT on earlier seasons. Wheatcroft (2020a) supports shots carrying information beyond goals. |
+
+  **v1 uses Opta team xG.** Understat is an optional secondary only if the coverage check shows complete seasons; a source must be complete per season, never mixed within one. The shots proxy is a follow-up, and only worth it if 2.2 shows a gain and we want the long-history window for it.
+- **Penalties:** both xG sources include penalties (≈0.76 xG each). v1 accepts that; non-penalty xG plus a separate penalty rate is a follow-up.
+- **PIT:** Opta xG on `player_fixture_stats` shares the result rows' `available_at` (kickoff + 3h for vaastav history; the `data_checked` capture for live FPL API rows), so it is never visible before the goals it sits beside.
+- **Missing xG:** the row falls back to goals (effective α = 0) and is counted in a per-fit coverage stat. Coverage must be reported by season so a "win" can't come from coverage differences. Before 2022-23 every row falls back, which is harmless at today's decay: a fit at 2023-24 GW1 puts almost all its weight on 2022-23.
+- **Coverage diagnostic first** (per the "hard investigation → utility" rule): per season, the share of PL fixtures with complete team xG from each source, and the agreement between sources where they overlap.
 - **Scoring:** always against **actual** goals. xG is never a target in evaluation.
-- **Open question:** how far back our staged Understat team xG goes (Understat itself covers 2014-15 onward). This decides the development window in §3.3.
+- **Window consequence:** with Opta only, 2.2 can't use the long-history development window in §3.3. See the xG row there.
 
 ### 2.3 State-space sketch
 
@@ -114,9 +124,9 @@ Three options were considered:
 
 Score at H = 1 (headline) and H = 4 and 8. State-space and decay changes differ most at longer leads, and the planner uses up to H = 10.
 
-### 3.3 Windows (needs sign-off: departs from the `eval-protocol.md` §1.1 default map)
+### 3.3 Windows and gate (decided 2026-12-01: departs from the `eval-protocol.md` §1.1 default map for score-slot levers)
 
-A score-slot change only needs fixture results (and xG for 2.2), which go back far beyond the FPL-snapshot era. ~380 matches a season is too few to separate close team-strength models, so screen on many seasons:
+A score-slot change that only needs fixture results can be screened far beyond the FPL-snapshot era. ~380 matches a season is too few to separate close team-strength models, so screen on many seasons:
 
 | Role | Seasons | Use |
 |---|---|---|
@@ -124,7 +134,11 @@ A score-slot change only needs fixture results (and xG for 2.2), which go back f
 | Confirmation | 2023-24, 2024-25 | Written keep/drop on the score slot; no re-selection |
 | Holdout | 2025-26 | Selected arm only (`fplt-experiments.md` §8 rule) |
 
-Downstream, the selected arm goes through the full layered pipeline on the confirmation seasons. Player RMSE on the decision-relevant pool and season points act as a **non-inferiority** check, not a superiority gate. A score-model tweak can't move season points detectably, and the twoscale proposal's current primary gate (`season_points` on holdout) is very likely underpowered.
+**Exception: levers that need data only available recently** (e.g. 2.2 with Opta team xG from 2022-23). Use development 2023-24, confirmation 2024-25 and holdout 2025-26, with a disjoint GW split inside a season if more confirmation capacity is needed (`eval-protocol.md` §1). Expect lower power; the noise-floor run (§3.4) says how small an effect this window can confirm. If that's too coarse, the staged shots proxy (2.2) restores the long window.
+
+**Gate.** Superiority on the score slot (scoreline log-loss headline, §3.1) on development and confirmation. Then the selected arm goes through the full layered pipeline on the confirmation seasons, with player RMSE on the decision-relevant pool and season points as a **non-inferiority** check, not a superiority gate. A score-model tweak can't move season points detectably, so the twoscale proposal's current primary gate (`season_points` on holdout) is to be replaced (§5 step 4).
+
+`eval-protocol.md` gets a "score-slot levers" row recording these windows and this gate in the PR for §5 step 3, the first that uses them.
 
 ### 3.4 Statistics
 
@@ -152,7 +166,7 @@ Downstream, the selected arm goes through the full layered pipeline on the confi
 3. Score-only `fplt exp component` mode over long history; noise-floor run per §3.4.
 4. Re-run the twoscale sweep under §3 (update `2026-27-gw13-dc-twoscale.yaml` windows and gates).
 5. Promoted-team prior plus effective-weight shrink (2.4): diagnostic first, then opt-in param.
-6. xG blended target (2.2): coverage diagnostic and join, then opt-in param, then α × ξ sweep.
+6. xG blended target (2.2): team-xG coverage diagnostic (Opta sums, Understat if present), then opt-in param, then α × ξ sweep on the recent-data window (§3.3 exception).
 7. State-space kind (2.3), with xG as an optional second observation.
 8. Later, depending on 1–7: lineup-aware strength (2.5), HA (2.6), market in likelihood (2.8), rating uncertainty into the MC (2.9), count distribution (2.7).
 
@@ -160,10 +174,12 @@ Each step is one or more small PRs (schema → producer → wiring) with tests, 
 
 ## 6. Open questions
 
-1. **Windows (§3.3):** OK to use a long-history development window and confirmation seasons for score-slot levers, departing from the `eval-protocol.md` default map? If yes, `eval-protocol.md` gets a "score-slot levers" row.
-2. **Gate shape:** score-slot superiority (scoreline log-loss) + downstream non-inferiority (player RMSE, season points) instead of a season-points superiority gate?
-3. **xG source coverage:** how many seasons of `understat_team_matches` are staged, and should FPL/Opta team xG (2022-23 onward) be a second source?
-4. **Penalties:** accept xG-with-penalties for v1 of 2.2?
+Resolved 2026-12-01: xG option A (§2.2), long-history score-slot windows (§3.3), and the score-slot superiority + downstream non-inferiority gate (§3.3).
+
+Still open:
+1. **Understat coverage:** Understat has been down for a while. How many complete seasons of `understat_team_matches` are staged, if any? This decides whether it's a usable secondary source; v1 doesn't depend on it.
+2. **Shots proxy:** stage football-data `HS`/`AS`/`HST`/`AST` (new table + schema) so xG-type levers can use the long-history window? Decide after the first 2.2 result.
+3. **Penalties:** accept xG-with-penalties for v1 of 2.2 (proposed: yes)?
 
 ## References
 
