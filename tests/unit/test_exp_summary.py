@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import polars as pl
@@ -10,6 +11,7 @@ import pytest
 
 from fplt.backtest.component_experiment import CacheStats
 from fplt.backtest.exp_run import ExpRunResult, decide_and_summarise
+from fplt.backtest.exp_summary import render_summary
 from fplt.loop.config import LoopConfig
 from fplt.schemas.manifests import ExperimentVerdict
 from fplt.store.experiments import write_experiment_results
@@ -130,3 +132,42 @@ def test_summary_md_is_write_once(tmp_path: Path) -> None:
     _run(tmp_path, None)
     with pytest.raises(FileExistsError):
         write_experiment_results(tmp_path, helpers._EXP, summary_md="again")
+
+
+def test_stage2_skip_writes_stage1_summary_once_without_verdict(
+    tmp_path: Path,
+) -> None:
+    """#601: no stage-2 measure → stage-1 summary, no verdict, no simulation."""
+    helpers._setup(tmp_path, None)
+    result = dataclasses.replace(
+        _result(helpers._screen(["treatment"])),
+        screen_metric="components/scoreline_logloss",
+        stage2_skip_reason="proposal declares no stage-2 (decision / season) measure",
+    )
+    assert decide_and_summarise(tmp_path, result, loop=LoopConfig()) is None
+    root = _results(tmp_path)
+    assert not (root / "verdict.json").exists()
+    text = (root / "summary.md").read_text()
+    assert "Screen metric: `components/scoreline_logloss`." in text
+    assert "- Stage 2 not run: proposal declares no stage-2" in text
+    assert "**NO VERDICT** (stage-1 screen only)" in text
+    assert "## Caveats" in text
+    # Re-running keeps the write-once summary instead of raising.
+    assert decide_and_summarise(tmp_path, result, loop=LoopConfig()) is None
+    assert (root / "summary.md").read_text() == text
+
+
+def test_summary_records_screen_metric_on_full_path(tmp_path: Path) -> None:
+    helpers._setup(tmp_path, {("treatment", "primary"): helpers._series(0.8, 1)})
+    result = dataclasses.replace(
+        _result(helpers._screen(["treatment"])), screen_metric="components/brier_60"
+    )
+    assert decide_and_summarise(tmp_path, result, loop=LoopConfig()) is not None
+    text = (_results(tmp_path) / "summary.md").read_text()
+    assert "Screen metric: `components/brier_60`." in text
+
+
+def test_render_summary_without_outcome_defaults_reason() -> None:
+    text = render_summary(helpers._manifest(), helpers._screen(["treatment"]), None)
+    assert "- Stage 2 not run: stage 1 only." in text
+    assert "Screen metric" not in text

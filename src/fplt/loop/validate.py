@@ -168,6 +168,7 @@ def validate_proposal(
     7. not a duplicate vs the idea register (unless ``rerun_reason``)
     8. gates convert to a frozen ``DecisionSpec`` (e.g. a superiority proposal
        needs a primary metric)
+    9. a ``component:<slot>`` gate metric is one the slot emits (#601)
 
     Args:
         proposal: Validated proposal document.
@@ -246,6 +247,8 @@ def validate_proposal(
     except ValueError as exc:
         issues.append(ValidationIssue(rule="decision", message=str(exc)))
 
+    issues.extend(stage1_gate_metric_issues(proposal))
+
     from fplt.backtest.component_experiment import parse_component_window
 
     screening = {proposal.windows.primary}
@@ -295,6 +298,40 @@ def validate_proposal(
         issues=tuple(issues),
         pipeline_hashes=tuple(hashes),
     )
+
+
+def stage1_gate_metric_issues(proposal: ProposalSpec) -> list[ValidationIssue]:
+    """Reject ``component:<slot>`` gate metrics the slot does not emit (#601).
+
+    The stage-1 gate picks the screen metric, and a metric with no values
+    fails the run, so catch typos at validate time. Only slots with a known
+    metric list (``score``) are checked.
+
+    Args:
+        proposal: Validated proposal document.
+
+    Returns:
+        One ``stage1_gate_metric`` issue per unknown metric.
+    """
+    from fplt.backtest.component_experiment import SCORE_SLOT_METRICS
+
+    emitted: dict[str, tuple[str, ...]] = {"score": SCORE_SLOT_METRICS}
+    issues: list[ValidationIssue] = []
+    for gate in proposal.gates.gates:
+        stage = gate.stage.strip()
+        slot = stage.split(":", 1)[1] if stage.startswith("component:") else None
+        known = emitted.get(slot) if slot is not None else None
+        if known is not None and gate.metric not in known:
+            issues.append(
+                ValidationIssue(
+                    rule="stage1_gate_metric",
+                    message=(
+                        f"gate {stage!r} metric {gate.metric!r} is not emitted by "
+                        f"the {slot} slot ({', '.join(known)})"
+                    ),
+                )
+            )
+    return issues
 
 
 def validate_proposal_path(
@@ -407,6 +444,7 @@ __all__ = [
     "intervention_stage",
     "iter_proposal_specs",
     "parse_proposal_filename",
+    "stage1_gate_metric_issues",
     "stage_rank",
     "validate_proposal",
     "validate_proposal_path",

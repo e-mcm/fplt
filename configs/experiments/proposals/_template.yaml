@@ -9,6 +9,10 @@
 # measures: stage at or after the intervention point (cheap stages first)
 # expected_effect: direction + rough size on the primary measure
 # gates: decision type + stage gates (frozen at submit)
+#   The first stage gate with stage component:<slot> or prediction picks the
+#   stage-1 screen metric (missing values fail the run; no stage-1 gate =
+#   default metric list). Stage 2 runs only if a measure has stage decision or
+#   season; a score slot whose measures are all component:score runs score-only.
 # est_cost_minutes: GHA-minutes estimate for budget checks
 # rerun_reason: set only when deliberately re-running an equivalent pipeline_hash
 

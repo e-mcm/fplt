@@ -18,6 +18,7 @@ from fplt.loop.validate import (
     intervention_stage,
     iter_proposal_specs,
     parse_proposal_filename,
+    stage1_gate_metric_issues,
     stage_rank,
     validate_proposal,
     validate_proposal_path,
@@ -531,3 +532,57 @@ def test_validate_flags_gates_that_cannot_freeze_a_decision(tmp_path: Path) -> N
     assert not result.ok
     assert [i.rule for i in result.issues] == ["decision"]
     assert "primary" in result.issues[0].message
+
+
+def _score_gates(*metrics: str) -> dict[str, Any]:
+    return {
+        "type": "superiority",
+        "primary": {"stage": "season", "metric": "season_points", "window": "holdout"},
+        "gates": [{"stage": "component:score", "metric": m} for m in metrics],
+    }
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "rps",
+        "logloss",
+        "brier_cs_home",
+        "brier_cs_away",
+        "scoreline_logloss",
+        "goals_logloss_home",
+        "goals_logloss_away",
+        "total_goals_rps",
+    ],
+)
+def test_stage1_gate_metric_accepts_score_slot_metrics(metric: str) -> None:
+    proposal = ProposalSpec.model_validate(_payload(gates=_score_gates(metric)))
+    assert stage1_gate_metric_issues(proposal) == []
+
+
+def test_stage1_gate_metric_rejects_unknown_score_metric(tmp_path: Path) -> None:
+    """#601: a typo'd score gate metric would fail the run; catch it here."""
+    result = _validate(
+        _payload(gates=_score_gates("scoreline_logloss", "scoreline_loglos")),
+        register_path=_empty_register(tmp_path),
+    )
+    issues = [i for i in result.issues if i.rule == "stage1_gate_metric"]
+    assert len(issues) == 1
+    assert "'scoreline_loglos'" in issues[0].message
+    assert "score slot" in issues[0].message
+    assert not result.ok
+
+
+def test_stage1_gate_metric_ignores_unchecked_slots_and_stages() -> None:
+    """Slots without a known metric list, and non-component gates, pass."""
+    gates = {
+        "type": "superiority",
+        "primary": {"stage": "season", "metric": "season_points", "window": "holdout"},
+        "gates": [
+            {"stage": "component:minutes", "metric": "anything"},
+            {"stage": "prediction", "metric": "mean_rps"},
+            {"stage": "season", "metric": "season_points"},
+        ],
+    }
+    proposal = ProposalSpec.model_validate(_payload(gates=gates))
+    assert stage1_gate_metric_issues(proposal) == []

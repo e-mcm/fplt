@@ -73,6 +73,9 @@ STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("prediction", "mean_log_score"),
 )
 
+ScreenMetric = tuple[str, str]
+"""``(arm_metrics stage, metric)`` a proposal's stage-1 gate declares (#601)."""
+
 
 @dataclass(frozen=True)
 class ExpRunResult:
@@ -92,6 +95,10 @@ class ExpRunResult:
         default_factory=dict[str, ModelSpec], repr=False
     )
     """Arm label (``control`` included) to the ``ModelSpec`` stage 2 simulates."""
+    screen_metric: str | None = None
+    """``stage/metric`` stage 1 screened on (``None`` when nothing was scored)."""
+    stage2_skip_reason: str | None = None
+    """Why stage 2 is skipped (no stage-2 measure declared); ``None`` runs it."""
 
 
 def eval_window_label(spec: EvalSpec) -> str:
@@ -153,11 +160,13 @@ def stage1_scores_from_arm_metrics(
     control_arm: str = CONTROL_ARM,
     margin: float = 0.0,
     min_gws: int = 8,
+    screen_metric: ScreenMetric | None = None,
 ) -> list[ArmStageScore]:
     """Derive stage-1 ``ArmStageScore`` rows from paired per-GW series.
 
-    The aggregate ``arm_metrics`` only picks the screening metric (first of
-    ``_STAGE1_METRIC_CANDIDATES`` with values). The test itself runs on
+    The aggregate ``arm_metrics`` only picks the screening metric: the declared
+    ``screen_metric`` when given, else the first of ``STAGE1_METRIC_CANDIDATES``
+    with values. The test itself runs on
     ``arm_metrics_by_gw``: per deadline ``d_t = control − treatment`` (every
     candidate is a loss, lower is better, so positive means treatment better),
     inner-joined on ``(season, gw)``, then HAC via ``scores_from_paired_series``.
@@ -171,16 +180,19 @@ def stage1_scores_from_arm_metrics(
         control_arm: Control arm label.
         margin: Pre-declared superiority margin.
         min_gws: Minimum paired GWs required to test an arm.
+        screen_metric: Declared ``(stage, metric)`` to screen on; never
+            replaced by a fallback.
 
     Returns:
         One score per treatment arm that has an aggregate value.
 
     Raises:
-        ValueError: No stage-1 metric, or the control arm is missing.
+        ValueError: No stage-1 metric, the declared ``screen_metric`` has no
+            values, or the control arm is missing.
     """
     if arm_metrics.is_empty():
         return []
-    stage, metric, frame = _pick_stage1_metric_frame(arm_metrics)
+    stage, metric, frame = _pick_stage1_metric_frame(arm_metrics, screen_metric)
     control_rows = frame.filter(pl.col("arm") == control_arm)
     if control_rows.is_empty():
         raise ValueError(
@@ -340,6 +352,8 @@ def execute_stage1(
     lockfile_hash: str | None = None,
     submitted_by: str = "exp-run",
     host: str | None = None,
+    screen_metric: ScreenMetric | None = None,
+    score_only: bool = False,
 ) -> ExpRunResult:
     """Run (or resume) the stage-1 screen for an already-submitted experiment.
 
@@ -360,9 +374,16 @@ def execute_stage1(
         manifest_build_id: ``build_id`` frozen on the manifest, if any.
         n_sims_override: Absolute sim count (tests); wins over screening rules.
         code_sha / lockfile_hash / submitted_by / host: Fingerprint and labels.
+        screen_metric: Declared ``(stage, metric)`` to screen on (proposal
+            stage-1 gate); ``None`` uses ``STAGE1_METRIC_CANDIDATES``. An
+            ``screen.parquet`` already on disk is kept (write-once).
+        score_only: Fit only the score slot (``run_component_experiment``).
 
     Returns:
-        Measure tables, skipped arms and cache stats.
+        Measure tables, skipped arms, cache stats and the screened metric.
+
+    Raises:
+        ValueError: The declared ``screen_metric`` has no values.
     """
     arm_names = (CONTROL_ARM, *labels)
     arm_models = resolve_arm_models(
@@ -385,7 +406,9 @@ def execute_stage1(
                 TwoStageScreenSchema.validate(pl.read_parquet(existing_screen))
             )
         else:
-            screen = _screen_from_metrics(arm_metrics, _read_by_gw(results_root))
+            screen = _screen_from_metrics(
+                arm_metrics, _read_by_gw(results_root), screen_metric
+            )
             write_experiment_results(data_dir, exp_id, screen=screen)
         logger.info("exp run %s resume: results already on disk", exp_id)
         return ExpRunResult(
@@ -399,13 +422,14 @@ def execute_stage1(
             production_n_sims=production_n_sims,
             resumed=True,
             arm_models=arm_models,
+            screen_metric=_screened_label(arm_metrics, screen_metric),
         )
 
     completed = [a for a in arm_names if is_stage1_arm_complete(data_dir, exp_id, a)]
     if len(completed) == len(arm_names):
         arm_metrics = _assemble_stage1_metrics(data_dir, exp_id, arm_names)
         by_gw = _assemble_stage1_by_gw(data_dir, exp_id, arm_names)
-        screen = _screen_from_metrics(arm_metrics, by_gw)
+        screen = _screen_from_metrics(arm_metrics, by_gw, screen_metric)
         _write_stage1_results(data_dir, exp_id, arm_metrics, screen, by_gw)
         return ExpRunResult(
             batch_id=batch_id,
@@ -418,6 +442,7 @@ def execute_stage1(
             production_n_sims=production_n_sims,
             resumed=True,
             arm_models=arm_models,
+            screen_metric=_screened_label(arm_metrics, screen_metric),
         )
 
     cache_build = build_id if build_id is not None else "local"
@@ -441,6 +466,7 @@ def execute_stage1(
         stage1_n_sims=stage1_n_sims,
         skip_submit=True,
         arm_labels=labels,
+        score_only=score_only,
     )
     arm_metrics = scored.arm_metrics
     by_gw = scored.arm_metrics_by_gw
@@ -456,7 +482,7 @@ def execute_stage1(
             arm_metrics=rows if not rows.is_empty() else None,
             arm_metrics_by_gw=gw_rows if not gw_rows.is_empty() else None,
         )
-    screen = _screen_from_metrics(arm_metrics, by_gw)
+    screen = _screen_from_metrics(arm_metrics, by_gw, screen_metric)
     # Component experiment already wrote arm_metrics; add screen only.
     write_experiment_results(data_dir, exp_id, screen=screen)
     return ExpRunResult(
@@ -471,6 +497,7 @@ def execute_stage1(
         resumed=False,
         phases=dict(scored.phases),
         arm_models=arm_models,
+        screen_metric=_screened_label(arm_metrics, screen_metric),
     )
 
 
@@ -500,7 +527,9 @@ def decide_and_summarise(
         loop: Loop config (tests).
 
     Returns:
-        The decision, or ``None`` when a verdict already exists on disk.
+        The decision, or ``None`` when a verdict already exists on disk or
+        ``result.stage2_skip_reason`` is set (then only a stage-1
+        ``summary.md`` is written, once).
     """
     exp_id = result.experiment_id
     results = experiment_dir(data_dir, exp_id) / "results"
@@ -508,6 +537,19 @@ def decide_and_summarise(
         logger.info("exp run %s: verdict already written, skipping stage 2", exp_id)
         return None
     manifest = load_experiment_manifest(data_dir, exp_id)
+    if result.stage2_skip_reason is not None:
+        reason = result.stage2_skip_reason
+        logger.info("exp run %s: skipping stage 2: %s", exp_id, reason)
+        if not (results / "summary.md").is_file():
+            summary = render_summary(
+                manifest,
+                result.screen,
+                None,
+                screen_metric=result.screen_metric,
+                stage2_skip_reason=reason,
+            )
+            write_experiment_results(data_dir, exp_id, summary_md=summary)
+        return None
     producer: DecisionSeriesProducer | None = None
     chosen = scorer
     if chosen is None and result.arm_models:
@@ -529,19 +571,38 @@ def decide_and_summarise(
         rows = producer.per_unit_rows()
         if not rows.is_empty() and not (results / "per_unit.parquet").is_file():
             write_experiment_results(data_dir, exp_id, per_unit=rows)
-    summary = render_summary(manifest, result.screen, outcome)
+    summary = render_summary(
+        manifest, result.screen, outcome, screen_metric=result.screen_metric
+    )
     write_experiment_results(data_dir, exp_id, summary_md=summary)
     return outcome
 
 
+def _metric_frame(arm_metrics: pl.DataFrame, stage: str, metric: str) -> pl.DataFrame:
+    """Rows for ``stage/metric`` (empty when absent or every value is null)."""
+    frame = arm_metrics.filter(
+        (pl.col("stage") == stage) & (pl.col("metric") == metric)
+    )
+    if frame["value"].drop_nulls().len() == 0:
+        return frame.clear()
+    return frame
+
+
 def _pick_stage1_metric_frame(
-    arm_metrics: pl.DataFrame,
+    arm_metrics: pl.DataFrame, screen_metric: ScreenMetric | None = None
 ) -> tuple[str, str, pl.DataFrame]:
+    if screen_metric is not None:
+        stage, metric = screen_metric
+        frame = _metric_frame(arm_metrics, stage, metric)
+        if frame.is_empty():
+            raise ValueError(
+                f"declared stage-1 screen metric {stage}/{metric} has no values "
+                "in arm_metrics (no fallback for a declared gate metric)"
+            )
+        return stage, metric, frame
     for stage, metric in STAGE1_METRIC_CANDIDATES:
-        frame = arm_metrics.filter(
-            (pl.col("stage") == stage) & (pl.col("metric") == metric)
-        )
-        if not frame.is_empty() and frame["value"].drop_nulls().len() > 0:
+        frame = _metric_frame(arm_metrics, stage, metric)
+        if not frame.is_empty():
             return stage, metric, frame
     raise ValueError(
         "arm_metrics has no stage-1 metric among "
@@ -549,11 +610,25 @@ def _pick_stage1_metric_frame(
     )
 
 
+def _screened_label(
+    arm_metrics: pl.DataFrame, screen_metric: ScreenMetric | None
+) -> str | None:
+    """``stage/metric`` stage 1 screens on, or ``None`` with no metrics."""
+    if arm_metrics.is_empty():
+        return None
+    stage, metric, _ = _pick_stage1_metric_frame(arm_metrics, screen_metric)
+    return f"{stage}/{metric}"
+
+
 def _screen_from_metrics(
-    arm_metrics: pl.DataFrame, by_gw: pl.DataFrame | None = None
+    arm_metrics: pl.DataFrame,
+    by_gw: pl.DataFrame | None = None,
+    screen_metric: ScreenMetric | None = None,
 ) -> pl.DataFrame:
     min_gws = load_loop_config().stage1_min_gws
-    scores = stage1_scores_from_arm_metrics(arm_metrics, by_gw, min_gws=min_gws)
+    scores = stage1_scores_from_arm_metrics(
+        arm_metrics, by_gw, min_gws=min_gws, screen_metric=screen_metric
+    )
     short = [s.arm for s in scores if s.insufficient]
     if short:
         logger.warning(
@@ -647,6 +722,7 @@ def _write_stage1_results(
 
 __all__ = [
     "ExpRunResult",
+    "ScreenMetric",
     "decide_and_summarise",
     "eval_window_label",
     "run_experiment",

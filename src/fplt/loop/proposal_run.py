@@ -8,16 +8,23 @@ windows and ``DecisionSpec``) and runs the shared stage-1 component screen.
 Stage 1 screens one layered component, so a proposal that intervenes at the
 planner, policy or data level is rejected until per-GW decision series exist
 (#494): it can only be judged at stage 2.
+
+Stages are inferred from the existing proposal fields (#601): the first
+``component:<slot>`` / ``prediction`` gate picks the stage-1 screen metric; a
+score-slot proposal whose measures are all ``component:score`` runs score-only;
+a proposal with no ``decision`` / ``season`` measure skips stage 2.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 from pathlib import Path
 
 import yaml
 
 from fplt.backtest.component_experiment import model_for_pipeline
-from fplt.backtest.exp_run import ExpRunResult, execute_stage1
+from fplt.backtest.exp_run import ExpRunResult, ScreenMetric, execute_stage1
 from fplt.backtest.experiment_speed import production_n_sims_from_params
 from fplt.loop.config import load_loop_config
 from fplt.loop.ideas import BaseLoader, load_proposal_spec
@@ -26,7 +33,10 @@ from fplt.loop.validate import default_proposals_dir, intervention_stage
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_ideas import ProposalSpec
 
+logger = logging.getLogger(__name__)
+
 _PROPOSAL_KEYS = frozenset({"hypothesis", "intervention"})
+_STAGE2_STAGES = frozenset({"decision", "season"})
 
 
 def resolve_proposal_path(ref: str, *, proposals_dir: Path | None = None) -> Path:
@@ -84,6 +94,44 @@ def component_slot(proposal: ProposalSpec) -> str:
     return stage.split(":", 1)[1]
 
 
+def stage1_screen_metric(proposal: ProposalSpec) -> ScreenMetric | None:
+    """Return the ``(arm_metrics stage, metric)`` the stage-1 gate declares.
+
+    The first gate entry whose ``stage`` is ``component:<slot>`` (arm_metrics
+    stage ``components``) or ``prediction`` wins. ``None`` (no stage-1 gate)
+    keeps the ``STAGE1_METRIC_CANDIDATES`` fallback.
+    """
+    for gate in proposal.gates.gates:
+        stage = gate.stage.strip()
+        if stage.startswith("component:"):
+            return "components", gate.metric
+        if stage == "prediction":
+            return "prediction", gate.metric
+    return None
+
+
+def is_score_only(proposal: ProposalSpec, slot: str) -> bool:
+    """Return whether stage 1 can fit the score slot alone.
+
+    True when the slot is ``score`` and every measure is ``component:score``,
+    so no other slot, prediction row or Monte Carlo is needed.
+    """
+    return slot == "score" and all(
+        m.stage.strip() == "component:score" for m in proposal.measures
+    )
+
+
+def stage2_skip_reason(proposal: ProposalSpec) -> str | None:
+    """Return why stage 2 is skipped, or ``None`` when a measure needs it.
+
+    Stage 2 simulates season decisions; it only answers ``decision`` /
+    ``season`` measures, so a proposal declaring neither stops after stage 1.
+    """
+    if any(m.stage.strip() in _STAGE2_STAGES for m in proposal.measures):
+        return None
+    return "proposal declares no stage-2 (decision / season) measure"
+
+
 def run_proposal_experiment(
     data_dir: Path,
     ref: str,
@@ -102,7 +150,8 @@ def run_proposal_experiment(
     """Submit (or resume) a proposal experiment and run its stage-1 screen.
 
     Re-running the same proposal resumes the same experiment: completed arms
-    are skipped and results already on disk are reused.
+    are skipped and results already on disk are reused. The screen metric,
+    score-only mode and stage-2 skip are inferred from the proposal (#601).
 
     Args:
         data_dir: Local data root (``fplt-lab`` mirror).
@@ -115,11 +164,13 @@ def run_proposal_experiment(
         proposals_dir / base_loader / specs: Registry overrides (tests).
 
     Returns:
-        Experiment id, measure tables, skipped arms and cache stats.
+        Experiment id, measure tables, skipped arms and cache stats, with
+        ``stage2_skip_reason`` set when no stage-2 measure is declared.
 
     Raises:
         FileNotFoundError: Proposal missing.
-        ValueError: The proposal cannot drive a component stage-1 screen.
+        ValueError: The proposal cannot drive a component stage-1 screen, or
+            its declared stage-1 gate metric has no values.
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
@@ -147,7 +198,10 @@ def run_proposal_experiment(
         stage1_n_sims=cheap_sims,
         production_n_sims=production_n_sims,
     )
-    return execute_stage1(
+    score_only = is_score_only(proposal, slot)
+    if score_only:
+        logger.info("proposal %s: score-only stage 1 (all measures score)", path.stem)
+    result = execute_stage1(
         data_dir,
         manifest.experiment_id,
         base=control.pipeline,
@@ -165,12 +219,18 @@ def run_proposal_experiment(
         lockfile_hash=lockfile_hash,
         submitted_by=submitted_by,
         host=host,
+        screen_metric=stage1_screen_metric(proposal),
+        score_only=score_only,
     )
+    return dataclasses.replace(result, stage2_skip_reason=stage2_skip_reason(proposal))
 
 
 __all__ = [
     "component_slot",
     "is_proposal_ref",
+    "is_score_only",
     "resolve_proposal_path",
     "run_proposal_experiment",
+    "stage1_screen_metric",
+    "stage2_skip_reason",
 ]
