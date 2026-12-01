@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.request import Request
 
 from fplt.automation.notify import notify
+from fplt.automation.runbook import OPS_03_WORKFLOW_FAILURE
 from fplt.data.remote import MAX_PRESIGN, Remote, lsf, presign_get, push
 from fplt.loop.exp_report import safe_render_report
 from fplt.settings import Settings, secret_value
@@ -161,7 +162,14 @@ def send_summary(
     except Exception as exc:  # noqa: BLE001 - degrade to text-only
         logger.warning("exp report link unavailable: %s", type(exc).__name__)
     try:
-        return notify(ntfy_url, title, rendered.text, post, click=link)
+        return notify(
+            ntfy_url,
+            title,
+            rendered.text,
+            post,
+            click=link,
+            runbook_anchor=OPS_03_WORKFLOW_FAILURE,
+        )
     except Exception as exc:  # noqa: BLE001 - caller falls back to the one-liner
         logger.warning("exp summary ntfy failed: %s", type(exc).__name__)
         return False
