@@ -57,6 +57,7 @@ def _seed(
     *,
     with_components: bool,
     with_timing: bool = False,
+    report_md: str | None = None,
 ) -> None:
     players = pl.DataFrame(
         {
@@ -299,6 +300,8 @@ def _seed(
         auto_build_id=False,
     ) as writer:
         writer.write_parquet("plans/plan.parquet", plan)
+        if report_md is not None:
+            writer.write_text("report.md", report_md)
     write_official_pointer(
         data_dir,
         season=_SEASON,
@@ -395,5 +398,74 @@ def test_this_week_app_smoke(
         else:
             captions = [str(item.value).lower() for item in app.caption]
             assert any("no timing" in value for value in captions)
+    finally:
+        get_settings.cache_clear()
+
+
+def _run_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    app = AppTest.from_file(str(_APP), default_timeout=15)
+    app.run()
+    return app
+
+
+def test_this_week_plan_report_sections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.unit.test_analysis_plan_report import REPORT
+
+    _seed(tmp_path, with_components=False, report_md=REPORT)
+    try:
+        app = _run_app(tmp_path, monkeypatch)
+        assert not app.exception, app.exception
+        assert any("plan report" in str(h.value).lower() for h in app.subheader)
+        expanders = {e.label: e for e in app.expander}
+        assert expanders["Horizon plan (per GW)"].proto.expanded
+        assert expanders["Decision explain"].proto.expanded
+        assert not expanders["Chip windows"].proto.expanded
+        assert set(expanders) >= {
+            "Why (fixture / involvement depth)",
+            "Forecast board",
+        }
+        assert [t.label for t in app.tabs] == ["GW 13", "GW 14"]
+        text = " ".join(str(m.value) for m in app.markdown)
+        assert "Baseline XI xPts (keep squad, C×2): —" in text
+        assert "allowed=3xc" in text
+    finally:
+        get_settings.cache_clear()
+
+
+def test_this_week_plan_report_missing_caption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path, with_components=False)
+    try:
+        app = _run_app(tmp_path, monkeypatch)
+        assert not app.exception, app.exception
+        captions = [str(c.value) for c in app.caption]
+        assert any("No report.md for plan run" in c for c in captions)
+        assert "Decision explain" not in {e.label for e in app.expander}
+    finally:
+        get_settings.cache_clear()
+
+
+def test_this_week_plan_report_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(
+        tmp_path,
+        with_components=False,
+        report_md="# 2026-27\n\n## Chip windows\n\nallowed=-\n",
+    )
+    try:
+        app = _run_app(tmp_path, monkeypatch)
+        assert not app.exception, app.exception
+        expanders = {e.label: e for e in app.expander}
+        assert "Horizon plan (per GW)" in expanders
+        assert len(app.tabs) == 0
+        text = " ".join(str(m.value) for m in app.markdown)
+        assert "No per-GW blocks" in text
+        assert "Not in this report." in text
     finally:
         get_settings.cache_clear()

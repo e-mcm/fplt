@@ -686,3 +686,25 @@ def test_loop_context_packs_loads_latest_per_gw(tmp_path: Path) -> None:
     ]
     (tmp_path / "runs" / "run=r3" / "context.md").unlink()
     assert store.loop_context_packs()[-1][1] == ""
+
+
+def test_plan_report_md_reads_local_report(tmp_path: Path) -> None:
+    store = DashboardStore(tmp_path)
+    run = tmp_path / "runs" / "run=r1"
+    run.mkdir(parents=True)
+    assert store.plan_report_md("r1") is None  # no file
+    (run / "report.md").write_text("# 2026-27\n", encoding="utf-8")
+    assert store.plan_report_md("r1") == "# 2026-27\n"
+    (run / "report.md").write_text("  \n", encoding="utf-8")
+    assert store.plan_report_md("r1") is None  # blank
+    (run / "report.md").write_bytes(b"\xff\xfe\x00bad")
+    assert store.plan_report_md("r1") is None  # undecodable
+
+
+def test_plan_report_md_rejects_unsafe_run_id(tmp_path: Path) -> None:
+    (tmp_path / "report.md").write_text("secret", encoding="utf-8")
+    (tmp_path / "runs").mkdir()
+    store = DashboardStore(tmp_path)
+    assert store.plan_report_md("") is None
+    assert store.plan_report_md("../x") is None
+    assert store.plan_report_md("a/b") is None
