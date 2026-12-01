@@ -40,8 +40,6 @@ vanilla DC (batch MLE unchanged).
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import numpy as np
 import polars as pl
 from scipy.optimize import minimize
@@ -242,9 +240,9 @@ class MatchScoreModel:
         if self._max_age_days is not None:
             # Hard cutoff: skip fixtures whose exp(-xi * age) weight we would
             # otherwise still compute. The newest match always stays.
-            newest = played["kickoff_time"].max()
+            window = pl.duration(milliseconds=int(self._max_age_days * 86_400_000))
             played = played.filter(
-                pl.col("kickoff_time") >= newest - timedelta(days=self._max_age_days)
+                pl.col("kickoff_time") >= pl.col("kickoff_time").max() - window
             )
         teams = sorted(
             set(played["team_h_key"].to_list()) | set(played["team_a_key"].to_list())
