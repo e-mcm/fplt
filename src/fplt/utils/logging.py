@@ -601,6 +601,15 @@ def reset_logging_for_tests() -> None:
         if name in {_HANDLER_NAME, _RUN_LOG_HANDLER_NAME, _OPS_LOG_HANDLER_NAME}:
             root.removeHandler(handler)
             handler.close()
+    # ``fplt.cli._configure_cli_logging`` attaches a process-wide stderr handler
+    # to the ``fplt`` logger. Left behind it points at a closed pytest stream,
+    # and its "--- Logging error ---" dump (raw message, unredacted) leaks into
+    # later tests that log under ``fplt.*``.
+    package = logging.getLogger("fplt")
+    for handler in list(package.handlers):
+        if getattr(handler, "_fplt_cli", False):
+            package.removeHandler(handler)
+            handler.close()
     _redaction_filter = None
     _context_filter = None
     _configured = False
