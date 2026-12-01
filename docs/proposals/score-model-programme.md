@@ -26,7 +26,7 @@ Code: `src/fplt/models/components/score/dixon_coles.py`. Production score node: 
 | Mean model | λ_home = attack_h · defence_a · HA, λ_away = attack_a · defence_h. HA multiplies the home side only. |
 | Likelihood | Independent Poisson log-pmf for each side plus log τ (Dixon–Coles low-score correction on 0-0, 1-0, 0-1, 1-1). Each match weighted by `w = exp(-ξ · days)`, where `days` is measured back from the **latest finished match**. |
 | Weights | ξ = 0.0065/day, a half-life of ≈107 **calendar** days, so the summer break counts as decay. At GW13 an August match weighs ≈0.5, last May ≈0.27, the start of last season ≈0.05, and two seasons back <0.01. Memory is effectively about one season, so `seasons_back: 4` hardly matters. Each team carries ≈20 matches of effective weight. |
-| Optimiser | scipy L-BFGS-B over `2·n_teams` ratings plus HA and ρ (both MLE'd when `fit_home_advantage` / `fit_rho`), box bounds (0.2, 3.0), HA (0.8, 2.0), ρ (−0.5, 0.5). **No analytic gradient**, so scipy uses finite differences: ≈50 likelihood evaluations per gradient. Synthetic benchmark (24 teams, 1,900 matches): ≈0.2 s and ≈900 evaluations per fit. |
+| Optimiser | scipy L-BFGS-B over `2·n_teams` ratings plus HA and ρ (both MLE'd when `fit_home_advantage` / `fit_rho`), box bounds (0.2, 3.0), HA (0.8, 2.0), ρ (−0.5, 0.5). Until #598 there was no analytic gradient, so scipy finite-differenced ≈50 coordinates per step (≈0.2 s, ≈900 evaluations per fit on a 24-team / 1,900-match benchmark). Since #598 the closed-form gradient is supplied (`jac=True`): ≈18 evaluations, ~44× faster, same fit to ~1e-6. |
 | Post-fit | Rescale so mean attack = 1, then shrink each team toward 1.0: `(n·r + k·1)/(n + k)`, with k = `new_team_prior_strength` (3) or `promoted_prior_strength` (8) for clubs absent from earlier seasons. |
 | Predict | Optional rest/congestion/form multipliers (off in production), then the joint grid with τ, then `market_cs_strength = 0.5` blends clean-sheet margins toward market λ while keeping the joint's 1X2. |
 
@@ -35,7 +35,7 @@ Code: `src/fplt/models/components/score/dixon_coles.py`. Production score node: 
 2. **The shrink uses raw match counts** (~150 over 4 seasons), not the effective weight (~20 matches). For established teams it does almost nothing. The twoscale docstring already flags this.
 3. **Calendar-day decay** treats the summer as 90+ days of lost information, even though no matches are played and squads change in steps.
 4. **Ratings ignore availability.** A side missing its main striker gets the same λ.
-5. **Finite-difference gradients** make each fit ~20–50× slower than it needs to be (§4).
+5. ~~**Finite-difference gradients** make each fit ~20–50× slower than it needs to be (§4).~~ Fixed by #598.
 
 ## 2. Candidate model changes
 
@@ -138,7 +138,7 @@ A score-slot change that only needs fixture results can be screened far beyond t
 
 **Gate.** Superiority on the score slot (scoreline log-loss headline, §3.1) on development and confirmation. Then the selected arm goes through the full layered pipeline on the confirmation seasons, with player RMSE on the decision-relevant pool and season points as a **non-inferiority** check, not a superiority gate. A score-model tweak can't move season points detectably, so the twoscale proposal's current primary gate (`season_points` on holdout) is to be replaced (§5 step 4).
 
-`eval-protocol.md` gets a "score-slot levers" row recording these windows and this gate in the PR for §5 step 3, the first that uses them.
+These windows and this gate are now standing protocol: `eval-protocol.md` §1.2.
 
 ### 3.4 Statistics
 
@@ -154,17 +154,16 @@ A score-slot change that only needs fixture results can be screened far beyond t
 
 ## 4. Compute
 
-- **Fit cost today:** ≈0.2 s. One walk-forward season ≈ 38 fits ≈ 8 s per arm, so a 50-arm × 7-season score-only sweep ≈ 13k fits ≈ 45 min on one core (minutes in parallel).
-- **Analytic gradient:** the gradient of the DC NLL is short closed-form numpy. Supplying `jac=` should cut each fit ~20–50× with no new dependency. It must pass an equivalence test (same ratings, HA and ρ to tolerance; `configs/evals/example_refactor_no_behaviour.yaml` pattern).
-- **Score-only mode for `fplt exp component`.** It already handles `component: score` with caching. Verify, and if needed add a mode that measures the score slot without fitting or simulating the other slots, so long-history screening doesn't pay for minutes, involvement or the MC.
+- **Fit cost:** was ≈0.2 s per fit; with the analytic gradient (#598) it is ≈7–30 ms, so DC fitting is no longer a bottleneck for score-slot sweeps.
+- **Score-only mode** (#596): `fplt exp component --score-only` fits only the score slot per arm and deadline, with no Monte Carlo, and runs on vaastav-era seasons. Proposals whose measures are all `component:score` use it automatically (#601), on multi-season windows such as `2017-18..2022-23` (#600).
 - **JAX: not now.** The DC fit isn't the bottleneck; the full-pipeline arms are. Reconsider if we adopt full Bayesian models (NumPyro), autodiff through a filter with many parameters, or batched `vmap` over (hyperparameter × as-of). A walk-forward refit is just a different weight mask over the same matches, so that batching is natural. If adopted: its own model kind, polars at the boundary, and an equivalence test against the scipy path.
 
 ## 5. Order of work
 
-1. Scoreline and goal-count log-loss metrics in `component_eval` (+ schema, design §7.3).
-2. Analytic gradient for `_neg_log_likelihood` (+ equivalence test).
-3. Score-only `fplt exp component` mode over long history; noise-floor run per §3.4.
-4. Re-run the twoscale sweep under §3 (update `2026-27-gw13-dc-twoscale.yaml` windows and gates).
+1. ✅ Scoreline and goal-count log-loss metrics (#589 / #594).
+2. ✅ Analytic gradient (#590 / #598).
+3. ✅ Score-only mode (#591 / #596); multi-season windows (#600); stage-1 screen on the proposal's declared gate metric, auto score-only, stage 2 skipped when not declared (#601); protocol in `eval-protocol.md` §1.2.
+4. Re-run the half-life and two-timescale sweeps under §3: `2026-27-gw13-dc-halflife-long` and `2026-27-gw13-dc-twoscale-long`. The stage-1 paired SEs double as the noise floor (§3.4). Then a two-arm confirmation proposal on 2024-25 for each selected arm.
 5. Promoted-team prior plus effective-weight shrink (2.4): diagnostic first, then opt-in param.
 6. xG blended target (2.2): team-xG coverage diagnostic (Opta sums, Understat if present), then opt-in param, then α × ξ sweep on the recent-data window (§3.3 exception).
 7. State-space kind (2.3), with xG as an optional second observation.

@@ -1,0 +1,109 @@
+# Re-run of 2026-27-gw13-dc-twoscale under the score-slot protocol
+# (docs/eval-protocol.md §1.2): long development window, screened on scoreline
+# log-loss, score-only (no Monte Carlo, no stage 2). The first run screened 1X2
+# RPS on 2023-24 alone.
+#
+# Each arm swaps the whole score node to kind `dixon_coles_twoscale` (inline
+# ModelSpec mapping on `model.components.score`; a dotted sweep of
+# `...score.params.xi_team` cannot work because production's score node has no
+# such param). Every arm keeps production's score params (dixon_coles_cs_v1:
+# new/promoted priors, fit_rho, fit_home_advantage, market_cs_strength 0.5,
+# use_closing_proxy false, start HA 1.3 / rho -0.1) minus the single `xi`, and
+# fixes long_prior_strength at 3.0 pseudo-matches. 3x2 grid:
+#   xi_team   0.0065 (107 d, production's memory) / 0.0100 (69 d) / 0.0165 (42 d)
+#   xi_global 0.0 (no decay) / 0.0020 (347 d)          HA, rho, long ratings
+# xi_team 0.0065 isolates "long memory for HA / rho / long-run ratings" at
+# production's team memory.
+#
+# Confirmation is 2024-25 only: 2023-24 was this lever's earlier screening
+# season (§1.2 re-run rule). The confirmation run is a separate two-arm
+# proposal (control vs the arm selected here), written after this screen.
+# gap_ids is a stand-in (no GW13 brief gap targets the score slot).
+
+hypothesis: "Fitting home advantage and rho with a long memory and attack/defence with a shorter one, pulled toward long-run ratings, improves exact-scoreline log-loss over a long development window."
+gap_ids:
+  - scoreline.component_share.all.all
+base: production
+
+intervention:
+  sweep:
+    model.components.score:
+      - name: dc_twoscale_xt0065_xg0000
+        kind: dixon_coles_twoscale
+        params: &score_params
+          xi_team: 0.0065
+          xi_global: 0.0
+          long_prior_strength: 3.0
+          home_advantage: 1.3
+          rho: -0.1
+          fit_rho: true
+          fit_home_advantage: true
+          new_team_prior_strength: 3.0
+          promoted_prior_strength: 8.0
+          market_cs_strength: 0.5
+          use_closing_proxy: false
+      - name: dc_twoscale_xt0065_xg0020
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_global: 0.0020
+      - name: dc_twoscale_xt0100_xg0000
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0100
+      - name: dc_twoscale_xt0100_xg0020
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0100
+          xi_global: 0.0020
+      - name: dc_twoscale_xt0165_xg0000
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0165
+      - name: dc_twoscale_xt0165_xg0020
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0165
+          xi_global: 0.0020
+
+measures:
+  - stage: component:score
+    metrics:
+      - scoreline_logloss
+      - goals_logloss_home
+      - goals_logloss_away
+      - total_goals_rps
+      - rps
+      - logloss
+      - brier_cs_home
+      - brier_cs_away
+
+expected_effect:
+  direction: improve
+  rough_size: 0.005
+
+gates:
+  type: superiority
+  primary:
+    stage: component:score
+    metric: scoreline_logloss
+    window: confirm
+  gates:
+    - stage: component:score
+      metric: scoreline_logloss
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 90
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2017-18..2022-23
+  confirm: 2024-25
+
+rerun_reason: "Re-run of 2026-27-gw13-dc-twoscale under eval-protocol §1.2 (long window, scoreline_logloss screen, score-only); 3x2 grid incl. production team memory."
