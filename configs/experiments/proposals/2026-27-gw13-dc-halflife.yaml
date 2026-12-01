@@ -1,0 +1,53 @@
+# Does a shorter Dixon-Coles memory beat production's ~107-day half-life?
+# Production xi=0.0065/day: a match k weeks old has weight exp(-0.0065*7k)
+# = 0.955**k, i.e. half-life ~15 team-games at one game a week.
+# Arms (half-life in days / weekly team-games):
+#   0.0100 ->  69 d / ~10 games
+#   0.0165 ->  42 d / ~6 games   (the "last 6 games" hypothesis)
+#   0.0250 ->  28 d / ~4 games
+# Exponential decay never cuts weight to zero, so "only the last 6 games count"
+# is approximated by a 6-game half-life (game 12 still carries 25%). A hard
+# window would need a new Dixon-Coles parameter (not in this proposal).
+# gap_ids is a stand-in, not checked against a real GW13 brief, so
+# `fplt exp validate` with a brief may reject it.
+
+hypothesis: "A shorter Dixon-Coles half-life (about 6 team-games instead of about 15) improves scoreline and clean-sheet calibration without hurting season points."
+gap_ids:
+  - minutes.calibration.def.price_lt_5
+base: production
+
+intervention:
+  sweep:
+    model.components.score.params.xi: [0.0100, 0.0165, 0.0250]
+
+measures:
+  - stage: component:score
+    metrics: [rps, logloss, brier_cs_home, brier_cs_away]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.02
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: component:score
+      metric: rps
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 90
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null
