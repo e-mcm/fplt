@@ -154,6 +154,9 @@ class MatchScoreModel:
       ``exp(-xi × days_before_latest_kickoff)`` and (optional) starts for home
       advantage and the Dixon-Coles low-score factor. ``TrainWindow.time_decay``
       is ignored here; keep DC on ``xi`` only (do not double-decay).
+    - ``max_age_days`` — optional hard memory cutoff: finished fixtures older
+      than this many days before the newest finished kickoff are dropped before
+      fitting (None = keep all, the default; output unchanged when unset).
     - ``fit_rho`` / ``fit_home_advantage`` — when true, estimate that scalar
       jointly with attack and defence (v2).
     - ``new_team_prior_strength`` — pseudo-matches pulling every team toward
@@ -190,6 +193,7 @@ class MatchScoreModel:
         self.spec = spec
         params = parse_component_params(DixonColesParams, spec.params)
         self._xi = params.xi
+        self._max_age_days = params.max_age_days
         self._home = params.home_advantage
         self._rho = params.rho
         self._fit_rho = params.fit_rho
@@ -233,6 +237,13 @@ class MatchScoreModel:
         self._form_season = view.as_of.season
         if played.is_empty():
             return
+        if self._max_age_days is not None:
+            # Hard cutoff: skip fixtures whose exp(-xi * age) weight we would
+            # otherwise still compute. The newest match always stays.
+            window = pl.duration(milliseconds=int(self._max_age_days * 86_400_000))
+            played = played.filter(
+                pl.col("kickoff_time") >= pl.col("kickoff_time").max() - window
+            )
         teams = sorted(
             set(played["team_h_key"].to_list()) | set(played["team_a_key"].to_list())
         )

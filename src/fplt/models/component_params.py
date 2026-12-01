@@ -233,6 +233,9 @@ class DixonColesParams(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     xi: float = 0.0
+    # Hard memory cutoff: drop finished fixtures older than this many days
+    # (measured from the newest finished kickoff, like ``xi``). None keeps all.
+    max_age_days: float | None = Field(default=None, gt=0.0)
     home_advantage: float = 1.0
     rho: float = 0.0
     fit_rho: bool = False
