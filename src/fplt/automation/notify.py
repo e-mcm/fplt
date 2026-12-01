@@ -42,6 +42,7 @@ def notify(
     *,
     priority: str | None = None,
     runbook_anchor: str | None = None,
+    click: str | None = None,
 ) -> bool:
     """POST ``message`` to an ntfy topic.
 
@@ -55,6 +56,9 @@ def notify(
         priority: Optional ntfy ``Priority`` header (``5`` = urgent).
         runbook_anchor: Optional ``docs/ops-runbook.md#…`` pointer appended to
             the body so every alert names its runbook section.
+        click: Optional URL opened when the notification is tapped (``Click``
+            header) and offered as a ``view`` action button. It may be a bearer
+            link, so it travels only in headers to ``url`` and is never logged.
 
     Returns:
         True when a request was sent.
@@ -65,6 +69,9 @@ def notify(
     headers = {"Title": title, "Content-Type": "text/plain"}
     if priority:
         headers["Priority"] = priority
+    if click:
+        headers["Click"] = click
+        headers["Actions"] = f"view, Open report, {click}"
     request = Request(
         url,
         data=body.encode("utf-8"),

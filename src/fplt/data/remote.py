@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -384,6 +385,52 @@ def push_replace(remote: Remote, src: Path, object_key: str) -> None:
         n_objects=1,
         nbytes=nbytes,
     )
+
+
+MAX_PRESIGN = timedelta(days=7)  # SigV4 query-string signatures cap at 7 days
+
+
+def presign_get(remote: Remote, object_key: str, *, expire: timedelta) -> str:
+    """Return a time-limited pre-signed GET URL for one lab object.
+
+    Uses ``rclone link --expire``, which signs locally (SigV4 query string) from
+    the credentials already in ``remote.env``; nothing is uploaded or changed.
+    The URL is a bearer link to exactly that object: treat it as a secret and
+    never log it (callers log only that a link was made).
+
+    Args:
+        remote: The ``fplt-lab`` remote (a data remote is refused).
+        object_key: Key under the bucket; must be under ``experiments/``.
+        expire: Link lifetime, at most ``MAX_PRESIGN`` and at least one minute.
+
+    Returns:
+        The pre-signed ``https://`` URL.
+
+    Raises:
+        ValueError: Non-lab remote, key outside ``experiments/``, or ``expire``
+            out of bounds.
+        RemoteError: rclone failed or printed no ``https://`` URL.
+    """
+    key = object_key.strip("/")
+    if remote.kind != "lab":
+        raise ValueError("pre-signed links are only made for the lab bucket")
+    if key.split("/", 1)[0] != "experiments":
+        raise ValueError(f"cannot presign {key!r}; only experiments/ objects")
+    if not timedelta(minutes=1) <= expire <= MAX_PRESIGN:
+        raise ValueError(f"expire must be 1 minute to 7 days, got {expire}")
+    out = _rclone_stdout(
+        [
+            "link",
+            f"{remote.target.rstrip('/')}/{key}",
+            "--expire",
+            f"{int(expire.total_seconds())}s",
+        ],
+        env=remote.env,
+    )
+    url = out.strip().splitlines()[-1].strip() if out.strip() else ""
+    if not url.startswith("https://"):
+        raise RemoteError("rclone link returned no https URL")
+    return url
 
 
 def lsf(
