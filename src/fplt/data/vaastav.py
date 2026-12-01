@@ -110,11 +110,14 @@ def is_complete_vaastav_capture(capture_dir: Path) -> bool:
     return True
 
 
-def iter_vaastav_captures(raw_root: Path) -> list[Path]:
+def iter_vaastav_captures(
+    raw_root: Path, *, until: datetime | None = None
+) -> list[Path]:
     """Return complete ``raw_root/vaastav/captured_at=*`` dirs sorted by stamp.
 
     Incomplete captures (missing ``_source.json`` or a listed file / digest
-    mismatch) are skipped with a WARNING (#353).
+    mismatch) are skipped with a WARNING (#353). Captures stamped after
+    ``until`` (inclusive bound) are ignored when it is set.
     """
     base = raw_root / "vaastav"
     if not base.is_dir():
@@ -127,11 +130,15 @@ def iter_vaastav_captures(raw_root: Path) -> list[Path]:
         stamp = datetime.strptime(match.group(1), "%Y-%m-%dT%H-%M-%SZ").replace(
             tzinfo=UTC
         )
+        if until is not None and stamp > until:
+            continue
         found.append((stamp, path))
     return [path for _, path in sorted(found) if is_complete_vaastav_capture(path)]
 
 
-def latest_season_dirs(data_dir: Path) -> dict[str, Path]:
+def latest_season_dirs(
+    data_dir: Path, *, until: datetime | None = None
+) -> dict[str, Path]:
     """Map season label → latest ``…/data/<season>`` under ``raw/vaastav/``.
 
     ``captured_at`` is provenance only: a 2026 capture of 2022-23 is still the
@@ -141,12 +148,13 @@ def latest_season_dirs(data_dir: Path) -> dict[str, Path]:
 
     Args:
         data_dir: ``$FPLT_DATA_DIR`` (contains ``raw/``).
+        until: Ignore captures stamped after this (inclusive bound).
 
     Returns:
         Season folders from the newest complete capture that includes each season.
     """
     by_season: dict[str, Path] = {}
-    for capture in iter_vaastav_captures(data_dir / "raw"):
+    for capture in iter_vaastav_captures(data_dir / "raw", until=until):
         data = capture / "data"
         if not data.is_dir():
             continue
@@ -206,7 +214,9 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
     )
 
 
-def import_available(store: DataStore, data_dir: Path) -> list[str]:
+def import_available(
+    store: DataStore, data_dir: Path, *, until: datetime | None = None
+) -> list[str]:
     """Import vaastav seasons from the latest ``raw/vaastav/captured_at=…`` trees.
 
     Reads ``data_dir/raw/vaastav/`` only (not ``data_dir/<season>/``). For each
@@ -216,12 +226,13 @@ def import_available(store: DataStore, data_dir: Path) -> list[str]:
     Args:
         store: Destination for staged parquet tables.
         data_dir: ``$FPLT_DATA_DIR`` root containing ``raw/``.
+        until: Ignore captures stamped after this (inclusive bound).
 
     Returns:
         Season labels that were imported, sorted.
     """
     imported: list[str] = []
-    for season, path in sorted(latest_season_dirs(data_dir).items()):
+    for season, path in sorted(latest_season_dirs(data_dir, until=until).items()):
         if season < _MIN_SEASON:
             continue
         import_season(store, path, season)

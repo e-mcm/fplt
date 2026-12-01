@@ -511,3 +511,47 @@ def test_pit_deadline_prices_does_not_cross_join_snapshots(
     assert prices.height == players * len(deadlines)
     assert heights
     assert max(heights) <= players * len(deadlines)
+
+
+def test_pit_deadline_prices_last_n_keeps_most_recent_deadlines() -> None:
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    deadlines = [t0 + timedelta(days=7 * i) for i in range(5)]
+    rows = [(1, 50 + i, d - timedelta(hours=1)) for i, d in enumerate(deadlines)]
+    source, cutoff = _status_source(rows, deadlines)
+    view = PITView(as_of=GWKey("2026-27", 5), cutoff=cutoff, _source=source)
+    full = pit_deadline_prices(view)
+    tail = pit_deadline_prices(view, last_n=2)
+    assert tail["gw"].to_list() == [4, 5]
+    assert tail.equals(full.filter(pl.col("gw") >= 4))
+
+
+def test_pit_deadline_prices_last_n_rejects_non_positive() -> None:
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    source, cutoff = _status_source([(1, 50, t0)], [t0])
+    view = PITView(as_of=GWKey("2026-27", 1), cutoff=cutoff, _source=source)
+    with pytest.raises(ValueError, match="last_n"):
+        pit_deadline_prices(view, last_n=0)
+
+
+def test_pit_deadline_prices_collapses_repeated_snapshots_losslessly() -> None:
+    """Regression: the whole snapshot history was materialised per plan."""
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    deadlines = [t0 + timedelta(days=7 * i) for i in range(4)]
+    rows = [
+        (
+            key,
+            50 + (snap // 200) % 3,
+            t0 - timedelta(days=1) + timedelta(minutes=15 * snap),
+        )
+        for key in range(1, 4)
+        for snap in range(0, 2000)
+    ]
+    source, cutoff = _status_source(rows, deadlines)
+    view = PITView(as_of=GWKey("2026-27", 4), cutoff=cutoff, _source=source)
+    got = {
+        (int(k), int(g)): int(p)
+        for k, g, p in pit_deadline_prices(view)
+        .select("player_key", "gw", "list_price")
+        .iter_rows()
+    }
+    assert got == _reference_deadline_prices(rows, deadlines)
