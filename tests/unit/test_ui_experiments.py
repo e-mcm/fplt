@@ -348,6 +348,7 @@ def test_apply_filters_empty_and_render_detail_branches(
 
 def test_render_info_when_filters_match_nothing(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from unittest.mock import MagicMock
 
@@ -390,12 +391,13 @@ def test_render_info_when_filters_match_nothing(
         "experiments_catalog_frame",
         lambda snaps: catalog,
     )
-    experiments_page.render(store)
+    experiments_page.render(store, repo_root=tmp_path)  # no real proposals
     fake_st.info.assert_called()
 
 
 def test_render_warns_when_selected_experiment_missing(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from unittest.mock import MagicMock
 
@@ -438,7 +440,7 @@ def test_render_warns_when_selected_experiment_missing(
         "experiments_catalog_frame",
         lambda snaps: catalog,
     )
-    experiments_page.render(store)
+    experiments_page.render(store, repo_root=tmp_path)  # no real proposals
     fake_st.warning.assert_called()
 
 

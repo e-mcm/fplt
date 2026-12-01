@@ -22,6 +22,28 @@ class ArmMetricsSchema(pa.DataFrameModel):
         coerce = True
 
 
+class ArmMetricsByGwSchema(pa.DataFrameModel):
+    """Per-gameweek stage-1 arm metrics under ``results/arm_metrics_by_gw.parquet``.
+
+    One row per arm × deadline (``season``, ``gw``) × metric, defined exactly
+    like the aggregate ``ArmMetricsSchema`` rows (same Measure adapters on one
+    deadline). Stage 1 pairs these across arms to screen on a real series.
+    """
+
+    arm: str
+    season: str
+    gw: int = pa.Field(ge=1, le=38)
+    metric: str
+    value: float
+    n: int = pa.Field(ge=0)
+    stage: str
+    schema_version: int = pa.Field(ge=1)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+
+
 class PairedMetricsSchema(pa.DataFrameModel):
     """Treatment − control diffs under ``results/paired.parquet``."""
 

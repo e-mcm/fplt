@@ -33,6 +33,7 @@ from fplt.store.experiments import (
     is_stage1_arm_complete,
     load_experiment_manifest,
     load_stage1_arm_metrics,
+    load_stage1_arm_metrics_by_gw,
     mark_stage1_arm_complete,
     mint_batch_id,
     mint_experiment_id,
@@ -449,3 +450,35 @@ def test_find_experiment_by_eval_hash(tmp_path: Path) -> None:
     assert (
         find_experiment_by_eval_hash(tmp_path, digest) == "exp_20261129T120000Z_find01"
     )
+
+
+def test_stage1_per_gw_metrics_round_trip_write_once(tmp_path: Path) -> None:
+    exp_id = "exp_20261129T020000Z_bygw"
+    (tmp_path / "experiments" / f"exp={exp_id}" / "results").mkdir(parents=True)
+    by_gw = pl.DataFrame(
+        {
+            "arm": ["control", "control", "t", "t"],
+            "season": ["2024-25"] * 4,
+            "gw": [1, 2, 1, 2],
+            "metric": ["brier_60"] * 4,
+            "value": [0.25, 0.26, 0.2, 0.21],
+            "n": [10] * 4,
+            "stage": ["components"] * 4,
+            "schema_version": [1] * 4,
+        }
+    )
+    assert load_stage1_arm_metrics_by_gw(tmp_path, exp_id, "t") is None
+    mark_stage1_arm_complete(
+        tmp_path, exp_id, "t", arm_metrics_by_gw=by_gw.filter(pl.col("arm") == "t")
+    )
+    loaded = load_stage1_arm_metrics_by_gw(tmp_path, exp_id, "t")
+    assert loaded is not None
+    assert loaded.height == 2
+    write_experiment_results(tmp_path, exp_id, arm_metrics_by_gw=by_gw)
+    with pytest.raises(FileExistsError):
+        write_experiment_results(tmp_path, exp_id, arm_metrics_by_gw=by_gw)
+    bad = by_gw.with_columns(pl.lit(99).alias("gw"))
+    with pytest.raises(Exception, match="gw"):
+        write_experiment_results(
+            tmp_path, "exp_20261129T020000Z_bygw", arm_metrics_by_gw=bad
+        )

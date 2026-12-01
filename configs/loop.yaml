@@ -28,3 +28,8 @@ oracle_share_metric: mse_mean
 # Stage-1 screening Monte Carlo count (toolkit §4 / loop PR 5).
 # Null = use production n_sims. Stage 2 always uses production.
 stage1_n_sims: 2000
+
+# Minimum paired gameweeks for a stage-1 arm to be tested (HAC p-value on a
+# shorter per-GW series is not meaningful; shorter arms stop at stage 1 with
+# stop_reason "stage1_insufficient_gws" instead of a silent NaN p).
+stage1_min_gws: 8

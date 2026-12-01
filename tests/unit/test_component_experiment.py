@@ -15,6 +15,12 @@ from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     ComponentExperimentResult,
     ParsedWindow,
+    _aggregate_component_eval,
+    _concat_arm_metrics_by_gw,
+    _gw_arm_metrics,
+    _score_eval_from_fixtures,
+    _score_measures,
+    empty_arm_metrics_by_gw,
     load_base_pipeline,
     measure_to_arm_metrics,
     model_for_pipeline,
@@ -28,9 +34,10 @@ from fplt.cli import _exp, main
 from fplt.data.store import DataStore
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import live_pipeline_defaults
-from fplt.schemas.experiment_results import ArmMetricsSchema
+from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.measure import MeasureMetricsSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
+from fplt.types import GWKey
 from tests.builders import build_league
 
 _LOCK = "a" * 64
@@ -615,3 +622,102 @@ def test_minutes_slot_component_rows_unchanged(tmp_path: Path) -> None:
         result.arm_metrics.filter(pl.col("stage") == "components")["metric"].to_list()
     )
     assert metrics == {"brier_played", "brier_60", "log_played", "log_60"}
+
+
+def test_minutes_slot_per_gw_metrics_match_one_gw_aggregate(tmp_path: Path) -> None:
+    """Per-deadline rows use the aggregate's definitions (minutes slot)."""
+    data_dir = _league(tmp_path)
+    result = run_component_experiment(
+        data_dir,
+        base="dc_layered_v4",
+        component="minutes",
+        arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    by_gw = ArmMetricsByGwSchema.validate(result.arm_metrics_by_gw)
+    assert set(by_gw["arm"].to_list()) == set(result.arms)
+    assert set(by_gw["gw"].to_list()) == {1}
+    assert set(by_gw["season"].to_list()) == {"2024-25"}
+    # One-GW window: per-GW value == aggregate value, row for row.
+    joined = by_gw.join(
+        result.arm_metrics, on=["arm", "metric", "stage"], suffix="_agg"
+    )
+    assert joined.height == by_gw.height > 0
+    for value, agg in zip(joined["value"], joined["value_agg"], strict=True):
+        assert value == pytest.approx(agg)
+    on_disk = (
+        experiment_dir(data_dir, result.experiment_id)
+        / "results"
+        / "arm_metrics_by_gw.parquet"
+    )
+    assert on_disk.is_file()
+
+
+def test_score_slot_per_gw_metrics_cover_component_rps(tmp_path: Path) -> None:
+    result = run_component_experiment(
+        _league(tmp_path),
+        base="dc_layered_v4",
+        component="score",
+        arms=[{"model.components.score.params.xi": 0.01}],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    rps = result.arm_metrics_by_gw.filter(
+        (pl.col("stage") == "components") & (pl.col("metric") == "rps")
+    )
+    assert set(rps["arm"].to_list()) == set(result.arms)
+
+
+def test_gw_arm_metrics_two_deadlines_weighted_mean_equals_aggregate() -> None:
+    """Per-GW values of two deadlines recombine (n-weighted) to the aggregate."""
+    scored = [
+        pl.DataFrame(
+            {
+                m: [v, v + 0.1]
+                for m, v in zip(
+                    ("rps", "logloss", "brier_cs_home", "brier_cs_away"),
+                    (0.2 + gw / 10, 1.0, 0.1, 0.1),
+                    strict=True,
+                )
+            }
+        )
+        for gw in (1, 2)
+    ]
+    frames = [_score_eval_from_fixtures(f, "control") for f in scored]
+    per_gw = pl.concat(
+        [
+            _gw_arm_metrics("control", GWKey("2024-25", gw), [frame], [])
+            for gw, frame in zip((1, 2), frames, strict=True)
+        ]
+    )
+    assert sorted(per_gw["gw"].unique().to_list()) == [1, 2]
+    aggregate = measure_to_arm_metrics(
+        _score_measures(
+            component_summaries=[_aggregate_component_eval(pl.concat(frames))],
+            forecast_scores=[],
+            window_label="2024-25:1-2",
+        )
+    )
+    for metric in ("rps", "logloss"):
+        values = per_gw.filter(pl.col("metric") == metric)["value"].to_list()
+        agg = aggregate.filter(pl.col("metric") == metric)["value"][0]
+        assert sum(values) / 2 == pytest.approx(agg)
+
+
+def test_gw_arm_metrics_empty_when_nothing_scored() -> None:
+    out = _gw_arm_metrics("control", GWKey("2024-25", 3), [], [])
+    assert out.is_empty()
+    ArmMetricsByGwSchema.validate(out)
+    assert _concat_arm_metrics_by_gw([out]).is_empty()
+    assert empty_arm_metrics_by_gw().is_empty()

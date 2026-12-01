@@ -59,7 +59,7 @@ from fplt.models.pipeline_spec import (
 from fplt.models.spec import ModelSpec, get_component, git_sha, load_model_specs
 from fplt.models.universe import player_fixtures
 from fplt.schemas.component_eval import COMPONENT_EVAL_COLUMNS
-from fplt.schemas.experiment_results import ArmMetricsSchema
+from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.manifests import (
     ExperimentArm,
     ExperimentEvent,
@@ -67,6 +67,7 @@ from fplt.schemas.manifests import (
 )
 from fplt.store.experiments import (
     append_experiment_event,
+    experiment_dir,
     submit_experiment,
     write_experiment_results,
 )
@@ -140,6 +141,10 @@ class ComponentExperimentResult:
     stage1_n_sims: int | None = None
     production_n_sims: int | None = None
     timing_path: Path | None = None
+    arm_metrics_by_gw: pl.DataFrame = field(
+        default_factory=lambda: empty_arm_metrics_by_gw()
+    )
+    """Per-deadline arm metrics (``ArmMetricsByGwSchema``) behind ``arm_metrics``."""
 
 
 _SCORE_METRICS = ("rps", "logloss", "brier_cs_home", "brier_cs_away")
@@ -422,6 +427,27 @@ def run_component_experiment(
     cache = CacheStats()
     component_summaries: list[pl.DataFrame] = []
     forecast_scores: list[pl.DataFrame] = []
+    by_gw_rows: list[pl.DataFrame] = []
+
+    def _score_tracked(arm_label: str, model: CompositePredictor, **kw: Any) -> None:
+        """Score one arm × deadline and keep that deadline's own metric rows."""
+        c0, f0 = len(component_summaries), len(forecast_scores)
+        _score_arm(
+            arm_label=arm_label,
+            model=model,
+            component=component,
+            component_summaries=component_summaries,
+            forecast_scores=forecast_scores,
+            **kw,
+        )
+        by_gw_rows.append(
+            _gw_arm_metrics(
+                arm_label,
+                kw["as_of"],
+                component_summaries[c0:],
+                forecast_scores[f0:],
+            )
+        )
 
     with timing_session() as session:
         with timed_phase("exp_component"):
@@ -442,16 +468,13 @@ def run_component_experiment(
                     control_model = CompositePredictor(control_spec)
                     control_model.fit(view, precomputed=control_fitted)
                 with timed_phase("predict"):
-                    _score_arm(
-                        arm_label=CONTROL_ARM,
-                        model=control_model,
+                    _score_tracked(
+                        CONTROL_ARM,
+                        control_model,
                         view=view,
                         as_of=as_of,
                         store=store,
                         outcomes=outcomes,
-                        component=component,
-                        component_summaries=component_summaries,
-                        forecast_scores=forecast_scores,
                     )
                 for arm in resolved_arms[1:]:
                     reuse = reusable_slots(control_spec, arm.model)
@@ -471,16 +494,13 @@ def run_component_experiment(
                         treatment = CompositePredictor(arm.model)
                         treatment.fit(view, precomputed=arm_fitted)
                     with timed_phase("predict"):
-                        _score_arm(
-                            arm_label=arm.label,
-                            model=treatment,
+                        _score_tracked(
+                            arm.label,
+                            treatment,
                             view=view,
                             as_of=as_of,
                             store=store,
                             outcomes=outcomes,
-                            component=component,
-                            component_summaries=component_summaries,
-                            forecast_scores=forecast_scores,
                         )
 
         with timed_phase("write"):
@@ -490,6 +510,7 @@ def run_component_experiment(
                 window_label=window_label,
             )
             arm_metrics = measure_to_arm_metrics(measure_rows)
+            arm_metrics_by_gw = _concat_arm_metrics_by_gw(by_gw_rows)
 
             exp_arms = [
                 ExperimentArm(
@@ -552,6 +573,17 @@ def run_component_experiment(
                 data_dir,
                 manifest.experiment_id,
                 arm_metrics=arm_metrics if not arm_metrics.is_empty() else None,
+                # Write-once: a rerun after a partial resume keeps the first file.
+                arm_metrics_by_gw=(
+                    arm_metrics_by_gw
+                    if not arm_metrics_by_gw.is_empty()
+                    and not (
+                        experiment_dir(data_dir, manifest.experiment_id)
+                        / "results"
+                        / "arm_metrics_by_gw.parquet"
+                    ).is_file()
+                    else None
+                ),
             )
             append_experiment_event(
                 data_dir,
@@ -592,6 +624,7 @@ def run_component_experiment(
         stage1_n_sims=recorded_stage1,
         production_n_sims=production_n_sims,
         timing_path=timing_path,
+        arm_metrics_by_gw=arm_metrics_by_gw,
     )
 
 
@@ -910,6 +943,66 @@ def _score_arm(
         forecast_scores.append(scores)
 
 
+def empty_arm_metrics_by_gw() -> pl.DataFrame:
+    """Return an empty ``ArmMetricsByGwSchema`` frame."""
+    return require_dataframe(
+        ArmMetricsByGwSchema.validate(
+            pl.DataFrame(
+                schema={
+                    "arm": pl.Utf8(),
+                    "season": pl.Utf8(),
+                    "gw": pl.Int64(),
+                    "metric": pl.Utf8(),
+                    "value": pl.Float64(),
+                    "n": pl.Int64(),
+                    "stage": pl.Utf8(),
+                    "schema_version": pl.Int64(),
+                }
+            )
+        )
+    )
+
+
+def _concat_arm_metrics_by_gw(frames: Sequence[pl.DataFrame]) -> pl.DataFrame:
+    """Concatenate per-deadline frames (empty-safe) and validate."""
+    non_empty = [f for f in frames if not f.is_empty()]
+    if not non_empty:
+        return empty_arm_metrics_by_gw()
+    return require_dataframe(ArmMetricsByGwSchema.validate(pl.concat(non_empty)))
+
+
+def _gw_arm_metrics(
+    arm: str,
+    as_of: GWKey,
+    components: Sequence[pl.DataFrame],
+    forecasts: Sequence[pl.DataFrame],
+) -> pl.DataFrame:
+    """One arm × one deadline of arm metrics, same definitions as the aggregate.
+
+    Runs the same Measure adapters on just this deadline's frames, so a
+    per-GW value is exactly what the aggregate would be on a one-GW window.
+    Rows with a null value (no usable observations) are dropped.
+    """
+    measured = _score_measures(
+        component_summaries=components,
+        forecast_scores=forecasts,
+        window_label=f"{as_of.season}:{as_of.gw}-{as_of.gw}",
+    )
+    metrics = measure_to_arm_metrics(measured).filter(pl.col("value").is_not_null())
+    if metrics.is_empty():
+        return empty_arm_metrics_by_gw()
+    return metrics.select(
+        pl.lit(arm).alias("arm"),
+        pl.lit(as_of.season).alias("season"),
+        pl.lit(as_of.gw).cast(pl.Int64).alias("gw"),
+        "metric",
+        "value",
+        "n",
+        "stage",
+        "schema_version",
+    )
+
+
 def _score_measures(
     *,
     component_summaries: Sequence[pl.DataFrame],
@@ -1171,6 +1264,7 @@ __all__ = [
     "ComponentExperimentResult",
     "ParsedWindow",
     "ScreeningStageArg",
+    "empty_arm_metrics_by_gw",
     "load_base_pipeline",
     "measure_to_arm_metrics",
     "model_for_pipeline",

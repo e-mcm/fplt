@@ -237,6 +237,7 @@ def test_publish_writes_only_lab_and_updates_ledgers(
         now=_TS,
         post=sent.append,
         register_path=_register(tmp_path),
+        report_expire=None,
     )
     assert line == "exp exp_1 (2026-27-gw13-blend): KEEP"
     assert len(sent) == 1

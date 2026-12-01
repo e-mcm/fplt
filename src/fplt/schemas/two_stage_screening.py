@@ -27,8 +27,9 @@ class TwoStageScreenSchema(pa.DataFrameModel):
 
     ``stop_stage`` is ``control``, ``stage1``, or ``stage2``. ``stop_reason``
     records why the arm left the funnel (``control``, ``stage1_fail``,
-    ``stage2_cap``, or ``stage2_complete``). Stage-1 fields are the
-    component/forecast margin test before BH-FDR; stage-2 fields are filled
+    ``stage1_insufficient_gws`` (too few paired GWs to test), ``stage2_cap``,
+    or ``stage2_complete``). Stage-1 fields are the component/forecast
+    margin test before BH-FDR; stage-2 fields are filled
     only for arms that ran decision-level measures
     (``docs/proposals/model-improvement-toolkit.md`` §2.6).
     """

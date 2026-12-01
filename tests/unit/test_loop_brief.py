@@ -263,6 +263,7 @@ def test_load_loop_config_defaults() -> None:
     assert cfg.max_holdout_touches == 10
     assert cfg.budget_gha_minutes_per_week == 360
     assert cfg.stage1_n_sims == 2000
+    assert cfg.stage1_min_gws == 8
 
 
 def test_empty_inputs_give_empty_brief() -> None:
