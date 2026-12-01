@@ -126,7 +126,9 @@ def test_randomised_pit_clamped_when_pmf_mass_exceeds_one_by_roundoff() -> None:
 
 @settings(max_examples=50, deadline=None)
 @given(
-    st.lists(st.floats(min_value=0.0, max_value=1.0), min_size=1, max_size=40),
+    # max_size must not exceed the PMF width or the fill below indexes past it
+    # (hypothesis found this at 37+ values: flaky CI on #578).
+    st.lists(st.floats(min_value=0.0, max_value=1.0), min_size=1, max_size=_WIDTH),
     st.integers(min_value=POINTS_PMF_MIN, max_value=POINTS_PMF_MAX),
     st.integers(min_value=0, max_value=2**31 - 1),
 )
