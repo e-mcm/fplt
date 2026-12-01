@@ -33,6 +33,7 @@ from fplt.utils.timing import (
     failed_phase,
     open_phases,
     phase_history,
+    reset_phase_tracking,
 )
 
 logger = logging.getLogger(__name__)
@@ -274,6 +275,8 @@ def run_guard(command: str) -> Iterator[RunGuard]:
     Yields:
         A ``RunGuard`` whose ``details`` the caller may fill for the summary.
     """
+    # A fresh run must not inherit phases / failures tracked by earlier code.
+    reset_phase_tracking()
     guard = RunGuard(command)
     beat: Heartbeat | None = None
     restore: Callable[[], None] = lambda: None  # noqa: E731
