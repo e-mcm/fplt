@@ -27,6 +27,7 @@ class LoopConfig(BaseModel):
     signal_q_max: float = Field(ge=0.0, le=1.0, default=0.1)
     oracle_share_metric: str = "mse_mean"
     stage1_n_sims: int | None = Field(default=2000, ge=1)
+    stage1_min_gws: int = Field(default=8, ge=2)
 
     @field_validator("oracle_share_metric")
     @classmethod

@@ -22,6 +22,7 @@ import polars as pl
 from pydantic import ValidationError
 
 from fplt.schemas.experiment_results import (
+    ArmMetricsByGwSchema,
     ArmMetricsSchema,
     PairedMetricsSchema,
     PerUnitDiffSchema,
@@ -321,6 +322,7 @@ def write_experiment_results(
     experiment_id: str,
     *,
     arm_metrics: pl.DataFrame | None = None,
+    arm_metrics_by_gw: pl.DataFrame | None = None,
     paired: pl.DataFrame | None = None,
     per_unit: pl.DataFrame | None = None,
     screen: pl.DataFrame | None = None,
@@ -334,6 +336,8 @@ def write_experiment_results(
         data_dir: Local data root.
         experiment_id: Target experiment.
         arm_metrics: Optional ``ArmMetricsSchema`` rows.
+        arm_metrics_by_gw: Optional ``ArmMetricsByGwSchema`` rows (stage-1
+            per-deadline series behind the paired screen).
         paired: Optional ``PairedMetricsSchema`` rows.
         per_unit: Optional ``PerUnitDiffSchema`` rows.
         screen: Optional ``TwoStageScreenSchema`` rows (stage-1 / stage-2
@@ -351,6 +355,9 @@ def write_experiment_results(
     if arm_metrics is not None:
         checked = ArmMetricsSchema.validate(arm_metrics)
         _write_parquet_once(root / "arm_metrics.parquet", checked)
+    if arm_metrics_by_gw is not None:
+        by_gw = ArmMetricsByGwSchema.validate(arm_metrics_by_gw)
+        _write_parquet_once(root / "arm_metrics_by_gw.parquet", by_gw)
     if paired is not None:
         checked = PairedMetricsSchema.validate(paired)
         _write_parquet_once(root / "paired.parquet", checked)
@@ -395,6 +402,7 @@ def mark_stage1_arm_complete(
     arm: str,
     *,
     arm_metrics: pl.DataFrame | None = None,
+    arm_metrics_by_gw: pl.DataFrame | None = None,
 ) -> Path:
     """Write-once per-arm stage-1 marker (and optional metrics parquet).
 
@@ -403,6 +411,7 @@ def mark_stage1_arm_complete(
         experiment_id: Target experiment.
         arm: Arm name.
         arm_metrics: Optional single-arm ``ArmMetricsSchema`` rows.
+        arm_metrics_by_gw: Optional single-arm ``ArmMetricsByGwSchema`` rows.
 
     Returns:
         The per-arm stage-1 directory.
@@ -418,6 +427,9 @@ def mark_stage1_arm_complete(
     if arm_metrics is not None:
         checked = ArmMetricsSchema.validate(arm_metrics)
         _write_parquet_once(root / "arm_metrics.parquet", checked)
+    if arm_metrics_by_gw is not None:
+        by_gw = ArmMetricsByGwSchema.validate(arm_metrics_by_gw)
+        _write_parquet_once(root / "arm_metrics_by_gw.parquet", by_gw)
     marker.write_text("", encoding="utf-8")
     return root
 
@@ -430,6 +442,16 @@ def load_stage1_arm_metrics(
     if not path.is_file():
         return None
     return require_dataframe(ArmMetricsSchema.validate(pl.read_parquet(path)))
+
+
+def load_stage1_arm_metrics_by_gw(
+    data_dir: Path, experiment_id: str, arm: str
+) -> pl.DataFrame | None:
+    """Load per-arm stage-1 per-GW metrics when present; else ``None``."""
+    path = stage1_arm_dir(data_dir, experiment_id, arm) / "arm_metrics_by_gw.parquet"
+    if not path.is_file():
+        return None
+    return require_dataframe(ArmMetricsByGwSchema.validate(pl.read_parquet(path)))
 
 
 def submit_experiment(
@@ -714,6 +736,7 @@ __all__ = [
     "load_experiment_events",
     "load_experiment_manifest",
     "load_stage1_arm_metrics",
+    "load_stage1_arm_metrics_by_gw",
     "mark_stage1_arm_complete",
     "mint_batch_id",
     "mint_experiment_id",

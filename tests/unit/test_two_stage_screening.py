@@ -251,3 +251,35 @@ def test_nonfinite_scores_serialize_as_null() -> None:
     assert row["stage1_q"] is None
     assert row["stage1_pass"] is False
     assert row["stop_reason"] == "stage1_fail"
+
+
+def test_scores_from_paired_series_min_gws_flags_short_series() -> None:
+    scores = scores_from_paired_series(
+        {"short": [0.1] * 5, "empty": [], "long": [0.1, 0.12, 0.08] * 4},
+        min_gws=8,
+        bootstrap_reps=50,
+    )
+    by_arm = {s.arm: s for s in scores}
+    assert by_arm["short"].insufficient
+    assert by_arm["short"].effect == pytest.approx(0.1)
+    assert np.isnan(by_arm["short"].p_value)
+    assert by_arm["empty"].insufficient
+    assert np.isnan(by_arm["empty"].effect)
+    assert not by_arm["long"].insufficient
+    assert np.isfinite(by_arm["long"].p_value)
+    # Default keeps old behaviour (no floor).
+    (legacy,) = scores_from_paired_series({"x": [0.1] * 3}, bootstrap_reps=50)
+    assert not legacy.insufficient
+
+
+def test_screen_records_insufficient_gws_reason() -> None:
+    scores = [
+        ArmStageScore(arm="few", effect=0.3, p_value=float("nan"), insufficient=True),
+        ArmStageScore(arm="good", effect=0.5, p_value=1e-4),
+    ]
+    result = run_two_stage_screen(scores, config=ScreeningConfig(stage2_cap=1))
+    by_arm = {row["arm"]: row for row in result.iter_rows(named=True)}
+    assert by_arm["few"]["stop_reason"] == "stage1_insufficient_gws"
+    assert by_arm["few"]["stage1_pass"] is False
+    assert by_arm["few"]["stage1_p"] is None
+    assert by_arm["good"]["stop_reason"] == "stage2_complete"
