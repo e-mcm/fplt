@@ -154,7 +154,7 @@ class ComponentExperimentResult:
     """Per-deadline arm metrics (``ArmMetricsByGwSchema``) behind ``arm_metrics``."""
 
 
-_SCORE_METRICS = (
+SCORE_SLOT_METRICS = (
     "rps",
     "logloss",
     "brier_cs_home",
@@ -1261,7 +1261,7 @@ def _score_eval_from_fixtures(scored: pl.DataFrame, arm: str) -> pl.DataFrame:
             "value": float(scored[metric].mean()),  # type: ignore[arg-type]
             "n": scored.height,
         }
-        for metric in _SCORE_METRICS
+        for metric in SCORE_SLOT_METRICS
     ]
     return pl.DataFrame(rows, schema=COMPONENT_EVAL_COLUMNS)
 

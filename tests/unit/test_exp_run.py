@@ -18,6 +18,7 @@ from fplt.backtest.exp_run import (
     _assemble_stage1_by_gw,
     _assemble_stage1_metrics,
     _read_by_gw,
+    _screened_label,
     _write_stage1_results,
     eval_window_label,
     run_experiment,
@@ -774,3 +775,49 @@ def test_cli_exp_run_writes_verdict_and_stage1_only_skips_it(
     assert (results / "summary.md").is_file()
     main(argv)  # verdict already written: no second decision
     assert "verdict=" not in capsys.readouterr().out
+
+
+def test_stage1_declared_screen_metric_wins_over_fallback() -> None:
+    """#601: a declared ``(stage, metric)`` is screened, not the first candidate."""
+    arm_metrics = pl.concat(
+        [_metrics_frame(), _metrics_frame(metric="scoreline_logloss")]
+    )
+    control = [2.9 + e for e in _noise(12)]
+    by_gw = pl.concat(
+        [
+            _by_gw_frame({"control": [0.25] * 12, "treatment": [0.25] * 12}),
+            _by_gw_frame(
+                {"control": control, "treatment": [c - 0.1 for c in control]},
+                metric="scoreline_logloss",
+            ),
+        ]
+    )
+    (fallback,) = stage1_scores_from_arm_metrics(arm_metrics, by_gw)
+    assert fallback.effect == pytest.approx(0.0)  # brier_60 is first candidate
+    (declared,) = stage1_scores_from_arm_metrics(
+        arm_metrics, by_gw, screen_metric=("components", "scoreline_logloss")
+    )
+    assert declared.effect == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        _metrics_frame(),  # declared metric absent
+        _metrics_frame(metric="scoreline_logloss", values=[None, None]),  # all null
+    ],
+)
+def test_stage1_declared_screen_metric_missing_raises(frame: pl.DataFrame) -> None:
+    """#601: never fall back silently when the declared metric has no values."""
+    with pytest.raises(ValueError, match="declared stage-1 screen metric"):
+        stage1_scores_from_arm_metrics(
+            frame, screen_metric=("components", "scoreline_logloss")
+        )
+
+
+def test_screened_label_empty_fallback_and_declared() -> None:
+    assert _screened_label(pl.DataFrame(), None) is None
+    assert _screened_label(_metrics_frame(), None) == "components/brier_60"
+    frame = _metrics_frame(metric="scoreline_logloss")
+    declared = ("components", "scoreline_logloss")
+    assert _screened_label(frame, declared) == "components/scoreline_logloss"
