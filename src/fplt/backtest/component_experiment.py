@@ -5,6 +5,10 @@ Fits a base layered pipeline once per deadline, caches component outputs
 scores via the Measure interface (§2.3) at the component stage and the
 player-fixture (prediction) stage. Results land under ``experiments/`` for
 ``fplt-lab``.
+
+``score_only`` (score-model programme §4) fits just the score slot per arm and
+deadline and scores fixtures, skipping minutes / involvement / other and the
+Monte Carlo, so score levers can be screened over long (vaastav-era) history.
 """
 
 from __future__ import annotations
@@ -353,6 +357,7 @@ def run_component_experiment(
     stage1_n_sims: int | None = None,
     skip_submit: bool = False,
     arm_labels: Sequence[str] | None = None,
+    score_only: bool = False,
 ) -> ComponentExperimentResult:
     """Run a component A/B with cached upstream fits and Measure scoring.
 
@@ -378,12 +383,17 @@ def run_component_experiment(
             experiment (``experiment_id`` required); do not mint a new one.
         arm_labels: Optional explicit labels for treatment arms (must match
             ``arms`` length); defaults to patch auto-labels.
+        score_only: Fit only the score slot (control + arms) per deadline and
+            emit ``component:score`` metrics; skip the other slots, ``predict``
+            and the Monte Carlo (no prediction-stage rows). Same ``PITView``
+            per deadline as the full path, so score metrics are identical.
 
     Returns:
         Experiment id, Measure + arm_metrics tables, and cache stats.
 
     Raises:
-        ValueError: Unknown component slot, empty arms, or bad window.
+        ValueError: Unknown component slot, empty arms, bad window, or
+            ``score_only`` with a component other than ``score``.
         KeyError: Base / arm ModelSpec missing from the registry.
         FileNotFoundError: ``skip_submit`` and the experiment is missing.
     """
@@ -393,6 +403,8 @@ def run_component_experiment(
         )
     if skip_submit and not experiment_id:
         raise ValueError("skip_submit requires experiment_id")
+    if score_only and component != "score":
+        raise ValueError(f"score_only requires component 'score', got {component!r}")
     parsed = (
         window if isinstance(window, ParsedWindow) else parse_component_window(window)
     )
@@ -453,8 +465,26 @@ def run_component_experiment(
         with timed_phase("exp_component"):
             for as_of in parsed.as_ofs():
                 view = pit.view(as_of)
+                if score_only:
+                    for arm in resolved_arms:
+                        with timed_phase(f"arm/{arm.label}"):
+                            by_gw_rows.append(
+                                _score_only_arm(
+                                    data_dir,
+                                    arm=arm,
+                                    view=view,
+                                    as_of=as_of,
+                                    store=store,
+                                    code_sha=sha,
+                                    lockfile_hash=lock_hash,
+                                    build_id=build_id,
+                                    cache=cache,
+                                    component_summaries=component_summaries,
+                                )
+                            )
+                    continue
                 control_spec = resolved_arms[0].model
-                with timed_phase("fit"):
+                with timed_phase(f"arm/{CONTROL_ARM}"), timed_phase("fit"):
                     control_fitted = _fit_layered_cached(
                         data_dir,
                         spec=control_spec,
@@ -467,7 +497,7 @@ def run_component_experiment(
                     )
                     control_model = CompositePredictor(control_spec)
                     control_model.fit(view, precomputed=control_fitted)
-                with timed_phase("predict"):
+                with timed_phase(f"arm/{CONTROL_ARM}"), timed_phase("predict"):
                     _score_tracked(
                         CONTROL_ARM,
                         control_model,
@@ -478,7 +508,7 @@ def run_component_experiment(
                     )
                 for arm in resolved_arms[1:]:
                     reuse = reusable_slots(control_spec, arm.model)
-                    with timed_phase("fit"):
+                    with timed_phase(f"arm/{arm.label}"), timed_phase("fit"):
                         arm_fitted = _fit_layered_cached(
                             data_dir,
                             spec=arm.model,
@@ -493,7 +523,7 @@ def run_component_experiment(
                         )
                         treatment = CompositePredictor(arm.model)
                         treatment.fit(view, precomputed=arm_fitted)
-                    with timed_phase("predict"):
+                    with timed_phase(f"arm/{arm.label}"), timed_phase("predict"):
                         _score_tracked(
                             arm.label,
                             treatment,
@@ -603,6 +633,7 @@ def run_component_experiment(
                 "production_n_sims": production_n_sims,
                 "screening_stage": screening_stage,
                 "n_sims": effective_sims,
+                "score_only": score_only,
             },
         )
 
@@ -805,17 +836,20 @@ def _fit_layered_cached(
     cache: CacheStats,
     precomputed_prefer: Mapping[str, Any] | None = None,
     reusable: frozenset[str] | None = None,
+    slots: Sequence[str] = LAYERED_COMPONENT_SLOTS,
 ) -> dict[str, Any]:
-    """Fit or load every layered slot; reuse preferred fits for reusable slots.
+    """Fit or load each of ``slots``; reuse preferred fits for reusable slots.
 
     Reusable upstream slots (toolkit §4) are injected via ``fit_fp`` without
     calling the component ``fit`` — a minutes arm never refits Dixon–Coles.
+    ``slots`` defaults to every layered slot; score-only mode passes
+    ``("score",)``.
     """
     hashes = component_hashes_for_spec(spec)
     fitted: dict[str, Any] = {}
     prefer = dict(precomputed_prefer or {})
     reuse: frozenset[str] = reusable if reusable is not None else frozenset()
-    for slot in LAYERED_COMPONENT_SLOTS:
+    for slot in slots:
         if slot in reuse and slot in prefer:
             slot_name = slot
 
@@ -874,6 +908,44 @@ def _fit_layered_cached(
         cache.record(slot, hit=hit)
         fitted[slot] = component
     return fitted
+
+
+def _score_only_arm(
+    data_dir: Path,
+    *,
+    arm: _ArmModel,
+    view: PITView,
+    as_of: GWKey,
+    store: DataStore,
+    code_sha: str,
+    lockfile_hash: str,
+    build_id: str,
+    cache: CacheStats,
+    component_summaries: list[pl.DataFrame],
+) -> pl.DataFrame:
+    """Fit only the score slot for one arm × deadline and score its fixtures.
+
+    Appends the deadline's ``component:score`` rows to ``component_summaries``
+    and returns that deadline's ``ArmMetricsByGwSchema`` rows.
+    """
+    with timed_phase("fit"):
+        fitted = _fit_layered_cached(
+            data_dir,
+            spec=arm.model,
+            view=view,
+            as_of=as_of,
+            code_sha=code_sha,
+            lockfile_hash=lockfile_hash,
+            build_id=build_id,
+            cache=cache,
+            slots=("score",),
+        )
+    with timed_phase("predict"):
+        start = len(component_summaries)
+        scored = scoreline_fixture_metrics(fitted["score"], view, as_of, store)
+        if scored is not None:
+            component_summaries.append(_score_eval_from_fixtures(scored, arm.label))
+        return _gw_arm_metrics(arm.label, as_of, component_summaries[start:], [])
 
 
 def _score_arm(
