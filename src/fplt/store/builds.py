@@ -402,6 +402,7 @@ def build_from_staged(
     code_sha: str | None = None,
     created_at: datetime | None = None,
     staging_version: int = STAGING_VERSION,
+    push: bool = True,
 ) -> BuildManifest:
     """Snapshot every non-empty staged table into a curated build.
 
@@ -416,6 +417,8 @@ def build_from_staged(
         code_sha: Git HEAD; defaults to ``git_sha()``.
         created_at: Manifest timestamp; defaults to now (UTC).
         staging_version: Override for tests; production uses ``STAGING_VERSION``.
+        push: Push to the data bucket when configured. The weekly full rebuild
+            passes False until parity with the pointer is proven.
 
     Returns:
         The written ``BuildManifest``.
@@ -446,7 +449,8 @@ def build_from_staged(
             build_id,
             existing_path,
         )
-        _push_if_configured(data_dir, build_id)
+        if push:
+            _push_if_configured(data_dir, build_id)
         return existing
     moment = created_at if created_at is not None else datetime.now(UTC)
     if moment.tzinfo is None:
@@ -470,7 +474,8 @@ def build_from_staged(
         sorted(tables),
         path,
     )
-    _push_if_configured(data_dir, build_id)
+    if push:
+        _push_if_configured(data_dir, build_id)
     return manifest
 
 
