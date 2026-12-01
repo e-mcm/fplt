@@ -307,7 +307,7 @@ def test_many_arms_long_labels_stay_under_cap(tmp_path: Path) -> None:
     text = render_text(report)
     assert len(text.encode()) <= exp_report.TEXT_MAX_BYTES
     assert "more arms" in text
-    assert "arm_with_a_ve~" in text  # clipped to 14 chars
+    assert "arm_with_a_ve~" not in text  # shared prefix stripped, not clipped
     tiny = render_text(report, max_bytes=200)
     assert len(tiny.encode()) <= 200
     assert tiny.endswith("...")
@@ -422,3 +422,69 @@ def test_render_is_deterministic(tmp_path: Path) -> None:
     a = render_report(build_report(tmp_path, _EXP))
     b = render_report(build_report(tmp_path, _EXP))
     assert a == b
+
+
+def test_short_arm_labels_strip_shared_prefix_and_stay_distinct() -> None:
+    arms = [
+        "dc_layered_v4_native[score.xi=0.01]",
+        "dc_layered_v4_native[score.xi=0.0165]",
+        "dc_layered_v4_native[score.xi=0.025]",
+    ]
+    assert exp_report._short_arm_labels(arms) == {
+        arms[0]: "0.01",
+        arms[1]: "0.0165",
+        arms[2]: "0.025",
+    }
+    twoscale = [
+        "dc_layered_v4_native[score=dc_twoscale_xt0100_xg0000]",
+        "dc_layered_v4_native[score=dc_twoscale_xt0100_xg0020]",
+    ]
+    assert list(exp_report._short_arm_labels(twoscale).values()) == [
+        "xg0000",
+        "xg0020",
+    ]
+
+
+def test_short_arm_labels_fall_back_when_ambiguous() -> None:
+    assert exp_report._short_arm_labels(["a"]) == {"a": "a"}
+    assert exp_report._short_arm_labels([]) == {}
+    same = ["x[k=1]", "x[k=1]"]
+    assert exp_report._short_arm_labels(same) == {"x[k=1]": "x[k=1]"}
+    prefixed = ["m[a=1]", "m[a=1]b"]  # one label is a prefix of the other
+    shorts = exp_report._short_arm_labels(prefixed)
+    assert len(set(shorts.values())) == 2
+    assert all(shorts.values())
+
+
+def test_text_table_rows_are_distinguishable_for_long_arm_labels(
+    tmp_path: Path,
+) -> None:
+    """Regression: every row printed as 'dc_layered_v4~' in the phone table."""
+    long = [
+        "dc_layered_v4_native[score.xi=0.01]",
+        "dc_layered_v4_native[score.xi=0.0165]",
+    ]
+    _setup(tmp_path, ["control", *long])
+    write_experiment_results(
+        tmp_path,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {"components/rps": 0.36},
+                long[0]: {"components/rps": 0.3595},
+                long[1]: {"components/rps": 0.3615},
+            }
+        ),
+        screen=_screen(
+            [
+                _CTRL,
+                _fail(long[0], 0.0005, None, None),
+                _fail(long[1], -0.0015, None, None),
+            ]
+        ),
+    )
+    _verdict(tmp_path, "revert", stopped_at="stage1", reason="no stage-1 survivors")
+    text = render_text(build_report(tmp_path, _EXP, spec="s"))
+    assert "dc_layered_v4~" not in text
+    assert "0.01 " in text
+    assert "0.0165" in text
