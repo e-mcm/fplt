@@ -556,6 +556,7 @@ Component level (layered models):
 - Involvement: MAE of predicted team goal share vs realised share among players with minutes
 - Monte Carlo: `n_sims` stability sweep (mean/max \|Δxpts\| vs a high-`n` reference, wall time, analytic SE)
 - **Skill by horizon (Wave C4 / M9 / FDB-242):** player xPts MAE/RMSE on the decision-relevant pool for lead times H=1…N (`DEFAULT_SKILL_STEPS` = 10). Reuses `compare_models` / `overall_summary` (also `skill_curve_from_ledger` on an existing scored ledger). CLI: `fplt eval-components --points-models … --steps 10` or `fplt horizon-skill` / `make horizon-skill`. Measured RMSE ratios feed optional planner `step_weights` (`--horizon-decay skill`) instead of flat `0.9^t`; live defaults stay geometric until a keep. Does **not** flip `DEFAULT_PLAN_HORIZON`; chips-on H retune is a season-points decision board (H×chips).
+- **Promoted-team diagnostic (#593, score-model programme §5 step 5a):** `fplt dc-promoted-diagnostic` (`fplt.backtest.dc_promoted`, schemas in `fplt.schemas.dc_promoted`). Walks GW1..N with a refit per deadline; reports predicted λ vs realised goals (bias, ratio) for promoted vs other teams, RPS / 1X2 log-loss / CS Brier on promoted-involved fixtures, and unweighted vs ξ-weighted match counts per team and deadline. Read-only: no model or spec change.
 - CLI: `fplt eval-components` / `make eval-components` (P0 harness); `fplt minutes-measure` / `make minutes-measure` (minutes split); `fplt other-measure` / `make other-measure` (other/haul)
 
 ### 7.4 Promote-eval (control vs treatment)
