@@ -448,3 +448,30 @@ def test_exp_component_handler_errors(tmp_path: Path) -> None:
             )
         )
     assert exc.value.code == 1
+
+
+def test_score_slot_arm_metrics_keep_every_treatment_arm(tmp_path: Path) -> None:
+    """Regression: only the first arm's forecast scores used to survive.
+
+    The score slot has no component-stage rows, so arm_metrics came from the
+    prediction-stage aggregate alone, which kept the control and dropped every
+    treatment (stage 1 then had nothing to compare).
+    """
+    result = run_component_experiment(
+        _league(tmp_path),
+        base="dc_layered_v4",
+        component="score",
+        arms=[
+            {"model.components.score.params.xi": 0.01},
+            {"model.components.score.params.xi": 0.02},
+        ],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+    )
+    assert len(result.arms) == 3
+    assert set(result.arm_metrics["arm"].to_list()) == set(result.arms)
