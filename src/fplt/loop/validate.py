@@ -246,10 +246,20 @@ def validate_proposal(
     except ValueError as exc:
         issues.append(ValidationIssue(rule="decision", message=str(exc)))
 
+    from fplt.backtest.component_experiment import parse_component_window
+
     screening = {proposal.windows.primary}
     if proposal.windows.confirm:
         screening.add(proposal.windows.confirm)
-    if holdout in screening:
+    # Compare parsed seasons, not raw strings: `2025-26:1-19` or a range
+    # spanning the holdout must also be rejected (#600).
+    screening_seasons: set[str] = set()
+    for raw in screening:
+        try:
+            screening_seasons.update(parse_component_window(raw).seasons)
+        except ValueError as exc:
+            issues.append(ValidationIssue(rule="holdout_window", message=str(exc)))
+    if holdout in screening_seasons:
         issues.append(
             ValidationIssue(
                 rule="holdout_window",

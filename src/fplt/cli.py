@@ -1975,7 +1975,10 @@ def main(argv: list[str] | None = None) -> None:
     exp_component.add_argument(
         "--window",
         required=True,
-        help="Eval window: season or season:gw-gw (e.g. 2024-25:1-10)",
+        help=(
+            "Eval window: season, season:gw-gw, or an inclusive season range "
+            "season..season[:gw-gw] (e.g. 2024-25:1-10, 2017-18..2022-23:1-19)"
+        ),
     )
     exp_component.add_argument(
         "--data-dir",
