@@ -39,6 +39,27 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Anti-pattern (do not repeat):** primary GW1–38 + “confirmation” GW20–38 on the same season. That confirmation is nested, not independent.
 
+### 1.2 Score-slot levers (decided 2026-12-01)
+
+A lever that changes only the score component (Dixon–Coles decay, two-timescale, priors, state-space…) needs only fixture results, which go back far beyond the FPL-snapshot era. One season (~380 matches) is too few to separate close team-strength models, so score-slot levers use a long development window instead of the §1.1 map. Rationale and evidence: [`proposals/score-model-programme.md`](proposals/score-model-programme.md) §3.
+
+| Role | Seasons | Use |
+|---|---|---|
+| **Development** | Target `2017-18..2022-23` once older results are staged (#606, design §13.1 amendment). **Until then `2021-22..2022-23`** (staged seasons; 2021-22 starts without a prior season). Re-screen on the full window before any confirmation run. | Stage-1 screen of every arm, dose selection, response curves |
+| **Confirmation** | `2023-24` and `2024-25`, minus any season the same lever was already screened on | Two-arm run (control vs the selected arm only); written keep / drop on the score slot; no re-selection |
+| **Holdout** | Standing holdout (`2025-26`) | Selected arm only (`fplt-experiments.md` §8) |
+
+**Gate.**
+1. *Stage 1 (development):* superiority on the score slot, screened on **`scoreline_logloss`** (exact-scoreline ignorance score), declared as the proposal's `component:score` gate entry. `rps`, `logloss`, CS Brier and goal-count log-loss are reported alongside, not screened.
+2. *Confirmation:* same direction on `scoreline_logloss` on the confirmation window.
+3. *Downstream:* the confirmed arm then runs the full layered pipeline on the confirmation seasons as a **non-inferiority** check on player RMSE (decision-relevant pool) and season points. A score-slot tweak cannot move season points detectably, so season points are never the superiority gate for these levers.
+
+**Score-only.** Proposals whose measures are all `component:score` run stage 1 score-only (only the score slot is fitted; no Monte Carlo) and skip stage 2.
+
+**Recent-data exception.** A score lever that needs data only available recently (e.g. Opta team xG from 2022-23) uses development `2023-24`, confirmation `2024-25` and the standing holdout, with a disjoint GW split inside a season if more confirmation capacity is needed (§1). Expect lower power.
+
+**Re-runs of levers already screened on a season** (the 2026-27 GW13 half-life and two-timescale sweeps used `2023-24`): that season leaves their confirmation set, so their confirmation is `2024-25` only.
+
 ---
 
 ## 2. Interim keep rule (written calls)
@@ -56,7 +77,7 @@ This closes the “inconclusive-only forever” vs “we already flipped product
 
 All of the following:
 
-1. **Primary (development or a declared primary board):** treatment better on the **headline** metric — RMSE on the decision-relevant pool for mean-seeking forecast levers; season points for decision-policy levers. W9-style MAE-worse / RMSE-better → prefer RMSE ([`archive/w9-mae-rmse-reading.md`](archive/w9-mae-rmse-reading.md)).
+1. **Primary (development or a declared primary board):** treatment better on the **headline** metric — RMSE on the decision-relevant pool for mean-seeking forecast levers; season points for decision-policy levers; `scoreline_logloss` for score-slot levers (§1.2, which also sets their windows and downstream non-inferiority check). W9-style MAE-worse / RMSE-better → prefer RMSE ([`archive/w9-mae-rmse-reading.md`](archive/w9-mae-rmse-reading.md)).
 2. **Confirmation:** same directional call on a **non-overlapping** confirmation window (§1). Dose / arm selection must not use confirmation rows.
 3. **SPA / MCS (§3):** if several arms shared the confirmation window, treatment is inside the model confidence set (or SPA does not reject it vs control). SPA on the development window alone is **not** a keep.
 4. **Slot / components:** when the lever targets a component slot, the slot metric is not worse on confirmation (else **`tune`**).

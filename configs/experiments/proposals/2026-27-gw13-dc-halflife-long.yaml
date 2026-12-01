@@ -1,0 +1,67 @@
+# Re-run of the 2026-27-gw13-dc-halflife sweep (branch exp/gw13-dc-halflife)
+# under the score-slot protocol (docs/eval-protocol.md §1.2): long development
+# window, screened on scoreline log-loss, score-only (no Monte Carlo, no
+# stage 2). The first run screened 1X2 RPS on 2023-24 alone and was REVERTed
+# at stage 1, which a one-season RPS screen could not distinguish from "no
+# power".
+#
+# Production xi = 0.0065/day (~107-day half-life). The earlier run only tried
+# shorter memories; the long window may prefer a longer one, so the grid
+# brackets production on both sides. Arms (half-life in days):
+#   0.0030 -> 231 d   0.0045 -> 154 d   0.0100 -> 69 d
+#   0.0165 ->  42 d   0.0250 ->  28 d
+# Control is production's score node (dixon_coles_cs_v1, xi 0.0065).
+#
+# Development is 2021-22..2022-23: seasons before 2021-22 are not staged yet
+# (design §13.1; #606 extends to 2017-18..2022-23, then re-screen).
+# Confirmation is 2024-25 only: 2023-24 was this lever's earlier screening
+# season (§1.2 re-run rule). The confirmation run is a separate two-arm
+# proposal (control vs the arm selected here), written after this screen.
+# gap_ids is a stand-in (no GW13 brief gap targets the score slot).
+
+hypothesis: "A Dixon-Coles decay other than production's xi=0.0065 improves exact-scoreline log-loss over a long development window."
+gap_ids:
+  - scoreline.component_share.all.all
+base: production
+
+intervention:
+  sweep:
+    model.components.score.params.xi: [0.0030, 0.0045, 0.0100, 0.0165, 0.0250]
+
+measures:
+  - stage: component:score
+    metrics:
+      - scoreline_logloss
+      - goals_logloss_home
+      - goals_logloss_away
+      - total_goals_rps
+      - rps
+      - logloss
+      - brier_cs_home
+      - brier_cs_away
+
+expected_effect:
+  direction: improve
+  rough_size: 0.005
+
+gates:
+  type: superiority
+  primary:
+    stage: component:score
+    metric: scoreline_logloss
+    window: confirm
+  gates:
+    - stage: component:score
+      metric: scoreline_logloss
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 60
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2021-22..2022-23
+  confirm: 2024-25
+
+rerun_reason: "Re-run of 2026-27-gw13-dc-halflife under eval-protocol §1.2 (long window, scoreline_logloss screen, score-only); wider xi grid."

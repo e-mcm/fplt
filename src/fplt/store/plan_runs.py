@@ -129,9 +129,34 @@ def plan_reports(data_dir: Path) -> str:
     return "\n".join(parts)
 
 
+def latest_plan_report(data_dir: Path) -> str:
+    """Return ``report.md`` of the newest succeeded plan run that has one.
+
+    ``data/runs`` persists across ops ticks (Actions cache), so concatenating
+    every plan report (``plan_reports``) grew the recommendation to dozens of
+    stale plans, oldest first. Notifications must carry only the current one.
+
+    Args:
+        data_dir: Local data root.
+
+    Returns:
+        The markdown, or an empty string when no plan run has a report.
+    """
+    frame = scan_succeeded_runs(data_dir)
+    if frame.is_empty():
+        return ""
+    plans = frame.filter(pl.col("run_type") == "plan").sort("finished_at", "run_id")
+    for run_id in reversed(plans.get_column("run_id").to_list()):
+        path = run_dir(data_dir, str(run_id)) / REPORT_FILE
+        if path.exists():
+            return path.read_text(encoding="utf-8")
+    return ""
+
+
 __all__ = [
     "PLAN_TABLE",
     "REPORT_FILE",
+    "latest_plan_report",
     "latest_plan_run_id",
     "plan_reports",
     "plan_runs",
