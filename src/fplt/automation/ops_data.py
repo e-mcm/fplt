@@ -24,7 +24,7 @@ from fplt.automation.curate import (
 from fplt.automation.notify import notify_recommendation
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.fpl_client import FPLAPIError, FPLClient
-from fplt.data.remote import Remote, RemoteError, lsf
+from fplt.data.remote import Remote, RemoteError, grouped_transfers, lsf
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer, RunKind
 from fplt.settings import Settings, get_settings
@@ -134,6 +134,7 @@ def load_ops_build_context(
     return OpsBuildContext(pointer=pointer, build=build, remote_by_fp=remote_by_fp)
 
 
+@grouped_transfers("pull_required_tables")
 def pull_required_tables(
     data_dir: Path,
     build_id: str,

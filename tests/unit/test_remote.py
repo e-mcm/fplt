@@ -504,3 +504,69 @@ def test_lsf_dirs_only_keeps_directories(monkeypatch: pytest.MonkeyPatch) -> Non
     assert out == ["season=2024-25", "season=2025-26"]
     assert "--dirs-only" in seen[0]
     assert "-R" not in seen[0]
+
+
+def _fake_pull_rclone(tmp_path: Path):
+    def fake(args: list[str], *, env: dict[str, str]) -> None:
+        del env
+        dest = Path(args[2])
+        (dest / f"f{len(list(dest.iterdir()))}.bin").write_bytes(b"xy")
+
+    return fake
+
+
+def test_lone_pull_logs_info_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(remote_mod, "_rclone", _fake_pull_rclone(tmp_path))
+    remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    with caplog.at_level(logging.DEBUG, logger="fplt.data.remote"):
+        pull(remote, "raw", tmp_path / "d")
+    rows = [r for r in caplog.records if r.getMessage().startswith("remote pull")]
+    assert [r.levelno for r in rows] == [logging.INFO]
+
+
+def test_transfer_group_collapses_calls_into_one_info_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(remote_mod, "_rclone", _fake_pull_rclone(tmp_path))
+    remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    with caplog.at_level(logging.DEBUG, logger="fplt.data.remote"):
+        with remote_mod.transfer_group("demo"):
+            with remote_mod.transfer_group("nested"):  # folds into the outer one
+                pull(remote, "a", tmp_path / "d1")
+            pull(remote, "b", tmp_path / "d2")
+            pull(remote, "c", tmp_path / "d3")
+    calls = [r for r in caplog.records if r.getMessage().startswith("remote pull")]
+    assert [r.levelno for r in calls] == [logging.DEBUG] * 3
+    info = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert len(info) == 1
+    assert "demo: calls=3 objects=3 bytes=6" in info[0].getMessage()
+
+
+def test_transfer_group_logs_even_when_block_raises(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="fplt.data.remote"):
+        with pytest.raises(RuntimeError):
+            with remote_mod.transfer_group("boom"):
+                raise RuntimeError("x")
+    assert "remote transfer boom: calls=0" in caplog.text
+
+
+def test_grouped_transfers_decorator_wraps_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    @remote_mod.grouped_transfers("deco")
+    def work(n: int) -> int:
+        """Return n."""
+        return n
+
+    with caplog.at_level(logging.INFO, logger="fplt.data.remote"):
+        assert work(3) == 3
+    assert "remote transfer deco" in caplog.text
+    assert work.__name__ == "work"
