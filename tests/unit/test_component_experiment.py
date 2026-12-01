@@ -990,6 +990,55 @@ def test_score_only_runs_on_fixtures_only_store(tmp_path: Path) -> None:
     assert rps["value"].null_count() == 0
 
 
+def test_scoreline_metrics_use_realised_scores(tmp_path: Path) -> None:
+    """Regression: metrics were scored against null outcomes.
+
+    ``record_scorelines`` carries null ``actual_home`` / ``actual_away``; the
+    join with the realised scores suffixed them ``*_right``, so ``rps`` /
+    ``logloss`` / CS Brier used NaN outcomes and every joint log-loss hit the
+    probability floor (27.63) for every arm. Check each metric against the
+    realised score directly.
+    """
+    import math
+
+    import numpy as np
+
+    from fplt.backtest.component_eval import (
+        _score_actuals,
+        _target_fixtures,
+        scoreline_fixture_metrics,
+    )
+    from fplt.data.pit import PITData
+    from fplt.models.spec import get_component, load_model_specs
+
+    data_dir = _score_history_league(tmp_path)
+    store = DataStore(data_dir)
+    as_of = GWKey("2024-25", 2)
+    view = PITData(store).view(as_of)
+    node = load_model_specs()["dc_layered_v4"].components["score"]
+    model = get_component(node.kind)(node)
+    model.fit(view)
+    scored = scoreline_fixture_metrics(model, view, as_of, store)
+    assert scored is not None
+    dist = model.predict(view, _target_fixtures(view, as_of))
+    order = {int(f): i for i, f in enumerate(dist.fixture_ids.tolist())}
+    actuals = _score_actuals(store, as_of)
+    joined = scored.join(actuals, on="fixture_id")
+    assert joined.height == actuals.height > 0
+    for row in joined.iter_rows(named=True):
+        pmf = dist.pmf[order[int(row["fixture_id"])]]
+        h, a = int(row["actual_home"]), int(row["actual_away"])
+        assert row["scoreline_logloss"] == pytest.approx(-math.log(pmf[h, a]))
+        assert row["goals_logloss_home"] == pytest.approx(-math.log(pmf.sum(axis=1)[h]))
+        assert row["scoreline_logloss"] < 20.0  # not the 1e-12 floor
+        p_cs_home = float(pmf[:, 0].sum())
+        assert row["brier_cs_home"] == pytest.approx((p_cs_home - (a == 0)) ** 2)
+        p_h, p_d = float(np.tril(pmf, -1).sum()), float(np.trace(pmf))
+        outcome = (1.0, 1.0) if h > a else ((0.0, 1.0) if h == a else (0.0, 0.0))
+        rps = ((p_h - outcome[0]) ** 2 + (p_h + p_d - outcome[1]) ** 2) / 2
+        assert row["rps"] == pytest.approx(rps, rel=1e-6)
+
+
 def test_window_skips_deadlines_with_no_staged_gameweek(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -294,7 +294,13 @@ def scoreline_fixture_metrics(
     fixtures = _target_fixtures(view, as_of)
     if fixtures.is_empty():
         return None
-    frame = record_scorelines(model, view, fixtures)
+    # ``record_scorelines`` carries null ``actual_home`` / ``actual_away``
+    # placeholders (results are unknown at the deadline). Drop them before
+    # joining the realised scores, or the join suffixes the real values as
+    # ``*_right`` and every metric is scored against null outcomes.
+    frame = record_scorelines(model, view, fixtures).drop(
+        "actual_home", "actual_away", strict=False
+    )
     dist = model.predict(view, fixtures)
     joined = frame.join(_score_actuals(store, as_of), on="fixture_id", how="inner")
     if joined.is_empty():
