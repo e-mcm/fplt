@@ -927,11 +927,13 @@ def _score_measures(
             )
     if forecast_scores:
         scores = pl.concat(list(forecast_scores), how="vertical_relaxed")
-        if not scores.is_empty():
+        # The aggregator keys on the first ``model_id`` only, so score each arm
+        # separately or every treatment is silently dropped.
+        for arm_scores in scores.partition_by("model_id", maintain_order=True):
             frames.append(
                 get_measure("forecast_scores").score(
                     "prediction",
-                    scores,
+                    arm_scores,
                     pl.DataFrame(),
                     window=window_label,
                     slices=["all"],
