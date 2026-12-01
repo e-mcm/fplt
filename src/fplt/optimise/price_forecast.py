@@ -57,8 +57,15 @@ def pit_deadline_prices(view: PITView, *, last_n: int | None = None) -> pl.DataF
     gameweeks = (
         view.table("gameweeks")
         .filter(pl.col("season") == season)
-        .select("gw", "deadline_time")
+        .select("gw", "deadline_time", "available_at")
         .collect()
+        # ``gameweeks`` is staged per snapshot (thousands of rows for ~38 GWs):
+        # keep the newest PIT-visible row per gameweek so the grid and the
+        # ``last_n`` window count gameweeks, not snapshots.
+        .sort("available_at", maintain_order=True)
+        .group_by("gw", maintain_order=True)
+        .last()
+        .select("gw", "deadline_time")
     )
     status = (
         view.table("player_status")
