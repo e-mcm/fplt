@@ -63,7 +63,6 @@ _REMOTE_POINTER_KEY = "status/curated/latest.json"
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
 )
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class CurateParityError(RuntimeError):
@@ -387,9 +386,15 @@ def missing_required_tables(manifest: BuildManifest) -> list[str]:
     return missing
 
 
-def _side_ingest(store: DataStore, raw_root: Path) -> None:
-    """Stage vaastav / understat / api-football from whatever raw is local."""
-    import_available(store, store.root)
+def _side_ingest(
+    store: DataStore, raw_root: Path, *, until: datetime | None = None
+) -> None:
+    """Stage vaastav / understat / api-football from whatever raw is local.
+
+    ``until`` bounds only the vaastav capture choice; understat / api-football
+    ingest has no capture bound (no live raw for them yet, so no parity effect).
+    """
+    import_available(store, store.root, until=until)
     player_keys, team_keys = load_id_maps(default_id_maps_path())
     ingest_understat(store, raw_root, player_keys, team_keys)
     af_players, af_teams = load_api_football_id_maps(api_football_id_maps_path())
@@ -433,21 +438,32 @@ def _publish_pointer(
     return pointer, True
 
 
-def _table_shas(manifest: BuildManifest) -> dict[str, str]:
-    return {name: entry.sha for name, entry in sorted(manifest.tables.items())}
-
-
-def _compare_parity(
+def _parity_diff(
     full: BuildManifest,
     previous: CuratedLatestPointer,
     data_dir: Path,
-) -> bool:
-    """Return True when ``full`` table shas match the pointer's build."""
+) -> list[str]:
+    """Describe how ``full`` differs from the pointer's build (empty = parity).
+
+    One line per table whose sha differs (or that exists on one side only),
+    with both row counts, so a failed weekly run says *which* tables moved.
+    """
     try:
         prior = load_build_manifest(data_dir, previous.build_id)
     except FileNotFoundError:
-        return False
-    return _table_shas(full) == _table_shas(prior)
+        return [f"pointer build {previous.build_id} manifest is missing"]
+    lines: list[str] = []
+    for name in sorted(set(full.tables) | set(prior.tables)):
+        mine, theirs = full.tables.get(name), prior.tables.get(name)
+        if mine is None:
+            lines.append(f"{name}: only in pointer build")
+        elif theirs is None:
+            lines.append(f"{name}: only in full build")
+        elif mine.sha != theirs.sha:
+            lines.append(
+                f"{name}: sha differs full_rows={mine.rows} pointer_rows={theirs.rows}"
+            )
+    return lines
 
 
 def run_curate(
@@ -693,8 +709,15 @@ def _run_full(
     store = DataStore(root)
     raw_root = root / "raw"
     with timed_phase("curate/ingest", log=True, record=False):
-        ingest_raw(store, raw_root)
-        _side_ingest(store, raw_root)
+        # Capture keeps writing while the full path copies raw/, so with a
+        # pointer only stage what the pointer's build could have seen.
+        until = previous.raw_cutoff if previous is not None else None
+        if until is None:
+            ingest_raw(store, raw_root)
+        else:
+            snaps = [s for s in iter_snapshots(raw_root) if s.captured_at <= until]
+            ingest_raw(store, raw_root, snapshots=snaps, event_live_until=until)
+        _side_ingest(store, raw_root, until=until)
         _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
@@ -704,16 +727,20 @@ def _run_full(
             root,
             quarantined_captures=quarantined,
             code_sha=code_sha,
+            # With a pointer the build must match it before anything is pushed;
+            # a parity-ok build is the pointer's build, already in the bucket.
+            push=previous is None,
         )
     _log_tables("build", {n: e.rows for n, e in manifest.tables.items()})
 
     parity_ok: bool | None = None
     if previous is not None:
-        parity_ok = _compare_parity(manifest, previous, root)
-        if not parity_ok:
+        diff = _parity_diff(manifest, previous, root)
+        parity_ok = not diff
+        if diff:
             msg = (
                 f"curate full parity failed: build_id={manifest.build_id} "
-                f"vs pointer={previous.build_id}"
+                f"vs pointer={previous.build_id}: {'; '.join(diff)}"
             )
             logger.error(msg)
             if notify_parity:
@@ -726,7 +753,8 @@ def _run_full(
             raise CurateParityError(msg)
 
     cutoff = raw_cutoff(root)
-    if cutoff == _EPOCH and previous is not None:
+    if previous is not None:
+        # Staging stopped at the pointer's cutoff; local raw may hold newer dirs.
         cutoff = previous.raw_cutoff
     pointer, updated = _publish_pointer(
         root,

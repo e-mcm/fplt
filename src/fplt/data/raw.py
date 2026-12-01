@@ -119,6 +119,7 @@ def ingest_raw(
     *,
     snapshots: Sequence[RawSnapshot] | None = None,
     event_live_after: datetime | None = None,
+    event_live_until: datetime | None = None,
 ) -> int:
     """Stage bootstrap snapshots and checked live payloads.
 
@@ -134,6 +135,8 @@ def ingest_raw(
             ``raw_root``.
         event_live_after: When set, only stage ``event_live`` captures with
             ``captured_at`` strictly after this stamp. ``None`` stages all.
+        event_live_until: When set, skip ``event_live`` captures with
+            ``captured_at`` after this stamp (inclusive upper bound).
 
     Returns:
         Number of bootstrap + event_live files consumed.
@@ -148,6 +151,7 @@ def ingest_raw(
                 skipped,
                 snapshots=snapshots,
                 event_live_after=event_live_after,
+                event_live_until=event_live_until,
             )
 
     session = TimingSession()
@@ -160,6 +164,7 @@ def ingest_raw(
                     skipped,
                     snapshots=snapshots,
                     event_live_after=event_live_after,
+                    event_live_until=event_live_until,
                 )
         meta = {
             "files": count,
@@ -178,6 +183,7 @@ def _ingest_raw_body(
     *,
     snapshots: Sequence[RawSnapshot] | None,
     event_live_after: datetime | None,
+    event_live_until: datetime | None,
 ) -> int:
     """Stage snapshots and live payloads; return files consumed."""
     count = 0
@@ -202,6 +208,8 @@ def _ingest_raw_body(
     # Stage each event_live capture once (not once per bootstrap).
     for live in iter_event_live(raw_root):
         if event_live_after is not None and live.captured_at <= event_live_after:
+            continue
+        if event_live_until is not None and live.captured_at > event_live_until:
             continue
         rel = capture_relpath(raw_root, live.capture_dir)
         if rel in skipped:
