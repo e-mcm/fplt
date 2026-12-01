@@ -11,13 +11,20 @@ import pytest
 import yaml
 
 import fplt.models.composite  # noqa: F401 — registers dc_layered
+from fplt.backtest.component_experiment import CacheStats
+from fplt.backtest.exp_run import ExpRunResult, execute_stage1
 from fplt.cli import main
+from fplt.data.remote import Remote
 from fplt.data.store import DataStore
+from fplt.loop import exp_delivery, proposal_run, runner
 from fplt.loop.proposal_run import (
     component_slot,
     is_proposal_ref,
+    is_score_only,
     resolve_proposal_path,
     run_proposal_experiment,
+    stage1_screen_metric,
+    stage2_skip_reason,
 )
 from fplt.schemas.experiment_results import ArmMetricsSchema
 from fplt.schemas.loop_ideas import ProposalSpec
@@ -236,7 +243,11 @@ def test_cli_exp_run_proposal_stage1_only_then_full_run(
 ) -> None:
     data_dir = _league(tmp_path)
     monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
-    path = _write(tmp_path / "props", _payload(), "cli-verdict")
+    measures = [
+        {"stage": "component:minutes", "metrics": ["brier_60"]},
+        {"stage": "season", "metrics": ["season_points"]},
+    ]
+    path = _write(tmp_path / "props", _payload(measures=measures), "cli-verdict")
     argv = ["exp", "run", str(path), "--n-sims", "40", "--stage1-n-sims", "40"]
     argv += ["--build-id", "cli_build"]
     main([*argv, "--stage1-only"])
@@ -253,3 +264,230 @@ def test_cli_exp_run_proposal_stage1_only_then_full_run(
     verdict = json.loads((results / "verdict.json").read_text())
     assert verdict["overall"] == "revert"
     assert verdict["reason"] == "no stage-1 survivors"
+
+
+_SEASON_PRIMARY = {"stage": "season", "metric": "season_points", "window": "holdout"}
+
+
+def _score_payload(**overrides: Any) -> dict[str, Any]:
+    """Score-slot proposal screened on scoreline log-loss only (#601)."""
+    fields: dict[str, Any] = {
+        "hypothesis": "Faster DC decay improves scoreline log-loss.",
+        "intervention": {"patch": {"model.components.score.params.xi": 0.01}},
+        "measures": [{"stage": "component:score", "metrics": ["scoreline_logloss"]}],
+        "gates": {
+            "type": "superiority",
+            "primary": _SEASON_PRIMARY,
+            "gates": [{"stage": "component:score", "metric": "scoreline_logloss"}],
+        },
+    }
+    fields.update(overrides)
+    return _payload(**fields)
+
+
+def _gated(gates: list[dict[str, str]]) -> ProposalSpec:
+    return ProposalSpec.model_validate(
+        _payload(
+            gates={"type": "superiority", "primary": _SEASON_PRIMARY, "gates": gates}
+        )
+    )
+
+
+def test_stage1_screen_metric_from_first_stage1_gate() -> None:
+    assert stage1_screen_metric(ProposalSpec.model_validate(_payload())) is None
+    assert stage1_screen_metric(_gated([])) is None
+    assert stage1_screen_metric(_gated([{"stage": "decision", "metric": "x"}])) is None
+    picked = _gated(
+        [
+            {"stage": "season", "metric": "season_points"},
+            {"stage": " component:score ", "metric": "scoreline_logloss"},
+            {"stage": "prediction", "metric": "mean_rps"},
+        ]
+    )
+    assert stage1_screen_metric(picked) == ("components", "scoreline_logloss")
+    pred = _gated([{"stage": "prediction", "metric": "mean_log_score"}])
+    assert stage1_screen_metric(pred) == ("prediction", "mean_log_score")
+
+
+def test_is_score_only_and_stage2_skip_reason() -> None:
+    score = ProposalSpec.model_validate(_score_payload())
+    assert is_score_only(score, "score")
+    assert not is_score_only(score, "minutes")
+    assert stage2_skip_reason(score) is not None
+    with_season = ProposalSpec.model_validate(
+        _score_payload(
+            measures=[
+                {"stage": "component:score", "metrics": ["scoreline_logloss"]},
+                {"stage": "season", "metrics": ["season_points"]},
+            ]
+        )
+    )
+    assert not is_score_only(with_season, "score")
+    assert stage2_skip_reason(with_season) is None
+    decision = ProposalSpec.model_validate(
+        _payload(measures=[{"stage": "decision", "metrics": ["xpts"]}])
+    )
+    assert stage2_skip_reason(decision) is None
+
+
+@pytest.mark.parametrize(
+    ("measures", "score_only"),
+    [
+        ([{"stage": "component:score", "metrics": ["scoreline_logloss"]}], True),
+        (
+            [
+                {"stage": "component:score", "metrics": ["scoreline_logloss"]},
+                {"stage": "prediction", "metrics": ["mean_rps"]},
+            ],
+            False,
+        ),
+    ],
+)
+def test_run_proposal_passes_score_only_and_screen_metric(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    measures: list[dict[str, Any]],
+    score_only: bool,
+) -> None:
+    """Auto score-only on/off and the declared metric reach ``execute_stage1``."""
+    captured: dict[str, Any] = {}
+
+    def fake_execute(data_dir: Path, exp_id: str, **kwargs: Any) -> ExpRunResult:
+        captured.update(kwargs)
+        return ExpRunResult(
+            batch_id="b",
+            experiment_id=exp_id,
+            arm_metrics=pl.DataFrame(),
+            screen=pl.DataFrame(),
+            skipped_arms=(),
+            cache=CacheStats(),
+            stage1_n_sims=40,
+            production_n_sims=None,
+        )
+
+    monkeypatch.setattr(proposal_run, "execute_stage1", fake_execute)
+    data_dir = _league(tmp_path)
+    path = _write(tmp_path / "props", _score_payload(measures=measures), "score")
+    result = _run(data_dir, str(path))
+    assert captured["component"] == "score"
+    assert captured["score_only"] is score_only
+    assert captured["screen_metric"] == ("components", "scoreline_logloss")
+    assert result.stage2_skip_reason is not None  # no season measure
+
+
+def test_run_score_only_proposal_screens_declared_metric_and_resumes(
+    tmp_path: Path,
+) -> None:
+    """Real score-only stage 1: no prediction rows, declared metric, resume."""
+    data_dir = _league(tmp_path)
+    path = _write(tmp_path / "props", _score_payload(), "score-real")
+    first = _run(data_dir, str(path))
+    assert first.screen_metric == "components/scoreline_logloss"
+    assert first.stage2_skip_reason is not None
+    assert set(first.arm_metrics["stage"].unique().to_list()) == {"components"}
+    results = experiment_dir(data_dir, first.experiment_id) / "results"
+
+    resumed = _run(data_dir, str(path))  # results already on disk
+    assert resumed.resumed is True
+    assert resumed.screen_metric == "components/scoreline_logloss"
+
+    (results / "screen.parquet").unlink()  # rebuild the screen on resume
+    rebuilt = _run(data_dir, str(path))
+    assert rebuilt.screen_metric == "components/scoreline_logloss"
+    assert (results / "screen.parquet").is_file()
+
+    (results / "arm_metrics.parquet").unlink()  # resume from per-arm markers
+    (results / "screen.parquet").unlink()
+    markers = _run(data_dir, str(path))
+    assert markers.screen_metric == "components/scoreline_logloss"
+    TwoStageScreenSchema.validate(markers.screen)
+
+
+def test_missing_declared_metric_raises_including_on_resume(tmp_path: Path) -> None:
+    """A minutes gate on a metric the run never emits fails loudly (#601)."""
+    data_dir = _league(tmp_path)
+    gates = {
+        "type": "superiority",
+        "primary": _SEASON_PRIMARY,
+        "gates": [{"stage": "component:minutes", "metric": "not_a_metric"}],
+    }
+    path = _write(tmp_path / "props", _payload(gates=gates), "missing")
+    with pytest.raises(ValueError, match="declared stage-1 screen metric"):
+        _run(data_dir, str(path))
+    # Arm markers are on disk now: the resume path raises too.
+    with pytest.raises(ValueError, match="components/not_a_metric"):
+        _run(data_dir, str(path))
+    (exp_id,) = list_experiment_ids(data_dir)
+    results = experiment_dir(data_dir, exp_id) / "results"
+    ok = _run_metric(data_dir, exp_id, ("components", "brier_60"))
+    assert ok.screen_metric == "components/brier_60"
+    assert (results / "screen.parquet").is_file()
+    # Results fully on disk: the declared metric is still checked.
+    with pytest.raises(ValueError, match="components/not_a_metric"):
+        _run_metric(data_dir, exp_id, ("components", "not_a_metric"))
+
+
+def _run_metric(
+    data_dir: Path, exp_id: str, screen_metric: tuple[str, str]
+) -> ExpRunResult:
+    manifest = load_experiment_manifest(data_dir, exp_id)
+    treatment = manifest.arms[1].arm
+    return execute_stage1(
+        data_dir,
+        exp_id,
+        base="dc_layered_v4",
+        component="minutes",
+        window="2024-25:1-1",
+        patches=[{_BLEND: 0.8}],
+        labels=[treatment],
+        batch_id="b",
+        stage1_n_sims=40,
+        production_n_sims=None,
+        n_sims_override=40,
+        screen_metric=screen_metric,
+    )
+
+
+def test_cli_skips_stage2_without_stage2_measure_and_publish_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``fplt exp run`` then ``publish`` for a stage-1-only proposal (#601)."""
+    data_dir = _league(tmp_path)
+    monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    path = _write(tmp_path / "props", _payload(), "cli-stage1")
+    main(["exp", "run", str(path), "--n-sims", "40", "--stage1-n-sims", "40"])
+    out = capsys.readouterr().out
+    assert "stage2_skipped=proposal declares no stage-2" in out
+    assert "screen_metric=components/brier_60" in out
+    assert "verdict=" not in out
+    (exp_id,) = list_experiment_ids(data_dir)
+    results = experiment_dir(data_dir, exp_id) / "results"
+    assert not (results / "verdict.json").exists()
+    assert "**NO VERDICT**" in (results / "summary.md").read_text()
+
+    pushed: list[str] = []
+    monkeypatch.setattr(runner, "push", lambda _r, _src, prefix: pushed.append(prefix))
+    monkeypatch.setattr(
+        runner, "push_replace", lambda _r, _src, key: pushed.append(key)
+    )
+    monkeypatch.setattr(runner, "lsf", lambda *_a, **_k: [])
+
+    def no_upload(*_a: Any, **_k: Any) -> str:
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(exp_delivery, "upload_report", no_upload)
+    sent: list[Any] = []
+    line = runner.publish_experiment(
+        data_dir,
+        exp_id,
+        spec="cli-stage1",
+        minutes=3.0,
+        lab=Remote(target="fplt:fplt-lab", kind="lab", env={}),
+        ntfy_url="https://ntfy.example/topic",
+        post=sent.append,
+    )
+    assert line.endswith("NO VERDICT")
+    assert pushed[0] == f"experiments/exp={exp_id}"
+    assert len(sent) == 1
+    body = sent[0].data.decode()
+    assert body != line  # the rendered summary, not the one-line fallback

@@ -122,6 +122,10 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
         print(f"screen_rows={result.screen.height}")
     if result.stage1_n_sims is not None:
         print(f"stage1_n_sims={result.stage1_n_sims}")
+    if result.screen_metric is not None:
+        print(f"screen_metric={result.screen_metric}")
+    if result.stage2_skip_reason is not None and not args.stage1_only:
+        print(f"stage2_skipped={result.stage2_skip_reason}")
     hits = sum(result.cache.hits.values())
     misses = sum(result.cache.misses.values())
     print(f"cache_hits={hits} cache_misses={misses}")

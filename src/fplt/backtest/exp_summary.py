@@ -27,14 +27,22 @@ def _ci(test: TestResult) -> str:
 
 
 def render_summary(
-    manifest: ExperimentManifest, screen: pl.DataFrame, outcome: ExpDecision
+    manifest: ExperimentManifest,
+    screen: pl.DataFrame,
+    outcome: ExpDecision | None,
+    *,
+    screen_metric: str | None = None,
+    stage2_skip_reason: str | None = None,
 ) -> str:
     """Render ``summary.md`` from the manifest, stage-1 screen and verdict.
 
     Args:
         manifest: Frozen experiment manifest.
         screen: ``TwoStageScreenSchema`` rows (stage 1).
-        outcome: Result of ``decide_experiment``.
+        outcome: Result of ``decide_experiment``; ``None`` when stage 2 was
+            skipped (stage-1-only summary, no verdict).
+        screen_metric: ``stage/metric`` stage 1 screened on, when known.
+        stage2_skip_reason: Why stage 2 was skipped (with ``outcome=None``).
 
     Returns:
         Markdown: hypothesis, evidence (stage-1 screen), arms, stage results
@@ -44,6 +52,8 @@ def render_summary(
     lines = [f"# Experiment {manifest.experiment_id}", "", "## Hypothesis", ""]
     lines.append(manifest.question)
     lines += ["", "## Evidence (stage 1)", ""]
+    if screen_metric is not None:
+        lines += [f"Screen metric: `{screen_metric}`.", ""]
     arms = screen.filter(pl.col("stop_stage") != "control")
     if arms.is_empty():
         lines.append("No treatment arms were screened.")
@@ -57,6 +67,12 @@ def render_summary(
     lines += ["", "## Arms", ""]
     lines += [f"- `{a.arm}` ({a.role}): {a.spec_label}" for a in manifest.arms]
     lines += ["", "## Stage results (stage 2 and holdout)", ""]
+    if outcome is None:
+        lines.append(f"- Stage 2 not run: {stage2_skip_reason or 'stage 1 only'}.")
+        lines += ["", "## Verdict", "", "**NO VERDICT** (stage-1 screen only)"]
+        lines += ["", "## Caveats", ""]
+        lines.append(f"- Stage-1 n_sims {manifest.stage1_n_sims}.")
+        return "\n".join(lines) + "\n"
     if outcome.selection:
         lines += [f"- `{a}` selection: {_ci(t)}" for a, t in outcome.selection.items()]
     else:

@@ -441,7 +441,9 @@ def load_stage1_arm_metrics(
     path = stage1_arm_dir(data_dir, experiment_id, arm) / "arm_metrics.parquet"
     if not path.is_file():
         return None
-    return require_dataframe(ArmMetricsSchema.validate(pl.read_parquet(path)))
+    return require_dataframe(
+        ArmMetricsSchema.validate(pl.read_parquet(path, glob=False))
+    )
 
 
 def load_stage1_arm_metrics_by_gw(
@@ -451,7 +453,9 @@ def load_stage1_arm_metrics_by_gw(
     path = stage1_arm_dir(data_dir, experiment_id, arm) / "arm_metrics_by_gw.parquet"
     if not path.is_file():
         return None
-    return require_dataframe(ArmMetricsByGwSchema.validate(pl.read_parquet(path)))
+    return require_dataframe(
+        ArmMetricsByGwSchema.validate(pl.read_parquet(path, glob=False))
+    )
 
 
 def submit_experiment(
