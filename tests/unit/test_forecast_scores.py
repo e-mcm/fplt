@@ -1134,3 +1134,29 @@ def test_mincer_zarnowitz_linalg_error() -> None:
             )
             == []
         )
+
+
+def test_pmf_event_probs_clamp_float_roundoff_mass() -> None:
+    """Regression: a PMF with mass 1 + eps gave ``p_blank=1.0000000000000002``.
+
+    That failed ``ForecastScoresSchema`` (le=1.0) in the second real experiment
+    run (stage 1, predict phase).
+    """
+    pmf = np.zeros(_WIDTH, dtype=np.float64)
+    pmf[0 - POINTS_PMF_MIN] = np.nextafter(1.0, 2.0)
+    probs = pmf_event_probs(pmf)
+    assert probs["p_blank"] == 1.0
+    assert 0.0 <= probs["p_haul"] <= 1.0
+
+
+@settings(max_examples=50)
+@given(st.floats(min_value=0.0, max_value=1.0), st.integers(min_value=0, max_value=3))
+def test_pmf_event_probs_always_in_unit_interval(scale: float, ulps: int) -> None:
+    width = _WIDTH
+    pmf = np.full(width, scale / width, dtype=np.float64)
+    pmf[0] = np.nextafter(pmf[0] + (1.0 - scale), 2.0)  # mass slightly over 1
+    for _ in range(ulps):
+        pmf[1] = np.nextafter(pmf[1], 2.0)
+    probs = pmf_event_probs(pmf)
+    assert 0.0 <= probs["p_haul"] <= 1.0
+    assert 0.0 <= probs["p_blank"] <= 1.0
