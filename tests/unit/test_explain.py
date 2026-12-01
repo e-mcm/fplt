@@ -247,8 +247,13 @@ def _pool() -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def test_decision_explain_soft_fails_when_baseline_budget_breaks() -> None:
-    """Keep-squad list prices over £100m must not kill transfers / planned XI."""
+def test_decision_explain_baseline_ignores_budget_of_owned_squad() -> None:
+    """Regression: keep-squad baseline was blank when list prices exceeded GBP 100m.
+
+    The ntfy suggestion showed ``Baseline XI xPts: —`` because the baseline ran
+    ``select_squad`` (budget + club limits) over the owned fifteen at list
+    prices. Keeping the squad is only a lineup choice, so it must always work.
+    """
     pool = _expensive_owned_pool()
     # Selling prices fit the plan; candidate list prices blow the baseline.
     owned = [OwnedPlayer(player_key=key, selling_price=45) for key in range(1, 16)]
@@ -289,12 +294,52 @@ def test_decision_explain_soft_fails_when_baseline_budget_breaks() -> None:
     )
     explain = build_decision_explain(plan, state, expensive)
     assert explain.is_draft is False
+    assert explain.baseline_xi_xpts is not None
+    assert explain.baseline_xi_xpts > 0
+    assert explain.net_delta == pytest.approx(
+        explain.planned_xi_xpts - explain.baseline_xi_xpts - explain.hit
+    )
+    assert not any("baseline unavailable" in note for note in explain.constraints)
+    text = format_decision_explain(explain)
+    assert "baseline unavailable" not in text.lower()
+
+
+def test_decision_explain_baseline_soft_fails_on_illegal_fifteen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unusable keep-squad lineup still leaves transfers / planned XI intact."""
+    import fplt.optimise.explain as explain_mod
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("squad must have 15 players")
+
+    monkeypatch.setattr(explain_mod, "select_lineup_expected", _boom)
+    pool = _expensive_owned_pool()
+    owned = [OwnedPlayer(player_key=key, selling_price=45) for key in range(1, 16)]
+    state = SquadState.model_validate(
+        {
+            "bank": 0,
+            "free_transfers": 1,
+            "ft_bank_cap": 2,
+            "hit_cost": 4,
+            "decay": 1.0,
+            "bench_weight": 0.0,
+            "owned": [player.model_dump() for player in owned],
+        }
+    )
+    xpts = [2.0] * 16
+    xpts[15] = 9.0
+    points = pl.DataFrame(
+        {"player_key": list(range(1, 17)), "step": [0] * 16, "xpts": xpts}
+    )
+    candidates = pool.drop("xpts")
+    plan = plan_squad(candidates, points, state, initial=False, horizon=1)
+    explain = build_decision_explain(plan, state, candidates)
     assert explain.baseline_xi_xpts is None
     assert explain.net_delta is None
     assert any("baseline unavailable" in note for note in explain.constraints)
     assert explain.planned_xi_xpts > 0
-    text = format_decision_explain(explain)
-    assert "baseline unavailable" in text.lower() or "—" in text
+    assert "baseline unavailable" in format_decision_explain(explain).lower()
 
 
 def test_explain_plan_markdown_emits_board_when_baseline_fails(
@@ -365,7 +410,7 @@ def test_explain_plan_markdown_emits_board_when_baseline_fails(
         parts=None,
     )
     assert "Forecast board" in text
-    assert "baseline unavailable" in text.lower() or "Baseline XI" in text
+    assert "Baseline XI xPts (keep squad, C×2): —" not in text
     assert "Why (fixture" in text or "Starting XI depth" in text
 
 
