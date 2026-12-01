@@ -179,6 +179,26 @@ class DashboardStore:
         except FileNotFoundError:
             return pl.DataFrame()
 
+    def plan_report_md(self, run_id: str) -> str | None:
+        """Return a plan run's local ``report.md`` text, or ``None``.
+
+        Args:
+            run_id: Plan run id (from an official pointer).
+
+        Returns:
+            The report markdown; ``None`` when the id is not a plain run id, the
+            file is missing / empty / unreadable. Never touches the network.
+        """
+        if not run_id or Path(run_id).name != run_id:
+            return None
+        path = run_dir(self.data_dir, run_id) / "report.md"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            logger.debug("no plan report %s: %s", path, exc)
+            return None
+        return text if text.strip() else None
+
     def curated_tables(self, build_id: str | None) -> dict[str, pl.DataFrame]:
         """Load UI label tables from a curated build (empty when missing)."""
         names = ("players", "teams", "fixtures", "gameweeks", "player_status")

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import streamlit as st
 
+from fplt.analysis.plan_report import display_markdown, split_plan_report
 from fplt.analysis.run_timing import RunTimingPanel, run_timing_panel
 from fplt.analysis.this_week import (
     OfficialSelection,
@@ -104,6 +105,7 @@ def render(store: DashboardStore | None = None) -> None:
         as_of=deadline,
     )
     _render_plan(panel)
+    _render_plan_report(source.plan_report_md(selection.plan_run_id), selection)
 
     horizon_max = int(getattr(predict, "horizon", 1) or 1)
     horizon = st.slider("Horizon (gameweeks)", 1, horizon_max, min(3, horizon_max))
@@ -288,6 +290,44 @@ def _render_plan(panel: object) -> None:
     with cols[1]:
         st.markdown("**Bench**")
         st.dataframe(getattr(panel, "bench"), hide_index=True)  # noqa: B009  # pyright: ignore[reportUnknownMemberType]
+
+
+def _render_plan_report(report: str | None, selection: OfficialSelection) -> None:
+    """Show the plan run's ``report.md`` sections (read-only; text as written)."""
+    st.subheader("Plan report")
+    sections = split_plan_report(report)
+    if report is None or sections.is_empty:
+        st.caption(
+            f"No report.md for plan run `{selection.plan_run_id}` "
+            "(older run, or not pulled: `fplt data pull --official`)."
+        )
+        return
+    st.caption("Same text as the ntfy suggestion; written by the plan run.")
+    with st.expander("Horizon plan (per GW)", expanded=True):
+        if not sections.horizon:
+            st.write("No per-GW blocks in this report.")
+        else:
+            tabs = st.tabs([title for title, _ in sections.horizon])
+            for tab, (_, body) in zip(tabs, sections.horizon, strict=True):
+                with tab:
+                    st.markdown(display_markdown(body))
+    for label, body, expanded in (
+        ("Decision explain", sections.decision_explain, True),
+        ("Chip windows", sections.chip_windows, False),
+        ("Why (fixture / involvement depth)", sections.why, False),
+        ("Forecast board", sections.forecast_board, False),
+    ):
+        with st.expander(label, expanded=expanded):
+            if body is None:
+                st.write("Not in this report.")
+            else:
+                st.markdown(display_markdown(body))
+    st.download_button(
+        "Download report.md",
+        data=report,
+        file_name=f"plan_report_{selection.season}_gw{selection.gw}_{selection.line}.md",
+        mime="text/markdown",
+    )
 
 
 def _deadline(gameweeks: pl.DataFrame, season: str, gw: int) -> datetime | None:
