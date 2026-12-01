@@ -117,3 +117,28 @@ def test_json_mode_redacts_message_and_exception(
     payload = json.loads(err.strip().splitlines()[-1])
     assert payload["message"] == "auth *** bad"
     assert "RuntimeError: failed with ***" in payload["exception"]
+
+
+def test_reset_removes_cli_package_handler(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression: a leaked ``fplt`` CLI handler broke redaction tests.
+
+    ``_configure_cli_logging`` binds a handler to the stderr of whichever test
+    ran first; once that stream is closed every ``fplt.*`` log dumped an
+    unredacted ``--- Logging error ---`` into later tests, order-dependently.
+    """
+    import io
+
+    from fplt.cli import _configure_cli_logging
+
+    _configure_cli_logging()
+    package = logging.getLogger("fplt")
+    cli_handlers = [h for h in package.handlers if getattr(h, "_fplt_cli", False)]
+    assert cli_handlers
+    cli_handlers[0].stream = io.StringIO()  # type: ignore[attr-defined]
+    cli_handlers[0].stream.close()  # type: ignore[attr-defined]
+    reset_logging_for_tests()
+    assert not [h for h in package.handlers if getattr(h, "_fplt_cli", False)]
+    logging.getLogger("fplt.test.redact").error("secret s3cr3t-token")
+    assert "Logging error" not in capsys.readouterr().err
