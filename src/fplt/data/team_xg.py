@@ -16,9 +16,10 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
     A side's xG is the sum of its players' ``expected_goals`` and is null
     unless every player with minutes > 0 has non-null xG (the caller falls
     back to goals). A player's team is the latest ``players`` row visible at
-    the stat row's ``available_at``; players whose team is not one of the
-    fixture's two sides are ignored. Own goals are not xG, so they never
-    contribute. Reads only through ``view``.
+    the stat row's ``available_at``; if any player with minutes > 0
+    maps to neither side (null or other team) both sides of that fixture are
+    marked ``unmapped`` and incomplete, since their xG would be undercounted.
+    Own goals are not xG, so they never contribute. Reads only through ``view``.
 
     Args:
         view: Point-in-time view; fixtures and stats after its cutoff are
@@ -41,20 +42,29 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
         .sort("pat")
         .collect()
     )
+    joined = stats.join_asof(
+        players,
+        left_on="available_at",
+        right_on="pat",
+        by=["season", "player_key"],
+        strategy="backward",
+        check_sortedness=False,  # sorted above; polars cannot check with `by`
+    ).join(fixtures.select(*_FIXTURE, "team_h_key", "team_a_key"), on=_FIXTURE)
+    mapped = (
+        (pl.col("team_key") == pl.col("team_h_key"))
+        | (pl.col("team_key") == pl.col("team_a_key"))
+    ).fill_null(False)
+    # A player who played but maps to neither side (e.g. vaastav's single
+    # season-level ``players`` row holds his final club) makes the fixture
+    # untrustworthy for both sides.
+    bad = (
+        joined.filter((pl.col("minutes") > 0) & ~mapped)
+        .select(*_FIXTURE)
+        .unique()
+        .with_columns(unmapped=pl.lit(True))
+    )
     side = (
-        stats.join_asof(
-            players,
-            left_on="available_at",
-            right_on="pat",
-            by=["season", "player_key"],
-            strategy="backward",
-            check_sortedness=False,  # sorted above; polars cannot check with `by`
-        )
-        .join(fixtures.select(*_FIXTURE, "team_h_key", "team_a_key"), on=_FIXTURE)
-        .filter(
-            (pl.col("team_key") == pl.col("team_h_key"))
-            | (pl.col("team_key") == pl.col("team_a_key"))
-        )
+        joined.filter(mapped)
         .group_by(*_FIXTURE, "team_key")
         .agg(
             xg=pl.col("expected_goals").sum(),
@@ -89,7 +99,12 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
     out = (
         rows.join(own, on=[*_FIXTURE, "team_key"], how="left")
         .join(opp, on=[*_FIXTURE, "opponent_key"], how="left")
-        .with_columns(pl.col("own_ok", "opp_ok").fill_null(False))
+        .join(bad, on=_FIXTURE, how="left")
+        .with_columns(
+            pl.col("unmapped").fill_null(False),
+            pl.col("own_ok", "opp_ok").fill_null(False),
+        )
+        .with_columns(pl.col("own_ok", "opp_ok") & ~pl.col("unmapped"))
         .select(
             *_FIXTURE,
             "gw",
@@ -100,6 +115,7 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
             xg_against=pl.when("opp_ok").then("opp_xg"),
             goals_for="goals_for",
             goals_against="goals_against",
+            unmapped="unmapped",
             complete=pl.col("own_ok") & pl.col("opp_ok"),
             available_at=pl.max_horizontal("fixture_at", "own_at", "opp_at"),
         )

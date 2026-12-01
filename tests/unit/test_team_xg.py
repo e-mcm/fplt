@@ -183,18 +183,35 @@ def test_own_goal_is_in_the_score_but_not_in_xg() -> None:
     assert home["xg_for"] == 0.0
 
 
-def test_latest_stat_row_wins_and_unrelated_team_is_ignored() -> None:
+def test_latest_stat_row_wins() -> None:
     stats = [
         _stat(1, 1, 90, 9.0, at=_RESULT),
         _stat(1, 1, 90, 0.5, at=_RESULT + timedelta(hours=1)),  # corrected capture
         _stat(4, 1, 90, 0.2),
-        _stat(6, 1, 90, 5.0),  # plays for neither side
     ]  # fmt: skip
-    players = [*_roster(), _player(6, 99)]
-    out = team_fixture_xg(_view([_fixture(1)], stats, players))
+    out = team_fixture_xg(_view([_fixture(1)], stats, _roster()))
     home = _row(out, 1, _H)
     assert home["xg_for"] == pytest.approx(0.5)
     assert home["available_at"] == _RESULT + timedelta(hours=1)
+
+
+def test_player_mapped_to_other_club_makes_fixture_incomplete() -> None:
+    # Season-level players row says club 99 (his final club), but he played
+    # for the home side in this fixture: silent undercount must not happen.
+    players = [_player(1, 99), _player(2, _H), _player(4, _A)]
+    stats = [_stat(1, 1, 90, 0.5), _stat(2, 1, 90, 0.2), _stat(4, 1, 90, 0.2)]
+    out = team_fixture_xg(_view([_fixture(1)], stats, players))
+    for team in (_H, _A):
+        row = _row(out, 1, team)
+        assert row["unmapped"]
+        assert row["xg_for"] is None
+        assert row["xg_against"] is None
+        assert not row["complete"]
+    # A zero-minute unmapped player does not taint the fixture.
+    stats = [_stat(1, 1, 0, None), _stat(2, 1, 90, 0.2), _stat(4, 1, 90, 0.2)]
+    out = team_fixture_xg(_view([_fixture(1)], stats, players))
+    assert _row(out, 1, _H)["complete"]
+    assert not _row(out, 1, _H)["unmapped"]
 
 
 def test_mid_season_transfer_uses_team_at_stat_time() -> None:
@@ -284,6 +301,15 @@ def test_coverage_reports_understat_rows_when_present() -> None:
     assert new["understat_status"] == "present"
     assert new["understat_share"] == 1.0
     assert old["understat_status"] == "absent"
+
+
+def test_coverage_counts_unmapped_fixtures() -> None:
+    stats = [_stat(1, 1, 90, 0.5), _stat(4, 1, 90, 0.2)]
+    out = team_xg_coverage(
+        _view([_fixture(1)], stats, [_player(1, 99), _player(4, _A)])
+    )
+    assert out["n_unmapped"].to_list() == [1]
+    assert out["n_complete"].to_list() == [0]
 
 
 def test_coverage_with_no_complete_fixture_has_null_means() -> None:

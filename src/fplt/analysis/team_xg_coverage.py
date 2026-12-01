@@ -33,6 +33,7 @@ def team_xg_coverage(view: PITView) -> pl.DataFrame:
         xg.group_by("season")
         .agg(
             n_fixtures=pl.col("fixture_id").n_unique(),
+            n_unmapped=pl.col("fixture_id").filter(pl.col("unmapped")).n_unique(),
             n_complete=pl.col("fixture_id").filter(pl.col("complete")).n_unique(),
             mean_xg=pl.col("xg_for").filter(pl.col("complete")).mean(),
             mean_goals=pl.col("goals_for").filter(pl.col("complete")).mean(),
@@ -55,6 +56,7 @@ def team_xg_coverage(view: PITView) -> pl.DataFrame:
             "share_complete",
             "mean_xg",
             "mean_goals",
+            "n_unmapped",
             "understat_status",
             "understat_share",
         )
