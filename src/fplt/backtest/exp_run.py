@@ -67,6 +67,7 @@ logger = logging.getLogger(__name__)
 _STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("components", "brier_60"),
     ("components", "brier_played"),
+    ("components", "rps"),
     ("prediction", "mean_rps"),
     ("prediction", "mean_log_score"),
 )
