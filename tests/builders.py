@@ -196,3 +196,118 @@ def write_test_plan_run(
         report_md=report,
     )
     return plan_run.run_id
+
+
+def build_promoted_league(
+    root: DataStore,
+    *,
+    promoted_attack: float = 0.5,
+    promoted_defence: float = 1.6,
+    seed: int = 7,
+    played_weeks: int = 12,
+    blank_weeks: int = 0,
+) -> DataStore:
+    """Two seasons of a 10-team league with one weak promoted club (team 11).
+
+    2023-24 has teams 1..10, all of equal strength. In 2024-25 team 10 is
+    replaced by team 11, whose true attack and defence multipliers are
+    ``promoted_attack`` and ``promoted_defence`` (defence > 1 concedes more).
+    Goals are Poisson draws from a seeded generator with home advantage 1.3.
+    Only the first ``played_weeks`` gameweeks of 2024-25 are finished, and the
+    promoted club has no fixtures in the first ``blank_weeks`` of them.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    fixtures: list[dict[str, object]] = []
+    gameweeks: list[dict[str, object]] = []
+    fid = 0
+    for season, start, teams, weak in (
+        ("2023-24", datetime(2023, 8, 12, 14, tzinfo=UTC), list(range(1, 11)), None),
+        ("2024-25", datetime(2024, 8, 17, 14, tzinfo=UTC), [*range(1, 10), 11], 11),
+    ):
+        rounds = _round_robin(teams)
+        rounds = rounds + [[(a, h) for h, a in r] for r in rounds]
+        for gw, pairs in enumerate(rounds, start=1):
+            kickoff = start + timedelta(days=7 * (gw - 1))
+            deadline = kickoff - timedelta(hours=21)
+            finished = season == "2023-24" or gw <= played_weeks
+            gameweeks.append(
+                {
+                    "season": season,
+                    "gw": gw,
+                    "deadline_time": deadline,
+                    "finished": finished,
+                    "data_checked": finished,
+                    "available_at": start - timedelta(days=30),
+                    "source": "fpl_api",
+                }
+            )
+            for home, away in pairs:
+                if weak in (home, away) and gw <= blank_weeks:
+                    continue
+                fid += 1
+                att = {h: 1.0 for h in teams}
+                dfn = {h: 1.0 for h in teams}
+                if weak is not None:
+                    att[weak], dfn[weak] = promoted_attack, promoted_defence
+                lam_h = att[home] * dfn[away] * 1.3
+                lam_a = att[away] * dfn[home]
+                # The schedule is visible from the start; the result lands later.
+                fixtures.append(
+                    {
+                        "season": season,
+                        "fixture_id": fid,
+                        "gw": gw,
+                        "team_h_key": home,
+                        "team_a_key": away,
+                        "kickoff_time": kickoff,
+                        "team_h_score": None,
+                        "team_a_score": None,
+                        "finished": False,
+                        "available_at": start - timedelta(days=30),
+                        "source": "fpl_api",
+                    }
+                )
+                if not finished:
+                    continue
+                fixtures.append(
+                    {
+                        "season": season,
+                        "fixture_id": fid,
+                        "gw": gw,
+                        "team_h_key": home,
+                        "team_a_key": away,
+                        "kickoff_time": kickoff,
+                        "team_h_score": int(rng.poisson(lam_h)) if finished else None,
+                        "team_a_score": int(rng.poisson(lam_a)) if finished else None,
+                        "finished": finished,
+                        "available_at": kickoff + timedelta(hours=3),
+                        "source": "fpl_api",
+                    }
+                )
+    root.write("gameweeks", _utc(pl.DataFrame(gameweeks)))
+    root.write(
+        "fixtures",
+        _utc(
+            pl.DataFrame(
+                fixtures,
+                schema_overrides={
+                    "team_h_score": pl.Int64,
+                    "team_a_score": pl.Int64,
+                },
+            )
+        ),
+    )
+    return root
+
+
+def _round_robin(teams: list[int]) -> list[list[tuple[int, int]]]:
+    """Single round robin by the circle method (even number of teams)."""
+    ring = list(teams)
+    rounds: list[list[tuple[int, int]]] = []
+    for _ in range(len(ring) - 1):
+        half = len(ring) // 2
+        rounds.append(list(zip(ring[:half], reversed(ring[half:]), strict=True)))
+        ring = [ring[0], ring[-1], *ring[1:-1]]
+    return rounds

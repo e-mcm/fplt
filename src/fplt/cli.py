@@ -43,6 +43,14 @@ from fplt.backtest.component_eval import (
     format_component_table,
     run_component_eval,
 )
+from fplt.backtest.dc_promoted import (
+    DEFAULT_SPEC as PROMOTED_DIAGNOSTIC_SPEC,
+)
+from fplt.backtest.dc_promoted import (
+    format_promoted_diagnostic,
+    run_promoted_diagnostic,
+    write_promoted_diagnostic,
+)
 from fplt.backtest.eval_set import CORE_MODELS
 from fplt.backtest.horizon_skill import format_skill_curve, run_horizon_skill
 from fplt.backtest.horizons import DEFAULT_PROJECTION_HORIZON, DEFAULT_SKILL_STEPS
@@ -91,6 +99,7 @@ from fplt.data.benchmark_projections import (
 from fplt.data.fpl_client import FPLAPIError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
+from fplt.models.spec import load_model_specs
 from fplt.optimise.apply import ApplyError, apply_plan, format_apply_preview
 from fplt.optimise.attainable import (
     ORACLE_MODEL_ID,
@@ -939,6 +948,29 @@ def main(argv: list[str] | None = None) -> None:
         "--output-dir",
         type=Path,
         help="Write horizon_skill JSON/parquet here",
+    )
+    promoted_diagnostic = sub.add_parser(
+        "dc-promoted-diagnostic",
+        parents=[log_flags],
+        help=(
+            "Dixon-Coles promoted-team bias: predicted λ vs goals, score "
+            "metrics and effective match counts (diagnostic only)"
+        ),
+    )
+    promoted_diagnostic.add_argument("--seasons", nargs="+", required=True)
+    promoted_diagnostic.add_argument(
+        "--spec",
+        default=PROMOTED_DIAGNOSTIC_SPEC,
+        help=f"dixon_coles score spec (default: {PROMOTED_DIAGNOSTIC_SPEC})",
+    )
+    promoted_diagnostic.add_argument(
+        "--first-n",
+        type=int,
+        default=10,
+        help="Walk GW1..N and keep each team's first N matches (default: 10)",
+    )
+    promoted_diagnostic.add_argument(
+        "--output-dir", type=Path, help="Write the four frames as parquet here"
     )
     ensemble_sensitivity = sub.add_parser(
         "ensemble-sensitivity",
@@ -2277,6 +2309,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "horizon-skill":
         _horizon_skill(args)
+        return
+    if args.command == "dc-promoted-diagnostic":
+        _dc_promoted_diagnostic(args)
         return
     if args.command == "pruning-loss":
         _pruning_loss(args)
@@ -3725,6 +3760,27 @@ def _horizon_skill(args: argparse.Namespace) -> None:
         raise SystemExit(2) from exc
     print(format_skill_curve(result.curve))
     print(f"wrote {result.output_dir / 'horizon_skill.json'}")
+
+
+def _dc_promoted_diagnostic(args: argparse.Namespace) -> None:
+    specs = load_model_specs()
+    try:
+        if args.spec not in specs:
+            raise ValueError(f"unknown model spec {args.spec!r}")
+        result = run_promoted_diagnostic(
+            DataStore(get_settings().data_dir),
+            list(args.seasons),
+            spec=specs[args.spec],
+            first_n=int(args.first_n),
+        )
+    except (ValueError, KeyError) as exc:
+        logger.error("dc-promoted-diagnostic failed: %s", exc)
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(format_promoted_diagnostic(result))
+    if args.output_dir is not None:
+        write_promoted_diagnostic(result, args.output_dir)
+        print(f"wrote {args.output_dir}")
 
 
 def _ensemble_sensitivity(args: argparse.Namespace) -> None:
