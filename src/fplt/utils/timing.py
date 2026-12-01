@@ -29,6 +29,7 @@ import logging
 import re
 import resource
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -145,6 +146,93 @@ def maybe_warn_peak_rss(phase: str, rss_kb: int) -> None:
         threshold,
         threshold / (1024 * 1024),
     )
+
+
+# Process-wide phase tracker (not ContextVar-scoped): the heartbeat thread and
+# the SIGTERM handler read it from other threads / signal context. Every helper
+# swallows its own errors so tracking can never fail a run.
+_PHASE_HISTORY_CAP = 200
+_phase_lock = threading.Lock()
+_open_phases: list[tuple[str, float]] = []
+_phase_history: list[tuple[str, float, bool]] = []
+_failed_phase: list[tuple[str, int]] = []
+
+
+def _phase_enter(name: str) -> None:
+    try:
+        with _phase_lock:
+            _open_phases.append((name, time.monotonic()))
+    except Exception:  # noqa: BLE001 — tracking must never fail a run
+        return
+
+
+def _phase_exit(name: str, *, ok: bool) -> None:
+    try:
+        with _phase_lock:
+            for index in range(len(_open_phases) - 1, -1, -1):
+                if _open_phases[index][0] == name:
+                    started = _open_phases.pop(index)[1]
+                    _phase_history.append((name, time.monotonic() - started, ok))
+                    del _phase_history[:-_PHASE_HISTORY_CAP]
+                    break
+    except Exception:  # noqa: BLE001
+        return
+
+
+def _phase_failed(name: str, exc: BaseException) -> None:
+    """Remember the innermost phase an exception propagated out of."""
+    try:
+        with _phase_lock:
+            if not _failed_phase or _failed_phase[-1][1] != id(exc):
+                _failed_phase[:] = [(name, id(exc))]
+    except Exception:  # noqa: BLE001
+        return
+
+
+def current_phase() -> str | None:
+    """Return the innermost open ``timed_phase`` name, or ``None`` (any thread)."""
+    try:
+        with _phase_lock:
+            return _open_phases[-1][0] if _open_phases else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def current_phase_elapsed() -> float | None:
+    """Return wall seconds the innermost open phase has been running."""
+    try:
+        with _phase_lock:
+            if not _open_phases:
+                return None
+            return time.monotonic() - _open_phases[-1][1]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def phase_history() -> list[tuple[str, float, bool]]:
+    """Return ``(name, seconds, ok)`` for closed phases, oldest first."""
+    with _phase_lock:
+        return list(_phase_history)
+
+
+def open_phases() -> list[str]:
+    """Return names of phases still open, outermost first."""
+    with _phase_lock:
+        return [name for name, _ in _open_phases]
+
+
+def failed_phase() -> str | None:
+    """Return the innermost phase the latest exception escaped from."""
+    with _phase_lock:
+        return _failed_phase[-1][0] if _failed_phase else None
+
+
+def reset_phase_tracking() -> None:
+    """Forget all tracked phases (process start / tests)."""
+    with _phase_lock:
+        _open_phases.clear()
+        _phase_history.clear()
+        _failed_phase.clear()
 
 
 @dataclass
@@ -287,9 +375,16 @@ def timed_phase(name: str, *, log: bool = False, record: bool = True) -> Iterato
     start = _now()
     if log:
         logger.info("phase start: %s", name)
+    _phase_enter(name)
+    ok = True
     try:
         yield
+    except BaseException as exc:
+        ok = False
+        _phase_failed(name, exc)
+        raise
     finally:
+        _phase_exit(name, ok=ok)
         elapsed = _now() - start
         if log:
             logger.info("phase end: %s elapsed=%.1fs", name, elapsed)
