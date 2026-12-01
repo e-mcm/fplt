@@ -482,3 +482,33 @@ def test_stage1_per_gw_metrics_round_trip_write_once(tmp_path: Path) -> None:
         write_experiment_results(
             tmp_path, "exp_20261129T020000Z_bygw", arm_metrics_by_gw=bad
         )
+
+
+def test_stage1_markers_load_for_bracketed_patch_arm_labels(tmp_path: Path) -> None:
+    """Regression: ``[...]`` in auto patch labels was read as a parquet glob."""
+    exp_id = "exp_20261201T020000Z_brkt01"
+    arm = "dc_layered_v4[score.xi=0.01]"
+    by_gw = pl.DataFrame(
+        {
+            "arm": [arm],
+            "season": ["2024-25"],
+            "gw": [1],
+            "metric": ["scoreline_logloss"],
+            "value": [2.9],
+            "n": [10],
+            "stage": ["components"],
+            "schema_version": [SCHEMA_VERSION],
+        }
+    )
+    metrics = by_gw.drop("season", "gw").with_columns(
+        pl.lit("2024-25").alias("window"), pl.lit(None, pl.Float64).alias("se")
+    )
+    mark_stage1_arm_complete(
+        tmp_path, exp_id, arm, arm_metrics=metrics, arm_metrics_by_gw=by_gw
+    )
+    loaded = load_stage1_arm_metrics(tmp_path, exp_id, arm)
+    loaded_by_gw = load_stage1_arm_metrics_by_gw(tmp_path, exp_id, arm)
+    assert loaded is not None
+    assert loaded["value"].to_list() == [2.9]
+    assert loaded_by_gw is not None
+    assert loaded_by_gw["gw"].to_list() == [1]
