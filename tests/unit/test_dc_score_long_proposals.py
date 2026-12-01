@@ -27,14 +27,8 @@ _DIR = _ROOT / "configs/experiments/proposals"
 _HALFLIFE = _DIR / "2026-27-gw13-dc-halflife-long.yaml"
 _TWOSCALE = _DIR / "2026-27-gw13-dc-twoscale-long.yaml"
 _PROPOSALS = [_HALFLIFE, _TWOSCALE]
-_DEV_SEASONS = (
-    "2017-18",
-    "2018-19",
-    "2019-20",
-    "2020-21",
-    "2021-22",
-    "2022-23",
-)
+# Staged seasons only until #606 (design §13.1 amendment) stages 2016-17+.
+_DEV_SEASONS = ("2021-22", "2022-23")
 
 
 @pytest.mark.parametrize("path", _PROPOSALS, ids=lambda p: p.stem)

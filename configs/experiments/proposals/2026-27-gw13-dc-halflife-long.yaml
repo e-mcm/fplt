@@ -12,6 +12,8 @@
 #   0.0165 ->  42 d   0.0250 ->  28 d
 # Control is production's score node (dixon_coles_cs_v1, xi 0.0065).
 #
+# Development is 2021-22..2022-23: seasons before 2021-22 are not staged yet
+# (design §13.1; #606 extends to 2017-18..2022-23, then re-screen).
 # Confirmation is 2024-25 only: 2023-24 was this lever's earlier screening
 # season (§1.2 re-run rule). The confirmation run is a separate two-arm
 # proposal (control vs the arm selected here), written after this screen.
@@ -59,7 +61,7 @@ est_cost_minutes: 60
 
 # Screening seasons only — standing holdout must not appear here (#444).
 windows:
-  primary: 2017-18..2022-23
+  primary: 2021-22..2022-23
   confirm: 2024-25
 
 rerun_reason: "Re-run of 2026-27-gw13-dc-halflife under eval-protocol §1.2 (long window, scoreline_logloss screen, score-only); wider xi grid."
