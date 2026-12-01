@@ -86,6 +86,41 @@ from fplt.utils.rng import seed_for
 
 logger = logging.getLogger(__name__)
 
+
+class NoDecisionsError(ValueError):
+    """No saved decisions for a model at a gameweek (post_gw skips it)."""
+
+    def __init__(self, model_id: str, key: GWKey) -> None:
+        """Record the model and gameweek that had no decisions."""
+        super().__init__(
+            f"no decisions for model_id={model_id} season={key.season} gw={key.gw}"
+        )
+        self.model_id = model_id
+        self.key = key
+
+
+def format_gw_ranges(keys: Sequence[GWKey]) -> str:
+    """Compress gameweeks into ``1..11,13``; prefix the season when mixed."""
+    by_season: dict[str, list[int]] = {}
+    for key in keys:
+        by_season.setdefault(key.season, []).append(key.gw)
+    parts: list[str] = []
+    for season, gws in by_season.items():
+        runs: list[str] = []
+        ordered = sorted(set(gws))
+        start = prev = ordered[0]
+        for gw in [*ordered[1:], None]:
+            if gw is not None and gw == prev + 1:
+                prev = gw
+                continue
+            runs.append(str(start) if start == prev else f"{start}..{prev}")
+            if gw is not None:
+                start = prev = gw
+        text = ",".join(runs)
+        parts.append(f"{season}: {text}" if len(by_season) > 1 else text)
+    return "; ".join(parts)
+
+
 _PURPOSE = "post_gw"
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
@@ -567,6 +602,7 @@ def run_pending_post_gw(
 ) -> list[PostGwResult]:
     """Write post_gw runs for every pending checked gameweek."""
     results: list[PostGwResult] = []
+    skipped: list[NoDecisionsError] = []
     for key, fp in pending_post_gw(
         data_dir, store, build, ops=ops, prod_tag=prod_tag, remote_by_fp=remote_by_fp
     ):
@@ -587,8 +623,21 @@ def run_pending_post_gw(
                     push=push,
                 )
             )
+        except NoDecisionsError as exc:
+            # Expected for old gameweeks; one summary WARNING instead of a
+            # traceback per gameweek (#558). Details stay at DEBUG.
+            skipped.append(exc)
+            logger.debug("post_gw: skipped %s: %s", key, exc, exc_info=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.exception("post_gw: failed for %s: %s", key, exc)
+    if skipped:
+        models = sorted({exc.model_id for exc in skipped})
+        logger.warning(
+            "post_gw: skipped %d gameweeks (no saved decisions for model %s): %s",
+            len(skipped),
+            ", ".join(models),
+            format_gw_ranges([exc.key for exc in skipped]),
+        )
     return results
 
 
@@ -781,9 +830,7 @@ def _model_frame(
         return model_id, part
     models = frame["model_id"].unique().to_list() if not frame.is_empty() else []
     if len(models) != 1:
-        raise ValueError(
-            f"no decisions for model_id={model_id} season={key.season} gw={key.gw}"
-        )
+        raise NoDecisionsError(model_id, key)
     mid = str(models[0])
     return mid, frame.filter(pl.col("model_id") == mid)
 
