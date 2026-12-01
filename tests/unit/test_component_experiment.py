@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -742,3 +743,238 @@ def test_gw_arm_metrics_empty_when_nothing_scored() -> None:
     ArmMetricsByGwSchema.validate(out)
     assert _concat_arm_metrics_by_gw([out]).is_empty()
     assert empty_arm_metrics_by_gw().is_empty()
+
+
+_SCORE_ARMS = [
+    {"model.components.score.params.xi": 0.005},
+    {"model.components.score.params.xi": 0.03},
+]
+
+
+def _score_history_league(tmp_path: Path) -> Path:
+    """Builder league plus two clubs and finished GW1-GW3 results.
+
+    Gives the score slot two finished fixtures per deadline and a growing
+    history, so the score-only equality check covers several deadlines.
+    """
+    from datetime import timedelta
+
+    data_dir = _league(tmp_path)
+    store = DataStore(data_dir)
+    season = "2024-25"
+    start = datetime(2024, 8, 1, tzinfo=UTC)
+    deadline1 = datetime(2024, 8, 16, 17, tzinfo=UTC)
+    store.write(
+        "teams",
+        pl.DataFrame(
+            {
+                "season": [season, season],
+                "team_key": [11, 13],
+                "team_id": [3, 4],
+                "name": ["Chelsea", "Everton"],
+                "short_name": ["CHE", "EVE"],
+                "available_at": [start, start],
+                "source": ["fpl_api", "fpl_api"],
+            }
+        ),
+    )
+    deadlines = [deadline1 + timedelta(days=7 * k) for k in range(3)]
+    store.write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "gw": [3],
+                "deadline_time": [deadlines[2]],
+                "finished": [False],
+                "data_checked": [False],
+                "available_at": [start],
+                "source": ["fpl_api"],
+            }
+        ),
+    )
+    # (fixture_id, gw, home, away, home_goals, away_goals); fixture 1 exists.
+    games = [
+        (10, 1, 11, 13, 1, 1),
+        (2, 2, 7, 3, 1, 3),
+        (20, 2, 13, 11, 0, 2),
+        (30, 3, 3, 11, 2, 2),
+        (31, 3, 7, 13, 3, 1),
+    ]
+    rows: list[dict[str, object]] = []
+    for fid, gw, home, away, hg, ag in games:
+        kickoff = deadlines[gw - 1] + timedelta(hours=21)
+        base = {
+            "season": season,
+            "fixture_id": fid,
+            "gw": gw,
+            "team_h_key": home,
+            "team_a_key": away,
+            "kickoff_time": kickoff,
+            "source": "fpl_api",
+        }
+        rows.append(
+            {
+                **base,
+                "team_h_score": None,
+                "team_a_score": None,
+                "finished": False,
+                "available_at": start,
+            }
+        )
+        rows.append(
+            {
+                **base,
+                "team_h_score": hg,
+                "team_a_score": ag,
+                "finished": True,
+                "available_at": kickoff + timedelta(hours=3),
+            }
+        )
+    store.write("fixtures", pl.DataFrame(rows))
+    return data_dir
+
+
+def _run_score(
+    data_dir: Path, *, score_only: bool, exp_id: str, window: str = "2024-25:1-3"
+) -> ComponentExperimentResult:
+    return run_component_experiment(
+        data_dir,
+        base="dc_layered_v4",
+        component="score",
+        arms=_SCORE_ARMS,
+        window=window,
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id=f"build_{exp_id}",
+        experiment_id=f"exp_20261201T000000Z_{exp_id}",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+        score_only=score_only,
+    )
+
+
+@pytest.mark.slow
+def test_score_only_component_metrics_equal_full_path(tmp_path: Path) -> None:
+    """Score-only yields the same component:score metrics as the full path.
+
+    Same ``PITView`` per deadline and same score fits, so aggregate and per-GW
+    score rows must match; score-only emits no prediction-stage rows.
+    """
+    data_dir = _score_history_league(tmp_path)
+    full = _run_score(data_dir, score_only=False, exp_id="full01")
+    fast = _run_score(data_dir, score_only=True, exp_id="fast01")
+    assert fast.arms == full.arms
+    keys = ["arm", "window", "metric", "stage"]
+    full_comp = full.arm_metrics.filter(pl.col("stage") == "components").sort(keys)
+    assert not full_comp.is_empty()
+    assert set(full_comp["arm"].to_list()) == set(full.arms)
+    assert set(fast.arm_metrics["stage"].to_list()) == {"components"}
+    assert fast.arm_metrics.sort(keys).equals(full_comp)
+    gw_keys = ["arm", "season", "gw", "metric"]
+    full_gw = full.arm_metrics_by_gw.filter(pl.col("stage") == "components")
+    assert set(fast.arm_metrics_by_gw["stage"].to_list()) == {"components"}
+    assert fast.arm_metrics_by_gw.sort(gw_keys).equals(full_gw.sort(gw_keys))
+    assert full_gw["gw"].n_unique() > 1
+    # Non-trivial window: the arms' fitted score models really differ.
+    logloss = fast.arm_metrics.filter(pl.col("metric") == "logloss")
+    assert logloss["value"].n_unique() == len(fast.arms)
+
+
+def test_score_only_fits_only_the_score_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-score slots, the composite fit and the Monte Carlo never run."""
+    from fplt.backtest import component_experiment as mod
+
+    fitted_kinds: list[str] = []
+    real_get_component = mod.get_component
+
+    def _spy(kind: str) -> object:
+        fitted_kinds.append(kind)
+        return real_get_component(kind)
+
+    def _forbidden(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("score-only must not build a CompositePredictor")
+
+    monkeypatch.setattr(mod, "get_component", _spy)
+    monkeypatch.setattr(mod, "CompositePredictor", _forbidden)
+    data_dir = _score_history_league(tmp_path)
+    result = _run_score(data_dir, score_only=True, exp_id="only01")
+    control = model_for_pipeline(load_base_pipeline("dc_layered_v4"))
+    score_kind = control.components["score"].kind
+    assert fitted_kinds
+    assert set(fitted_kinds) == {score_kind}
+    assert set(result.cache.misses) | set(result.cache.hits) == {"score"}
+    # Per-arm wall time is recorded for every arm (experiment_speed timing).
+    for arm in result.arms:
+        assert f"arm/{arm}" in result.phases
+    assert result.timing_path is not None
+    timing = json.loads(result.timing_path.read_text(encoding="utf-8"))
+    assert timing["meta"]["score_only"] is True
+
+
+@pytest.mark.slow
+def test_full_path_records_per_arm_timing(tmp_path: Path) -> None:
+    """The full path records ``arm/<label>`` phases too, for the speedup."""
+    result = _run_score(
+        _league(tmp_path), score_only=False, exp_id="full02", window="2024-25:1-1"
+    )
+    for arm in result.arms:
+        assert f"arm/{arm}" in result.phases
+
+
+@pytest.mark.slow
+def test_score_only_runs_on_fixtures_only_store(tmp_path: Path) -> None:
+    """Vaastav-era seasons: no players / stats tables, fixtures + results only."""
+    import shutil
+
+    data_dir = _score_history_league(tmp_path)
+    for table in ("players", "player_status", "player_fixture_stats"):
+        shutil.rmtree(data_dir / "staged" / table)
+    result = _run_score(data_dir, score_only=True, exp_id="vaas01")
+    rps = result.arm_metrics.filter(pl.col("metric") == "rps")
+    assert set(rps["arm"].to_list()) == set(result.arms)
+    assert rps["value"].null_count() == 0
+
+
+def test_score_only_requires_score_component(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="score_only requires component 'score'"):
+        run_component_experiment(
+            _league(tmp_path),
+            base="dc_layered_v4",
+            component="minutes",
+            arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+            window="2024-25:1-1",
+            score_only=True,
+        )
+
+
+def test_exp_component_cli_score_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--score-only`` reaches the runner: only component-stage rows land."""
+    data_dir = _league(tmp_path)
+    main(
+        [
+            "exp",
+            "component",
+            "--base",
+            "dc_layered_v4",
+            "--component",
+            "score",
+            "--arm",
+            "model.components.score.params.xi=0.02",
+            "--window",
+            "2024-25:1-1",
+            "--data-dir",
+            str(data_dir),
+            "--score-only",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert "experiment_id=exp_" in out
+    (exp_path,) = (data_dir / "experiments").glob("exp=*")
+    metrics = pl.read_parquet(exp_path / "results" / "arm_metrics.parquet")
+    assert set(metrics["stage"].to_list()) == {"components"}

@@ -1960,6 +1960,14 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         help="Override ModelSpec n_sims for all arms (screening / tests)",
     )
+    exp_component.add_argument(
+        "--score-only",
+        action="store_true",
+        help=(
+            "With --component score: fit only the score slot per deadline and "
+            "emit component:score metrics (no other slots, no Monte Carlo)"
+        ),
+    )
     catalog = sub.add_parser(
         "catalog",
         parents=[log_flags],
@@ -3376,6 +3384,7 @@ def _exp_component(args: argparse.Namespace) -> None:
             window=str(args.window),
             build_id=str(args.build_id),
             n_sims_override=args.n_sims,
+            score_only=bool(getattr(args, "score_only", False)),
         )
     except (FileNotFoundError, KeyError, ValueError) as exc:
         logger.error("exp component failed: %s", exc)
