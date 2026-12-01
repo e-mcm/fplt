@@ -101,6 +101,27 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "market_prior_source": None,
         "use_closing_proxy": False,
     },
+    "dixon_coles_twoscale": {
+        "xi": 0.0,
+        "home_advantage": 1.0,
+        "rho": 0.0,
+        "fit_rho": False,
+        "fit_home_advantage": False,
+        "new_team_prior_strength": 0.0,
+        "promoted_prior_strength": 0.0,
+        "market_prior_strength": 0.0,
+        "market_1x2_strength": 0.0,
+        "market_cs_strength": 0.0,
+        "rest_coef": 0.0,
+        "congestion_coef": 0.0,
+        "form_window": 0,
+        "form_strength": 0.0,
+        "market_prior_source": None,
+        "use_closing_proxy": False,
+        "xi_team": 0.0,
+        "xi_global": 0.0,
+        "long_prior_strength": 3.0,
+    },
     "poisson_score": {
         "xi": 0.0,
         "home_advantage": 1.0,
@@ -263,6 +284,38 @@ class DixonColesParams(BaseModel):
         return value
 
 
+class DixonColesTwoScaleParams(DixonColesParams):
+    """Params for ``dixon_coles_twoscale``.
+
+    Adds two decay rates and a long-memory prior to the ``dixon_coles`` params.
+    ``xi_global`` weights the fit of home advantage, ρ and the long ratings;
+    ``xi_team`` weights the attack / defence refit, which is penalised toward
+    the long ratings with ``long_prior_strength`` pseudo-matches. The single
+    ``xi`` is not used here (leave it at 0); ``market_prior_source`` is not
+    supported.
+    """
+
+    xi_team: float = Field(default=0.0, ge=0.0)
+    xi_global: float = Field(default=0.0, ge=0.0)
+    long_prior_strength: float = Field(default=3.0, ge=0.0)
+
+    @field_validator("xi")
+    @classmethod
+    def _xi_unused(cls, value: float) -> float:
+        """Reject the single-scale ``xi``: use ``xi_team`` / ``xi_global``."""
+        if value != 0.0:
+            raise ValueError("xi is not used by dixon_coles_twoscale; set xi_team")
+        return value
+
+    @field_validator("market_prior_source")
+    @classmethod
+    def _no_history_prior(cls, value: str | None) -> str | None:
+        """Reject ``market_prior_source`` (history prior is single-scale only)."""
+        if value is not None:
+            raise ValueError("market_prior_source is unsupported for twoscale")
+        return value
+
+
 class Odds1X2Params(BaseModel):
     """Params for ``odds_1x2``."""
 
@@ -294,10 +347,14 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "other_match_conditioned": OtherMatchConditionedParams,
     "other_priors": OtherPriorsParams,
     "dixon_coles": DixonColesParams,
+    "dixon_coles_twoscale": DixonColesTwoScaleParams,
     "poisson_score": DixonColesParams,
     "odds_1x2": Odds1X2Params,
     "odds_poisson": OddsPoissonParams,
 }
+
+
+_DC_KINDS = frozenset({"dixon_coles", "poisson_score", "dixon_coles_twoscale"})
 
 
 def resolve_component_params(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
@@ -320,7 +377,7 @@ def resolve_component_params(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
     model = PARAMS_BY_KIND[kind]
     params = parse_component_params(model, raw)
     dump = params.model_dump()
-    if kind in {"dixon_coles", "poisson_score"} and dump["use_closing_proxy"] is None:
+    if kind in _DC_KINDS and dump["use_closing_proxy"] is None:
         dump["use_closing_proxy"] = float(dump["market_1x2_strength"]) > 0
     return dump
 
