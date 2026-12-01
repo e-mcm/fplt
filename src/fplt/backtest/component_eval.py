@@ -16,6 +16,7 @@ import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -262,6 +263,52 @@ def format_component_table(summary: pl.DataFrame) -> str:
     )
 
 
+def scoreline_fixture_metrics(
+    model: Any, view: PITView, as_of: GWKey, store: DataStore
+) -> pl.DataFrame | None:
+    """Score a fitted scoreline model on one gameweek's finished fixtures.
+
+    Predicts with the deadline ``view`` and scores against the final results in
+    ``store`` (post-deadline), so it is shared by ``eval-components`` and the
+    stage-1 component experiment.
+
+    Args:
+        model: Fitted score component (``predict`` returns a ``ScoreDist``).
+        view: PIT view at the deadline.
+        as_of: Target gameweek.
+        store: Store holding the realised ``fixtures`` rows.
+
+    Returns:
+        One row per finished fixture with ``fixture_id``, ``rps``, ``logloss``,
+        ``brier_cs_home`` and ``brier_cs_away``; ``None`` when the gameweek has
+        no fixtures or none finished.
+    """
+    fixtures = _target_fixtures(view, as_of)
+    if fixtures.is_empty():
+        return None
+    frame = record_scorelines(model, view, fixtures)
+    dist = model.predict(view, fixtures)
+    joined = frame.join(_score_actuals(store, as_of), on="fixture_id", how="inner")
+    if joined.is_empty():
+        return None
+    home = joined["actual_home"].to_numpy().astype(np.float64)
+    away = joined["actual_away"].to_numpy().astype(np.float64)
+    p_home = joined["p_home"].to_numpy()
+    p_draw = joined["p_draw"].to_numpy()
+    p_away = joined["p_away"].to_numpy()
+    order = {int(fid): i for i, fid in enumerate(dist.fixture_ids.tolist())}
+    idx = [order[int(fid)] for fid in joined["fixture_id"].to_list()]
+    return pl.DataFrame(
+        {
+            "fixture_id": joined["fixture_id"],
+            "rps": ranked_probability_score(p_home, p_draw, p_away, home, away),
+            "logloss": _outcome_logloss(p_home, p_draw, p_away, home, away),
+            "brier_cs_home": (dist.p_clean_sheet("home")[idx] - (away == 0.0)) ** 2,
+            "brier_cs_away": (dist.p_clean_sheet("away")[idx] - (home == 0.0)) ** 2,
+        }
+    )
+
+
 def _eval_scorelines(
     pit: PITData,
     as_ofs: list[GWKey],
@@ -282,40 +329,16 @@ def _eval_scorelines(
             view = _view(pit, as_of, spec)
             if should_refit(spec, index):
                 model.fit(view)
-            fixtures = _target_fixtures(view, as_of)
-            if fixtures.is_empty():
+            scored = scoreline_fixture_metrics(model, view, as_of, store)
+            if scored is None:
                 continue
-            frame = record_scorelines(model, view, fixtures)
-            dist = model.predict(view, fixtures)
-            # Actuals come from the store (post-deadline), not the PIT view.
-            actuals = _score_actuals(store, as_of)
-            joined = frame.join(actuals, on="fixture_id", how="inner")
-            if joined.is_empty():
-                continue
-            home = joined["actual_home"].to_numpy().astype(np.float64)
-            away = joined["actual_away"].to_numpy().astype(np.float64)
-            rps = ranked_probability_score(
-                joined["p_home"].to_numpy(),
-                joined["p_draw"].to_numpy(),
-                joined["p_away"].to_numpy(),
-                home,
-                away,
-            )
-            logloss = _outcome_logloss(
-                joined["p_home"].to_numpy(),
-                joined["p_draw"].to_numpy(),
-                joined["p_away"].to_numpy(),
-                home,
-                away,
-            )
+            joined = scored
+            rps = scored["rps"].to_numpy()
+            logloss = scored["logloss"].to_list()
+            cs_home = scored["brier_cs_home"].to_list()
+            cs_away = scored["brier_cs_away"].to_list()
             rps_vals.extend(float(value) for value in rps)
             logloss_vals.extend(logloss)
-            order = {int(fid): i for i, fid in enumerate(dist.fixture_ids.tolist())}
-            idx = [order[int(fid)] for fid in joined["fixture_id"].to_list()]
-            p_cs_home = dist.p_clean_sheet("home")[idx]
-            p_cs_away = dist.p_clean_sheet("away")[idx]
-            cs_home = ((p_cs_home - (away == 0.0)) ** 2).tolist()
-            cs_away = ((p_cs_away - (home == 0.0)) ** 2).tolist()
             cs_home_vals.extend(cs_home)
             cs_away_vals.extend(cs_away)
             if collect_per_match:
