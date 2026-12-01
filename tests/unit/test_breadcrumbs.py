@@ -429,3 +429,17 @@ def test_run_guard_survives_heartbeat_setup_failure(
     monkeypatch.setattr(bc, "heartbeat_interval", boom)
     with bc.run_guard("x") as guard:
         assert guard.command == "x"
+
+
+def test_run_guard_ignores_failure_state_from_earlier_runs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with pytest.raises(ValueError, match="old"):
+        with timed_phase("stale/phase"):
+            raise ValueError("old")
+    assert failed_phase() == "stale/phase"
+    with caplog.at_level(logging.INFO, logger="fplt.utils.breadcrumbs"):
+        with pytest.raises(RuntimeError):  # noqa: PT012
+            with bc.run_guard("x"):
+                raise RuntimeError("new")
+    assert caplog.messages[-1].startswith("FAILED in phase=-: RuntimeError: new")
