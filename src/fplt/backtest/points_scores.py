@@ -55,16 +55,28 @@ def randomised_pit(pmf: FloatArray, y: int, rng: np.random.Generator) -> float:
 
 
 def pmf_event_probs(pmf: FloatArray) -> dict[str, float]:
-    """Derive haul / blank (and played proxies) from a dense points PMF."""
+    """Derive haul / blank (and played proxies) from a dense points PMF.
+
+    Probabilities are clamped to ``[0, 1]`` so round-off in PMF mass cannot
+    breach the ``ForecastScoresSchema`` bounds.
+    """
     dense = np.asarray(pmf, dtype=np.float64).reshape(-1)
     if dense.shape != (_WIDTH,):
         raise ValueError(f"pmf must have length {_WIDTH}, got {dense.shape}")
     bins = np.arange(POINTS_PMF_MIN, POINTS_PMF_MAX + 1)
+    # Tail sums of a PMF whose mass is 1 + eps (float round-off) can reach
+    # 1.0000000000000002, which fails ``ForecastScoresSchema`` (``le=1.0``);
+    # second real experiment run, stage 1, ``p_blank`` on a one-bin PMF.
     return {
-        "p_haul": float(np.sum(dense[bins >= 10])),
-        "p_blank": float(np.sum(dense[bins <= 2])),
+        "p_haul": _unit(float(np.sum(dense[bins >= 10]))),
+        "p_blank": _unit(float(np.sum(dense[bins <= 2]))),
         "mu_hat": float(np.dot(bins.astype(np.float64), dense)),
     }
+
+
+def _unit(value: float) -> float:
+    """Clamp a probability to ``[0, 1]`` (float round-off guard)."""
+    return float(min(1.0, max(0.0, value)))
 
 
 def discrete_rps(pmf: FloatArray, y: int) -> float:
