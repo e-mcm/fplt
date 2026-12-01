@@ -1013,3 +1013,62 @@ def test_bootstrap_and_rank_change_edge_paths(tmp_path: Path) -> None:
     assert _optional_float("") is None
     assert _optional_float("nope") is None
     assert _optional_float(3) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ([GWKey(_SEASON, g) for g in range(1, 12)], "1..11"),
+        ([GWKey(_SEASON, g) for g in (5, 1, 2, 3, 7, 8)], "1..3,5,7..8"),
+        ([GWKey(_SEASON, 4)], "4"),
+        ([GWKey("2024-25", 2), GWKey("2025-26", 3)], "2024-25: 2; 2025-26: 3"),
+    ],
+)
+def test_format_gw_ranges(keys: list[GWKey], expected: str) -> None:
+    from fplt.automation.post_gw import format_gw_ranges
+
+    assert format_gw_ranges(keys) == expected
+
+
+def test_run_pending_collapses_no_decision_skips_into_one_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from fplt.automation.post_gw import NoDecisionsError, run_pending_post_gw
+
+    store = _write_gameweeks(tmp_path, checked=[1, 2, 3, 4])
+
+    def fake(data_dir: Path, key: GWKey, **_k: object) -> object:
+        if key.gw == 4:
+            raise ValueError("real problem")
+        raise NoDecisionsError("dc_layered_v4_native", key)
+
+    monkeypatch.setattr("fplt.automation.post_gw.run_post_gw", fake)
+    with caplog.at_level(logging.DEBUG, logger="fplt.automation.post_gw"):
+        results = run_pending_post_gw(
+            tmp_path, store, _build(), ops=_ops(), notify=False, push=False
+        )
+    assert results == []
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in warnings] == [
+        "post_gw: skipped 3 gameweeks (no saved decisions for model "
+        "dc_layered_v4_native): 1..3"
+    ]
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1  # only the genuine failure keeps its traceback
+    assert "real problem" in errors[0].getMessage()
+    debug = [r for r in caplog.records if r.levelno == logging.DEBUG]
+    assert len(debug) == 3
+    assert debug[0].exc_info is not None
+
+
+def test_no_decisions_error_is_still_a_value_error() -> None:
+    from fplt.automation.post_gw import NoDecisionsError
+
+    err = NoDecisionsError("m", GWKey(_SEASON, 2))
+    assert isinstance(err, ValueError)
+    assert "no decisions for model_id=m" in str(err)
+    assert err.key == GWKey(_SEASON, 2)
