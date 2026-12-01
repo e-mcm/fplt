@@ -27,7 +27,7 @@ _DEFAULT_DELTA_LOOKBACK = 3
 _log = logging.getLogger(__name__)
 
 
-def pit_deadline_prices(view: PITView) -> pl.DataFrame:
+def pit_deadline_prices(view: PITView, *, last_n: int | None = None) -> pl.DataFrame:
     """Latest list price at or before each deadline visible in ``view``.
 
     For every gameweek whose ``deadline_time`` is at or before the view
@@ -35,12 +35,24 @@ def pit_deadline_prices(view: PITView) -> pl.DataFrame:
     ``available_at ≤ deadline_time``. Rows after the cutoff are already
     hidden by ``PITView.table``.
 
+    Only price *changes* are kept from ``player_status`` (a snapshot is staged
+    every tick, almost all repeat the previous price), and ``last_n`` limits
+    the output to the most recent deadlines, so the work stays at
+    ``players x last_n`` instead of growing with the season's snapshot count.
+
     Args:
         view: Point-in-time view for the planning deadline.
+        last_n: Keep only the most recent ``last_n`` past deadlines
+            (``None`` keeps all).
 
     Returns:
         Columns ``player_key``, ``gw``, ``list_price``, ``deadline_time``.
+
+    Raises:
+        ValueError: ``last_n`` is given and below 1.
     """
+    if last_n is not None and last_n < 1:
+        raise ValueError("last_n must be at least 1")
     season = view.as_of.season
     gameweeks = (
         view.table("gameweeks")
@@ -52,6 +64,13 @@ def pit_deadline_prices(view: PITView) -> pl.DataFrame:
         view.table("player_status")
         .filter(pl.col("season") == season)
         .select("player_key", "price", "available_at")
+        .sort(["player_key", "available_at"], maintain_order=True)
+        # Collapse repeated snapshots: as-of lookups only need the rows where
+        # the price changed, so this is lossless for the join below.
+        .filter(
+            pl.col("price").shift(1).over("player_key").is_null()
+            | (pl.col("price") != pl.col("price").shift(1).over("player_key"))
+        )
         .collect()
     )
     if gameweeks.is_empty() or status.is_empty():
@@ -65,6 +84,8 @@ def pit_deadline_prices(view: PITView) -> pl.DataFrame:
         )
     # Only deadlines that have already occurred (or are the as-of deadline).
     past = gameweeks.filter(pl.col("deadline_time") <= view.cutoff)
+    if last_n is not None:
+        past = past.sort("deadline_time").tail(last_n)
     # Logged before the join so a runner kill leaves the input size behind.
     _log.info(
         "pit_deadline_prices status_rows=%s past_deadlines=%s",
@@ -191,7 +212,12 @@ def forecast_list_prices_from_view(
     Returns:
         ``PriceForecastSchema`` frame.
     """
-    history = None if method == "flat" else pit_deadline_prices(view)
+    # ``lookback`` deltas need ``lookback + 1`` consecutive deadline prices.
+    history = (
+        None
+        if method == "flat"
+        else pit_deadline_prices(view, last_n=delta_lookback + 1)
+    )
     return forecast_list_prices(
         as_of_prices,
         horizon,
