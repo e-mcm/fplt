@@ -554,3 +554,16 @@ def test_timed_phase_record_false_logs_but_does_not_record(
             pass
     assert session.phases() == {}
     assert any("phase end: curate/ingest" in r.getMessage() for r in caplog.records)
+
+
+def test_timing_artifact_line_is_debug_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    session = TimingSession()
+    session.add("fit", 1.0)
+    with caplog.at_level(logging.DEBUG, logger="fplt.utils.timing"):
+        write_timing_record("walk_forward", session, data_dir=tmp_path)
+        write_timing_record("walk_forward", session, path=tmp_path / "x.json")
+    rows = [r for r in caplog.records if "timing artifact" in r.getMessage()]
+    assert len(rows) == 2
+    assert {r.levelno for r in rows} == {logging.DEBUG}

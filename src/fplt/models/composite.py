@@ -211,9 +211,10 @@ class CompositePredictor:
             squad = _squad(view, rows)
             fixtures = list(_fixtures(view, squad).iter_rows(named=True))
         pieces: list[pl.DataFrame] = []
+        logger.info("%s: simulating %d fixtures", self.spec.name, len(fixtures))
         with timed_phase("predict/fixtures"):
             for index, row in enumerate(fixtures, start=1):
-                logger.info(
+                logger.debug(
                     "%s fixture %s (%s/%s)",
                     self.spec.name,
                     row["fixture_id"],

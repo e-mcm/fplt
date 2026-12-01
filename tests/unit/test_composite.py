@@ -179,10 +179,14 @@ def test_a_gameweek_is_scored_and_written(
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
-    with caplog.at_level(logging.INFO, logger="fplt.models.composite"):
+    with caplog.at_level(logging.DEBUG, logger="fplt.models.composite"):
         frame = model.predict(view, [GWKey("2024-25", 1), GWKey("2024-25", 2)])
-    assert "fixture" in caplog.text
-    assert "(1/" in caplog.text
+    # One INFO summary; per-fixture progress is DEBUG-only (#558).
+    info = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert [r.getMessage().endswith("fixtures") for r in info].count(True) == 1
+    debug = [r for r in caplog.records if r.levelno == logging.DEBUG]
+    assert any("fixture" in r.getMessage() and "(1/" in r.getMessage() for r in debug)
+    assert not any("(1/" in r.getMessage() for r in info)
     checked = PredictionSchema.validate(frame)
     assert checked.height == 4
     assert checked["xpts"].is_not_null().all()

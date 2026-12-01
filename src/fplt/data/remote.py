@@ -12,11 +12,15 @@ session when one is bound, and writes a ``kind=remote`` JSON artifact under
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import subprocess
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -38,6 +42,65 @@ _RCLONE_INSTALL_HINT = (
 )
 
 _RemoteOp = Literal["pull", "push", "check", "lsf", "lsjson"]
+
+
+@dataclass
+class _TransferTotals:
+    """Running totals for one logical transfer group."""
+
+    calls: int = 0
+    objects: int = 0
+    nbytes: int = 0
+    seconds: float = 0.0
+
+
+_group: ContextVar[_TransferTotals | None] = ContextVar("fplt_transfer", default=None)
+
+
+@contextmanager
+def transfer_group(label: str) -> Iterator[None]:
+    """Collapse per-call remote lines into one INFO summary for the block.
+
+    Inside the group each rclone call logs at DEBUG only; on exit one INFO line
+    reports calls, objects, bytes and summed rclone seconds (even when the
+    block raises). Nested groups fold into the outermost one. Logging here
+    never raises.
+
+    Args:
+        label: Short name of the logical transfer (e.g. ``pull_build``).
+    """
+    if _group.get() is not None:
+        yield
+        return
+    totals = _TransferTotals()
+    token = _group.set(totals)
+    try:
+        yield
+    finally:
+        _group.reset(token)
+        with suppress(Exception):  # logging must never fail a run
+            logger.info(
+                "remote transfer %s: calls=%d objects=%d bytes=%d elapsed=%.1fs",
+                label,
+                totals.calls,
+                totals.objects,
+                totals.nbytes,
+                totals.seconds,
+            )
+
+
+def grouped_transfers[**P, R](label: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Decorate a function so its remote calls log as one ``transfer_group``."""
+
+    def wrap(func: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(func)
+        def inner(*args: P.args, **kwargs: P.kwargs) -> R:
+            with transfer_group(label):
+                return func(*args, **kwargs)
+
+        return inner
+
+    return wrap
 
 
 @dataclass(frozen=True)
@@ -536,7 +599,15 @@ def _emit_remote_timing(
         "n_objects": n_objects,
         "bytes": nbytes,
     }
-    logger.info(
+    totals = _group.get()
+    if totals is not None:
+        totals.calls += 1
+        totals.objects += n_objects
+        totals.nbytes += nbytes
+        totals.seconds += seconds
+    # Inside a transfer_group the per-call line is DEBUG; the group logs INFO.
+    logger.log(
+        logging.INFO if totals is None else logging.DEBUG,
         "remote %s prefix=%s kind=%s objects=%d bytes=%d elapsed=%.3fs",
         op,
         meta["prefix"],

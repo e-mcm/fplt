@@ -477,7 +477,7 @@ def write_timing_record(
             json.dumps(record, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        logger.info(
+        logger.debug(
             "timing artifact kind=%s path=%s total=%.1fs phases=%s",
             kind,
             dest,
@@ -498,7 +498,7 @@ def write_timing_record(
         json.dumps(record, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    logger.info(
+    logger.debug(
         "timing artifact kind=%s path=%s total=%.1fs phases=%s",
         kind,
         dest,

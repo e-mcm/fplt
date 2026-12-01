@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from fplt.data.remote import Remote, RemoteError, pull, r2_credentials_complete
+from fplt.data.remote import (
+    Remote,
+    RemoteError,
+    grouped_transfers,
+    pull,
+    r2_credentials_complete,
+)
 from fplt.schemas.manifests import OfficialPointer
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
@@ -283,6 +289,7 @@ def infer_official_season(official_root: Path, season: str | None) -> str:
     return seasons[-1]
 
 
+@grouped_transfers("pull_official")
 def pull_official(
     data_dir: Path,
     remote: Remote,
@@ -364,6 +371,7 @@ def _pull_run(data_dir: Path, remote: Remote, run_id: str) -> int:
     return n
 
 
+@grouped_transfers("pull_build")
 def pull_build(
     data_dir: Path,
     remote: Remote,
