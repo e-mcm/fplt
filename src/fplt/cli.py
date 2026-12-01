@@ -118,6 +118,7 @@ from fplt.optimise.regret_board import run_regret_board, write_regret_board
 from fplt.optimise.state import load_squad_state, rebuild_squad_state
 from fplt.settings import SettingsConfigError, get_settings, secret_value
 from fplt.types import GWKey
+from fplt.utils.breadcrumbs import run_guard
 from fplt.utils.logging import configure_logging
 from fplt.utils.process import run_command
 
@@ -2568,7 +2569,8 @@ def _data(args: argparse.Namespace) -> None:
         _data_pull(args)
         return
     if command == "curate":
-        _data_curate(args)
+        with run_guard("curate"):
+            _data_curate(args)
         return
     if command == "gates":
         _data_gates(args)
@@ -2899,16 +2901,18 @@ def _ops_tick(args: argparse.Namespace) -> None:
 
     source: RawSource = args.source
     horizon = None if args.horizon is None else int(args.horizon)
-    try:
-        result = run_ops_tick(
-            source=source,
-            horizon=horizon,
-            notify=not bool(args.no_notify),
-            run_now=bool(args.run_now),
-        )
-    except (SnapshotFetchError, RemoteError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(2) from exc
+    with run_guard("ops-tick") as guard:
+        try:
+            result = run_ops_tick(
+                source=source,
+                horizon=horizon,
+                notify=not bool(args.no_notify),
+                run_now=bool(args.run_now),
+            )
+        except (SnapshotFetchError, RemoteError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            raise SystemExit(2) from exc
+        guard.details = format_ops_tick_status(result).splitlines()[1:]
     print(format_ops_tick_status(result), end="")
     print(format_status(auth_status()), end="")
 
@@ -3318,7 +3322,8 @@ def _exp(args: argparse.Namespace) -> None:
     if command == "run":
         from fplt.cli_exp_run import run_exp_run_cli
 
-        run_exp_run_cli(args)
+        with run_guard("exp-run"):
+            run_exp_run_cli(args)
         return
     if command == "publish":
         from fplt.loop.exp_publish_cli import run_exp_publish_cli

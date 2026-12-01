@@ -1,5 +1,6 @@
 """ops-tick wraps curated hydrate → catch_up → pre_deadline (#346)."""
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -466,4 +467,56 @@ def test_run_ops_tick_history_guard_fails_and_alerts(
     with pytest.raises(HistoryGuardError, match="prior seasons"):
         run_ops_tick(now=datetime(2024, 8, 16, 9, 0, tzinfo=UTC), notify=True)
     assert catch_calls == []
+    get_settings.cache_clear()
+
+
+def test_cli_ops_tick_logs_summary_block(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    def fake_run(**_k: object) -> OpsTickResult:
+        return OpsTickResult(
+            snapshots_fetched=0,
+            staged_snapshots=0,
+            understat_matches=0,
+            api_football_captures=0,
+            catch_up_planned=[],
+            pre_deadline_planned=None,
+            still_pending=[],
+            models=["rolling_mean_v1"],
+            horizon=3,
+            checkpoints_run=["T-90m"],
+        )
+
+    monkeypatch.setattr("fplt.automation.ops_tick.run_ops_tick", fake_run)
+    with caplog.at_level(logging.INFO):
+        main(["ops-tick", "--no-notify"])
+    summary = next(m for m in caplog.messages if m.startswith("ops-tick summary:"))
+    assert "status=ok" in summary
+    assert "checkpoints run:   T-90m" in summary
+    get_settings.cache_clear()
+
+
+def test_cli_ops_tick_failure_ends_with_failed_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+    def boom(**_k: object) -> OpsTickResult:
+        raise SnapshotFetchError("bootstrap 503")
+
+    monkeypatch.setattr("fplt.automation.ops_tick.run_ops_tick", boom)
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit):
+        main(["ops-tick"])
+    assert caplog.messages[-1].startswith(
+        "FAILED in phase=-: SnapshotFetchError: bootstrap 503 (after "
+    )
+    assert any(m.startswith("ops-tick summary: status=FAILED") for m in caplog.messages)
     get_settings.cache_clear()

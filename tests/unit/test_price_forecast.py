@@ -169,6 +169,14 @@ class _MemorySource:
     def table(self, name: str) -> pl.LazyFrame:
         return self._tables[name].lazy()
 
+    def replace_table(self, name: str, frame: pl.DataFrame) -> None:
+        """Swap a table in place (tests re-stage snapshots)."""
+        self._tables[name] = frame
+
+    def get_table(self, name: str) -> pl.DataFrame:
+        """Return the eager table."""
+        return self._tables[name]
+
     def deadline(self, gw: GWKey) -> datetime:
         return self._deadlines[gw.gw]
 
@@ -555,3 +563,32 @@ def test_pit_deadline_prices_collapses_repeated_snapshots_losslessly() -> None:
         .iter_rows()
     }
     assert got == _reference_deadline_prices(rows, deadlines)
+
+
+def test_pit_deadline_prices_dedupes_snapshotted_gameweeks() -> None:
+    """Regression: ``gameweeks`` is staged per snapshot (3133 rows live).
+
+    ``last_n`` must count gameweeks, not snapshot rows, and the newest
+    PIT-visible deadline per gameweek wins.
+    """
+    t0 = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    deadlines = [t0 + timedelta(days=7 * i) for i in range(5)]
+    rows = [(1, 50 + i, d - timedelta(hours=1)) for i, d in enumerate(deadlines)]
+    source, cutoff = _status_source(rows, deadlines)
+    gws = source.get_table("gameweeks")
+    # Re-stage every gameweek 50 times (one row per tick).
+    many = pl.concat(
+        [
+            gws.with_columns(
+                (pl.col("available_at") - pl.duration(minutes=15 * k)).alias(
+                    "available_at"
+                )
+            )
+            for k in range(50)
+        ]
+    )
+    source.replace_table("gameweeks", many)
+    view = PITView(as_of=GWKey("2026-27", 5), cutoff=cutoff, _source=source)
+    prices = pit_deadline_prices(view, last_n=2)
+    assert prices["gw"].to_list() == [4, 5]
+    assert pit_deadline_prices(view).height == len(deadlines)
