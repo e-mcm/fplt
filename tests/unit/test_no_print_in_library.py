@@ -15,6 +15,7 @@ _ALLOWED_RELATIVE = frozenset(
         "loop/ideas_cli.py",  # thin CLI surface for ``fplt loop ideas`` (#443)
         "loop/exp_publish_cli.py",  # thin CLI surface for ``fplt exp publish`` (#447)
         "loop/exp_validate_cli.py",  # thin CLI surface for ``fplt exp validate`` (#444)
+        "automation/ci_report.py",  # CLI entry: emits GHA ::error:: commands to stdout (#557)
     }
 )
 _ALLOWED_PREFIXES = ("ui/",)
