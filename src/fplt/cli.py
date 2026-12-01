@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help=(
             "Log line format (default: text, or FPLT_LOG_FORMAT). "
-            "Workflows set FPLT_LOG_FORMAT=json."
+            "Use json for tooling; workflows keep text."
         ),
     )
     parser = argparse.ArgumentParser(prog="fplt", parents=[log_flags])
