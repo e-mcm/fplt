@@ -266,31 +266,56 @@ def format_iso_utc(record: logging.LogRecord) -> str:
     return stamp.strftime("%Y-%m-%dT%H:%M:%S.") + f"{stamp.microsecond // 1000:03d}Z"
 
 
-class IsoUtcFormatter(logging.Formatter):
-    """Text formatter with ISO-8601 UTC timestamps and optional context."""
+# Context keys shown (trailing ``key=value``) in the human text format; the
+# JSON format and the run.log.jsonl tee keep every ``CONTEXT_FIELDS`` key.
+TEXT_CONTEXT_FIELDS: tuple[str, ...] = ("run_id", "experiment_id", "checkpoint", "gw")
 
-    def __init__(self) -> None:
-        """Build the operator-facing stderr text format."""
-        super().__init__(
-            fmt=("%(asctime)s %(levelname)s [%(name)s]%(context)s %(message)s"),
-        )
+
+def short_logger_name(name: str) -> str:
+    """Return a compact logger name: drop ``fplt.``, keep the last two parts."""
+    parts = name.removeprefix("fplt.").split(".")
+    return ".".join(parts[-2:])
+
+
+class IsoUtcFormatter(logging.Formatter):
+    """Single-line operator text format.
+
+    ``2026-12-01T12:00:00Z INFO    automation.ops_tick: message  run_id=r1 gw=13``
+
+    Tracebacks follow the line as a real multi-line block (already redacted by
+    ``SecretRedactionFilter`` when it is installed).
+    """
 
     def formatTime(  # noqa: N802 — logging.Formatter API
         self, record: logging.LogRecord, datefmt: str | None = None
     ) -> str:
-        """Return ISO-8601 UTC; ``datefmt`` is ignored."""
+        """Return ISO-8601 UTC to the second; ``datefmt`` is ignored."""
         del datefmt
-        return format_iso_utc(record)
+        return format_iso_utc(record)[:19] + "Z"
 
     def format(self, record: logging.LogRecord) -> str:
-        """Render one text line, appending non-empty context fields."""
-        parts: list[str] = []
-        for name in CONTEXT_FIELDS:
-            value = getattr(record, name, "")
-            if value != "" and value is not None:
-                parts.append(f"{name}={value}")
-        record.context = f" {{{' '.join(parts)}}}" if parts else ""
-        return super().format(record)
+        """Render one text line plus any traceback, never raising."""
+        try:
+            tail = [
+                f"{name}={value}"
+                for name in TEXT_CONTEXT_FIELDS
+                if (value := getattr(record, name, "")) not in ("", None)
+            ]
+            line = (
+                f"{self.formatTime(record)} {record.levelname:<7} "
+                f"{short_logger_name(record.name)}: {record.getMessage()}"
+            )
+            if tail:
+                line += "  " + " ".join(tail)
+            if record.exc_info and not record.exc_text:
+                record.exc_text = self.formatException(record.exc_info)
+            if record.exc_text:
+                line += "\n" + record.exc_text
+            if record.stack_info:
+                line += "\n" + self.formatStack(record.stack_info)
+            return line
+        except Exception:  # noqa: BLE001 — a bad record must not break logging
+            return f"{record.levelname} {record.name}: <unformattable log record>"
 
 
 class JsonFormatter(logging.Formatter):
@@ -308,10 +333,12 @@ class JsonFormatter(logging.Formatter):
             value = getattr(record, name, "")
             if value != "" and value is not None:
                 payload[name] = value
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-        elif record.exc_text:
+        # exc_text is set (and redacted) by SecretRedactionFilter; prefer it so
+        # a raw traceback never bypasses redaction.
+        if record.exc_text:
             payload["exception"] = record.exc_text
+        elif record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
