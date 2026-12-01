@@ -64,7 +64,7 @@ from fplt.utils.frames import require_dataframe
 logger = logging.getLogger(__name__)
 
 # Prefer loss metrics where lower is better (control − treatment = benefit).
-_STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
+STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("components", "brier_60"),
     ("components", "brier_played"),
     ("components", "rps"),
@@ -488,7 +488,7 @@ def decide_and_summarise(
 def _pick_stage1_metric_frame(
     arm_metrics: pl.DataFrame,
 ) -> tuple[str, str, pl.DataFrame]:
-    for stage, metric in _STAGE1_METRIC_CANDIDATES:
+    for stage, metric in STAGE1_METRIC_CANDIDATES:
         frame = arm_metrics.filter(
             (pl.col("stage") == stage) & (pl.col("metric") == metric)
         )
@@ -496,7 +496,7 @@ def _pick_stage1_metric_frame(
             return stage, metric, frame
     raise ValueError(
         "arm_metrics has no stage-1 metric among "
-        + ", ".join(f"{s}/{m}" for s, m in _STAGE1_METRIC_CANDIDATES)
+        + ", ".join(f"{s}/{m}" for s, m in STAGE1_METRIC_CANDIDATES)
     )
 
 

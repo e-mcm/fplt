@@ -1896,6 +1896,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.loop.exp_publish_cli import register_exp_publish_parser
 
     register_exp_publish_parser(exp_sub, log_flags)
+    from fplt.loop.exp_report_cli import register_exp_summary_parser
+
+    register_exp_summary_parser(exp_sub, log_flags)
     from fplt.loop.exp_validate_cli import register_exp_validate_parser
 
     register_exp_validate_parser(exp_sub, log_flags)
@@ -3324,6 +3327,11 @@ def _exp(args: argparse.Namespace) -> None:
 
         with run_guard("exp-run"):
             run_exp_run_cli(args)
+        return
+    if command == "summary":
+        from fplt.loop.exp_report_cli import run_exp_summary_cli
+
+        run_exp_summary_cli(args)
         return
     if command == "publish":
         from fplt.loop.exp_publish_cli import run_exp_publish_cli
