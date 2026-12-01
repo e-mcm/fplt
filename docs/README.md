@@ -38,6 +38,7 @@ Specs-only plans not yet design-canonical — implement via follow-on issues/PRs
 | [`proposals/fplt-ui-design.md`](proposals/fplt-ui-design.md) | UI / dashboard design proposal |
 | [`proposals/model-improvement-toolkit.md`](proposals/model-improvement-toolkit.md) | Model improvement toolkit: error attribution, signal screen, fast component experiments, two-stage screening, optimiser levers |
 | [`proposals/experiment-loop.md`](proposals/experiment-loop.md) | Weekly experiment loop: post-GW brief → agent proposals → kick-off → GHA runner → UI results → (optional) challenger |
+| [`proposals/score-model-programme.md`](proposals/score-model-programme.md) | Score model (Dixon–Coles) programme: candidate changes (two-timescale, xG, state-space, priors), fair-comparison protocol, compute |
 | [`proposals/weekly-lines-and-post-gw.md`](proposals/weekly-lines-and-post-gw.md) | Weekly model tiers (primary / shadow lines / prediction-only), post-GW analysis, forecast evaluation statistics |
 
 ## Archive (`archive/`)
