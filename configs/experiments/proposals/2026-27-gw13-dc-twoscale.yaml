@@ -1,0 +1,85 @@
+# Two-timescale Dixon-Coles: do home advantage / rho want a long memory while
+# attack/defence want a short one? The single-xi sweep (2026-27-gw13-dc-halflife)
+# only shortened one memory for everything and was REVERTed at stage 1.
+#
+# Each arm swaps the whole score node to kind `dixon_coles_twoscale` (sweep on
+# the component-slot path `model.components.score` with inline ModelSpec
+# mappings; a dotted sweep of `...score.params.xi_team` cannot work because
+# the path does not exist on production's score node). Every arm keeps
+# production's score params (new/promoted priors, fit_rho, fit_home_advantage,
+# market_cs_strength 0.5, start HA 1.3 / rho -0.1) minus the single `xi`, and
+# fixes long_prior_strength at 3.0 pseudo-matches. 2x2 grid:
+#   xi_team   0.0100 (69 d half-life) / 0.0165 (42 d)  attack/defence memory
+#   xi_global 0.0 (no decay) / 0.0020 (347 d)          HA, rho, long ratings
+# gap_ids is a stand-in, not checked against a real GW13 brief, so
+# `fplt exp validate` with a brief may reject it.
+
+hypothesis: "Fitting home advantage and rho with a long memory and attack/defence with a short memory, pulled toward long-run ratings, improves scoreline and clean-sheet calibration without hurting season points."
+gap_ids:
+  - minutes.calibration.def.price_lt_5
+base: production
+
+intervention:
+  sweep:
+    model.components.score:
+      - name: dc_twoscale_xt0100_xg0000
+        kind: dixon_coles_twoscale
+        params: &score_params
+          xi_team: 0.0100
+          xi_global: 0.0
+          long_prior_strength: 3.0
+          home_advantage: 1.3
+          rho: -0.1
+          fit_rho: true
+          fit_home_advantage: true
+          new_team_prior_strength: 3.0
+          promoted_prior_strength: 8.0
+          market_cs_strength: 0.5
+      - name: dc_twoscale_xt0100_xg0020
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_global: 0.0020
+      - name: dc_twoscale_xt0165_xg0000
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0165
+      - name: dc_twoscale_xt0165_xg0020
+        kind: dixon_coles_twoscale
+        params:
+          <<: *score_params
+          xi_team: 0.0165
+          xi_global: 0.0020
+
+measures:
+  - stage: component:score
+    metrics: [rps, logloss, brier_cs_home, brier_cs_away]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.02
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: component:score
+      metric: rps
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 120
+
+# Screening seasons only — standing holdout must not appear here (#444).
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null

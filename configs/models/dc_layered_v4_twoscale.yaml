@@ -1,0 +1,25 @@
+# Challenger fork of dc_layered_v4 with the two-timescale Dixon-Coles score
+# component (kind dixon_coles_twoscale): home advantage, rho and long ratings
+# fitted with a long memory (xi_global), attack/defence refit with a short one
+# (xi_team) and pulled toward the long ratings (long_prior_strength). All
+# other score params are production's (dixon_coles_cs_v1) minus the single xi.
+# NOT production: not in configs/ops/production.yaml. Replacing the score
+# node wholesale (kind changes) so no dixon_coles params leak across kinds.
+name: dc_layered_v4_twoscale
+extends: dc_layered_v4
+overrides:
+  components:
+    score:
+      name: dixon_coles_twoscale_v1
+      kind: dixon_coles_twoscale
+      params:
+        xi_team: 0.0165
+        xi_global: 0.0020
+        long_prior_strength: 3.0
+        home_advantage: 1.3
+        rho: -0.1
+        fit_rho: true
+        fit_home_advantage: true
+        new_team_prior_strength: 3.0
+        promoted_prior_strength: 8.0
+        market_cs_strength: 0.5
