@@ -990,6 +990,25 @@ def test_score_only_runs_on_fixtures_only_store(tmp_path: Path) -> None:
     assert rps["value"].null_count() == 0
 
 
+def test_window_skips_deadlines_with_no_staged_gameweek(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: 2022-23 GW7 has no staged gameweek (all fixtures postponed).
+
+    The league stages GW1-GW3 only; a GW1-GW5 window must score GW1-GW3 and
+    skip GW4-GW5 with a warning instead of raising ``KeyError`` in
+    ``pit.view``.
+    """
+    data_dir = _score_history_league(tmp_path)
+    with caplog.at_level("WARNING", logger="fplt.backtest.component_experiment"):
+        result = _run_score(
+            data_dir, score_only=True, exp_id="gap01", window="2024-25:1-5"
+        )
+    assert sorted(set(result.arm_metrics_by_gw["gw"].to_list())) == [1, 2, 3]
+    assert "skipping 2 deadline(s) with no staged gameweek" in caplog.text
+    assert "2024-25 gw4" in caplog.text
+
+
 def test_score_only_requires_score_component(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="score_only requires component 'score'"):
         run_component_experiment(
