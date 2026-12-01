@@ -50,7 +50,7 @@ from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.plan import covered_horizon
 from fplt.settings import Settings
 from fplt.store.catalog import scan_succeeded_runs
-from fplt.store.plan_runs import plan_reports
+from fplt.store.plan_runs import latest_plan_report
 from fplt.types import GWKey
 
 # Live list / horizon come from ``configs/ops/production.yaml`` (or env).
@@ -325,7 +325,10 @@ def pre_deadline(
 
 
 def reports(root: Path) -> str:
-    """Concatenate every saved plan report (``report.md`` in plan runs).
+    """Return the newest saved plan report (``report.md`` of the latest plan run).
+
+    Used for the ntfy recommendation. Only the current plan is sent:
+    ``data/runs`` persists across ops ticks, so every older plan is on disk too.
 
     Args:
         root: Data directory that contains ``runs/``.
@@ -333,7 +336,7 @@ def reports(root: Path) -> str:
     Returns:
         The markdown, or an empty string when no report has been written.
     """
-    return plan_reports(root)
+    return latest_plan_report(root)
 
 
 def _predict_checked(

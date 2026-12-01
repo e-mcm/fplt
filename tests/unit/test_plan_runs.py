@@ -10,6 +10,7 @@ import pytest
 
 from fplt.models.spec import load_model_specs
 from fplt.store.plan_runs import (
+    latest_plan_report,
     latest_plan_run_id,
     plan_reports,
     plan_runs,
@@ -76,6 +77,9 @@ def test_latest_plan_is_newest_run_not_legacy_path(tmp_path: Path) -> None:
         "# new"
     )
     assert plan_reports(tmp_path) == "# old\n# new"
+    # Regression: the ntfy recommendation concatenated every plan report
+    # (59 stale plans, oldest first). Only the newest is sent now.
+    assert latest_plan_report(tmp_path) == "# new"
     # No legacy plans/ folder is involved.
     assert not (tmp_path / "plans").exists()
 
@@ -98,3 +102,19 @@ def test_missing_plan_run_raises_and_empty_dir(tmp_path: Path) -> None:
     assert plan_reports(tmp_path) == ""
     with pytest.raises(FileNotFoundError, match="no plan run"):
         read_latest_plan(tmp_path, spec_label=_MODEL, key=_KEY, horizon=1)
+
+
+def test_latest_plan_report_skips_runs_without_report(tmp_path: Path) -> None:
+    assert latest_plan_report(tmp_path) == ""
+    _write(tmp_path, xpts=1.0, report="# has report")
+    _write(tmp_path, xpts=2.0, report=None)
+    assert latest_plan_report(tmp_path) == "# has report"
+
+
+def test_recommendation_text_is_newest_plan_only(tmp_path: Path) -> None:
+    """Regression: ops-tick ntfy text was every plan report concatenated."""
+    from fplt.automation.cycle import reports
+
+    _write(tmp_path, xpts=1.0, report="# stale plan")
+    _write(tmp_path, xpts=2.0, report="# current plan")
+    assert reports(tmp_path) == "# current plan"
