@@ -21,6 +21,7 @@ import pandera.polars as pa
 import polars as pl
 
 from fplt.schemas.l2 import SCHEMA_VERSION, L2StandardKeys
+from fplt.schemas.probability import probability_field
 from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ class PointsPmfSchema(L2StandardKeys):
     """P(points = k) at player–fixture grain (official runs only)."""
 
     points_bin: int = pa.Field(ge=POINTS_PMF_MIN, le=POINTS_PMF_MAX)
-    probability: float = pa.Field(ge=0.0, le=1.0)
+    probability: float = probability_field()
 
 
 class PointsPmfGwSchema(pa.DataFrameModel):
@@ -57,7 +58,7 @@ class PointsPmfGwSchema(pa.DataFrameModel):
     team_key: int
     schema_version: int = pa.Field(ge=1)
     points_bin: int = pa.Field(ge=POINTS_PMF_MIN, le=POINTS_PMF_MAX)
-    probability: float = pa.Field(ge=0.0, le=1.0)
+    probability: float = probability_field()
 
     class Config(pa.DataFrameModel.Config):
         strict = True

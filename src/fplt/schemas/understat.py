@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pandera.polars as pa
 
+from fplt.schemas.probability import probability_field
+
 
 class UnderstatShareSchema(pa.DataFrameModel):
     """xG and xA rates for one player at one deadline."""
@@ -13,8 +15,8 @@ class UnderstatShareSchema(pa.DataFrameModel):
     player_key: int
     xg_per_90: float = pa.Field(ge=0)
     xa_per_90: float = pa.Field(ge=0)
-    xg_share: float = pa.Field(ge=0, le=1)
-    xa_share: float = pa.Field(ge=0, le=1)
+    xg_share: float = probability_field()
+    xa_share: float = probability_field()
 
     class Config(pa.DataFrameModel.Config):
         strict = True

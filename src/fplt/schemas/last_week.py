@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class LastWeekCatalogSchema(pa.DataFrameModel):
     """One succeeded ``purpose=post_gw`` analysis run for the GW selector."""
@@ -58,8 +60,8 @@ class LastWeekSkillSchema(pa.DataFrameModel):
 class LastWeekPitHistSchema(pa.DataFrameModel):
     """PIT histogram bins for the Plotly ``pit_hist`` renderer."""
 
-    bin_lo: float = pa.Field(ge=0.0, le=1.0)
-    bin_hi: float = pa.Field(ge=0.0, le=1.0)
+    bin_lo: float = probability_field()
+    bin_hi: float = probability_field()
     density: float = pa.Field(ge=0.0)
     label: str
 
@@ -73,8 +75,8 @@ class LastWeekReliabilitySchema(pa.DataFrameModel):
 
     event: str
     pred_bin: str
-    mean_pred: float = pa.Field(ge=0.0, le=1.0)
-    observed: float = pa.Field(ge=0.0, le=1.0)
+    mean_pred: float = probability_field()
+    observed: float = probability_field()
     n: int = pa.Field(ge=0)
 
     class Config(pa.DataFrameModel.Config):

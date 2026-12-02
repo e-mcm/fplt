@@ -78,6 +78,47 @@ def test_minutes_summary_zero_minutes_player() -> None:
     assert float(summary["p_60"][0]) == pytest.approx(0.0)
 
 
+def test_minutes_summary_round_off_is_clamped_and_validates() -> None:
+    """Regression: ops-tick predict failed with p_played 1.0000000000000002.
+
+    A row with no mass on bin 0 is renormalised by ``MinutesDist``; summing
+    the ``bins > 0`` cells then overflowed 1 by one ULP and
+    ``ComponentMinutesSchema`` rejected the run.
+    """
+    keys = pl.DataFrame({"player_key": [1], "fixture_id": [10]})
+    pmf = np.array([[0.0, 0.0, 0.73, 0.54, 0.61, 0.94, 0.82]])
+    dist = MinutesDist(keys, MINUTE_BINS, pmf)
+    assert float(dist.pmf[0, 1:].sum()) > 1.0  # the raw sum overflows
+    summary = minutes_summary_from_pmf(dist)
+    assert summary["p_played"].to_list() == [1.0]
+    assert 0.0 < float(summary["p_60"][0]) < 1.0
+
+
+@settings(max_examples=50)
+@given(
+    st.lists(
+        st.lists(
+            st.sampled_from([0.0, 0.01, 0.13, 0.33, 0.54, 0.61, 0.73, 0.94]),
+            min_size=len(MINUTE_BINS),
+            max_size=len(MINUTE_BINS),
+        ).filter(lambda row: sum(row) > 0),
+        min_size=1,
+        max_size=6,
+    )
+)
+def test_minutes_summary_probabilities_stay_in_unit_interval(
+    rows: list[list[float]],
+) -> None:
+    keys = pl.DataFrame(
+        {"player_key": list(range(len(rows))), "fixture_id": [10] * len(rows)}
+    )
+    summary = minutes_summary_from_pmf(MinutesDist(keys, MINUTE_BINS, np.array(rows)))
+    for column in ("p_played", "p_60"):
+        values = summary[column].to_numpy()
+        assert np.all((values >= 0.0) & (values <= 1.0))
+    assert np.all(summary["p_60"].to_numpy() <= summary["p_played"].to_numpy())
+
+
 def test_build_tables_double_and_blank_gameweek(tmp_path) -> None:
     store = _league_with_double_and_blank(DataStore(tmp_path))
     view = PITData(store).view(GWKey(_SEASON, 2))

@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class MinutesMeasurementSummarySchema(pa.DataFrameModel):
     """One metric row from ``fplt minutes-measure``.
@@ -35,8 +37,8 @@ class MinutesMissSchema(pa.DataFrameModel):
     regime: str
     fpl_flag: str
     returning_from_absence: bool
-    p_start: float = pa.Field(ge=0, le=1)
-    started: float = pa.Field(ge=0, le=1)
+    p_start: float = probability_field()
+    started: float = probability_field()
     abs_delta_p_start: float = pa.Field(ge=0)
     xpts_weight: float = pa.Field(ge=0)
     impact: float = pa.Field(ge=0)

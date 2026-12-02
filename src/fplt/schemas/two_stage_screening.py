@@ -6,6 +6,7 @@ import pandera.polars as pa
 import polars as pl
 
 from fplt.schemas.l2 import SCHEMA_VERSION
+from fplt.schemas.probability import probability_field
 
 TWO_STAGE_SCREEN_COLUMNS: dict[str, pl.DataType] = {
     "arm": pl.Utf8(),
@@ -38,12 +39,12 @@ class TwoStageScreenSchema(pa.DataFrameModel):
     stop_stage: str
     stop_reason: str
     stage1_effect: float = pa.Field(nullable=True)
-    stage1_p: float = pa.Field(nullable=True, ge=0, le=1)
-    stage1_q: float = pa.Field(nullable=True, ge=0, le=1)
+    stage1_p: float = probability_field(nullable=True)
+    stage1_q: float = probability_field(nullable=True)
     stage1_pass: bool
     stage2_selected: bool
     stage2_effect: float = pa.Field(nullable=True)
-    stage2_p: float = pa.Field(nullable=True, ge=0, le=1)
+    stage2_p: float = probability_field(nullable=True)
     schema_version: int = pa.Field(ge=1)
 
     class Config(pa.DataFrameModel.Config):

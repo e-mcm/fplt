@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class SignalScreenSchema(pa.DataFrameModel):
     """One covariate × component row from the residual signal screen.
@@ -21,8 +23,8 @@ class SignalScreenSchema(pa.DataFrameModel):
     se: float = pa.Field(nullable=True, ge=0)
     ci_low: float = pa.Field(nullable=True)
     ci_high: float = pa.Field(nullable=True)
-    p_value: float = pa.Field(nullable=True, ge=0, le=1)
-    q_value: float = pa.Field(nullable=True, ge=0, le=1)
+    p_value: float = probability_field(nullable=True)
+    q_value: float = probability_field(nullable=True)
     n: int = pa.Field(ge=0)
     rank: int = pa.Field(ge=1)
     rejected: bool

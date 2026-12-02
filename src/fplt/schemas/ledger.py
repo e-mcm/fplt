@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class LedgerSchema(pa.DataFrameModel):
     """Predictions joined to actuals once the target gameweek is checked."""
@@ -21,12 +23,12 @@ class LedgerSchema(pa.DataFrameModel):
     fixture_id: int
     xpts: float
     xpts_sd: float = pa.Field(ge=0, nullable=True)
-    p_played: float = pa.Field(ge=0, le=1, nullable=True)
-    p_60: float = pa.Field(ge=0, le=1, nullable=True)
-    p_goal: float = pa.Field(ge=0, le=1, nullable=True)
-    p_assist: float = pa.Field(ge=0, le=1, nullable=True)
-    p_cs: float = pa.Field(ge=0, le=1, nullable=True)
-    p_haul: float = pa.Field(ge=0, le=1, nullable=True)
+    p_played: float = probability_field(nullable=True)
+    p_60: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
+    p_cs: float = probability_field(nullable=True)
+    p_haul: float = probability_field(nullable=True)
     actual_pts: int = pa.Field(nullable=True)
     actual_minutes: int = pa.Field(nullable=True)
     actual_goals: int = pa.Field(nullable=True, ge=0)
@@ -77,9 +79,9 @@ class ComponentSchema(pa.DataFrameModel):
     fixture_id: int
     team_h_key: int
     team_a_key: int
-    p_home: float = pa.Field(ge=0, le=1)
-    p_draw: float = pa.Field(ge=0, le=1)
-    p_away: float = pa.Field(ge=0, le=1)
+    p_home: float = probability_field()
+    p_draw: float = probability_field()
+    p_away: float = probability_field()
     expected_home: float = pa.Field(ge=0)
     expected_away: float = pa.Field(ge=0)
     actual_home: int = pa.Field(nullable=True, ge=0)

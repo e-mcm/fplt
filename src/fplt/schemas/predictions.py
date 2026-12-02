@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class PredictionSchema(pa.DataFrameModel):
     """One row per model, deadline, player, and fixture."""
@@ -18,12 +20,12 @@ class PredictionSchema(pa.DataFrameModel):
     fixture_id: int
     xpts: float = pa.Field(ge=-10, le=40)
     xpts_sd: float = pa.Field(ge=0, nullable=True)
-    p_played: float = pa.Field(ge=0, le=1, nullable=True)
-    p_60: float = pa.Field(ge=0, le=1, nullable=True)
-    p_goal: float = pa.Field(ge=0, le=1, nullable=True)
-    p_assist: float = pa.Field(ge=0, le=1, nullable=True)
-    p_cs: float = pa.Field(ge=0, le=1, nullable=True)
-    p_haul: float = pa.Field(ge=0, le=1, nullable=True)
+    p_played: float = probability_field(nullable=True)
+    p_60: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
+    p_cs: float = probability_field(nullable=True)
+    p_haul: float = probability_field(nullable=True)
 
     class Config(pa.DataFrameModel.Config):
         strict = True

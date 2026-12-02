@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pandera.polars as pa
 
+from fplt.schemas.probability import probability_field
+
 _GW_KINDS = ["normal", "blank", "double"]
 _MISS_REASONS = [
     "benched",
@@ -27,7 +29,7 @@ class PostGwScorecardSchema(pa.DataFrameModel):
     plan_ev: float
     realised_points: int
     realised_minus_plan_ev: float
-    pmf_percentile: float = pa.Field(nullable=True, ge=0.0, le=1.0)
+    pmf_percentile: float = probability_field(nullable=True)
     fpl_average: float = pa.Field(nullable=True)
     fpl_highest: float = pa.Field(nullable=True)
     rank_change: float = pa.Field(nullable=True)

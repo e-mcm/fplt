@@ -7,6 +7,8 @@ from datetime import datetime
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class ExperimentsCatalogSchema(pa.DataFrameModel):
     """One analysed (or in-flight) experiment for the results list."""
@@ -55,7 +57,7 @@ class ExperimentStage1Schema(pa.DataFrameModel):
     se: float = pa.Field(nullable=True)
     n: int = pa.Field(ge=0)
     stage: str
-    stage1_q: float = pa.Field(nullable=True, ge=0, le=1)
+    stage1_q: float = probability_field(nullable=True)
     stage1_pass: bool = pa.Field(nullable=True)
     stop_stage: str = pa.Field(nullable=True)
     stop_reason: str = pa.Field(nullable=True)

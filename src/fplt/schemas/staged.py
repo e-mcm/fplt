@@ -8,6 +8,7 @@ import pandera.polars as pa
 import polars as pl
 
 from fplt.schemas.outcomes import FixtureOutcomesSchema, PlayerFixtureOutcomesSchema
+from fplt.schemas.probability import probability_field
 
 
 class PlayersSchema(pa.DataFrameModel):
@@ -291,7 +292,7 @@ class PredictedLineupsSchema(pa.DataFrameModel):
     player_key: int = pa.Field(nullable=True)
     element_id: int = pa.Field(nullable=True)
     role: str
-    confidence: float = pa.Field(nullable=True, ge=0.0, le=1.0)
+    confidence: float = probability_field(nullable=True)
     available_at: datetime
     source: str
 

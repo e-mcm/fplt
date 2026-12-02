@@ -259,6 +259,8 @@ All schemas live in `src/fplt/schemas/`, one module per domain (`staged.py`, `fe
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 class PredictionSchema(pa.DataFrameModel):
     model_id: str
     as_of_season: str
@@ -269,12 +271,12 @@ class PredictionSchema(pa.DataFrameModel):
     fixture_id: int
     xpts: float = pa.Field(ge=-10, le=40)
     xpts_sd: float = pa.Field(ge=0, nullable=True)
-    p_played: float = pa.Field(ge=0, le=1, nullable=True)  # P(minutes > 0)
-    p_60: float = pa.Field(ge=0, le=1, nullable=True)      # P(minutes >= 60)
-    p_goal: float = pa.Field(ge=0, le=1, nullable=True)    # P(goals >= 1)
-    p_assist: float = pa.Field(ge=0, le=1, nullable=True)  # P(assists >= 1)
-    p_cs: float = pa.Field(ge=0, le=1, nullable=True)      # P(clean sheet)
-    p_haul: float = pa.Field(ge=0, le=1, nullable=True)   # P(points >= 10)
+    p_played: float = probability_field(nullable=True)  # P(minutes > 0)
+    p_60: float = probability_field(nullable=True)      # P(minutes >= 60)
+    p_goal: float = probability_field(nullable=True)    # P(goals >= 1)
+    p_assist: float = probability_field(nullable=True)  # P(assists >= 1)
+    p_cs: float = probability_field(nullable=True)      # P(clean sheet)
+    p_haul: float = probability_field(nullable=True)    # P(points >= 10)
 
     class Config:
         strict = True
@@ -648,6 +650,7 @@ Curate is a long job, so its phases log live: `timed_phase(name, log=True)` (`fp
 - Every table crossing a module boundary has a `pandera.polars` schema in `src/fplt/schemas/`. Producers validate when writing staged / feature / prediction / plan tables (AGENTS.md §2).
 - Domain checks (team goals vs fixture score, prediction NaNs, …) live in library / asset-check-free helpers and tests — not a separate orchestrator UI.
 - Blocking validation failures raise at the library boundary so CLI / GHA jobs exit non-zero.
+- **Probability columns** (any float probability, share or rate in [0, 1]) use `fplt.schemas.probability.probability_field()`, never `pa.Field(ge=0, le=1)`. Its bounds allow `PROBABILITY_TOLERANCE = 1e-9` (`fplt.utils.prob`) of float round-off, so a PMF tail sum of `1.0000000000000002` cannot fail a run, while a genuine out-of-range value still raises. Producers that derive probabilities by summing PMF mass also clamp with `fplt.utils.prob.unit_interval` so persisted values stay in exact [0, 1]. `tests/unit/test_probability_schema_fields.py` fails on any new strict `le=1` float column.
 
 ### 8.5 Automation detail
 

@@ -227,3 +227,38 @@ def test_scoreline_sample_is_deterministic_for_seed() -> None:
     a = dist.sample(np.random.default_rng(13), 50)
     b = dist.sample(np.random.default_rng(13), 50)
     np.testing.assert_array_equal(a, b)
+
+
+def test_clean_sheet_round_off_is_clamped_to_one() -> None:
+    """Regression: renormalised grid summed to 1.0000000000000002 (ops tick)."""
+    pmf = np.zeros((1, _GOALS, _GOALS))
+    pmf[0, :4, 0] = [0.13, 0.4, 0.2, 0.26]
+    assert float(_dist(pmf).pmf[0, :, 0].sum()) > 1.0  # the raw sum overflows
+    assert _dist(pmf).p_clean_sheet("home").tolist() == [1.0]
+
+
+def test_start_weights_round_off_is_clamped_to_one() -> None:
+    """Regression: P(≥60) on a renormalised row summed to 1 + 1 ULP."""
+    keys = pl.DataFrame({"player_key": [1], "fixture_id": [10]})
+    pmf = np.array([[0.0, 0.0, 0.0, 0.0, 0.62, 0.78, 0.61]])
+    dist = MinutesDist(keys, MINUTE_BINS, pmf)
+    assert float(dist.pmf[0, 4:].sum()) > 1.0  # the raw sum overflows
+    assert dist.start_weights().tolist() == [1.0]
+
+
+@given(
+    arrays(
+        np.float64,
+        (3, len(MINUTE_BINS)),
+        elements=st.sampled_from([0.0, 0.01, 0.13, 0.33, 0.61, 0.73, 0.94, 1.0]),
+    ).filter(lambda grid: bool(np.all(grid.sum(axis=1) > 0)))
+)
+def test_derived_probabilities_never_leave_unit_interval(grid: np.ndarray) -> None:
+    keys = pl.DataFrame({"player_key": [1, 2, 3], "fixture_id": [10, 10, 10]})
+    weights = MinutesDist(keys, MINUTE_BINS, grid).start_weights()
+    assert np.all((weights >= 0.0) & (weights <= 1.0))
+    scoreline = np.zeros((3, _GOALS, _GOALS))
+    scoreline[:, : len(MINUTE_BINS), 0] = grid
+    for side in ("home", "away"):
+        p_cs = _dist(scoreline).p_clean_sheet(side)
+        assert np.all((p_cs >= 0.0) & (p_cs <= 1.0))
