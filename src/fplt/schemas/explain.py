@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 _POSITIONS = ["GK", "DEF", "MID", "FWD"]
 
 
@@ -22,12 +24,12 @@ class ForecastBoardSchema(pa.DataFrameModel):
     target_gw: int = pa.Field(ge=1, le=38)
     xpts: float
     xpts_sd: float = pa.Field(ge=0, nullable=True)
-    p_played: float = pa.Field(ge=0, le=1, nullable=True)
-    p_60: float = pa.Field(ge=0, le=1, nullable=True)
-    p_goal: float = pa.Field(ge=0, le=1, nullable=True)
-    p_assist: float = pa.Field(ge=0, le=1, nullable=True)
-    p_cs: float = pa.Field(ge=0, le=1, nullable=True)
-    p_haul: float = pa.Field(ge=0, le=1, nullable=True)
+    p_played: float = probability_field(nullable=True)
+    p_60: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
+    p_cs: float = probability_field(nullable=True)
+    p_haul: float = probability_field(nullable=True)
     appearance_xpts: float = pa.Field(nullable=True)
     goals_xpts: float = pa.Field(nullable=True)
     assists_xpts: float = pa.Field(nullable=True)

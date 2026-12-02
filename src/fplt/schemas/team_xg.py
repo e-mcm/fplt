@@ -6,6 +6,8 @@ from datetime import datetime
 
 import pandera.polars as pa
 
+from fplt.schemas.probability import probability_field
+
 
 class TeamFixtureXgSchema(pa.DataFrameModel):
     """Team-fixture xG for/against summed from ``player_fixture_stats``.
@@ -53,12 +55,12 @@ class TeamXgCoverageSchema(pa.DataFrameModel):
     season: str
     n_fixtures: int = pa.Field(ge=0)
     n_complete: int = pa.Field(ge=0)
-    share_complete: float = pa.Field(ge=0, le=1)
+    share_complete: float = probability_field()
     mean_xg: float = pa.Field(nullable=True, ge=0)
     mean_goals: float = pa.Field(nullable=True, ge=0)
     n_unmapped: int = pa.Field(ge=0)
     understat_status: str
-    understat_share: float = pa.Field(ge=0, le=1)
+    understat_share: float = probability_field()
 
     class Config(pa.DataFrameModel.Config):
         strict = True

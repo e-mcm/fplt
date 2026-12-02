@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class SignalCovariatesSchema(pa.DataFrameModel):
     """One residual-panel row with its PIT-safe derived covariates.
@@ -31,7 +33,7 @@ class SignalCovariatesSchema(pa.DataFrameModel):
     fixture_id: int
     rest_days: float = pa.Field(nullable=True, ge=0)
     minutes_last_3: float = pa.Field(nullable=True, ge=0)
-    lineup_confidence: float = pa.Field(nullable=True, ge=0, le=1)
+    lineup_confidence: float = probability_field(nullable=True)
     odds_implied_goals: float = pa.Field(nullable=True, ge=0)
     set_piece_duty: float = pa.Field(nullable=True, ge=0, le=3)
     rotation_index: float = pa.Field(nullable=True, ge=0)

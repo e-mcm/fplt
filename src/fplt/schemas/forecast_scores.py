@@ -7,6 +7,7 @@ import polars as pl
 
 from fplt.schemas.error_attribution import PRICE_BANDS
 from fplt.schemas.l2 import SCHEMA_VERSION
+from fplt.schemas.probability import probability_field
 
 FORECAST_SCORE_EVENTS: tuple[str, ...] = (
     "played",
@@ -66,14 +67,14 @@ class ForecastScoresSchema(pa.DataFrameModel):
     rps: float = pa.Field(ge=0.0)
     log_score: float = pa.Field(ge=0.0)
     rps_clim: float = pa.Field(nullable=True, ge=0.0)
-    pit_u: float = pa.Field(ge=0.0, le=1.0)
-    p_played: float = pa.Field(ge=0.0, le=1.0)
-    p_ge60: float = pa.Field(ge=0.0, le=1.0)
-    p_goal: float = pa.Field(ge=0.0, le=1.0)
-    p_assist: float = pa.Field(ge=0.0, le=1.0)
-    p_cs: float = pa.Field(ge=0.0, le=1.0)
-    p_haul: float = pa.Field(ge=0.0, le=1.0)
-    p_blank: float = pa.Field(ge=0.0, le=1.0)
+    pit_u: float = probability_field()
+    p_played: float = probability_field()
+    p_ge60: float = probability_field()
+    p_goal: float = probability_field()
+    p_assist: float = probability_field()
+    p_cs: float = probability_field()
+    p_haul: float = probability_field()
+    p_blank: float = probability_field()
     y_played: int = pa.Field(ge=0, le=1)
     y_ge60: int = pa.Field(ge=0, le=1)
     y_goal: int = pa.Field(ge=0, le=1)
@@ -136,7 +137,7 @@ class ForecastPointScoresSchema(pa.DataFrameModel):
     y: int
     mu_hat: float
     sq_err: float = pa.Field(ge=0.0)
-    p_played: float = pa.Field(nullable=True, ge=0.0, le=1.0)
+    p_played: float = probability_field(nullable=True)
     y_played: int = pa.Field(ge=0, le=1)
     schema_version: int = pa.Field(ge=1)
 

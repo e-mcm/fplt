@@ -15,6 +15,7 @@ import polars as pl
 
 from fplt.schemas.components import MINUTE_BUCKETS
 from fplt.schemas.l2 import L2AsOfTargetKeys, L2StandardKeys, L2TeamFixtureKeys
+from fplt.schemas.probability import probability_field
 
 ExpGoalsMethod = Literal["sim_mean", "team_eg_x_weight"]
 EXP_GOALS_METHODS: tuple[str, ...] = ("sim_mean", "team_eg_x_weight")
@@ -28,8 +29,8 @@ class ComponentMinutesSchema(L2StandardKeys):
     """
 
     xmins: float = pa.Field(ge=0)
-    p_played: float = pa.Field(ge=0, le=1)
-    p_60: float = pa.Field(ge=0, le=1)
+    p_played: float = probability_field()
+    p_60: float = probability_field()
 
     class Config(L2StandardKeys.Config):
         unique = [  # noqa: RUF012
@@ -52,7 +53,7 @@ class ComponentScorelineSchema(L2TeamFixtureKeys):
     is_home: bool
     team_eg: float = pa.Field(ge=0)
     opp_eg: float = pa.Field(ge=0)
-    p_cs: float = pa.Field(ge=0, le=1)
+    p_cs: float = probability_field()
 
     class Config(L2TeamFixtureKeys.Config):
         unique = [  # noqa: RUF012
@@ -101,7 +102,7 @@ class ComponentScorelinePmfSchema(L2AsOfTargetKeys):
 
     home_goals: int = pa.Field(ge=0)
     away_goals: int = pa.Field(ge=0)
-    probability: float = pa.Field(gt=0, le=1)
+    probability: float = probability_field(positive=True)
 
     class Config(L2AsOfTargetKeys.Config):
         unique = [*_PMF_UNIQUE_BASE, "home_goals", "away_goals"]  # noqa: RUF012
@@ -115,7 +116,7 @@ class ComponentMinutesPmfSchema(L2StandardKeys):
     """
 
     minutes_bin: int = pa.Field(ge=0)
-    probability: float = pa.Field(gt=0, le=1)
+    probability: float = probability_field(positive=True)
 
     class Config(L2StandardKeys.Config):
         unique = [*_PMF_UNIQUE_BASE, "player_key", "minutes_bin"]  # noqa: RUF012

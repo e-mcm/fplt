@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 _POSITIONS = ["GK", "DEF", "MID", "FWD"]
 
 
@@ -23,7 +25,7 @@ class ThisWeekPlayersSchema(pa.DataFrameModel):
     price: float = pa.Field(nullable=True, ge=0)
     status: str = pa.Field(nullable=True)
     news: str = pa.Field(nullable=True)
-    p_played: float = pa.Field(nullable=True, ge=0, le=1)
+    p_played: float = probability_field(nullable=True)
     total_xpts: float
     in_squad: bool
 
@@ -60,13 +62,13 @@ class ThisWeekFixtureDetailSchema(pa.DataFrameModel):
     opponent: str = pa.Field(nullable=True)
     is_home: bool = pa.Field(nullable=True)
     xmins: float = pa.Field(nullable=True, ge=0)
-    p_played: float = pa.Field(nullable=True, ge=0, le=1)
-    p_60: float = pa.Field(nullable=True, ge=0, le=1)
+    p_played: float = probability_field(nullable=True)
+    p_60: float = probability_field(nullable=True)
     team_eg: float = pa.Field(nullable=True, ge=0)
     opp_eg: float = pa.Field(nullable=True, ge=0)
-    p_cs: float = pa.Field(nullable=True, ge=0, le=1)
-    p_goal: float = pa.Field(nullable=True, ge=0, le=1)
-    p_assist: float = pa.Field(nullable=True, ge=0, le=1)
+    p_cs: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
     exp_goals: float = pa.Field(nullable=True, ge=0)
     exp_assists: float = pa.Field(nullable=True, ge=0)
     xpts: float

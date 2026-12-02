@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class PredictedXiAuditSummarySchema(pa.DataFrameModel):
     """One metric row from ``fplt predicted-xi-audit``.
@@ -33,7 +35,7 @@ class PredictedXiAuditDetailSchema(pa.DataFrameModel):
     player_key: int
     source: str
     role: str
-    confidence: float = pa.Field(nullable=True, ge=0.0, le=1.0)
+    confidence: float = probability_field(nullable=True)
     hours_to_ko: float = pa.Field(nullable=True)
     actual_started: bool
     correct: bool

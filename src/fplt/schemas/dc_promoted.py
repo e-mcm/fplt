@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.probability import probability_field
+
 
 class PromotedSideRowSchema(pa.DataFrameModel):
     """One team-side of a finished fixture: predicted λ versus realised goals.
@@ -83,8 +85,8 @@ class EffectiveCountSchema(pa.DataFrameModel):
     promoted: bool
     n_matches: float = pa.Field(ge=0)
     n_effective: float = pa.Field(ge=0)
-    shrink_raw: float = pa.Field(ge=0, le=1, nullable=True)
-    shrink_eff: float = pa.Field(ge=0, le=1, nullable=True)
+    shrink_raw: float = probability_field(nullable=True)
+    shrink_eff: float = probability_field(nullable=True)
 
     class Config(pa.DataFrameModel.Config):
         strict = True
