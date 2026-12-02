@@ -48,6 +48,7 @@ from fplt.scoring.rules import Rules
 from fplt.store.plan_runs import read_latest_plan
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
+from fplt.utils.prob import unit_interval
 
 logger = logging.getLogger(__name__)
 
@@ -835,11 +836,14 @@ def minutes_summary_from_pmf(dist: MinutesDist) -> pl.DataFrame:
 
     Returns:
         ``player_key``, ``fixture_id``, ``xmins``, ``p_played``, ``p_60``.
+        Probabilities are clamped to ``[0, 1]``: a renormalised row with no
+        mass on bin 0 can sum to ``1.0000000000000002`` (ops-tick predict
+        failure on ``ComponentMinutesSchema``).
     """
     bins = np.asarray(dist.bins, dtype=np.int64)
     return xmins_from_minutes_pmf(dist).with_columns(
-        pl.Series("p_played", dist.pmf[:, bins > 0].sum(axis=1)),
-        pl.Series("p_60", dist.pmf[:, bins >= 60].sum(axis=1)),
+        pl.Series("p_played", unit_interval(dist.pmf[:, bins > 0].sum(axis=1))),
+        pl.Series("p_60", unit_interval(dist.pmf[:, bins >= 60].sum(axis=1))),
     )
 
 

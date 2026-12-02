@@ -16,6 +16,8 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from fplt.utils.prob import unit_interval
+
 MAX_GOALS = 32
 MINUTE_BINS = np.array([0, 15, 30, 45, 60, 75, 90], dtype=np.int64)
 _MASS_LOST_LIMIT = 1e-6
@@ -73,12 +75,12 @@ class ScorelineDist:
             side: ``home`` or ``away``.
 
         Returns:
-            Shape ``(F,)``.
+            Shape ``(F,)``, clamped to ``[0, 1]`` against float round-off.
         """
         if side == "home":
-            return self.pmf[:, :, 0].sum(axis=1)
+            return unit_interval(self.pmf[:, :, 0].sum(axis=1))
         if side == "away":
-            return self.pmf[:, 0, :].sum(axis=1)
+            return unit_interval(self.pmf[:, 0, :].sum(axis=1))
         raise ValueError(f"side must be 'home' or 'away', got {side!r}")
 
     def marginal(self, side: _Side) -> np.ndarray:
@@ -210,13 +212,13 @@ class MinutesDist:
         return np.asarray(self.bins, dtype=np.int64)[index]
 
     def start_weights(self, starter_threshold: int = 60) -> np.ndarray:
-        """P(minutes ≥ ``starter_threshold``) per row, used to rank hard XI."""
+        """P(minutes ≥ ``starter_threshold``) per row (clamped to ``[0, 1]``)."""
         bins = np.asarray(self.bins, dtype=np.int64)
         mask = bins >= starter_threshold
         rows = int(self.pmf.shape[0])
         if not np.any(mask):
             return np.zeros(rows, dtype=np.float64)
-        return np.asarray(self.pmf[:, mask].sum(axis=1), dtype=np.float64)
+        return unit_interval(self.pmf[:, mask].sum(axis=1))
 
     def expected_minutes(self) -> pl.DataFrame:
         """Expected minutes per player-fixture from the binned PMF.
