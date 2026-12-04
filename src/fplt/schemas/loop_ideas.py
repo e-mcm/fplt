@@ -214,6 +214,19 @@ class RegisterUpdate(BaseModel):
     experiment_id: str | None = None
     decided_at: datetime
     reason: str | None = None
+    # B4: seed for a spec that was run without a register entry (an EvalSpec,
+    # or a proposal whose entry was never appended). ``fplt loop ideas sync``
+    # adds it at ``proposed`` before applying the status, instead of rejecting
+    # the row as an unknown idea. Omitted (None) on rows for registered ideas.
+    entry: IdeaEntry | None = None
+
+    @model_validator(mode="after")
+    def _entry_matches_idea(self) -> RegisterUpdate:
+        if self.entry is not None and self.entry.idea_id != self.idea_id:
+            raise ValueError(
+                f"entry.idea_id {self.entry.idea_id!r} != idea_id {self.idea_id!r}"
+            )
+        return self
 
 
 __all__ = [

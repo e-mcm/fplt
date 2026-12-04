@@ -106,6 +106,7 @@ With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-on
    - the holdout re-test for the selected arm only.
 4. Write the experiment manifest, measure tables, `verdict.json` and `summary.md` to **`fplt-lab`** `experiments/exp=<id>/`, and the runs to `fplt-lab/runs/`.
 5. Update the idea register status via a bot PR (or a `status/experiments/register_updates.jsonl` that the next proposal PR folds in, if bot PRs aren't wanted), update the budget ledger, and send ntfy: "exp minutes-blend: KEEP (+0.8 RPS skill, CI [0.3, 1.2]); stage 2 squad points +4.1 [−2, 10]".
+   *Built (B4 step 4):* `fplt exp publish` appends the jsonl rows, and the daily `experiment-register-sync.yml` runs `fplt loop ideas sync --pull` and opens the register bot PR for a human to merge. A spec with no register entry (an EvalSpec, say) is seeded from the spec instead of being skipped.
 
 `summary.md` is generated from the results (template: hypothesis → evidence → arms → stage results → verdict → caveats). A later option is an agent-written commentary appended below it, clearly marked.
 
