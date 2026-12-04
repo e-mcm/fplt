@@ -11,6 +11,7 @@ import math
 import polars as pl
 
 from fplt.backtest.signal_screen import DEFAULT_FDR_ALPHA, screen_signals
+from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITData, PITView
 from fplt.schemas.signal_inputs import SIGNAL_COVARIATE_COLUMNS, SignalCovariatesSchema
 from fplt.types import GWKey
@@ -122,12 +123,15 @@ def _group_covariates(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
         )
         .select(*_KEYS, "rest_days")
     )
-    per_fixture = (
+    visible = (
         view.table("player_fixture_stats")
         .filter((pl.col("season") == season) & (pl.col("gw") < view.as_of.gw))
-        .group_by("player_key", "fixture_id", "gw")
-        .agg(pl.col("minutes").sum())
         .collect()
+    )
+    # One row per appearance: live captures restage each played fixture.
+    per_fixture = (
+        unique_appearances(visible)
+        .select("player_key", "fixture_id", "gw", "minutes")
         .sort("gw", "fixture_id", descending=True)
     )
     minutes = (
