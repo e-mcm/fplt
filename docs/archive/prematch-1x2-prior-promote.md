@@ -55,6 +55,8 @@ Primary HAC on per-GW RMSE Δ: mean ≈ 0.00295, p ≈ 0.039, bootstrap CI exclu
 
 ### Scoreline (lever metric; components, n=380 fixtures)
 
+> **Note (2026-12-04):** scoreline 1X2 RPS / log-loss and CS Brier on this page were scored before #602, when every match was scored as an away win against null outcomes. They are void (bug signature: RPS ≈ 0.33–0.37, log-loss ≈ 1.2–1.3, CS Brier ≈ p_CS² ≈ 0.05–0.09). Player RMSE / MAE are unaffected. See [model-review-2026-12.md](../proposals/model-review-2026-12.md) A5.
+
 | Window | Model | RPS ↓ | log-loss ↓ |
 |---|---|---:|---:|
 | **2024-25** | **`dixon_coles_v2`** | **0.3336** | **1.2353** |

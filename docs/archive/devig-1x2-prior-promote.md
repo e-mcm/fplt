@@ -52,7 +52,7 @@ A new layered fork with `market_1x2_strength > 0` and **`use_closing_proxy: fals
 
 ## Evidence pointers (no new board artifacts)
 
-- 1X2 blend drop numbers: [dc-odds-prior-eval.md](./dc-odds-prior-eval.md) (corrected board; ignore void RPS 0.196 elsewhere)
+- 1X2 blend drop numbers: [dc-odds-prior-eval.md](./dc-odds-prior-eval.md) (that board's 1X2 RPS 0.348 / 0.334 is the void pre-#602 null-outcome scorer; the W7 market RPS 0.196 is plausible but was compared with a void DC number. See [model-review-2026-12.md](../proposals/model-review-2026-12.md) A5)
 - Five-season closing context: [dc-vs-bookie-1x2-full.md](./dc-vs-bookie-1x2-full.md)
 - Prematch CS-only: [cs-only-market-lambda-eval.md](./cs-only-market-lambda-eval.md); archive `internal/cs-only-market-lambda-eval/`
 - Inventory row: [unpromoted-improvements.md](./unpromoted-improvements.md) — “1X2-region blend … skip (closed drop)”
