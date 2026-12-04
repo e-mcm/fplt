@@ -51,6 +51,8 @@ from fplt.automation.cycle import (
     reports,
 )
 from fplt.automation.history_guard import enforce_training_history
+from fplt.automation.model_health import load_model_health_config
+from fplt.automation.model_health_report import post_gw_model_health
 from fplt.automation.notify import notify_recommendation
 from fplt.automation.official_slate import (
     OfficialCheckpointResult,
@@ -81,7 +83,9 @@ from fplt.automation.runbook import (
 from fplt.automation.status import publish_ops_status, record_last_error
 from fplt.data.snapshots import RawSource
 from fplt.data.store import DataStore
+from fplt.models.spec import load_model_specs
 from fplt.settings import Settings, get_settings
+from fplt.store.fingerprint import required_tables
 from fplt.store.official import official_checkpoint_dir
 from fplt.types import GWKey
 from fplt.utils.frames import require_not_none
@@ -430,6 +434,23 @@ def run_ops_tick(
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     logger.exception("ops_tick: post_gw failed (non-fatal): %s", exc)
 
+                # B7: challenger predicts + model-health board, once per new
+                # checked GW (post_gw is write-once). Alert only; non-fatal.
+                if post_gw_keys:
+                    try:
+                        with timed_phase("model_health"):
+                            _post_gw_model_health(
+                                root,
+                                post_gw_keys,
+                                build_id=ctx.build.build_id,
+                                settings=cfg,
+                                notify=notify_live,
+                            )
+                    except Exception as exc:
+                        logger.exception(
+                            "ops_tick: model health failed (non-fatal): %s", exc
+                        )
+
                 # Mid-week light fingerprint (#374): adhoc primary-only,
                 # no PMF / official pointers. Skip inside the quiet window
                 # before a checkpoint so background work never collides.
@@ -710,6 +731,25 @@ def run_ops_tick(
             except Exception:
                 logger.exception("failed to publish status after ops-tick error")
             raise
+
+
+def _post_gw_model_health(
+    root: Path,
+    keys: list[GWKey],
+    *,
+    build_id: str,
+    settings: Settings,
+    notify: bool,
+) -> None:
+    """Pull challenger tables, then run ``post_gw_model_health`` (B7)."""
+    config = load_model_health_config()
+    specs = load_model_specs()
+    tables: set[str] = set()
+    for name in config.post_gw_predict:
+        tables |= required_tables(specs[name])
+    if tables:
+        pull_required_tables(root, build_id, tables, settings=settings)
+    post_gw_model_health(root, keys, settings=settings, notify=notify, config=config)
 
 
 def _run_manual_preview(

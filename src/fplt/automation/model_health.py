@@ -81,6 +81,7 @@ class ModelHealthConfig(BaseModel):
     run_kinds: tuple[str, ...] = Field(min_length=1)
     n_deciles: int = Field(default=10, ge=1)
     haul_points: int = Field(default=10, ge=1)
+    post_gw_predict: tuple[str, ...] = ()
     alert: ModelHealthAlert = ModelHealthAlert()
 
 

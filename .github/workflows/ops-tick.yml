@@ -95,6 +95,7 @@ jobs:
             data/artifacts
             data/runs
             data/curated
+            data/status/model_health
           key: ops-state-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             ops-state-${{ runner.os }}-
