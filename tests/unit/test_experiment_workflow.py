@@ -70,3 +70,48 @@ def test_alerts_job_notifies_on_failure_only() -> None:
     assert "success" in ifs["Heartbeat"]
     assert "failure" in ifs["Notify failure"]
     assert "cancelled" in ifs["Notify failure"]
+
+
+def test_run_job_plans_challenger_mint_after_publish() -> None:
+    job = _run_job()
+    assert job["outputs"]["mint_name"] == "${{ steps.keep.outputs.mint_name }}"
+    names = [s.get("name", "") for s in job["steps"]]
+    publish = next(i for i, n in enumerate(names) if n.startswith("Publish"))
+    keep = next(i for i, s in enumerate(job["steps"]) if s.get("id") == "keep")
+    assert publish < keep
+    step = job["steps"][keep]
+    assert step["continue-on-error"] is True  # never fails a finished run
+    assert 'fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID"' in step["run"]
+    assert "s/^mint=//p" in step["run"]
+
+
+def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
+    job = _DOC["jobs"]["challenger"]
+    assert job["needs"] == "run"
+    assert job["if"] == "needs.run.outputs.mint_name != ''"
+    assert job["permissions"] == {
+        "contents": "write",
+        "pull-requests": "write",
+        "actions": "write",
+    }
+    assert "environment" not in job  # no R2 secrets
+    assert job["timeout-minutes"] <= 15
+    checkout = job["steps"][0]
+    assert checkout["with"] == {
+        "ref": "${{ inputs.ref }}",
+        "persist-credentials": False,
+    }
+    runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
+    mint = runs.index('fplt spec mint "$SPEC" --name "$NAME"')
+    body = runs.index("--verdict keep --body-out")
+    guard = runs.index("mint changed unexpected files")
+    pr = runs.index('"repos/${GITHUB_REPOSITORY}/pulls"')
+    ci = runs.index('gh workflow run ci.yml --ref "$branch"')
+    assert mint < body < guard < pr < ci
+    assert "-f base=main" in runs
+    assert "git push" not in runs
+    for step in job["steps"]:
+        run = step.get("run", "")
+        assert "${{" not in run
+        if "\n" in run.strip():
+            assert "set -euo pipefail" in run

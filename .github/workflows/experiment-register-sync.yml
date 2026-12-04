@@ -28,6 +28,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write  # dispatch ci.yml on the bot branch
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -86,7 +87,11 @@ jobs:
           if ! gh api "repos/${GITHUB_REPOSITORY}/pulls" \
             -f title="Sync idea register from experiment verdicts" \
             -f head="$branch" -f base=main \
-            -f body="Automated: \`fplt loop ideas sync --pull\` applied fplt-lab status/experiments/register_updates.jsonl (experiment-register-sync.yml). Review and merge." \
+            -f body="Automated: \`fplt loop ideas sync --pull\` applied fplt-lab status/experiments/register_updates.jsonl (experiment-register-sync.yml). Review and merge. CI does not start on its own for a bot PR (GITHUB_TOKEN events trigger no pull_request run); the job dispatched ci.yml on this branch, whose checks show on the PR head. If they are missing, run ci.yml by hand on this branch or push a commit to it." \
             --jq .html_url; then
             echo "::warning::could not open the PR (Actions may not create PRs here); branch ${branch} holds the change"
+          fi
+          # workflow_dispatch is the one event a GITHUB_TOKEN may trigger.
+          if ! gh workflow run ci.yml --ref "$branch"; then
+            echo "::warning::could not dispatch ci.yml on ${branch}; run it by hand"
           fi
