@@ -152,6 +152,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_defensive_contribution": True,
         "defcon_mode": "mean",
         "defcon_bucket_minutes": None,
+        "defcon_minutes_source": "fixed",
     },
     "other_match_conditioned": {
         "window": 10,
@@ -160,6 +161,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_defensive_contribution": True,
         "defcon_mode": "mean",
         "defcon_bucket_minutes": None,
+        "defcon_minutes_source": "fixed",
         "match_shrinkage": 20.0,
     },
     "other_priors": {},
