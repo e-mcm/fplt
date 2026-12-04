@@ -1005,6 +1005,21 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Write rows/summary parquet + summary.json here",
     )
+    ep_div = sub.add_parser(
+        "ep-next-divergence",
+        parents=[log_flags],
+        help="Top-N gaps between an official line's next-GW xpts and FPL ep_next",
+    )
+    ep_div.add_argument("--season", required=True)
+    ep_div.add_argument("--gw", type=int, required=True)
+    ep_div.add_argument(
+        "--line", help="Official line (default: production primary line)"
+    )
+    ep_div.add_argument("--checkpoint", default="T-90m")
+    ep_div.add_argument("--top", type=int, default=25, help="Rows to list")
+    ep_div.add_argument(
+        "--output-dir", type=Path, help="Write rows/summary parquet here"
+    )
     team_xg_cov = sub.add_parser(
         "team-xg-coverage",
         parents=[log_flags],
@@ -2333,6 +2348,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "team-xg-coverage":
         _team_xg_coverage(args)
+        return
+    if args.command == "ep-next-divergence":
+        _ep_next_divergence(args)
         return
     if args.command == "ensemble-sensitivity":
         _ensemble_sensitivity(args)
@@ -3836,6 +3854,37 @@ def _ensemble_sensitivity(args: argparse.Namespace) -> None:
         raise SystemExit(2) from exc
     print(format_ensemble_sensitivity_board(report.summary))
     print(f"wrote {paths['json']}")
+
+
+def _ep_next_divergence(args: argparse.Namespace) -> None:
+    from fplt.analysis.ep_next_divergence import (
+        format_ep_next_divergence,
+        run_ep_next_divergence,
+    )
+    from fplt.automation.production import load_production_ops
+    from fplt.types import GWKey
+
+    line = args.line or load_production_ops().primary_line().line
+    try:
+        report = run_ep_next_divergence(
+            get_settings().data_dir,
+            GWKey(args.season, args.gw),
+            line=line,
+            checkpoint=args.checkpoint,
+            top_n=args.top,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        logger.error("ep-next-divergence failed: %s", exc)
+        raise SystemExit(2) from exc
+    print(f"## {line} vs FPL ep_next — {args.season} GW{args.gw} ({args.checkpoint})")
+    print(format_ep_next_divergence(report))
+    if args.output_dir is not None:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        report.rows.write_parquet(args.output_dir / "ep_next_divergence.parquet")
+        report.summary.write_parquet(
+            args.output_dir / "ep_next_divergence_summary.parquet"
+        )
+        print(f"wrote {args.output_dir}")
 
 
 def _team_xg_coverage(args: argparse.Namespace) -> None:
