@@ -10,6 +10,7 @@ from fplt.backtest.metrics import (
     format_calibration_markdown,
     overall_summary,
     summarise,
+    top_decile_calibration_gap,
 )
 
 
@@ -133,3 +134,71 @@ def test_calibration_by_position_and_xpts_decile() -> None:
     md = format_calibration_markdown(cal)
     assert "xpts_decile" in md
     assert format_calibration_markdown(cal.head(0)).startswith("_No calibration")
+
+
+def _decile_rows(**overrides: object) -> pl.DataFrame:
+    base: dict[str, object] = {
+        "model_id": ["m", "m", "m", "m", "x"],
+        "horizon": [1, 1, 1, 1, 1],
+        "target_season": ["2023-24", "2024-25", "2024-25", "2024-25", "2024-25"],
+        "event": ["haul", "haul", "haul", "goal", "haul"],
+        "slice_kind": ["xpts_decile"] * 5,
+        "slice_value": ["10", "10", "9", "10", "10"],
+        "n": [100, 300, 300, 300, 50],
+        "mean_p": [0.05, 0.06, 0.02, 0.4, 0.5],
+        "mean_y": [0.09, 0.08, 0.03, 0.1, 0.1],
+        "brier": [0.0] * 5,
+    }
+    base.update(overrides)
+    return pl.DataFrame(base)
+
+
+def test_top_decile_gap_pools_seasons_by_n() -> None:
+    gap = top_decile_calibration_gap(_decile_rows(), model_id="m")
+    # Pooled decile 10: p = (5 + 18) / 400, y = (9 + 24) / 400 → gap 0.025.
+    assert gap == pytest.approx(0.025)
+    assert top_decile_calibration_gap(
+        _decile_rows(), model_id="m", event="goal"
+    ) == pytest.approx(0.3)
+
+
+def test_top_decile_gap_reads_real_calibration_tables() -> None:
+    ledger = _ledger(
+        player_key=list(range(1, 11)),
+        model_id=["m"] * 10,
+        run_kind=["backtest"] * 10,
+        as_of_season=["2024-25"] * 10,
+        as_of_gw=[1] * 10,
+        target_season=["2024-25"] * 10,
+        target_gw=[1] * 10,
+        horizon=[1] * 10,
+        position=["MID"] * 10,
+        fixture_id=[1] * 10,
+        xpts=[float(i) for i in range(10)],
+        xpts_sd=[1.0] * 10,
+        p_played=[0.9] * 10,
+        p_60=[0.8] * 10,
+        p_goal=[0.1] * 10,
+        p_assist=[0.1] * 10,
+        p_cs=[0.1] * 10,
+        p_haul=[0.0] * 9 + [0.2],
+        actual_pts=[2] * 9 + [13],
+        actual_minutes=[90] * 10,
+        actual_goals=[0] * 10,
+        actual_assists=[0] * 10,
+        actual_cs=[0] * 10,
+    )
+    calibration = calibration_tables(ledger)
+    # Top decile is the max-xPts row: predicted 0.2, hauled → gap 0.8.
+    assert top_decile_calibration_gap(calibration, model_id="m") == pytest.approx(0.8)
+
+
+def test_top_decile_gap_missing_rows_return_none() -> None:
+    assert top_decile_calibration_gap(pl.DataFrame(), model_id="m") is None
+    assert top_decile_calibration_gap(_decile_rows(), model_id="nope") is None
+    assert top_decile_calibration_gap(_decile_rows(), model_id="m", horizon=2) is None
+    # Pooled "all" fallback (thin slice) has no numeric decile.
+    thin = _decile_rows(slice_value=["all"] * 5)
+    assert top_decile_calibration_gap(thin, model_id="m") is None
+    empty_n = _decile_rows(n=[0, 0, 0, 0, 0])
+    assert top_decile_calibration_gap(empty_n, model_id="m") is None
