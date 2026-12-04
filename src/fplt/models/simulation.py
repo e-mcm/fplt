@@ -118,6 +118,7 @@ def simulate_match(
     uniforms: MatchSimUniforms | None = None,
     p_penalty: float = 0.0,
     penalty_taker: np.ndarray | None = None,
+    rate_shapes: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> MatchSimulation:
     """Simulate points for every player across the sampled scorelines.
 
@@ -152,6 +153,13 @@ def simulate_match(
             open-play allocation only (production default).
         penalty_taker: Boolean mask aligned with ``players`` rows. Ignored
             when ``p_penalty`` is 0.
+        rate_shapes: Optional ``(goal_shape, assist_shape)`` Gamma shapes,
+            each shape ``(players,)`` and positive (A3b rate uncertainty).
+            When set, each player's goal / assist weight is multiplied per
+            sim by a ``Gamma(shape, 1/shape)`` draw (mean 1, variance
+            ``1/shape``) before allocation, so team goals stay conserved but
+            per-player counts are overdispersed. ``None`` keeps fixed weights
+            and the RNG stream bit-identical.
 
     Returns:
         Points, goals, and assists per player, plus the unattributed goals.
@@ -177,6 +185,7 @@ def simulate_match(
             f"conceded_mode must be 'scaled' or 'played', got {conceded_mode!r}"
         )
     taker_mask = _penalty_taker_mask(penalty_taker, keys.shape[0], p_penalty)
+    goal_w, assist_w = _sim_weights(goal_weight, assist_weight, rate_shapes, n, rng)
     goals = np.zeros((keys.shape[0], n), dtype=np.int64)
     assists = np.zeros_like(goals)
     unattributed = np.zeros((2, n), dtype=np.int64)
@@ -188,8 +197,8 @@ def simulate_match(
         side_goals_out, side_assists, missed = _allocate_side(
             side_goals,
             played[mask],
-            goal_weight[mask],
-            assist_weight[mask],
+            goal_w[mask],
+            assist_w[mask],
             own_goal_weight,
             p_assist,
             rng,
@@ -247,8 +256,9 @@ def _allocate_side(
     Args:
         team_goals: Goals scored by this side per sim, shape ``(n,)``.
         minutes: Minutes for this side's players, shape ``(players, n)``.
-        goal_weight: Per-player goal involvement weights, shape ``(players,)``.
-        assist_weight: Per-player assist involvement weights, shape ``(players,)``.
+        goal_weight: Per-player goal involvement weights, shape ``(players,)``
+            or per-sim ``(players, n)``.
+        assist_weight: Per-player assist involvement weights, same shapes.
         own_goal_weight: Extra mass for the unattributed bucket.
         p_assist: Probability a claimed goal also gets an assist.
         rng: Source for uniforms when ``uniforms`` is ``None``.
@@ -269,8 +279,8 @@ def _allocate_side(
     if n == 0 or max_goals == 0:
         return scored, assisted, missed
     playing = minutes > 0
-    goal_rates = np.where(playing, goal_weight[:, None] * minutes / 90.0, 0.0)
-    assist_rates = np.where(playing, assist_weight[:, None] * minutes / 90.0, 0.0)
+    goal_rates = np.where(playing, _per_sim(goal_weight) * minutes / 90.0, 0.0)
+    assist_rates = np.where(playing, _per_sim(assist_weight) * minutes / 90.0, 0.0)
     if players == 0:
         return scored, assisted, team_goals.copy()
     use_pens = (
@@ -330,6 +340,41 @@ def _allocate_side(
         given = want_assist & (assister >= 0)
         np.add.at(assisted, (np.maximum(assister, 0), column), given)
     return scored, assisted, missed
+
+
+def _per_sim(weight: np.ndarray) -> np.ndarray:
+    """Broadcast ``(players,)`` weights against ``(players, n)`` grids."""
+    return weight if weight.ndim == 2 else weight[:, None]
+
+
+def _sim_weights(
+    goal_weight: np.ndarray,
+    assist_weight: np.ndarray,
+    rate_shapes: tuple[np.ndarray, np.ndarray] | None,
+    n: int,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per-sim Gamma-scaled weights (A3b), or the fixed weights unchanged.
+
+    Raises:
+        ValueError: A shape array has the wrong length or a non-positive /
+            non-finite entry.
+    """
+    if rate_shapes is None:
+        return goal_weight, assist_weight
+    players = goal_weight.shape[0]
+    scaled: list[np.ndarray] = []
+    for weight, raw in zip((goal_weight, assist_weight), rate_shapes, strict=True):
+        shape = np.asarray(raw, dtype=np.float64)
+        if shape.shape != (players,):
+            raise ValueError(
+                f"rate_shapes entries must have shape ({players},), got {shape.shape}"
+            )
+        if not np.all(np.isfinite(shape)) or np.any(shape <= 0):
+            raise ValueError("rate_shapes entries must be finite and positive")
+        factor = rng.gamma(shape[:, None], 1.0 / shape[:, None], size=(players, n))
+        scaled.append(weight[:, None] * factor)
+    return scaled[0], scaled[1]
 
 
 def _penalty_taker_mask(

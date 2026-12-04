@@ -39,7 +39,8 @@ logger = logging.getLogger(__name__)
 # curate sees the pointer build's older version and restages all of ``raw/``
 # (``fplt.automation.curate``), so history reaches the new table too.
 # 2: football_data ``match_odds`` staged by curate (A0).
-STAGING_VERSION = 2
+# 3: unchanged ``player_fixture_stats`` snapshot copies collapse at write (D2).
+STAGING_VERSION = 3
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

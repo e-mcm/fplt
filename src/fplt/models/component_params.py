@@ -44,6 +44,19 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
     },
+    "involvement_xg_gamma": {
+        "window": 10,
+        "shrinkage": 5.0,
+        "penalty_bonus": 0.3,
+        "xg_blend": 0.7,
+        "use_penalties_order": True,
+        "use_penalty_event": False,
+        "p_penalty": 0.12,
+        "use_set_piece_orders": False,
+        "set_piece_bonus": 0.1,
+        "rate_shape_scale": 1.0,
+        "rate_min_shape": 1.0,
+    },
     "involvement_xg_v2": {
         "window": 10,
         "shrinkage": 5.0,
@@ -101,6 +114,29 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi": False,
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
+    },
+    "bench_minutes": {
+        "windows": [3, 5, 10],
+        "shrinkage": 5.0,
+        "doubtful_chance": 0.5,
+        "soft_squad": True,
+        "target_starters": 11.0,
+        "soft_squad_strength": 0.5,
+        "logistic_blend": 0.5,
+        "l2": 1.0,
+        "return_ramp_games": 2.0,
+        "availability_recovery_games": 3.0,
+        "use_injury_overlay": False,
+        "use_availability_gate": True,
+        "calibrate_chance_flags": True,
+        "chance_cal_min_count": 20,
+        "predicted_xi": False,
+        "predicted_xi_window_hours": 72.0,
+        "predicted_xi_strength": 0.75,
+        "bench_window": 10,
+        "bench_shrinkage": 5.0,
+        "team_sub_window": 10,
+        "sub_budget_strength": 0.5,
     },
     "isotonic_minutes": {
         "calibration_seasons": 1,
@@ -230,6 +266,17 @@ class InvolvementXgParams(BaseModel):
     set_piece_bonus: float = Field(default=0.1, ge=0.0)
 
 
+class InvolvementXgGammaParams(InvolvementXgParams):
+    """Params for ``involvement_xg_gamma`` (A3b): v1 plus Gamma rate uncertainty.
+
+    ``rate_shape_scale`` multiplies the Gamma–Poisson posterior shape
+    (rate · (window 90s + shrinkage)); ``rate_min_shape`` floors it.
+    """
+
+    rate_shape_scale: float = Field(default=1.0, gt=0.0)
+    rate_min_shape: float = Field(default=1.0, gt=0.0)
+
+
 class InvolvementXgV2Params(InvolvementXgParams):
     """Params for ``involvement_xg_v2``: v1 plus a scoped penalty-miss fallback.
 
@@ -276,6 +323,22 @@ class EmpiricalMinutesV2Params(BaseModel):
     predicted_xi: bool = False
     predicted_xi_window_hours: float = Field(default=72.0, ge=0.0)
     predicted_xi_strength: float = Field(default=0.75, ge=0.0, le=1.0)
+
+
+class BenchMinutesParams(EmpiricalMinutesV2Params):
+    """Params for ``bench_minutes`` (A2c): v2 plus the bench-appearance model.
+
+    ``bench_window`` recent available non-starts and ``bench_shrinkage``
+    pseudo-games toward the position rate give P(sub | not start);
+    ``team_sub_window`` recent matches give each team's bench budget, and
+    ``sub_budget_strength`` (0 = off) projects expected bench appearances
+    toward it.
+    """
+
+    bench_window: int = Field(default=10, ge=1)
+    bench_shrinkage: float = Field(default=5.0, ge=0.0)
+    team_sub_window: int = Field(default=10, ge=1)
+    sub_budget_strength: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class IsotonicMinutesParams(BaseModel):
@@ -415,10 +478,12 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "involvement_shares": InvolvementSharesParams,
     "involvement_xg": InvolvementXgParams,
     "involvement_xg_v2": InvolvementXgV2Params,
+    "involvement_xg_gamma": InvolvementXgGammaParams,
     "empirical_minutes": EmpiricalMinutesParams,
     "empirical_minutes_v2": EmpiricalMinutesV2Params,
     # v3 (#609) only changes the logistic training-row order; same params.
     "empirical_minutes_v3": EmpiricalMinutesV2Params,
+    "bench_minutes": BenchMinutesParams,
     "isotonic_minutes": IsotonicMinutesParams,
     "other_player": OtherPlayerParams,
     "other_match_conditioned": OtherMatchConditionedParams,
