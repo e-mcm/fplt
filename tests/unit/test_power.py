@@ -350,3 +350,29 @@ def test_execute_records_power_in_audit(tmp_path: Path) -> None:
     audit = json.loads((out / "audit.json").read_text(encoding="utf-8"))
     assert audit["power"]["detectable_effect"] == pytest.approx(_FAKE.detectable_effect)
     assert isinstance(result.preflight.power, PowerEstimate)
+
+
+def test_prediction_path_summary_json_records_power(tmp_path: Path) -> None:
+    from tests.unit.test_inert_wiring import _FakeCompare
+    from tests.unit.test_promote_eval import _seed_pens_store
+
+    _seed_pens_store(tmp_path, order=1)
+    spec = load_eval_spec("pens_order_involvement_ab")
+    out = tmp_path / "out"
+    with (
+        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
+        patch(
+            "fplt.backtest.promote_eval._run_components",
+            return_value=(None, None, None),
+        ),
+        patch("fplt.backtest.promote_eval.compare_models", return_value=_FakeCompare()),
+        patch("fplt.backtest.promote_eval._inert_full_window", return_value=None),
+        patch("fplt.backtest.promote_eval._prediction_deltas", return_value={}),
+        patch("fplt.backtest.promote_eval._folds_from_compare", return_value=[]),
+        patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_FAKE),
+    ):
+        execute_promote_eval(
+            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=out
+        )
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["power"]["message"] == _FAKE.describe()

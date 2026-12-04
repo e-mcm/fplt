@@ -1399,6 +1399,9 @@ def _execute_promote_eval_body(
                     "summary": summary.to_dicts(),
                     "deltas": deltas,
                     "component_deltas": component_deltas,
+                    "power": None
+                    if preflight.power is None
+                    else preflight.power.to_dict(),
                 },
                 indent=2,
                 default=str,
