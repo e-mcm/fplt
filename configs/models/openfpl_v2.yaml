@@ -1,0 +1,9 @@
+# #609: openfpl_v1 built player FPL rolling means over snapshot copies, so a
+# recaptured live season's windows were mostly the latest match repeated.
+# v2 collapses copies to one row per appearance. Never benchmark on the
+# OpenFPL training seasons 2020-21 to 2023-24 (compare_from guards it).
+name: openfpl_v2
+extends: openfpl_v1
+overrides:
+  params:
+    unique_appearances: true

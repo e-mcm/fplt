@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -155,3 +155,78 @@ def test_build_features_empty_request(tmp_path) -> None:
     store = build_league(DataStore(tmp_path))
     view = PITData(store).view(GWKey("2024-25", 1))
     assert build_openfpl_features(view, pl.DataFrame()) == []
+
+
+def test_build_features_unique_appearances_counts_each_match_once(tmp_path) -> None:
+    """Regression (#609): recaptured copies of the latest match fill v1 windows."""
+    store = build_league(DataStore(tmp_path))
+    at = datetime(2024, 5, 20, tzinfo=UTC)
+    store.write(
+        "players",
+        pl.DataFrame(
+            {
+                "season": ["2023-24"],
+                "player_key": [100],
+                "element_id": [10],
+                "team_key": [3],
+                "position": ["MID"],
+                "web_name": ["A"],
+                "available_at": [at],
+                "source": ["fpl_api"],
+            }
+        ),
+    )
+    store.write(
+        "fixtures",
+        pl.DataFrame(
+            {
+                "season": ["2023-24", "2023-24"],
+                "fixture_id": [50, 51],
+                "gw": [37, 38],
+                "team_h_key": [3, 7],
+                "team_a_key": [7, 3],
+                "kickoff_time": [
+                    datetime(2024, 5, 11, 14, tzinfo=UTC),
+                    datetime(2024, 5, 19, 15, tzinfo=UTC),
+                ],
+                "team_h_score": [1, 0],
+                "team_a_score": [0, 0],
+                "finished": [True, True],
+                "available_at": [at, at],
+                "source": ["fpl_api", "fpl_api"],
+            }
+        ),
+    )
+    old = pl.DataFrame(
+        {
+            "season": ["2023-24", "2023-24"],
+            "gw": [37, 38],
+            "player_key": [100, 100],
+            "fixture_id": [50, 51],
+            "minutes": [90, 90],
+            "total_points": [2, 4],
+            "available_at": [at, at],
+            "source": ["fpl_api", "fpl_api"],
+        }
+    )
+    store.write("player_fixture_stats", old)
+    # Recapture player 100's 2024-25 GW1 row five times before the GW2 deadline.
+    latest = store.read("player_fixture_stats").filter(
+        (pl.col("player_key") == 100) & (pl.col("total_points") == 8)
+    )
+    for i in range(1, 6):
+        store.write(
+            "player_fixture_stats",
+            latest.with_columns(
+                (pl.col("available_at") + timedelta(hours=i)).alias("available_at")
+            ),
+        )
+    view = PITData(store).view(GWKey("2024-25", 2))
+    request = pl.DataFrame(
+        {"season": ["2024-25"], "gw": [2], "player_key": [100], "fixture_id": [2]}
+    )
+    v1 = build_openfpl_features(view, request)[0]
+    v2 = build_openfpl_features(view, request, unique_appearances=True)[0]
+    assert v1["player fpl points 3"] == pytest.approx(8.0)
+    assert v2["player fpl points 3"] == pytest.approx((8 + 4 + 2) / 3)
+    assert v2["player fpl points 1"] == pytest.approx(8.0)
