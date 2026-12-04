@@ -12,6 +12,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `ops/data_gates.yaml` | Capture sanity-gate thresholds (ops-06 / A10) | `fplt.data.gates.load_data_gates_config` |
 | `ops/data_audit.yaml` | Curated-store audit thresholds: copies per key, capture rate, `available_at` (#609) | `fplt.data.audit.load_data_audit_config` |
 | `ops/drift_monitor.yaml` | Live vs backtest drift thresholds (ops-09; alert only) | `fplt.automation.drift.load_drift_monitor_config` |
+| `ops/model_health.yaml` | Model-health board: challengers, run-kind preference, calibration deciles, paired-gap alert `k` / `m` (B7; alert only) | `fplt.automation.model_health.load_model_health_config` |
 | `output_sanity.yaml` | Hard bounds on realised-points outputs (player–GW actuals, team GW totals) | `fplt.optimise.sanity.OutputBounds.load` |
 | `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) and inert-lever abort defaults (`inert_*`) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
 | `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |

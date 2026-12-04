@@ -1,0 +1,41 @@
+# Standing model-health board (B7). Thresholds live here, not in code.
+# Read by fplt.automation.model_health. Alert only: never switches models.
+#
+# The board compares production with each challenger on the same scored
+# player-fixture rows (paired squared-error gap per target GW) and reports
+# calibration by xPts decile and position. Motivation: production lost to
+# lgbm_direct_v2 on RMSE in 37/38 GWs of 2024-25 and nobody saw it weekly.
+
+# Steps ahead to score (ledger `horizon`; 1 = the next deadline's GW).
+horizon: 1
+
+# ModelSpec name for production. null = the primary line's spec in
+# configs/ops/production.yaml.
+production: null
+
+# ModelSpec names, or raw ledger model ids with the `archive:` prefix
+# (archived benchmark projections, e.g. FPL ep_next). A challenger with no
+# paired scored rows in the window is listed as missing, not an error.
+challengers:
+  - lgbm_direct_v2
+  - ep_next_v1
+  - "archive:ep_next"
+
+# Ledger run kinds to read, in preference order. Per model and target GW the
+# board keeps only the most-preferred kind present, so live rows are never
+# mixed with backtest rows for the same GW. Duplicate rows of the kept kind
+# (several runs for one GW, e.g. T-24h..T-30m checkpoints) are averaged.
+run_kinds: [live, backtest, benchmark]
+
+# Number of xPts bins in the calibration panel.
+n_deciles: 10
+
+# p_haul outcome: realised points at or above this count as a haul
+# (matches p_haul = P(points >= 10) in design.md).
+haul_points: 10
+
+alert:
+  # Season-to-date paired gap must exceed k standard errors (production worse)...
+  k: 3.0
+  # ...for m consecutive scored GWs.
+  m: 4
