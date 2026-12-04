@@ -682,7 +682,7 @@ Curate is a long job, so its phases log live: `timed_phase(name, log=True)` (`fp
 | Raw ingest + staged tables | `fplt.data.*` / `fplt data curate` |
 | Catch-up checked GWs | `fplt.automation.cycle.catch_up` / `fplt ops-tick` · `ops-catchup` |
 | Post-GW analysis run | `fplt.automation.post_gw` / `fplt ops-tick` (#393) |
-| Weekly loop brief + proposal issues | `fplt.loop.brief` / `fplt loop brief` (#441); `fplt.loop.proposals` / `fplt loop proposals` + GHA `experiment-proposals.yml` (#442); idea register + `fplt loop ideas list|check` + proposer prompt (`docs/agents/experiment-proposer.md`, #443); `fplt exp validate` + GHA `experiment-validate.yml` on `configs/experiments/**` (#444) |
+| Weekly loop brief + proposal issues | `fplt.loop.brief` / `fplt loop brief` (#441); `fplt.loop.proposals` / `fplt loop proposals` + GHA `experiment-proposals.yml` (#442); idea register + `fplt loop ideas list|check` + proposer prompt (`docs/agents/experiment-proposer.md`, #443); scheduled proposer agent `experiment-proposer.yml` + `fplt loop proposer` (`fplt.loop.proposer`, B4: gated on the `ANTHROPIC_API_KEY` secret, clean notice-and-skip without it; the agent only writes `configs/experiments/` files with `uv run fplt` as its one shell command, the job guards the paths, runs `fplt exp validate`, opens one `bot/proposals-<season>-gw<N>` PR via the contents API and dispatches `ci.yml` on it); `fplt exp validate` + GHA `experiment-validate.yml` on `configs/experiments/**` (#444) |
 | Pre-deadline refresh | `fplt.automation.cycle.pre_deadline` |
 | Official slate checkpoints | `fplt.automation.official_slate` |
 | Benchmark archive | `fplt.data.benchmark_projections` |

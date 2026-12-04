@@ -108,6 +108,14 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
 
+### Experiment proposer agent
+
+| | |
+|---|---|
+| **Means** | `experiment-proposer.yml` (Tuesdays 10:23 UTC, or dispatch) runs a coding agent on the latest post-GW brief and context pack to write config-only proposals (`docs/agents/experiment-proposer.md`). It needs the repo secret `ANTHROPIC_API_KEY`. **Without it the job logs the notice `ANTHROPIC_API_KEY is not set; no proposer agent ran` and exits green**: no pull, no agent, no PR. It also skips, green, when there is no brief, when the GW already has `<season>-gw<N>-*.yaml` proposals, or when `bot/proposals-<season>-gw<N>` already exists. |
+| **Urgency** | **Info.** Proposals can still be written by hand (or by a local agent) from the `experiment-proposal` issue. |
+| **Fix** | To enable: add the repo secret `ANTHROPIC_API_KEY` (Settings → Secrets and variables → Actions, `r2` environment or repo level), then `gh workflow run experiment-proposer.yml`. Each run is capped by the `max_budget_usd` input (default 5). The job fails, rather than opening a PR, if the agent touches anything outside `configs/experiments/` or `fplt exp validate` fails. CI does not start on its own for the bot PR; the job dispatches `ci.yml` on its branch (run it by hand if the checks are missing). To disable: delete the secret. |
+
 ### ops-04: Bad release
 
 | | |
@@ -609,6 +617,7 @@ publish — #461).
 | `HC_PING_URL_SECRET_ROTATION` | ping URL for `secret-rotation-reminder` |
 | `HC_PING_URL_AUTH_CHECK` | ping URL for `auth-check` (ops-01 daily token monitor) |
 | `HC_PING_URL_CI` | ping URL for nightly full CI (`ci.yml` schedule / dispatch) |
+| `ANTHROPIC_API_KEY` | optional: enables the `experiment-proposer` agent; absent = clean skip (see Experiment proposer agent) |
 
 ### healthchecks.io check table (configure later)
 
