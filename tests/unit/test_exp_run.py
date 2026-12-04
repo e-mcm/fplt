@@ -67,6 +67,7 @@ def _write_eval(
     slot: str | None = "minutes",
     lever: str = "hyperparam",
     control: str = "dc_layered_v4",
+    screen_metric: str | None = None,
 ) -> Path:
     change: dict[str, object] = {
         "lever": lever,
@@ -108,6 +109,8 @@ def _write_eval(
             },
         },
     }
+    if screen_metric is not None:
+        payload["screen_metric"] = screen_metric
     path = folder / f"{name}.yaml"
     path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     return path
@@ -499,7 +502,8 @@ def test_exp_run_resume_screens_on_stored_per_gw_series(tmp_path: Path) -> None:
     data_dir = _league(tmp_path)
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="resume_series")
+    # v4 vs v2 changes several slots (default: player RMSE); declare brier_60.
+    _write_eval(evals, name="resume_series", screen_metric="components/brier_60")
     kwargs: dict[str, Any] = {
         "evals_dir": evals,
         "code_sha": _SHA,

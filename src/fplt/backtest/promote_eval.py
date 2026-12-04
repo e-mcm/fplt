@@ -34,7 +34,15 @@ from typing import Any, Literal, cast
 
 import polars as pl
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from fplt.backtest.compare import CompareResult, compare_models
 from fplt.backtest.component_eval import ComponentEvalResult, run_component_eval
@@ -307,6 +315,32 @@ class GatesSpec(BaseModel):
     drop_if: DropIfSpec = Field(default_factory=DropIfSpec)
 
 
+SCREEN_STAGES: tuple[str, ...] = ("components", "prediction")
+"""``arm_metrics`` stages a stage-1 screen metric can name."""
+
+
+def parse_screen_metric(raw: str) -> tuple[str, str]:
+    """Split a ``stage/metric`` stage-1 screen metric (e.g. ``prediction/log_goal``).
+
+    Args:
+        raw: ``<stage>/<metric>`` with ``stage`` in ``SCREEN_STAGES``.
+
+    Returns:
+        ``(stage, metric)``.
+
+    Raises:
+        ValueError: Not ``stage/metric``, unknown stage, or empty metric.
+    """
+    stage, sep, metric = raw.strip().partition("/")
+    if not sep or not metric.strip() or "/" in metric:
+        raise ValueError(f"screen_metric must be '<stage>/<metric>', got {raw!r}")
+    if stage not in SCREEN_STAGES:
+        raise ValueError(
+            f"screen_metric stage must be one of {SCREEN_STAGES}, got {stage!r}"
+        )
+    return stage, metric.strip()
+
+
 class ReportSpec(BaseModel):
     """Human-facing report metadata."""
 
@@ -350,6 +384,33 @@ class EvalSpec(BaseModel):
     gates: GatesSpec = Field(default_factory=GatesSpec)
     report: ReportSpec = Field(default_factory=ReportSpec)
     equivalence: EquivalenceSpec = Field(default_factory=EquivalenceSpec)
+    screen_metric: str | None = Field(
+        default=None,
+        description=(
+            "``fplt exp run`` stage-1 screen metric as ``<stage>/<metric>`` "
+            "(stage ``components`` or ``prediction``), e.g. "
+            "``prediction/log_goal``. Unset: the default follows the slot(s) "
+            "the treatment changes. Left out of the dump when unset, so "
+            "existing eval_spec_hash values do not change."
+        ),
+    )
+
+    @field_validator("screen_metric")
+    @classmethod
+    def _screen_metric_shape(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stage, metric = parse_screen_metric(value)
+        return f"{stage}/{metric}"
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_screen_metric(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        data = handler(self)
+        if self.screen_metric is None:
+            data.pop("screen_metric", None)
+        return data
 
     @field_validator("question")
     @classmethod
@@ -4407,6 +4468,7 @@ __all__ = [
     "is_n_sims_lever",
     "is_scoreline_lever",
     "load_eval_spec",
+    "parse_screen_metric",
     "plan_promote_eval",
     "plan_to_json",
     "preflight_promote_eval",
