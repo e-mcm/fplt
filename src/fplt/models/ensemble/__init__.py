@@ -1,5 +1,9 @@
-"""Forecast combination predictors that blend member ``PointsPredictor``s."""
+"""Predictors that combine member ``PointsPredictor``s (blends, stacking)."""
 
 from fplt.models.ensemble.combine import ForecastCombinePredictor
+from fplt.models.ensemble.stacked import StackedGBMPredictor
 
-__all__ = ["ForecastCombinePredictor"]
+__all__ = [
+    "ForecastCombinePredictor",
+    "StackedGBMPredictor",
+]

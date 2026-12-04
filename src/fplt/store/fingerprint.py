@@ -136,6 +136,9 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
         {"players", "fixtures", "player_fixture_stats", "player_status"}
     ),
     "forecast_combine": frozenset({"players", "fixtures"}),
+    # Labels (total_points) and team λ; the layered member and features add
+    # their own inputs through the component / feature walk.
+    "stacked_gbm": frozenset({"players", "fixtures", "player_fixture_stats"}),
 }
 
 

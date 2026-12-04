@@ -1,0 +1,40 @@
+# Model-review A1b: stacked residual model. LightGBM whose inputs are the
+# production layered outputs (dc_layered_v4_native: xpts, p_60, p_cs, team
+# lambda, ...) plus the lgbm_direct_v2 feature matrix, target actual points.
+# Training rows are out-of-sample layered forecasts: for each of the last
+# stack_gws finished GWs, the member is fitted on the PIT view at that GW's
+# deadline (nested walk-forward; fplt.models.ensemble.stacked). Not production.
+name: stacked_gbm_v1
+kind: stacked_gbm
+params:
+  members:
+    - dc_layered_v4_native
+  # ~half a season of one-step OOS forecasts (~700 rows per GW).
+  stack_gws: 19
+  # Below this, xpts falls back to the layered member's xpts.
+  min_train_rows: 2000
+  layered_columns:
+    - xpts
+    - xpts_sd
+    - p_played
+    - p_60
+    - p_goal
+    - p_assist
+    - p_cs
+    - p_haul
+    - team_lambda
+    - opp_lambda
+  # Shallower / slower than lgbm_direct_v1: ~13k rows, strong layered inputs.
+  num_boost_round: 200
+  learning_rate: 0.03
+  num_leaves: 15
+  min_child_samples: 50
+  feature_fraction: 0.8
+  bagging_fraction: 0.8
+  bagging_freq: 5
+features:
+  - context@1
+  - rolling_form@2
+  - opponent_strength@1
+refit: every_gw
+seed: 0
