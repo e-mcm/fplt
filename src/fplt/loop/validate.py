@@ -3,23 +3,36 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
 from pydantic import ValidationError
 
 from fplt.backtest.decision_engine import standing_holdout_season
+from fplt.backtest.intervals import MetricName
+from fplt.backtest.power import (
+    PowerEstimate,
+    detectable_effect_control_only,
+    min_effect_warning,
+    prior_window_losses,
+)
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.loop.ideas import (
     BaseLoader,
     DuplicateIdeaError,
     check_proposal,
+    intervention_to_patches,
     load_idea_register,
     load_proposal_spec,
     resolve_proposal_hashes,
 )
-from fplt.models.pipeline_patch import PatchError
+from fplt.models.pipeline_patch import PatchError, apply_patch, expand_grid
+from fplt.models.pipeline_spec import PipelineSpec, pipeline_hash
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_brief import LoopBrief
 from fplt.schemas.loop_ideas import InterventionSpec, ProposalSpec
@@ -31,6 +44,8 @@ _FILENAME_RE = re.compile(
     r"^(?P<season>\d{4}-\d{2})-gw(?P<gw>\d+)-(?P<slug>[a-z0-9][a-z0-9-]*)\.ya?ml$",
     re.IGNORECASE,
 )
+
+logger = logging.getLogger(__name__)
 
 _STAGE_RANK: dict[str, int] = {
     "components": 1,
@@ -59,6 +74,7 @@ class ValidationResult:
     ok: bool
     issues: tuple[ValidationIssue, ...]
     pipeline_hashes: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 def default_proposals_dir() -> Path:
@@ -155,6 +171,7 @@ def validate_proposal(
     specs: dict[str, ModelSpec] | None = None,
     holdout_season: str | None = None,
     require_brief: bool = True,
+    data_dir: Path | None = None,
 ) -> ValidationResult:
     """Run all Loop-4 validation rules on a loaded proposal.
 
@@ -169,6 +186,9 @@ def validate_proposal(
     8. gates convert to a frozen ``DecisionSpec`` (e.g. a superiority proposal
        needs a primary metric)
     9. a ``component:<slot>`` gate metric is one the slot emits (#601)
+    10. no arm resolves to the base pipeline (``inert``, model review B1)
+    11. the expected effect is detectable on the primary window (``power``,
+        model review B5; needs earlier backtest runs under ``data_dir``)
 
     Args:
         proposal: Validated proposal document.
@@ -179,11 +199,14 @@ def validate_proposal(
         specs: Optional ModelSpec registry.
         holdout_season: Override standing holdout label.
         require_brief: When True, missing ``brief`` fails the gap rule.
+        data_dir: Local data root with earlier backtest runs for the power
+            rule; ``None`` skips it (noted on the result).
 
     Returns:
-        ``ValidationResult`` with zero or more issues.
+        ``ValidationResult`` with zero or more issues and informational notes.
     """
     issues: list[ValidationIssue] = []
+    notes: list[str] = []
     config = loop_config if loop_config is not None else load_loop_config()
     holdout = holdout_season or standing_holdout_season()
     hashes: list[str] = []
@@ -248,6 +271,12 @@ def validate_proposal(
         issues.append(ValidationIssue(rule="decision", message=str(exc)))
 
     issues.extend(stage1_gate_metric_issues(proposal))
+    issues.extend(inert_arm_issues(proposal, base_loader=base_loader, specs=specs))
+    power_issues, power_note = proposal_power_check(
+        proposal, data_dir=data_dir, loop_config=config, base_loader=base_loader
+    )
+    issues.extend(power_issues)
+    notes.append(power_note)
 
     from fplt.backtest.component_experiment import parse_component_window
 
@@ -297,7 +326,213 @@ def validate_proposal(
         ok=not issues,
         issues=tuple(issues),
         pipeline_hashes=tuple(hashes),
+        notes=tuple(notes),
     )
+
+
+def _load_base(base: str) -> PipelineSpec:
+    from fplt.backtest.component_experiment import load_base_pipeline
+
+    return load_base_pipeline(base)
+
+
+def inert_arm_issues(
+    proposal: ProposalSpec,
+    *,
+    base_loader: BaseLoader | None = None,
+    specs: dict[str, ModelSpec] | None = None,
+) -> list[ValidationIssue]:
+    """Flag arms whose resolved pipeline equals the base (B1, config only).
+
+    A patch that sets a value the base already has, or a sweep point at the
+    current value, resolves to the control's ``pipeline_hash``: that arm
+    cannot differ from control and would only burn a run before the inert
+    abort stops it. Resolution failures are left to ``patch_resolves``.
+
+    Args:
+        proposal: Validated proposal document.
+        base_loader: Base pipeline loader override.
+        specs: ModelSpec registry override.
+
+    Returns:
+        One ``inert`` issue per arm identical to the base.
+    """
+    loader = base_loader if base_loader is not None else _load_base
+    try:
+        base = loader(proposal.base)
+        control = pipeline_hash(base, specs=specs)
+        intervention = proposal.intervention
+        arms: list[tuple[str, str]]
+        if intervention.sweep is not None:
+            arms = [
+                (arm.label, arm.pipeline_hash)
+                for arm in expand_grid(base, intervention.sweep, specs=specs)
+            ]
+        else:
+            arms = []
+            for patch in intervention_to_patches(intervention):
+                arm = apply_patch(base, patch, specs=specs)
+                arms.append((arm.label, arm.pipeline_hash))
+    except (PatchError, KeyError, ValidationError, ValueError):
+        return []
+    return [
+        ValidationIssue(
+            rule="inert",
+            message=(
+                f"arm {label!r} resolves to the base pipeline "
+                f"(pipeline_hash {digest[:12]}); it cannot differ from control"
+            ),
+        )
+        for label, digest in arms
+        if digest == control
+    ]
+
+
+def proposal_power_metric(proposal: ProposalSpec) -> MetricName | None:
+    """Return the proposal's primary metric when it has a per-GW series.
+
+    ``expected_effect.rough_size`` is stated on the primary measure, so the
+    power rule only compares like with like: a primary such as
+    ``season_points`` has no per-GW prediction series and is not checked.
+    """
+    primary = proposal.gates.primary or {}
+    metric = primary.get("metric")
+    if isinstance(metric, str) and metric in get_args(MetricName):
+        return metric  # pyright: ignore[reportReturnType]
+    return None
+
+
+def proposal_power_check(
+    proposal: ProposalSpec,
+    *,
+    data_dir: Path | None,
+    loop_config: LoopConfig,
+    base_loader: BaseLoader | None = None,
+) -> tuple[list[ValidationIssue], str]:
+    """Check the expected effect is detectable on the primary window (B5).
+
+    The detectable effect is the control-only upper bound
+    (``detectable_effect_control_only``) from earlier backtest runs of the
+    base model on the primary window: a patched treatment has no earlier
+    runs to pair with. Nothing is fitted.
+
+    Args:
+        proposal: Validated proposal document.
+        data_dir: Local data root; ``None`` skips the rule.
+        loop_config: ``power_alpha`` / ``power_target``.
+        base_loader: Base pipeline loader override.
+
+    Returns:
+        ``(issues, note)``: a ``power`` issue when ``expected_effect`` is
+        below the detectable effect, and a one-line note for the report.
+    """
+    metric = proposal_power_metric(proposal)
+    if metric is None:
+        return [], "power: not checked (primary metric has no per-GW series)"
+    if data_dir is None:
+        return [], "power: not checked (no data dir with earlier backtest runs)"
+    estimate = _proposal_power(
+        proposal,
+        data_dir=data_dir,
+        metric=metric,
+        loop_config=loop_config,
+        base_loader=base_loader,
+    )
+    if estimate is None:
+        return [], (
+            "power: not checked (no earlier backtest run of the base model "
+            "on the primary window)"
+        )
+    warning = min_effect_warning(estimate, proposal.expected_effect.rough_size)
+    issues = (
+        []
+        if warning is None
+        else [
+            ValidationIssue(
+                rule="power",
+                message=f"expected_effect.rough_size: {warning}",
+            )
+        ]
+    )
+    return issues, estimate.describe()
+
+
+def _proposal_power(
+    proposal: ProposalSpec,
+    *,
+    data_dir: Path,
+    metric: MetricName,
+    loop_config: LoopConfig,
+    base_loader: BaseLoader | None,
+) -> PowerEstimate | None:
+    from fplt.backtest.component_experiment import parse_component_window
+
+    loader = base_loader if base_loader is not None else _load_base
+    try:
+        window = parse_component_window(proposal.windows.primary)
+        base = loader(proposal.base)
+    except (KeyError, ValidationError, ValueError):
+        return None
+    model = base.model if isinstance(base.model, str) else base.model.name
+    n_planned = len(window.seasons) * (window.to_gw - window.from_gw + 1)
+    if not (data_dir / "runs").is_dir():
+        return None  # CI / fresh checkout: no runs catalog to read
+    try:
+        losses = prior_window_losses(
+            data_dir,
+            model,
+            seasons=window.seasons,
+            from_gw=window.from_gw,
+            to_gw=window.to_gw,
+            metric=metric,
+        )
+    except (OSError, ValueError) as exc:
+        logger.warning("exp validate: power estimate unavailable: %s", exc)
+        return None
+    if losses.height < 2 or n_planned < 2:
+        return None
+    return detectable_effect_control_only(
+        losses["loss"].to_list(),
+        n_gw=n_planned,
+        metric=metric,
+        alpha=loop_config.power_alpha,
+        power=loop_config.power_target,
+    )
+
+
+def proposal_cap_issues(
+    paths: Sequence[Path], config: LoopConfig
+) -> dict[Path, list[ValidationIssue]]:
+    """Enforce ``loop.max_proposals`` per gameweek (B4).
+
+    Counts ``<season>-gw<N>-*.yaml`` proposals per ``(season, gw)``. Every
+    file of a gameweek over the cap fails, so the proposer (or a human)
+    picks which to keep rather than the validator dropping one silently.
+
+    Args:
+        paths: Proposal files (non-GW names are ignored).
+        config: Loop config (``max_proposals``).
+
+    Returns:
+        Path to its ``max_proposals`` issues (only over-cap files appear).
+    """
+    keys = {path: parse_proposal_filename(path) for path in paths}
+    counts = Counter(key for key in keys.values() if key is not None)
+    out: dict[Path, list[ValidationIssue]] = {}
+    for path, key in keys.items():
+        if key is None or counts[key] <= config.max_proposals:
+            continue
+        season, gw = key
+        out[path] = [
+            ValidationIssue(
+                rule="max_proposals",
+                message=(
+                    f"{season} GW{gw} has {counts[key]} proposals; "
+                    f"loop.max_proposals is {config.max_proposals}"
+                ),
+            )
+        ]
+    return out
 
 
 def stage1_gate_metric_issues(proposal: ProposalSpec) -> list[ValidationIssue]:
@@ -385,6 +620,7 @@ def validate_proposal_path(
         specs=specs,
         holdout_season=holdout_season,
         require_brief=require_brief,
+        data_dir=data_dir,
     )
 
 
@@ -443,7 +679,11 @@ __all__ = [
     "default_proposals_dir",
     "intervention_stage",
     "iter_proposal_specs",
+    "inert_arm_issues",
     "parse_proposal_filename",
+    "proposal_cap_issues",
+    "proposal_power_check",
+    "proposal_power_metric",
     "stage1_gate_metric_issues",
     "stage_rank",
     "validate_proposal",

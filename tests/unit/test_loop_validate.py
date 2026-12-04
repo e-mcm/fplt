@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import polars as pl
 import pytest
 import yaml
 
@@ -15,15 +16,20 @@ from fplt.loop.exp_validate_cli import run_exp_validate_cli
 from fplt.loop.validate import (
     ProposalValidationError,
     default_proposals_dir,
+    inert_arm_issues,
     intervention_stage,
     iter_proposal_specs,
     parse_proposal_filename,
+    proposal_cap_issues,
+    proposal_power_check,
+    proposal_power_metric,
     stage1_gate_metric_issues,
     stage_rank,
     validate_proposal,
     validate_proposal_path,
 )
 from fplt.models.pipeline_spec import live_pipeline_defaults
+from fplt.models.spec import load_model_specs
 from fplt.schemas.loop_brief import (
     BriefGap,
     GapEvidence,
@@ -486,7 +492,7 @@ def test_cli_scan_empty_and_load_error(
     """CLI: empty proposals scan; load error path."""
     monkeypatch.setattr(
         "fplt.loop.exp_validate_cli.iter_proposal_specs",
-        lambda: [],
+        lambda *_args: [],
     )
     run_exp_validate_cli(
         SimpleNamespace(
@@ -586,3 +592,186 @@ def test_stage1_gate_metric_ignores_unchecked_slots_and_stages() -> None:
     }
     proposal = ProposalSpec.model_validate(_payload(gates=gates))
     assert stage1_gate_metric_issues(proposal) == []
+
+
+# --- B4: inert arms, power, max_proposals ----------------------------------
+
+_BLEND = "model.components.minutes.params.logistic_blend"
+
+
+def _current_blend() -> float:
+    spec = load_model_specs()["dc_layered_v4"]
+    return float(spec.components["minutes"].params["logistic_blend"])
+
+
+def test_noop_patch_and_sweep_point_are_inert(tmp_path: Path) -> None:
+    """B1 config-only: an arm equal to the base pipeline cannot differ."""
+    reg = _empty_register(tmp_path)
+    noop = _validate(
+        _payload(intervention={"patch": {_BLEND: _current_blend()}}),
+        register_path=reg,
+    )
+    assert [i.rule for i in noop.issues] == ["inert"]
+    assert "cannot differ from control" in noop.issues[0].message
+    sweep = _validate(
+        _payload(intervention={"sweep": {_BLEND: [_current_blend(), 0.9]}}),
+        register_path=reg,
+    )
+    inert = [i for i in sweep.issues if i.rule == "inert"]
+    assert len(inert) == 1
+    assert f"logistic_blend={_current_blend()}" in inert[0].message
+    assert _validate(_payload(), register_path=reg).ok
+
+
+def test_inert_rule_leaves_unresolvable_patches_to_patch_resolves() -> None:
+    proposal = ProposalSpec.model_validate(
+        _payload(intervention={"patch": {"model.components.nope.params.x": 1}})
+    )
+    assert inert_arm_issues(proposal, base_loader=lambda _: _base_pipeline()) == []
+
+
+def _rmse_payload(rough_size: float = 0.02) -> dict[str, Any]:
+    payload = _payload(
+        expected_effect={"direction": "improve", "rough_size": rough_size}
+    )
+    payload["gates"]["primary"] = {"stage": "prediction", "metric": "rmse"}
+    return payload
+
+
+def _losses(values: list[float]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "target_season": ["2023-24"] * len(values),
+            "target_gw": list(range(1, len(values) + 1)),
+            "loss": values,
+        }
+    )
+
+
+def test_power_metric_only_for_per_gw_primary() -> None:
+    assert proposal_power_metric(ProposalSpec.model_validate(_payload())) is None
+    rmse = ProposalSpec.model_validate(_rmse_payload())
+    assert proposal_power_metric(rmse) == "rmse"
+
+
+def test_power_rule_notes_when_not_checkable(tmp_path: Path) -> None:
+    config = LoopConfig()
+    loader = lambda _: _base_pipeline()  # noqa: E731
+    season = ProposalSpec.model_validate(_payload())
+    issues, note = proposal_power_check(
+        season, data_dir=tmp_path, loop_config=config, base_loader=loader
+    )
+    assert issues == []
+    assert "primary metric has no per-GW series" in note
+    rmse = ProposalSpec.model_validate(_rmse_payload())
+    _, note = proposal_power_check(
+        rmse, data_dir=None, loop_config=config, base_loader=loader
+    )
+    assert "no data dir" in note
+    _, note = proposal_power_check(
+        rmse, data_dir=tmp_path, loop_config=config, base_loader=loader
+    )
+    assert "no earlier backtest run" in note
+    bad_window = ProposalSpec.model_validate(
+        {**_rmse_payload(), "windows": {"primary": "not-a-window"}}
+    )
+    (tmp_path / "runs").mkdir()
+    _, note = proposal_power_check(
+        bad_window, data_dir=tmp_path, loop_config=config, base_loader=loader
+    )
+    assert "no earlier backtest run" in note
+
+
+def test_power_rule_fails_undetectable_expected_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B5: an expected effect below what the window detects fails validation."""
+    (tmp_path / "runs").mkdir()
+    seen: dict[str, Any] = {}
+
+    def fake_losses(data_dir: Path, model: str, **kw: Any) -> pl.DataFrame:
+        seen.update(model=model, **kw)
+        return _losses([1.0, 1.4, 0.8, 1.2, 1.1, 0.9])
+
+    monkeypatch.setattr("fplt.loop.validate.prior_window_losses", fake_losses)
+    reg = _empty_register(tmp_path)
+    small = _validate(_rmse_payload(0.001), register_path=reg, data_dir=tmp_path)
+    assert [i.rule for i in small.issues] == ["power"]
+    assert "will most likely end inconclusive" in small.issues[0].message
+    assert any(n.startswith("power: this window detects") for n in small.notes)
+    assert seen["model"] == "dc_layered_v4"
+    assert list(seen["seasons"]) == ["2023-24"]
+    assert seen["metric"] == "rmse"
+    big = _validate(_rmse_payload(5.0), register_path=reg, data_dir=tmp_path)
+    assert big.ok
+
+
+def test_power_rule_survives_unreadable_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "runs").mkdir()
+
+    def broken(*_a: Any, **_kw: Any) -> pl.DataFrame:
+        raise ValueError("corrupt catalog")
+
+    monkeypatch.setattr("fplt.loop.validate.prior_window_losses", broken)
+    issues, note = proposal_power_check(
+        ProposalSpec.model_validate(_rmse_payload()),
+        data_dir=tmp_path,
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+    )
+    assert issues == []
+    assert "no earlier backtest run" in note
+    assert "corrupt catalog" in caplog.text
+
+
+def test_max_proposals_per_gameweek(tmp_path: Path) -> None:
+    """B4: loop.max_proposals caps proposals per (season, gw)."""
+    names = [f"2025-26-gw13-p{i}.yaml" for i in range(4)] + [
+        "2025-26-gw14-only.yaml",
+        "_template.yaml",
+    ]
+    paths = [tmp_path / name for name in names]
+    issues = proposal_cap_issues(paths, LoopConfig(max_proposals=3))
+    assert set(issues) == set(paths[:4])
+    assert issues[paths[0]][0].rule == "max_proposals"
+    assert "has 4 proposals; loop.max_proposals is 3" in issues[paths[0]][0].message
+    assert proposal_cap_issues(paths, LoopConfig(max_proposals=4)) == {}
+
+
+def test_cli_enforces_cap_and_prints_power_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reg = _empty_register(tmp_path)
+    brief_path = tmp_path / "brief.json"
+    brief_path.write_text(
+        _brief("minutes.calibration.def.price_lt_5").model_dump_json(), encoding="utf-8"
+    )
+    folder = tmp_path / "proposals"
+    blends = [0.6, 0.7, 0.8, 0.9]
+    specs = [
+        _write(
+            folder / f"2025-26-gw13-b{i}.yaml",
+            _payload(intervention={"patch": {_BLEND: blend}}),
+        )
+        for i, blend in enumerate(blends)
+    ]
+    args = SimpleNamespace(
+        spec=specs[0],
+        brief=brief_path,
+        data_dir=tmp_path,
+        register=reg,
+        config=None,
+        holdout_season="2025-26",
+        allow_missing_brief=False,
+    )
+    with pytest.raises(SystemExit) as exited:
+        run_exp_validate_cli(args)
+    assert exited.value.code == 1
+    out = capsys.readouterr()
+    assert "power: not checked" in out.out
+    assert "max_proposals" in out.err
+    specs[3].unlink()
+    run_exp_validate_cli(args)
+    assert ": ok (" in capsys.readouterr().out
