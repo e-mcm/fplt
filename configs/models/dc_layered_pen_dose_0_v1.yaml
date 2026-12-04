@@ -1,0 +1,16 @@
+# #612 Problem 2: penalty_bonus dose 0.0 on top of the scoped miss fallback
+# (dc_layered_pen_fallback_v1 = dose 0.3). FPL xG and goals already include
+# penalties, so 0.3 double-counts. Eval-only fork; no PRODUCTION flip.
+name: dc_layered_pen_dose_0_v1
+extends: dc_layered_v4
+overrides:
+  components:
+    involvement:
+      name: involvement_xg_v2_pen_0
+      kind: involvement_xg_v2
+      params:
+        window: 10
+        shrinkage: 5
+        penalty_bonus: 0.0
+        xg_blend: 0.7
+        penalty_miss_fallback: unordered_teams
