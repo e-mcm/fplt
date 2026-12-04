@@ -17,11 +17,14 @@ from fplt.backtest.decision_engine import (
     PrimaryMetric,
     freeze_decision,
 )
+from fplt.backtest.eval_gate import EvalGateSpec
 from fplt.backtest.exp_decide import (
     DEFAULT_DECISION,
+    GATE_SOURCE,
     ExpDecision,
     PerUnitDecisionScorer,
     decide_experiment,
+    frozen_eval_gate,
     holdout_touch_count,
     record_holdout_touch,
 )
@@ -346,3 +349,158 @@ def test_stage1_stop_reason_is_inconclusive_not_revert(tmp_path: Path) -> None:
         (_results(tmp_path) / "verdict.json").read_text()
     )
     assert verdict.overall == "inconclusive"
+
+
+# --- B2b: stage 2 decided by the frozen EvalSpec gate -------------------------
+
+_GATE = {
+    "metric": "rmse",
+    "guardrails": [{"metric": "mae", "max_worsening": 0.05}],
+}
+_HOLDOUT_2324 = ExperimentWindow(
+    role="holdout", seasons=["2023-24"], from_gw=1, to_gw=38
+)
+
+
+class _GateFake:
+    """``GateScorer`` stub returning canned metric series per arm."""
+
+    def __init__(
+        self,
+        selection: dict[str, dict[str, list[float]]],
+        holdout: dict[str, dict[str, list[float]]] | None = None,
+    ) -> None:
+        self.selection = selection
+        self.holdout = holdout or {}
+        self.holdout_calls: list[str] = []
+
+    def selection_gate_series(
+        self, arms: Sequence[str], metrics: Sequence[str]
+    ) -> dict[str, dict[str, list[float]]]:
+        assert tuple(metrics) == ("rmse", "mae")
+        return {a: self.selection[a] for a in arms if a in self.selection}
+
+    def holdout_gate_series(
+        self, arm: str, metrics: Sequence[str]
+    ) -> dict[str, list[float]]:
+        self.holdout_calls.append(arm)
+        return self.holdout.get(arm, {})
+
+
+def _both(primary: float, guard: float = 0.3, seed: int = 0) -> dict[str, list[float]]:
+    return {"rmse": _series(primary, seed), "mae": _series(guard, seed + 50)}
+
+
+def _gated(
+    tmp_path: Path,
+    fake: _GateFake | None,
+    *,
+    selected: list[str] | None = None,
+    windows: list[ExperimentWindow] | None = None,
+) -> ExpDecision:
+    scorer = _setup(
+        tmp_path, gates={"min_coverage": 0.5, "gate": _GATE}, windows=windows
+    )
+    return decide_experiment(
+        tmp_path,
+        _EXP,
+        _screen(["treatment", "other"] if selected is None else selected),
+        scorer,
+        loop=LoopConfig(max_holdout_touches=5),
+        computed_at=_TS,
+        gate_scorer=fake,
+    )
+
+
+def _verdict_gates(tmp_path: Path) -> dict[tuple[str, str], str]:
+    verdict = ExperimentVerdict.model_validate_json(
+        (_results(tmp_path) / "verdict.json").read_text()
+    )
+    return {(g["stage"], g["arm"]): g["status"] for g in verdict.gates}
+
+
+def test_frozen_eval_gate_reads_manifest_gates() -> None:
+    assert frozen_eval_gate(_manifest()) is None
+    gate = frozen_eval_gate(_manifest({"min_coverage": 0.5, "gate": _GATE}))
+    assert gate == EvalGateSpec.model_validate(_GATE)
+
+
+def test_gate_without_gate_scorer_is_inconclusive_not_default(tmp_path: Path) -> None:
+    out = _gated(tmp_path, None)
+    assert out.decision_source == GATE_SOURCE
+    assert (out.label, out.stopped_at) == ("inconclusive", "stage2")
+    assert "pre-registered gate" in out.reason
+
+
+def test_gate_without_series_is_inconclusive(tmp_path: Path) -> None:
+    out = _gated(tmp_path, _GateFake({}))
+    assert (out.label, out.stopped_at) == ("inconclusive", "stage2")
+    assert out.reason == "no gate series for survivors"
+
+
+def test_gate_no_survivors_still_reverts_at_stage1(tmp_path: Path) -> None:
+    out = _gated(tmp_path, _GateFake({"treatment": _both(1.0)}), selected=[])
+    assert (out.label, out.stopped_at) == ("revert", "stage1")
+
+
+def test_gate_every_survivor_drops_reverts(tmp_path: Path) -> None:
+    fake = _GateFake({"treatment": _both(-0.8), "other": _both(0.8, guard=-0.8)})
+    out = _gated(tmp_path, fake, windows=[_PRIMARY, _HOLDOUT_2324])
+    assert (out.label, out.stopped_at) == ("revert", "stage2")
+    assert "guardrail(s) ['mae']" in out.reason
+    assert fake.holdout_calls == []
+    assert holdout_touch_count(tmp_path, "2023-24") == 0
+    assert _verdict_gates(tmp_path) == {
+        ("gate:selection", "treatment"): "drop",
+        ("gate:selection", "other"): "drop",
+    }
+
+
+def test_gate_drop_and_unclear_is_inconclusive(tmp_path: Path) -> None:
+    fake = _GateFake({"treatment": _both(-0.8), "other": _both(0.0, seed=3)})
+    out = _gated(tmp_path, fake)
+    assert (out.label, out.stopped_at) == ("inconclusive", "stage2")
+    assert out.selected_arm is None
+
+
+def test_gate_keep_without_holdout_series_does_not_touch(tmp_path: Path) -> None:
+    fake = _GateFake({"treatment": _both(0.8)})
+    out = _gated(tmp_path, fake, selected=["treatment"])
+    assert (out.label, out.stopped_at) == ("inconclusive", "holdout")
+    assert out.selected_arm == "treatment"
+    assert "not played" in out.reason
+    assert holdout_touch_count(tmp_path, "2025-26") == 0
+
+
+def test_gate_keeps_best_arm_on_holdout(tmp_path: Path) -> None:
+    fake = _GateFake(
+        {"treatment": _both(0.8), "other": _both(1.5, seed=1)},
+        holdout={"other": _both(1.0, seed=2)},
+    )
+    out = _gated(tmp_path, fake, windows=[_PRIMARY, _HOLDOUT_2324])
+    assert (out.label, out.stopped_at, out.selected_arm) == ("keep", "holdout", "other")
+    assert fake.holdout_calls == ["other"]
+    assert out.holdout_touches == 1
+    assert out.verdict.holdout_season == "2023-24"
+    gates = _verdict_gates(tmp_path)
+    assert gates[("gate:holdout", "other")] == "keep"
+    assert gates[("gate:selection", "treatment")] == "keep"
+    assert not (_results(tmp_path) / "paired.parquet").exists()
+
+
+def test_gate_holdout_drop_reverts(tmp_path: Path) -> None:
+    fake = _GateFake(
+        {"treatment": _both(0.8)}, holdout={"treatment": _both(-1.0, seed=4)}
+    )
+    out = _gated(tmp_path, fake, windows=[_PRIMARY, _HOLDOUT_2324])
+    assert (out.label, out.stopped_at) == ("revert", "holdout")
+    assert out.reason.startswith("gate on holdout 2023-24 re-test of treatment")
+
+
+def test_gate_holdout_overlap_is_inconclusive(tmp_path: Path) -> None:
+    window = ExperimentWindow(role="primary", seasons=["2025-26"], from_gw=1, to_gw=38)
+    fake = _GateFake({"treatment": _both(0.8)}, holdout={"treatment": _both(1.0)})
+    out = _gated(tmp_path, fake, windows=[window])
+    assert (out.label, out.stopped_at) == ("inconclusive", "stage2")
+    assert "overlaps" in out.reason
+    assert fake.holdout_calls == []

@@ -144,6 +144,8 @@ decision:
 
 Arms that are not layered (`stacked_gbm`, `forecast_combine`, `lgbm_direct`, baselines ...) have no component cache. `fplt exp run` screens them at stage 1 through promote-eval's compare engine: a walk-forward backtest per arm, scored on paired per-GW prediction losses (`prediction/mse_mean` by default). `stacked_residual_ab` (row 10) and `lgbm_probs_combine_ab` run in `experiment.yml` this way. `dc_layered_anchored` (row 9) is a `CompositePredictor` subclass and keeps the layered screen (model review B2a; design §7.4).
 
+An EvalSpec with a pre-registered `gate:` (eval-protocol §2.7) is decided at stage 2 by that gate, not by the default holdout season-points superiority. The gate runs on each survivor's paired per-GW prediction series, and the selected arm is re-tested with the same gate on the holdout. A minutes lever's default screen also guards `components/log_60`: a clear worsening stops the arm at stage 1 (`stage1_guardrail`), so a Brier-only win like `minutes_isotonic_ab` (row 9) cannot reach stage 2 (model review B2b; design §7.4).
+
 Other kinds are the same shape. A snapshot comparison is `mode: snapshot`, one deadline, `measures: [{stage: prediction}]`, `decision: {type: none}`. A refactor is an `env` patch with `decision: {type: equivalence, margin: …}`. A horizon study is a `planner.horizon` grid measured at `season`.
 
 ## 7. What changes in the data model

@@ -7,6 +7,11 @@ are only played for stage-1 survivors; the holdout season is only played in
 selection. Every simulated row is kept so the caller can persist the
 ``PerUnitDiffSchema`` table once, after the decision, with
 ``write_experiment_results(per_unit=producer.per_unit_rows())``.
+
+It also implements ``GateScorer`` for a frozen EvalSpec ``gate:`` (B2b):
+one-step walk-forward ledgers per arm and window (same CRN seed), actuals
+attached, decision pool applied, then ``eval_gate.gate_series`` against the
+control, exactly as promote-eval's gate reads its compare ledger.
 """
 
 from __future__ import annotations
@@ -23,10 +28,16 @@ from fplt.backtest.component_experiment import (
     FitCacheAddress,
     cached_fit_predictor,
 )
+from fplt.backtest.decision_pool import filter_decision_pool
 from fplt.backtest.decision_series import (
+    attach_outcomes,
     per_unit_decision_rows,
     simulate_arm_gw_nets,
 )
+from fplt.backtest.eval_gate import gate_series
+from fplt.backtest.produce_ledger import produce_ledger
+from fplt.data.store import DataStore
+from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.manifests import ExperimentManifest
@@ -113,6 +124,9 @@ class DecisionSeriesProducer:
     _rows: dict[tuple[str, str], pl.DataFrame] = field(
         default_factory=dict[tuple[str, str], pl.DataFrame], repr=False
     )
+    _ledgers: dict[tuple[str, DecisionWindow], pl.DataFrame] = field(
+        default_factory=dict[tuple[str, DecisionWindow], pl.DataFrame], repr=False
+    )
 
     def selection_series(self, arms: Sequence[str]) -> Mapping[str, list[float]]:
         """Return primary-window diffs per arm (arms without data omitted)."""
@@ -124,6 +138,68 @@ class DecisionSeriesProducer:
         if self.holdout is None:
             return []
         return self._series(arm, "holdout", [self.holdout])
+
+    def selection_gate_series(
+        self, arms: Sequence[str], metrics: Sequence[str]
+    ) -> Mapping[str, Mapping[str, list[float]]]:
+        """Return gate-metric series per arm on the selection windows.
+
+        Arms that are unknown or have no paired GW on the first metric are
+        omitted.
+        """
+        out = {a: self._gate_series(a, self.selection, metrics) for a in arms}
+        return {a: s for a, s in out.items() if s}
+
+    def holdout_gate_series(
+        self, arm: str, metrics: Sequence[str]
+    ) -> Mapping[str, list[float]]:
+        """Return gate-metric series for one arm on the holdout (else empty)."""
+        if self.holdout is None:
+            return {}
+        return self._gate_series(arm, [self.holdout], metrics)
+
+    def _gate_series(
+        self, arm: str, windows: Sequence[DecisionWindow], metrics: Sequence[str]
+    ) -> dict[str, list[float]]:
+        if arm not in self.arms or not windows or not metrics:
+            return {}
+        frames = [
+            self._scored(label, spec, win)
+            for win in windows
+            for label, spec in ((CONTROL_ARM, self.control), (arm, self.arms[arm]))
+        ]
+        series = gate_series(
+            pl.concat(frames, how="diagonal_relaxed"),
+            control_id=CONTROL_ARM,
+            treatment_id=arm,
+            metrics=metrics,
+        )
+        return series if series[metrics[0]] else {}
+
+    def _scored(self, label: str, spec: ModelSpec, win: DecisionWindow) -> pl.DataFrame:
+        """One-step walk-forward ledger with actuals, decision pool, ``label`` id."""
+        key = (label, win)
+        if key not in self._ledgers:
+            produced = produce_ledger(
+                self.data_dir,
+                spec,
+                win.season,
+                mode="walk_forward",
+                test_from_gw=win.from_gw,
+                test_to_gw=win.to_gw,
+                steps=1,
+                eval_seed=self._eval_seed(win.season),
+                model=self._model(spec),
+            )
+            store = DataStore(self.data_dir)
+            ledger = attach_outcomes(
+                produced.frame, store.read("player_fixture_outcomes")
+            )
+            # Relabel so arms sharing a model_id still pair control vs treatment.
+            self._ledgers[key] = filter_decision_pool(ledger, store).with_columns(
+                pl.lit(label).alias("model_id")
+            )
+        return self._ledgers[key]
 
     def per_unit_rows(self) -> pl.DataFrame:
         """Return every simulated row so far as validated ``PerUnitDiffSchema``."""
@@ -158,16 +234,6 @@ class DecisionSeriesProducer:
     ) -> pl.DataFrame:
         key = (label, win)
         if key not in self._nets:
-            model = (
-                cached_fit_predictor(
-                    spec,
-                    data_dir=self.data_dir,
-                    address=self.fit_cache,
-                    cache=self.cache_stats,
-                )
-                if self.fit_cache is not None
-                else None
-            )
             self._nets[key] = simulate_arm_gw_nets(
                 self.data_dir,
                 spec,
@@ -176,9 +242,17 @@ class DecisionSeriesProducer:
                 win.to_gw,
                 self.horizon,
                 eval_seed=self._eval_seed(win.season),
-                model=model,
+                model=self._model(spec),
             )
         return self._nets[key]
+
+    def _model(self, spec: ModelSpec) -> PointsPredictor | None:
+        """Stage-1 cached component fits for ``spec`` (``None``: fit fresh)."""
+        if self.fit_cache is None:
+            return None
+        return cached_fit_predictor(
+            spec, data_dir=self.data_dir, address=self.fit_cache, cache=self.cache_stats
+        )
 
     def _eval_seed(self, season: str) -> int:
         """Shared (CRN) seed for every arm in a season, derived via ``seed_for``."""
