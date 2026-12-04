@@ -17,7 +17,7 @@ from fplt.models.direct import LGBMDirectPredictor
 from fplt.models.direct.lgbm import _fit_binary_head, _predict_binary
 from fplt.models.spec import get_model, load_model_specs
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import build_league, uncollapsed_writes
 
 _AS_OF = GWKey("2024-25", 2)
 _KEYS = [
@@ -210,11 +210,12 @@ def test_training_frame_unique_has_one_row_per_appearance(tmp_path: Path) -> Non
     # The builder's late-published row (after the GW2 deadline) stays hidden.
     cutoff = PITData(store).view(_AS_OF).cutoff
     gw1 = store.read("player_fixture_stats").filter(pl.col("available_at") <= cutoff)
-    for i in range(1, 4):
-        store.write(
-            "player_fixture_stats",
-            gw1.with_columns(pl.col("available_at") + pl.duration(hours=i)),
-        )
+    with uncollapsed_writes():  # pre-D2 restaged copies
+        for i in range(1, 4):
+            store.write(
+                "player_fixture_stats",
+                gw1.with_columns(pl.col("available_at") + pl.duration(hours=i)),
+            )
     view = PITData(store).view(_AS_OF)
     assert training_frame(view).height == 4 * training_frame(view, unique=True).height
     assert training_frame(view, unique=True).height == gw1.height

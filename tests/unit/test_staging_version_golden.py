@@ -28,6 +28,9 @@ _GOLDEN: dict[int, str] = {
     1: "98486842a59fb2163a17a79270f7c2070984c5c3969f509f7c01477aeeba7c6d",
     # 2: curate stages football_data ``match_odds`` (A0); restage on upgrade.
     2: "a8d12eda5c4289530e2f47b040a81d3b076de575d55f56796217a608909bafa0",
+    # 3: unchanged player_fixture_stats copies collapse at write (D2); the
+    # single-capture fixture output is unchanged, only the version moves.
+    3: "21b644b9ef0c54ef3fa5b14a881a6c2af7c5f1fb71ee31f6f607460683c8eb0b",
 }
 
 

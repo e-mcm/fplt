@@ -345,6 +345,17 @@ STAGED_SCHEMAS: dict[str, type[pa.DataFrameModel]] = {
     "fixture_outcomes": FixtureOutcomesSchema,
 }
 
+# Tables whose restaged snapshot copies collapse when written (D2 / #609).
+# Live FPL captures restage every played fixture at each capture, so without
+# this a player-fixture held hundreds of identical rows. A row is kept only
+# when its values differ from the previous copy of the same entity (these
+# keys, ordered by ``available_at``): an unchanged recapture adds nothing, the
+# earliest ``available_at`` of each unchanged run survives, and a later FPL
+# correction stays a new row with its own later ``available_at`` (PIT-safe).
+COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
+    "player_fixture_stats": ["season", "player_key", "fixture_id"],
+}
+
 TABLE_KEYS: dict[str, list[str]] = {
     "players": ["season", "player_key", "available_at"],
     "teams": ["season", "team_key", "available_at"],
