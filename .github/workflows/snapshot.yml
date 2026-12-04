@@ -52,11 +52,38 @@ jobs:
       - name: Install httpx
         run: pip install httpx
 
+      - uses: ./.github/actions/install-rclone
+
+      # The capture runs in an empty dir, so tell it what R2 already holds;
+      # otherwise the throttle never applies and every run refetches every
+      # checked event_live (#609). Fail open: an empty list only costs a
+      # duplicate capture.
+      - name: List existing FPL raw captures
+        env:
+          RCLONE_CONFIG_FPLT_TYPE: s3
+          RCLONE_CONFIG_FPLT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_FPLT_NO_CHECK_BUCKET: "true"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          RCLONE_CONFIG_FPLT_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_FPLT_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          set -uo pipefail
+          export RCLONE_CONFIG_FPLT_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          known="$RUNNER_TEMP/known.txt"
+          if ! rclone lsf -R --files-only \
+            --include "bootstrap_static.json.gz" --include "event_live.json.gz" \
+            "fplt:${DATA_BUCKET}/raw/fpl_api/" > "$known"; then
+            echo "::warning::could not list existing raw captures; capturing as if none exist"
+            : > "$known"
+          fi
+          echo "known captures: $(wc -l < "$known")"
+
       - name: Capture snapshots
         id: capture
         run: |
           set -euo pipefail
-          out="$(python scripts/snapshot.py --out "$RUNNER_TEMP/raw")"
+          out="$(python scripts/snapshot.py --out "$RUNNER_TEMP/raw" --known "$RUNNER_TEMP/known.txt")"
           echo "$out"
           if echo "$out" | grep -q 'static=wrote'; then
             echo "wrote_static=true" >> "$GITHUB_OUTPUT"
@@ -72,10 +99,6 @@ jobs:
       - name: Install Python deps
         if: steps.capture.outputs.wrote_static == 'true'
         run: uv sync --frozen
-
-      - name: Install rclone
-        if: steps.capture.outputs.wrote_static == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
 
       - name: Run capture sanity gates
         if: steps.capture.outputs.wrote_static == 'true'
