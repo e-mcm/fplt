@@ -1097,3 +1097,21 @@ def test_exp_component_cli_score_only(
     (exp_path,) = (data_dir / "experiments").glob("exp=*")
     metrics = pl.read_parquet(exp_path / "results" / "arm_metrics.parquet")
     assert set(metrics["stage"].to_list()) == {"components"}
+
+
+def test_layered_model_keeps_composite_subclasses() -> None:
+    """Regression: arms were built as plain CompositePredictor (A1a anchor lost)."""
+    from fplt.backtest.component_experiment import layered_model
+    from fplt.models.composite import CompositePredictor
+    from fplt.models.ensemble.anchored import AnchoredLayeredPredictor
+    from fplt.models.spec import load_model_specs
+
+    specs = load_model_specs()
+    spec = specs["dc_layered_anchored_v1"]
+    # Python MC so the test does not need the optional fplt-mc wheel.
+    spec = spec.model_copy(update={"params": {**spec.params, "mc_backend": "python"}})
+    anchored = layered_model(spec)
+    assert isinstance(anchored, AnchoredLayeredPredictor)
+    assert type(layered_model(specs["dc_layered_v4"])) is CompositePredictor
+    with pytest.raises(ValueError, match="layered arm"):
+        layered_model(specs["lgbm_direct_v2"])

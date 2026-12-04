@@ -70,7 +70,7 @@ A lever that changes only the score component (Dixon–Coles decay, two-timescal
 
 | Layer | Behaviour |
 |---|---|
-| **`fplt promote-eval` auto-verdict** | Unchanged: improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG). Equivalence keeps §3.2 identity / interval rules. |
+| **`fplt promote-eval` auto-verdict** | Improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG), or stop **`inert`** before any statistics when the arms cannot differ (§2.5). Equivalence keeps §3.2 identity / interval rules. |
 | **Written call** in the promote doc / Project store | May be **`keep` / `tune` / `drop`** under this interim rule. The runner does not apply `keep_if`. |
 
 This closes the “inconclusive-only forever” vs “we already flipped production” contradiction without inventing numeric ε in the runner.
@@ -102,6 +102,16 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
 
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
+
+### 2.5 Inert levers (abort before statistics)
+
+An A/B whose arms cannot differ is not evidence. It burns a full run and then reads as `inconclusive` or `drop`, which invites a wrong "the idea failed" call. W8 `penalties_order` (arms identical) and the FDB-257 minutes package (input coverage 0) both went that way ([`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) B1). Promote-eval and `fplt exp run` now stop such a run with verdict **`inert`** before any statistics:
+
+1. **Coverage 0.** The EvalSpec's declared `gates.coverage` metric reaches no target row (numerator 0). Coverage above 0 but below `min_coverage` stays the `drop` gate. `allow_low_coverage: true` skips this rule (the formula may undercount); the identity checks still run.
+2. **Pre-check.** Control and every treatment arm predict `inert_precheck_gws` GWs (default 3, spread evenly over the window, first and last included) under the shared promote-eval CRN seed. Identical predictions (`xpts` / `xpts_sd` within `inert_xpts_abs`, `p_*` within `inert_prob_abs`) stop the run in minutes.
+3. **Full window (promote-eval).** After compare, the arms' own runs are compared on the whole window before deltas / intervals are computed.
+
+Tolerances and the pre-check size live in `configs/loop.yaml`; an EvalSpec overrides them under `gates.inert` (`enabled`, `xpts_abs`, `prob_abs`, `precheck_gws`; `precheck_gws: 0` turns only the pre-check off). `inert` is distinct from `drop` (the lever ran and lost) and `inconclusive` (the lever ran and the effect is unclear): it means fix the lever's input, flag wiring or window, then re-run. It is recorded in `recommendation.md`, `summary.json` / `audit.json` (`inert` block), the experiment `verdict.json` (`overall: inert`, `stopped_at: inert`), the idea register (`running → inert`) and, when written up, the promote-results registry (`verdict: inert`). Promote-eval exits 1 on `inert`.
 
 ---
 
@@ -169,7 +179,7 @@ Live `fplt plan` keeps `HighsSolveOptions.open_fpl_defaults()` (600s, gap `1e-3`
 0. **Plumbing is not done.** Every feature that lands measurement or forecast plumbing (new EvalSpec, ModelSpec fork, staged table consumer, coverage gate, etc.) **must kick off this promote pipeline** — development → confirmation → written keep/drop/tune. Do **not** stop at the plumbing PR. The board that the EvalSpec defines is the next required step; a merged EvalSpec without a written call is incomplete work.
 1. Name one lever; fork YAML / policy flag; production unchanged until flip PR.
 2. Declare development / confirmation / sealed windows (§1).
-3. Run primary / development suite; record SPA budget use (§3).
+3. Run primary / development suite; record SPA budget use (§3). An `inert` stop (§2.5) is a broken lever, not a result: fix its input and re-run.
 4. Run confirmation on a non-overlapping window (**fresh `FPLT_DATA_DIR` / empty ledger** — reusing the development data root contaminates prediction summary and HAC via the shared ledger cache).
 5. Written call under §2; mark **provisional** if confirmation is weak or nested.
 6. Flip PR only after keep; update defaults + prefs + design; never chat-only. Registry keep ≠ production flip.

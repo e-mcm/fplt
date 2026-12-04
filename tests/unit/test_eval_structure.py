@@ -35,7 +35,6 @@ KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
     "dc_layered_v4_native_ab": "overlaps",
     "defcon_rate_ab": "overlaps",
     "forecast_combine_equal_ab": "overlaps",
-    "match_conditioned_other_ab": "overlaps",
     "pens_order_involvement_ab": "overlaps",
     "set_piece_involvement_ab": "overlaps",
     "minutes_appearance_order_ab": "paired GWs",
@@ -193,6 +192,20 @@ def test_penalty_bonus_specs_develop_off_the_holdout() -> None:
         assert (window.seasons, window.from_gw, window.to_gw) == (["2024-25"], 1, 38)
         assert "2025-26 holdout" in window.note
         assert "2026-27 GW11+" in window.note
+
+
+def test_match_conditioned_other_develops_off_the_holdout() -> None:
+    spec = load_eval_spec("match_conditioned_other_ab")
+    window = spec.window
+    assert (window.seasons, window.from_gw, window.to_gw) == (["2024-25"], 1, 38)
+    assert "2025-26 holdout" in window.note
+    # A3a: haul / captaincy metrics get paired intervals; RMSE stays named.
+    assert set(spec.gates.keep_if.prediction_any) == {
+        "brier_haul",
+        "log_haul",
+        "captain_regret",
+        "rmse",
+    }
 
 
 def test_format_structural_failures() -> None:

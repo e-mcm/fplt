@@ -1,8 +1,14 @@
 """Typed pydantic params for registered component kinds.
 
 Each component kind has a ``BaseModel`` with ``extra="forbid"`` so unknown
-keys fail loudly and defaults are explicit for future ``spec_hash`` work
-(data-model step 2b / rollout B3).
+keys fail loudly and defaults are explicit (data-model step 2b / rollout B3).
+
+Adding a param to an existing kind (spec_hash v2, B3a): give it a default that
+keeps today's behaviour, add it to ``LEGACY_GET_DEFAULTS``, and do NOT add it
+to ``HASH_BASELINE_FIELDS``. Released hashes stay put and no new kind is
+needed; only specs that set the param to a non-default value hash differently.
+Changing an existing param's default or meaning bumps the kind in
+``PARAM_SCHEMA_VERSIONS`` instead.
 """
 
 from __future__ import annotations
@@ -426,6 +432,149 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
 
 
 _DC_KINDS = frozenset({"dixon_coles", "poisson_score", "dixon_coles_twoscale"})
+
+
+# spec_hash v2 (B3a). Fields each kind's params model had when hash v2 was
+# introduced. ``resolved_spec_payload`` always writes these (filled with their
+# defaults, as hash v1 did), so every locked hash reproduces. A field added to a
+# params model later is NOT listed here: it enters the hash only when a spec
+# sets it to a non-default value. So a new param whose default keeps today's
+# behaviour ("default-off") needs neither a new kind nor a lock change.
+# Never add a field to this map; a kind registered after hash v2 has no entry
+# and hashes only its non-default params.
+_INVOLVEMENT_BASELINE = (
+    "window",
+    "shrinkage",
+    "penalty_bonus",
+    "use_penalties_order",
+    "use_penalty_event",
+    "p_penalty",
+    "use_set_piece_orders",
+    "set_piece_bonus",
+)
+_MINUTES_V2_BASELINE = (
+    "windows",
+    "shrinkage",
+    "doubtful_chance",
+    "soft_squad",
+    "target_starters",
+    "soft_squad_strength",
+    "logistic_blend",
+    "l2",
+    "return_ramp_games",
+    "availability_recovery_games",
+    "use_injury_overlay",
+    "use_availability_gate",
+    "calibrate_chance_flags",
+    "chance_cal_min_count",
+    "predicted_xi",
+    "predicted_xi_window_hours",
+    "predicted_xi_strength",
+)
+_OTHER_BASELINE = (
+    "window",
+    "shrinkage",
+    "bps_bonus_weight",
+    "use_defensive_contribution",
+    "defcon_mode",
+    "defcon_bucket_minutes",
+)
+_DC_BASELINE = (
+    "xi",
+    "home_advantage",
+    "rho",
+    "fit_rho",
+    "fit_home_advantage",
+    "new_team_prior_strength",
+    "promoted_prior_strength",
+    "market_prior_strength",
+    "market_1x2_strength",
+    "market_cs_strength",
+    "rest_coef",
+    "congestion_coef",
+    "form_window",
+    "form_strength",
+    "market_prior_source",
+    "use_closing_proxy",
+)
+HASH_BASELINE_FIELDS: dict[str, frozenset[str]] = {
+    "involvement_shares": frozenset(_INVOLVEMENT_BASELINE),
+    "involvement_xg": frozenset((*_INVOLVEMENT_BASELINE, "xg_blend")),
+    "involvement_xg_v2": frozenset(
+        (*_INVOLVEMENT_BASELINE, "xg_blend", "penalty_miss_fallback")
+    ),
+    "empirical_minutes": frozenset(
+        (
+            "window",
+            "shrinkage",
+            "doubtful_chance",
+            "use_injury_overlay",
+            "use_availability_gate",
+            "availability_recovery_games",
+        )
+    ),
+    "empirical_minutes_v2": frozenset(_MINUTES_V2_BASELINE),
+    "empirical_minutes_v3": frozenset(_MINUTES_V2_BASELINE),
+    "other_player": frozenset(_OTHER_BASELINE),
+    "other_match_conditioned": frozenset((*_OTHER_BASELINE, "match_shrinkage")),
+    "other_priors": frozenset(),
+    "dixon_coles": frozenset(_DC_BASELINE),
+    "dixon_coles_twoscale": frozenset(
+        (*_DC_BASELINE, "xi_team", "xi_global", "long_prior_strength")
+    ),
+    "poisson_score": frozenset(_DC_BASELINE),
+    "odds_1x2": frozenset(
+        ("use_closing_proxy", "fallback_p_home", "fallback_p_draw", "fallback_p_away")
+    ),
+    "odds_poisson": frozenset(
+        (
+            "use_closing_proxy",
+            "use_over_under",
+            "fallback_lambda_home",
+            "fallback_lambda_away",
+        )
+    ),
+}
+
+# Per-kind param-schema version (absent = 1). Bump a kind's version when the
+# meaning or default of an existing param changes, so specs that rely on the
+# old behaviour hash differently. Adding a default-off param does not bump it.
+# A version above 1 is written into the hash payload as ``params_schema``.
+PARAM_SCHEMA_VERSIONS: dict[str, int] = {}
+
+
+def param_schema_version(kind: str) -> int:
+    """Return the param-schema version for ``kind`` (1 when undeclared)."""
+    return PARAM_SCHEMA_VERSIONS.get(kind, 1)
+
+
+def params_for_hash(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
+    """Return the params payload ``spec_hash`` v2 writes for a typed kind.
+
+    Baseline fields (``HASH_BASELINE_FIELDS``) are always present with their
+    resolved values, exactly as hash v1 wrote them. Any other field is kept
+    only when its resolved value differs from the resolved empty-params
+    default, so adding a default-off param leaves every hash unchanged.
+
+    Args:
+        kind: Registered component kind in ``PARAMS_BY_KIND``.
+        raw: ``ModelSpec.params`` mapping.
+
+    Returns:
+        Resolved params minus non-baseline fields at their default.
+
+    Raises:
+        KeyError: Unknown component kind.
+        ValueError: Validation failed.
+    """
+    resolved = resolve_component_params(kind, raw)
+    defaults = resolve_component_params(kind, {})
+    baseline = HASH_BASELINE_FIELDS.get(kind, frozenset())
+    return {
+        key: value
+        for key, value in resolved.items()
+        if key in baseline or value != defaults.get(key)
+    }
 
 
 def resolve_component_params(kind: str, raw: dict[str, Any]) -> dict[str, Any]:

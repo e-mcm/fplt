@@ -33,3 +33,15 @@ stage1_n_sims: 2000
 # shorter per-GW series is not meaningful; shorter arms stop at stage 1 with
 # stop_reason "stage1_insufficient_gws" instead of a silent NaN p).
 stage1_min_gws: 8
+
+# Inert-lever abort (model review B1). Before any statistics, promote-eval and
+# `fplt exp run` compare control vs treatment predictions; rows identical within
+# these absolute tolerances (xpts / xpts_sd, then p_* columns) stop the run with
+# verdict `inert`. An EvalSpec may override them under `gates.inert`.
+inert_xpts_abs: 1.0e-6
+inert_prob_abs: 1.0e-9
+
+# GWs (spread evenly over the window, first and last included) the cheap inert
+# pre-check predicts for every arm before the full run. 0 turns the pre-check off;
+# promote-eval still checks the full window before computing statistics.
+inert_precheck_gws: 3

@@ -168,6 +168,7 @@ def test_status_transitions_forward_only() -> None:
         "keep",
         "revert",
         "inconclusive",
+        "inert",
         "rejected",
     }
 

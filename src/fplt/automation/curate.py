@@ -14,7 +14,7 @@ import shutil
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -29,6 +29,10 @@ from fplt.data.api_football import (
 from fplt.data.api_football import (
     load_id_maps as load_api_football_id_maps,
 )
+from fplt.data.football_data import (
+    default_team_map_path as football_data_team_map_path,
+)
+from fplt.data.football_data import ingest_football_data, load_team_names
 from fplt.data.outcomes import stage_outcomes
 from fplt.data.quarantine import pull_quarantine, quarantined_capture_paths
 from fplt.data.raw import ingest_raw, iter_snapshots
@@ -41,11 +45,13 @@ from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer
 from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.settings import Settings, get_settings, secret_value
 from fplt.store.builds import (
+    STAGING_VERSION,
     build_from_staged,
     clear_staged,
     hydrate_staged_from_build,
     load_build_manifest,
     raw_cutoff,
+    table_sha_path,
 )
 from fplt.store.pull_official import OfficialPullError, pull_build
 from fplt.utils.timing import (
@@ -60,9 +66,15 @@ logger = logging.getLogger(__name__)
 
 CURATED_LATEST_RELATIVE = "status/curated/latest.json"
 _REMOTE_POINTER_KEY = "status/curated/latest.json"
+#: ``captured_at=`` folder stamp: a full UTC ``YYYY-MM-DDTHH-MM-SSZ`` (fpl_api,
+#: understat dates/teams, api_football) or a bare ``YYYY-MM-DD`` day
+#: (football_data monthly E0 captures).
 _CAPTURED_AT_RE = re.compile(
-    r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
+    r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}-[0-9]{2}-[0-9]{2})Z)?"
 )
+#: Understat match rosters are keyed by match, not by capture time.
+_UNDERSTAT_MATCH_RE = re.compile(r"match_id=([0-9]+)")
+_UNDERSTAT_MATCH_TABLE = "understat_player_matches"
 
 
 class CurateParityError(RuntimeError):
@@ -230,6 +242,35 @@ def _list_live_raw(remote: Remote) -> list[RemoteObject]:
     return objects
 
 
+def capture_stamp(part: str) -> datetime | None:
+    """Return the UTC capture time a ``captured_at=`` path component names.
+
+    A date-only stamp (``captured_at=YYYY-MM-DD``, football_data) maps to the
+    last second of that UTC day. The capture could have run at any time that
+    day, and the incremental watermark (``raw_cutoff``) is an fpl_api stamp
+    that may already be later the same day. Reading the day as midnight would
+    skip such a capture for ever; reading it as the end of the day pulls it on
+    every incremental run that day. Re-staging the same file is idempotent
+    (``DataStore.write`` keeps one row per key). Date-only stamps never move
+    ``raw_cutoff`` (``fplt.store.builds.raw_cutoff`` reads full stamps only).
+
+    Args:
+        part: One path component, e.g. ``captured_at=2026-12-02``.
+
+    Returns:
+        The stamp as an aware UTC datetime, or ``None`` when ``part`` is not a
+        ``captured_at=`` component.
+    """
+    match = _CAPTURED_AT_RE.fullmatch(part)
+    if match is None:
+        return None
+    day, clock = match.groups()
+    if clock is None:
+        start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)
+        return start + timedelta(days=1) - timedelta(seconds=1)
+    return datetime.strptime(f"{day}T{clock}", "%Y-%m-%dT%H-%M-%S").replace(tzinfo=UTC)
+
+
 def capture_dirs_after(
     objects: list[RemoteObject] | list[str],
     after: datetime,
@@ -237,7 +278,8 @@ def capture_dirs_after(
     """Unique capture-dir prefixes with ``captured_at`` strictly after ``after``.
 
     Drops any path with a ``.``-prefixed component (#339). Paths may be
-    ``RemoteObject.path`` values relative to ``raw/`` or bare strings.
+    ``RemoteObject.path`` values relative to ``raw/`` or bare strings. Both
+    full and date-only stamps match (see ``capture_stamp``).
 
     Args:
         objects: Listed raw object paths (or ``RemoteObject`` rows).
@@ -257,18 +299,98 @@ def capture_dirs_after(
         stamp: datetime | None = None
         stamp_idx: int | None = None
         for idx, part in enumerate(parts):
-            match = _CAPTURED_AT_RE.fullmatch(part)
-            if match is None:
-                continue
-            stamp = datetime.strptime(match.group(1), "%Y-%m-%dT%H-%M-%SZ").replace(
-                tzinfo=UTC
-            )
-            stamp_idx = idx
-            break
+            stamp = capture_stamp(part)
+            if stamp is not None:
+                stamp_idx = idx
+                break
         if stamp is None or stamp_idx is None or stamp <= after_utc:
             continue
         dirs.add("/".join(parts[: stamp_idx + 1]))
     return sorted(dirs)
+
+
+def understat_match_dirs_missing(
+    objects: Sequence[RemoteObject] | Sequence[str],
+    staged: set[tuple[str, int]],
+) -> list[str]:
+    """Understat ``match_id=`` dirs whose match is not yet staged.
+
+    Understat rosters live at ``understat/season=S/match_id=N/match.json.gz``
+    with no ``captured_at`` folder, so ``capture_dirs_after`` never selects
+    them. Each file is write-once per match, so "not in the previous build"
+    is the incremental rule instead of "newer than ``raw_cutoff``".
+
+    Args:
+        objects: Listed raw paths relative to ``raw/``.
+        staged: ``(season, match_id)`` pairs already in the previous build's
+            ``understat_player_matches``.
+
+    Returns:
+        Sorted dir prefixes (relative to ``raw/``) to pull.
+    """
+    dirs: set[str] = set()
+    for item in objects:
+        path = item.path if isinstance(item, RemoteObject) else item
+        parts = Path(path).parts
+        if len(parts) < 3 or parts[0] != "understat":
+            continue
+        if any(part.startswith(".") for part in parts):
+            continue
+        season_part, match_part = parts[1], parts[2]
+        match = _UNDERSTAT_MATCH_RE.fullmatch(match_part)
+        if not season_part.startswith("season=") or match is None:
+            continue
+        key = (season_part.removeprefix("season="), int(match.group(1)))
+        if key not in staged:
+            dirs.add("/".join(parts[:3]))
+    return sorted(dirs)
+
+
+def staged_understat_matches(data_dir: Path, build_id: str) -> set[tuple[str, int]]:
+    """``(season, match_id)`` pairs in a local build's ``understat_player_matches``.
+
+    Returns an empty set when the build manifest is not local or the build
+    has no Understat rows (then every listed match dir is pulled).
+    """
+    try:
+        manifest = load_build_manifest(data_dir, build_id)
+    except FileNotFoundError:
+        return set()
+    entry = manifest.tables.get(_UNDERSTAT_MATCH_TABLE)
+    if entry is None:
+        return set()
+    path = table_sha_path(data_dir, _UNDERSTAT_MATCH_TABLE, entry.sha)
+    if not path.is_file():
+        return set()
+    frame = pl.read_parquet(path, columns=["season", "match_id"]).unique()
+    return {(str(season), int(match_id)) for season, match_id in frame.iter_rows()}
+
+
+def prior_staging_version(data_dir: Path, build_id: str) -> int | None:
+    """``staging_version`` of a local build manifest, or ``None`` if absent."""
+    try:
+        return load_build_manifest(data_dir, build_id).staging_version
+    except FileNotFoundError:
+        return None
+
+
+def _staging_changed(data_dir: Path, build_id: str) -> bool:
+    """True (and WARN) when the pointer build used other staging transforms.
+
+    A missing local manifest is not a change: the caller's existing handling
+    (``OfficialPullError`` / parity "manifest is missing") applies.
+    """
+    prior = prior_staging_version(data_dir, build_id)
+    if prior is None or prior == STAGING_VERSION:
+        return False
+    logger.warning(
+        "curate: pointer build %s has staging_version=%d, code has %d; "
+        "full restage of raw/ without parity",
+        build_id,
+        prior,
+        STAGING_VERSION,
+    )
+    return True
 
 
 def pull_capture_dirs(
@@ -331,9 +453,10 @@ def _log_source_counts(
 ) -> dict[str, tuple[int, int, int]]:
     """INFO per raw source: listed objects, ``captured_at`` matches, dirs pulled.
 
-    A source that lists objects but matches none (``football_data`` uses
-    ``captured_at=YYYY-MM-DD``; understat match files have no ``captured_at``
-    folder) can never be picked up incrementally; the zero is visible here.
+    A source that lists objects but matches none can never be picked up by
+    ``capture_dirs_after``; the zero is visible here. Understat match files
+    have no ``captured_at`` folder and are picked up by
+    ``understat_match_dirs_missing`` instead (counted under ``pulled``).
 
     Returns:
         ``{source: (listed, matched, pulled)}`` for every raw source.
@@ -344,7 +467,7 @@ def _log_source_counts(
         parts = Path(obj.path).parts
         source = parts[0] if parts else ""
         listed[source] += 1
-        if any(_CAPTURED_AT_RE.fullmatch(part) for part in parts):
+        if any(capture_stamp(part) is not None for part in parts):
             matched[source] += 1
     pulled_by: Counter[str] = Counter(Path(rel).parts[0] for rel in pulled)
     counts: dict[str, tuple[int, int, int]] = {}
@@ -389,16 +512,20 @@ def missing_required_tables(manifest: BuildManifest) -> list[str]:
 def _side_ingest(
     store: DataStore, raw_root: Path, *, until: datetime | None = None
 ) -> None:
-    """Stage vaastav / understat / api-football from whatever raw is local.
+    """Stage vaastav / understat / api-football / football-data from local raw.
 
-    ``until`` bounds only the vaastav capture choice; understat / api-football
-    ingest has no capture bound (no live raw for them yet, so no parity effect).
+    ``until`` bounds the vaastav capture choice and the football_data
+    ``captured_at`` day (a day counts when it starts on or before ``until``).
+    understat / api-football ingest has no capture bound. football_data runs
+    last so its ``fixture_id`` join sees fixtures staged by vaastav and fpl_api.
     """
     import_available(store, store.root, until=until)
     player_keys, team_keys = load_id_maps(default_id_maps_path())
     ingest_understat(store, raw_root, player_keys, team_keys)
     af_players, af_teams = load_api_football_id_maps(api_football_id_maps_path())
     ingest_api_football(store, raw_root, af_players, af_teams)
+    fd_teams = load_team_names(football_data_team_map_path())
+    ingest_football_data(store, raw_root, fd_teams, until=until)
 
 
 def _stage_derived(store: DataStore) -> None:
@@ -591,32 +718,55 @@ def _run_incremental(
             "(FPLT_DATA_BUCKET + R2 credentials)"
         )
 
+    restage = False
+    new_dirs: list[str] = []
     with timed_phase("remote/pull", log=True):
         with timed_phase("remote/pull previous build", log=True, record=False):
             pull_quarantine(root, cfg)
             pull_build(root, data_remote, previous.build_id)
-        with timed_phase("remote/lsjson", log=True, record=False):
-            objects = _list_live_raw(data_remote)
-            logger.info("curate: listed %d live raw objects", len(objects))
-        new_dirs = capture_dirs_after(objects, previous.raw_cutoff)
-        _log_source_counts(objects, new_dirs)
-        if not new_dirs:
-            logger.info(
-                "curate: no raw captures after raw_cutoff=%s; unchanged",
-                previous.raw_cutoff.isoformat(),
+        restage = _staging_changed(root, previous.build_id)
+        if not restage:
+            with timed_phase("remote/lsjson", log=True, record=False):
+                objects = _list_live_raw(data_remote)
+                logger.info("curate: listed %d live raw objects", len(objects))
+            new_dirs = sorted(
+                {
+                    *capture_dirs_after(objects, previous.raw_cutoff),
+                    *understat_match_dirs_missing(
+                        objects, staged_understat_matches(root, previous.build_id)
+                    ),
+                }
             )
-            return CurateResult(
-                manifest=None,
-                pointer=previous,
-                pointer_updated=False,
-                full=False,
-                new_capture_dirs=(),
-                skipped_no_new=True,
-                parity_ok=None,
-            )
-        with timed_phase("remote/pull capture dirs", log=True, record=False):
-            logger.info("curate: pulling %d capture dirs", len(new_dirs))
-            pull_capture_dirs(root, data_remote, new_dirs)
+            _log_source_counts(objects, new_dirs)
+            if not new_dirs:
+                logger.info(
+                    "curate: no raw captures after raw_cutoff=%s; unchanged",
+                    previous.raw_cutoff.isoformat(),
+                )
+                return CurateResult(
+                    manifest=None,
+                    pointer=previous,
+                    pointer_updated=False,
+                    full=False,
+                    new_capture_dirs=(),
+                    skipped_no_new=True,
+                    parity_ok=None,
+                )
+            with timed_phase("remote/pull capture dirs", log=True, record=False):
+                logger.info("curate: pulling %d capture dirs", len(new_dirs))
+                pull_capture_dirs(root, data_remote, new_dirs)
+    if restage:
+        # Hydrating would mix tables staged by the old transforms with new
+        # captures staged by the new ones; restage all of raw/ instead.
+        return _run_full(
+            root,
+            cfg=cfg,
+            source=source,
+            code_sha=code_sha,
+            push_remote=push_remote,
+            data_remote=data_remote,
+            notify_parity=notify_parity,
+        )
 
     clear_staged(root)
     with timed_phase("curate/hydrate", log=True):
@@ -692,6 +842,11 @@ def _run_full(
                         previous.build_id,
                     )
                     previous = None
+
+    if previous is not None and _staging_changed(root, previous.build_id):
+        # Parity only holds between builds of the same staging transforms, and
+        # the pointer's cutoff must not bound a restage (#345 bootstrap rule).
+        previous = None
 
     with timed_phase("remote/pull", log=True):
         pull_quarantine(root, cfg)

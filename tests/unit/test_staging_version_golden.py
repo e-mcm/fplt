@@ -26,6 +26,8 @@ _SEASON = "2024-25"
 # entries so history of intentional bumps stays auditable.
 _GOLDEN: dict[int, str] = {
     1: "98486842a59fb2163a17a79270f7c2070984c5c3969f509f7c01477aeeba7c6d",
+    # 2: curate stages football_data ``match_odds`` (A0); restage on upgrade.
+    2: "a8d12eda5c4289530e2f47b040a81d3b076de575d55f56796217a608909bafa0",
 }
 
 

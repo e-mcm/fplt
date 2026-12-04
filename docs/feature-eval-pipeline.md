@@ -482,7 +482,7 @@ A model change that wants the close on the fixtures being predicted sets `use_cl
 
 ## 8. Preflight: fail vs warn
 
-Exit `2` on fail, before any fit. Exit `1` later only for a coverage `drop` or a decisions mean-PPG gate. Exit `0` for `inconclusive`, `tune`, and `keep`.
+Exit `2` on fail, before any fit. Exit `1` later only for a coverage `drop`, an `inert` stop ([`eval-protocol.md`](eval-protocol.md) §2.5), or a decisions mean-PPG gate. Exit `0` for `inconclusive`, `tune`, and `keep`.
 
 **Fail**
 
@@ -503,7 +503,7 @@ Exit `2` on fail, before any fit. Exit `1` later only for a coverage `drop` or a
 | `kind: environment` and the lockfiles are identical | No contrast |
 | `kind: environment` and a changed **direct** dependency is missing from `change.packages` | The diff is a story |
 | `kind: refactor` and the specs or the lockfile differ | Not a refactor |
-| `extends` target missing, or a chain deeper than one | Unresolvable fork |
+| `extends` target missing anywhere on the chain, or an `extends` cycle | Unresolvable fork |
 | Effective diff of the resolved specs ≠ `change.diff` | The diff is a story. Applies once `extends` exists (P1.5) |
 | Dirty tree without `--allow-dirty` | Not reproducible |
 | Cached ledger whose stored key ≠ the key just computed | Stale cache (P2.5) |
@@ -619,14 +619,14 @@ Player metrics stay on per-GW win counts, mean xPts versus mean actual, and posi
 9. Component deltas, when that suite ran.
 10. `decisions: not run` when the suite is off. This is a complete promo for data and config.
 11. Equivalence only: predictions compared, count beyond tolerance, max absolute diff, top 10 offenders.
-12. Call (`keep` / `tune` / `drop` / `inconclusive`) and one paragraph. Improvement P2 may only emit `drop` (coverage or a leak) or `inconclusive`. Equivalence uses §3.2.
+12. Call (`keep` / `tune` / `drop` / `inconclusive` / `inert`) and one paragraph. Improvement P2 may only emit `drop` (coverage or a leak), `inert` (arms cannot differ) or `inconclusive`. Equivalence uses §3.2.
 
 ---
 
 ## 10. Keep / drop until FDB-73
 
 1. Preflight fail → exit 2. No recommendation file required.
-2. Coverage under `min_coverage` → `drop`, unless `allow_low_coverage` (then `inconclusive`).
+2. Coverage exactly 0, or control and treatment predictions identical (sampled-GW pre-check, then the full window) → `inert` before any statistics ([`eval-protocol.md`](eval-protocol.md) §2.5). Coverage under `min_coverage` → `drop`, unless `allow_low_coverage` (then `inconclusive`; coverage 0 is then not `inert`).
 3. Otherwise P2 writes **`inconclusive`** and the delta table. It does not apply `keep_if`.
 4. **Written** `keep` / `tune` / `drop` for improvement levers follows the interim rule in [`eval-protocol.md`](eval-protocol.md) §2 (non-overlapping confirmation window, SPA/MCS budget, RMSE headline). Auto-verdict stays `inconclusive` until numeric `keep_if` lands. Defcon-rate and within-horizon price keeps are **provisional** under that protocol.
 5. Decisions mean-PPG above `max_mean_ppg` → `drop`, and only when that suite ran.
@@ -835,7 +835,7 @@ BAKEOFF  ≥3 ModelSpecs, shared window; SPA/MCS + RMSE rank (MAE secondary). No
 | `audit.json`, not MLflow | Git SHA, lockfile hash, data hashes, resolved spec, folds, wall-clock, peak RSS. `--allow-dirty` forces `inconclusive`. |
 | Next odds model is the history rating prior | W7: raw closing 1X2 RPS 0.366, DC 0.334, odds-Poisson 0.363. The landed λ blend only sees the fixtures passed to `predict`. |
 | Equivalence is a second verdict | Identical predictions adopt a lockfile or a refactor. An interval entirely on the bad side pins the old one. Improvement levers do not use this `keep`. |
-| `extends`, one parent | The off-forks are full copies today. Deep-merge, then pydantic. Hash-check the migration. |
+| `extends` (one parent at first; chains since B3b) | The off-forks were full copies. Deep-merge, then pydantic. Hash-check the migration. Multi-level chains resolve parent-first; cycles are rejected. |
 | Paired seeds do not change `seed_for` | The production stream includes `model_id`. The eval stream does not. |
 | `statsmodels` and `arch` for intervals | Diebold–Mariano / Giacomini–White and a stationary bootstrap. Not a runner and not a metric store. |
 | P2 emits `inconclusive` unless coverage drops | W9 MAE-only keep would have been the wrong call. Equivalence is the exception in §3.2. |
@@ -853,7 +853,7 @@ The Hydra / MLflow / new-`src/fpl` draft is discarded. The follow-up ("one chang
 Taken:
 
 - Equivalence kinds and the three-step verdict (§3.2).
-- `extends` / `overrides`, one parent (P1.5).
+- `extends` / `overrides` (P1.5; one parent at first, multi-level chains with cycle detection since B3b).
 - Ledger split and a content-addressed parquet cache (P2.5).
 - Diebold–Mariano / Giacomini–White and a stationary bootstrap, via `statsmodels` and `arch`. SPA and MCS when several arms share a window.
 - The history rating prior (§5.1). Checked against the code: `market_prior_strength` blends λ only for the fixtures passed to `predict`. `fit` never reads `match_odds`.

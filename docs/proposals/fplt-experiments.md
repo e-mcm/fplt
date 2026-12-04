@@ -74,7 +74,7 @@ What makes these cheap and clean:
 - **Interaction caveat.** Some components read others: involvement normalises within the team, lineup multipliers (model-03) read minutes. The cache key must include upstream component hashes where there is a dependency, so the graph is explicit, not assumed.
 - **Measurement:**
   - at the component stage: the channel scorecard from eval-01 (Brier, RPS, calibration), both on the model's own minutes and on the minutes actually played;
-  - downstream: player-fixture RMSE and haul Brier, then season points and attainable share on the decision board.
+  - downstream: player-fixture RMSE and haul Brier / log loss, top-decile haul calibration (`haul_top_decile_gap`) and the captain-regret proxy (`captain_regret`; paired intervals when an EvalSpec names them in `keep_if.prediction_any`, e.g. `match_conditioned_other_ab`, developed on 2024-25), then season points and attainable share on the decision board.
 
   Short-circuit rule: if the component-level gate fails clearly, skip the season stage.
 
@@ -90,7 +90,7 @@ What makes these cheap and clean:
 | 6 | Data degradation | data | season | none (sensitivity) | run without Understat: how much do we lose if it disappears? |
 | 7 | Value of information (oracle) | component | season | none (upper bound) | perfect minutes / penalty taker / scoreline (eval-02) |
 | 8 | Training configuration | model | component → season | superiority | window length, time-decay ξ, refit cadence, pooled seasons, prior strength |
-| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(played) / P(≥60) fitted on prior seasons (`isotonic_minutes`, EvalSpec `minutes_isotonic_ab`: dev 2024-25, confirm 2025-26 holdout); shrink xPts toward the position mean |
+| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(played) / P(≥60) fitted on prior seasons (`isotonic_minutes`, EvalSpec `minutes_isotonic_ab`: dev 2024-25, confirm 2025-26 holdout); shrink xPts toward the position mean; mean-anchored simulation (`dc_layered_anchored_v1` vs `dc_layered_v4_native`, `configs/evals/anchored_mean_ab.yaml`, model-review A1a) |
 | 10 | Ensemble / combination | prediction | prediction → season | superiority | `forecast_combine` weights; model averaging |
 | 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty |
 | 12 | Planner | planner | plan → season | superiority | horizon {3,5,7,9}; decay; pool size; robust vs mean objective; MIP gap |
