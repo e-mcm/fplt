@@ -34,7 +34,11 @@ def test_scheduled_and_manual_only() -> None:
 def test_least_privilege_and_lab_read_only() -> None:
     assert _DOC["permissions"] == {"contents": "read"}
     job = _job()
-    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert job["permissions"] == {
+        "contents": "write",
+        "pull-requests": "write",
+        "actions": "write",
+    }
     assert job["environment"] == "r2"
     assert job["timeout-minutes"] <= 15
     checkout = job["steps"][0]
@@ -51,7 +55,10 @@ def test_sync_then_pr_on_a_bot_branch() -> None:
     diff = runs.index('git diff --quiet -- "$REGISTER"')
     branch = runs.index('branch="bot/register-sync-${GITHUB_RUN_ID}"')
     pr = runs.index('"repos/${GITHUB_REPOSITORY}/pulls"')
-    assert sync < diff < branch < pr
+    ci = runs.index('gh workflow run ci.yml --ref "$branch"')
+    assert sync < diff < branch < pr < ci
+    # Bot PRs get no pull_request run; the body says how CI starts.
+    assert "CI does not start on its own for a bot PR" in runs
     assert "-f base=main" in runs
     assert "::warning::" in runs  # PR creation may be disabled for Actions
     for step in _job()["steps"]:

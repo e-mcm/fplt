@@ -89,7 +89,11 @@ def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
     job = _DOC["jobs"]["challenger"]
     assert job["needs"] == "run"
     assert job["if"] == "needs.run.outputs.mint_name != ''"
-    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert job["permissions"] == {
+        "contents": "write",
+        "pull-requests": "write",
+        "actions": "write",
+    }
     assert "environment" not in job  # no R2 secrets
     assert job["timeout-minutes"] <= 15
     checkout = job["steps"][0]
@@ -102,7 +106,8 @@ def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
     body = runs.index("--verdict keep --body-out")
     guard = runs.index("mint changed unexpected files")
     pr = runs.index('"repos/${GITHUB_REPOSITORY}/pulls"')
-    assert mint < body < guard < pr
+    ci = runs.index('gh workflow run ci.yml --ref "$branch"')
+    assert mint < body < guard < pr < ci
     assert "-f base=main" in runs
     assert "git push" not in runs
     for step in job["steps"]:

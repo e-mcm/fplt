@@ -124,6 +124,8 @@ def test_pr_title_and_body_never_edit_production() -> None:
         "role: candidate, squad_mode: virtual}\n"
     ) in body
     assert "\npromote-eval-run: exp_1\n" in body
+    assert "CI does not start on its own for this bot PR" in body
+    assert "dispatched `ci.yml` on this branch" in body
 
 
 def test_planned_name_mints_cleanly(tmp_path: Path) -> None:

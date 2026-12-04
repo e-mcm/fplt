@@ -115,6 +115,11 @@ def keep_mint_pr_body(plan: KeepMintPlan) -> str:
         f"promote-eval-run: {plan.experiment_id}\n\n"
         "Promotion to primary stays a separate owner PR after "
         "`loop.promotion_min_weeks` of non-negative paired difference.\n\n"
+        "CI does not start on its own for this bot PR (events from "
+        "`GITHUB_TOKEN` trigger no `pull_request` run). The job dispatched "
+        "`ci.yml` on this branch, so its checks show on the PR head; if they "
+        "are missing, run `ci.yml` on this branch by hand or push a commit "
+        "to it.\n\n"
         "Opened by `experiment.yml` (B4 step 5).\n"
     )
 
