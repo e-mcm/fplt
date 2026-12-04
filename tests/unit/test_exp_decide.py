@@ -23,6 +23,7 @@ from fplt.backtest.exp_decide import (
     GATE_SOURCE,
     ExpDecision,
     PerUnitDecisionScorer,
+    all_arms_untested,
     decide_experiment,
     frozen_eval_gate,
     holdout_touch_count,
@@ -504,3 +505,62 @@ def test_gate_holdout_overlap_is_inconclusive(tmp_path: Path) -> None:
     assert (out.label, out.stopped_at) == ("inconclusive", "stage2")
     assert "overlaps" in out.reason
     assert fake.holdout_calls == []
+
+
+def _insufficient_screen(*, mixed: bool = False) -> pl.DataFrame:
+    screen = _screen([]).with_columns(
+        pl.when(pl.col("arm") == "other")
+        .then(pl.lit("stage1_fail" if mixed else "stage1_insufficient_gws"))
+        .otherwise(pl.lit("stage1_insufficient_gws"))
+        .alias("stop_reason"),
+        pl.lit(None, dtype=pl.Float64).alias("stage1_p"),
+    )
+    control = screen.head(1).with_columns(
+        pl.lit("control").alias("arm"), pl.lit("control").alias("stop_reason")
+    )
+    return pl.concat([control, screen])
+
+
+def test_all_arms_untested_rules() -> None:
+    assert all_arms_untested(_insufficient_screen())
+    assert not all_arms_untested(_insufficient_screen(mixed=True))
+    assert not all_arms_untested(_screen([]))
+    assert not all_arms_untested(
+        _insufficient_screen().filter(pl.col("arm") == "control")
+    )
+    assert not all_arms_untested(_screen([]).clear())
+
+
+def test_all_arms_insufficient_is_inconclusive_not_revert(tmp_path: Path) -> None:
+    """Regression: a window too short to test any arm must not revert the lever."""
+    scorer = _setup(tmp_path, {("treatment", "holdout"): _series(1.0)})
+    out = decide_experiment(
+        tmp_path,
+        _EXP,
+        _insufficient_screen(),
+        scorer,
+        loop=LoopConfig(max_holdout_touches=1, stage1_min_gws=8),
+        computed_at=_TS,
+    )
+    assert out.label == "inconclusive"
+    assert out.stopped_at == "stage1"
+    assert "fewer than loop.stage1_min_gws (8)" in out.reason
+    assert holdout_touch_count(tmp_path, "2025-26") == 0
+    verdict = ExperimentVerdict.model_validate_json(
+        (_results(tmp_path) / "verdict.json").read_text()
+    )
+    assert verdict.overall == "inconclusive"
+
+
+def test_some_arms_failing_stage1_still_reverts(tmp_path: Path) -> None:
+    scorer = _setup(tmp_path, {("treatment", "holdout"): _series(1.0)})
+    out = decide_experiment(
+        tmp_path,
+        _EXP,
+        _insufficient_screen(mixed=True),
+        scorer,
+        loop=LoopConfig(max_holdout_touches=1),
+        computed_at=_TS,
+    )
+    assert out.label == "revert"
+    assert out.reason == "no stage-1 survivors"

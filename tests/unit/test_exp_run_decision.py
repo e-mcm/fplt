@@ -158,7 +158,9 @@ def test_no_survivors_simulates_nothing_and_writes_no_per_unit(
     monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
     outcome = decide_and_summarise(data_dir, _with_survivor(result, selected=False))
     assert outcome is not None
-    assert outcome.reason == "no stage-1 survivors"
+    # The builder window is one GW, so no arm was testable: inconclusive.
+    assert outcome.label == "inconclusive"
+    assert "loop.stage1_min_gws" in outcome.reason
     assert sim.calls == []
     results = experiment_dir(data_dir, result.experiment_id) / "results"
     assert not (results / "per_unit.parquet").exists()
