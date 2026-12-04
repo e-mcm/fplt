@@ -10,7 +10,8 @@ PR. Do not change library code, scoring rules, production lines, or data.
 ## Inputs
 
 0. **Context pack (read first):** `context.md` / `context.json` next to `brief.json` in the
-   GW's post-GW run (`fplt loop context --season S --gw N`; pulled with
+   GW's post-GW run (written by every post-GW run; `fplt loop context --season S --gw N`
+   backfills an older run; pulled with
    `fplt data pull --experiments`). It carries the resolved primary pipeline and
    its patchable dotted paths, season-to-date scores and calibration, the line
    comparison, miss clusters, the brief, register attempts and recent verdicts,

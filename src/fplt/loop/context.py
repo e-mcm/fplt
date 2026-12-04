@@ -210,6 +210,74 @@ def write_context(dest: Path, ctx: LoopContext) -> tuple[Path, Path]:
     return json_path, md_path
 
 
+def write_post_gw_context(
+    writer: Any,
+    data_dir: Path,
+    *,
+    season: str,
+    gw: int,
+    pipeline: PipelineSpec | None,
+    forecast_score_agg: pl.DataFrame | None,
+    line_comparison: pl.DataFrame | None,
+    biggest_misses: pl.DataFrame | None,
+    brief: LoopBrief | None,
+    config: LoopConfig | None = None,
+    register_path: Path | None = None,
+    now: datetime | None = None,
+) -> LoopContext | None:
+    """Build the context pack inside an open post-GW ``RunWriter`` (B4).
+
+    Closes the first manual link of the research loop: every post-GW run now
+    carries ``context.json`` / ``context.md`` beside ``brief.json``, so the
+    proposer reads it from the pushed run instead of someone running
+    ``fplt loop context`` by hand. Same content as that command.
+
+    Non-fatal by design: the scorecard, brief and push matter more than the
+    pack, so any failure is logged as a WARNING and ``None`` is returned.
+
+    Args:
+        writer: Open ``RunWriter`` of the post-GW analysis run.
+        data_dir: Local data root (``status/experiments/budget.json``).
+        season: Season key.
+        gw: Gameweek.
+        pipeline: Primary production pipeline (``None`` omits that section).
+        forecast_score_agg: ``ForecastScoreAggSchema`` frame.
+        line_comparison: ``LineComparisonSchema`` frame.
+        biggest_misses: ``PostGwBiggestMissSchema`` frame.
+        brief: This GW's ``LoopBrief``.
+        config: Loop caps override.
+        register_path: Idea register override.
+        now: Clock override for the budget week.
+
+    Returns:
+        The written ``LoopContext``, or ``None`` when building or writing
+        it failed.
+    """
+    try:
+        ctx = build_context(
+            season=season,
+            gw=gw,
+            config=config,
+            run_id=writer.run_id,
+            pipeline=pipeline,
+            forecast_score_agg=forecast_score_agg,
+            line_comparison=line_comparison,
+            biggest_misses=biggest_misses,
+            brief=brief,
+            register_path=register_path,
+            budget_path=data_dir / _BUDGET_RELPATH,
+            now=now,
+        )
+        writer.write_text("context.json", _dumps(ctx) + "\n")
+        writer.write_text("context.md", format_context_md(ctx))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        # pydantic ValidationError is a ValueError.
+        logger.warning("post_gw: context pack skipped for %s GW%s: %s", season, gw, exc)
+        return None
+    logger.info("post_gw: context pack written for %s GW%s", season, gw)
+    return ctx
+
+
 def run_loop_context(
     data_dir: Path,
     *,
