@@ -18,6 +18,7 @@ from fplt.backtest.live_percentile import equivalent_percentile
 from fplt.data.overall_rank import OverallRankSnapshot
 from fplt.optimise.attainable import component_regret
 from fplt.optimise.realised import score_gameweek
+from fplt.optimise.sanity import check_team_gw_points
 from fplt.schemas.weekly_report import WeeklyDecisionScoreSchema
 
 GwKind = Literal["normal", "blank", "double"]
@@ -326,6 +327,10 @@ def score_gameweeks(
 
     Returns:
         Validated weekly score rows sorted by ``model_id``, ``gw``.
+
+    Raises:
+        OutputSanityError: ``realised_points`` or ``hindsight_best`` is above
+            ``max_team_gw_points`` (``fplt.optimise.sanity``).
     """
     if decisions.is_empty():
         return _empty_scores()
@@ -353,6 +358,7 @@ def score_gameweeks(
     if not rows:
         return _empty_scores()
     frame = pl.DataFrame(rows).sort("model_id", "gw")
+    check_team_gw_points(frame, ["realised_points", "hindsight_best"])
     return WeeklyDecisionScoreSchema.validate(frame)  # type: ignore[return-value]
 
 

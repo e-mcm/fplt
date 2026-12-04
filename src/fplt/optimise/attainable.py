@@ -44,6 +44,7 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.plan import plan_squad
 from fplt.optimise.realised import score_gameweek, summarise_decisions
+from fplt.optimise.sanity import check_player_gw_actuals
 from fplt.optimise.squad import select_squad
 from fplt.optimise.state import (
     ChipInventory,
@@ -250,6 +251,10 @@ def actuals_from_staged(store: DataStore, season: str) -> pl.DataFrame:
 
     Returns:
         ``gw``, ``player_key``, ``actual_pts``, ``actual_minutes``.
+
+    Raises:
+        OutputSanityError: A player–GW total is outside the loose bounds of
+            ``fplt.optimise.sanity.check_player_gw_actuals``.
     """
     empty = pl.DataFrame(
         schema={
@@ -266,7 +271,7 @@ def actuals_from_staged(store: DataStore, season: str) -> pl.DataFrame:
     if chosen.is_empty():
         return empty
     # Live captures restage each played fixture; sum one row per appearance.
-    return (
+    actuals = (
         unique_appearances(chosen)
         .group_by("gw", "player_key")
         .agg(
@@ -275,6 +280,8 @@ def actuals_from_staged(store: DataStore, season: str) -> pl.DataFrame:
         )
         .select("gw", "player_key", "actual_pts", "actual_minutes")
     )
+    check_player_gw_actuals(actuals, season)
+    return actuals
 
 
 def simulate_hindsight_oracle(
