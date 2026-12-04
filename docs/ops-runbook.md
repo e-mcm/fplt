@@ -208,6 +208,16 @@ Idempotent: a rerun must not double-notify.
 Governance: production ModelSpecs are immutable; a change needs a new spec
 name plus a linked promote-eval `run_id`.
 
+### Model health
+
+| | |
+|---|---|
+| **Means** | `fplt model-health` (B7) found the production model worse than a configured challenger (default `lgbm_direct_v2`, `ep_next_v1`, `archive:ep_next`). The season-to-date paired squared-error gap sat beyond `k` standard errors for `m` consecutive scored gameweeks (defaults 3 and 4). It alerts once per episode (`alerts_sent.json` next to the reports). Alert only: no auto model switch. |
+| **Urgency** | **Warning.** A standing regression, not an outage. Look before the next `prod` move. |
+| **Fix** | `uv run fplt model-health --season <s>`, then read `status/model_health/season=<s>/summary.md` (per-GW gap, calibration by position). Act through a promote-eval / experiment, never by editing `configs/ops/production.yaml` directly. |
+
+Settings: `configs/ops/model_health.yaml`. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
+
 ### ops-10: Status
 
 | | |
