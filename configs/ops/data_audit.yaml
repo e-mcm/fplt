@@ -27,7 +27,8 @@ copies:
   gameweeks: {warn: 30, fail: 60}
   fixtures: {warn: 30, fail: 60}
   player_status: {warn: 30, fail: 60}
-  # One row per event_live capture: <= 1 per 24h post-#619, 96 with the bug.
+  # One row per event_live capture that changed a value: staging collapses
+  # unchanged copies since STAGING_VERSION 3 (D2); 96/day with the #609 bug.
   player_fixture_stats: {warn: 2, fail: 4}
 
 # Capture rate, from distinct fpl_api available_at stamps per UTC day in the

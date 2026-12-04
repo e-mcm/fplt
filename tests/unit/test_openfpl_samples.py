@@ -15,7 +15,7 @@ from fplt.models.external.openfpl_samples import (
     build_openfpl_features,
 )
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import build_league, uncollapsed_writes
 
 _AS_OF = GWKey("2024-25", 2)
 
@@ -214,13 +214,14 @@ def test_build_features_unique_appearances_counts_each_match_once(tmp_path) -> N
     latest = store.read("player_fixture_stats").filter(
         (pl.col("player_key") == 100) & (pl.col("total_points") == 8)
     )
-    for i in range(1, 6):
-        store.write(
-            "player_fixture_stats",
-            latest.with_columns(
-                (pl.col("available_at") + timedelta(hours=i)).alias("available_at")
-            ),
-        )
+    with uncollapsed_writes():  # pre-D2 restaged copies
+        for i in range(1, 6):
+            store.write(
+                "player_fixture_stats",
+                latest.with_columns(
+                    (pl.col("available_at") + timedelta(hours=i)).alias("available_at")
+                ),
+            )
     view = PITData(store).view(GWKey("2024-25", 2))
     request = pl.DataFrame(
         {"season": ["2024-25"], "gw": [2], "player_key": [100], "fixture_id": [2]}
