@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from fplt.backtest.intervals import (
+    HAUL_INTERVAL_METRICS,
     equivalence_drop_from_intervals,
     interval_entirely_bad,
     intervals_for_pair,
@@ -380,3 +381,81 @@ def test_mean_num_non_numeric_fallback() -> None:
     from fplt.backtest.intervals import _mean_num
 
     assert _mean_num(pl.Series([None, None])) == 0.0
+
+
+def _haul_ledger() -> pl.DataFrame:
+    rows: list[dict[str, object]] = []
+    # GW1: model picks player 1 (xpts 6, scores 2); best realised is 12.
+    # GW2: model picks player 3 (xpts 7, scores 14) = best → no regret.
+    for gw, key, xpts, actual, p_haul in (
+        (1, 1, 6.0, 2, 0.2),
+        (1, 2, 3.0, 12, 0.05),
+        (2, 3, 7.0, 14, 0.5),
+        (2, 4, 2.0, 1, None),
+    ):
+        rows.append(
+            {
+                "model_id": "m",
+                "target_season": "2024-25",
+                "target_gw": gw,
+                "horizon": 1,
+                "player_key": key,
+                "position": "MID",
+                "xpts": xpts,
+                "p_haul": p_haul,
+                "actual_pts": actual,
+            }
+        )
+    return pl.DataFrame(rows)
+
+
+def test_captain_regret_per_gw() -> None:
+    losses = per_gw_losses(_haul_ledger(), model_id="m", metric="captain_regret")
+    assert losses["loss"].to_list() == [10.0, 0.0]
+
+
+def test_captain_regret_ties_break_on_player_key() -> None:
+    ledger = pl.DataFrame(
+        {
+            "model_id": ["m", "m"],
+            "target_season": ["2024-25", "2024-25"],
+            "target_gw": [1, 1],
+            "horizon": [1, 1],
+            "player_key": [9, 4],
+            "position": ["MID", "MID"],
+            "xpts": [5.0, 5.0],
+            "p_haul": [0.1, 0.1],
+            "actual_pts": [10, 3],
+        }
+    )
+    # Equal xPts → lower player_key (4, 3 pts) is the pick → regret 7.
+    losses = per_gw_losses(ledger, model_id="m", metric="captain_regret")
+    assert losses["loss"].to_list() == [7.0]
+
+
+def test_log_haul_per_gw_skips_null_probs() -> None:
+    import math
+
+    losses = per_gw_losses(_haul_ledger(), model_id="m", metric="log_haul")
+    gw1 = -(math.log(1 - 0.2) + math.log(0.05)) / 2
+    gw2 = -math.log(0.5)
+    assert losses["loss"].to_list() == pytest.approx([gw1, gw2])
+    none = _haul_ledger().with_columns(pl.lit(None, dtype=pl.Float64).alias("p_haul"))
+    assert per_gw_losses(none, model_id="m", metric="log_haul").is_empty()
+
+
+def test_haul_metrics_run_through_intervals_for_pair() -> None:
+    control = _haul_ledger()
+    treatment = control.with_columns(
+        pl.lit("t").alias("model_id"), (pl.col("p_haul") * 0.5).alias("p_haul")
+    )
+    intervals = intervals_for_pair(
+        pl.concat([control, treatment]),
+        control_id="m",
+        treatment_id="t",
+        metrics=HAUL_INTERVAL_METRICS,
+        bootstrap_reps=50,
+    )
+    assert [item.metric for item in intervals] == list(HAUL_INTERVAL_METRICS)
+    regret = next(item for item in intervals if item.metric == "captain_regret")
+    assert regret.mean == pytest.approx(0.0)

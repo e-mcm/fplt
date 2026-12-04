@@ -48,6 +48,7 @@ from fplt.backtest.promote_eval import (
     execute_promote_eval,
     format_plan,
     git_is_dirty,
+    haul_interval_metrics,
     is_effectively_on,
     is_n_sims_lever,
     is_scoreline_lever,
@@ -3534,6 +3535,105 @@ def test_prediction_deltas_early_exits_and_happy_path(tmp_path: Path) -> None:
         )
         == {}
     )
+
+
+def test_prediction_deltas_haul_gap_regret_and_haul_intervals(
+    tmp_path: Path,
+) -> None:
+    """A3a: top-decile haul gap, captain regret and opt-in haul intervals."""
+    control_spec = ModelSpec(name="c", kind="dc_layered", params={"tag": "c"})
+    treatment_spec = ModelSpec(name="t", kind="dc_layered", params={"tag": "t"})
+    cid, tid = control_spec.model_id, treatment_spec.model_id
+    runs = (
+        CompareRun(model_name="c", mode="walk_forward", spec=control_spec),
+        CompareRun(model_name="t", mode="walk_forward", spec=treatment_spec),
+    )
+    summary = pl.DataFrame(
+        {
+            "model_name": ["c", "t"],
+            "mode": ["walk_forward", "walk_forward"],
+            "horizon": [1, 1],
+            "rmse": [1.2, 1.1],
+            "brier_haul": [0.05, 0.04],
+            "log_haul": [0.2, 0.18],
+        }
+    )
+    calibration = pl.DataFrame(
+        {
+            "model_id": [cid, tid],
+            "horizon": [1, 1],
+            "target_season": ["2024-25", "2024-25"],
+            "event": ["haul", "haul"],
+            "slice_kind": ["xpts_decile", "xpts_decile"],
+            "slice_value": ["10", "10"],
+            "n": [100, 100],
+            "mean_p": [0.05, 0.08],
+            "mean_y": [0.09, 0.09],
+            "brier": [0.0, 0.0],
+        }
+    )
+    compare = CompareResult(
+        season="2024-25",
+        test_from_gw=1,
+        test_to_gw=2,
+        fit_gw=1,
+        seasons_back=4,
+        modes=("walk_forward",),
+        runs=runs,
+        summary=summary,
+        detail=pl.DataFrame(),
+        output_dir=tmp_path,
+        calibration=calibration,
+    )
+    rows = []
+    for model_id, picks in ((cid, (2, 14)), (tid, (12, 14))):
+        for gw, chosen_pts in zip((1, 2), picks, strict=True):
+            for key, xpts, pts in ((1, 6.0, chosen_pts), (2, 3.0, 12)):
+                rows.append(
+                    {
+                        "model_id": model_id,
+                        "actual_pts": float(pts),
+                        "xpts": xpts,
+                        "p_haul": 0.1,
+                        "target_season": "2024-25",
+                        "target_gw": gw,
+                        "horizon": 1,
+                        "position": "MID",
+                        "player_key": key,
+                    }
+                )
+    scored = pl.DataFrame(rows)
+    with (
+        patch("fplt.backtest.promote_eval.read_predictions", return_value=scored),
+        patch(
+            "fplt.backtest.promote_eval.filter_decision_pool",
+            side_effect=lambda frame, store: frame,
+        ),
+    ):
+        deltas = _prediction_deltas(
+            compare,
+            "c",
+            "t",
+            data_dir=tmp_path,
+            haul_metrics=("brier_haul", "captain_regret"),
+        )
+    assert deltas["brier_haul"] == pytest.approx(0.01)
+    assert deltas["log_haul"] == pytest.approx(0.02)
+    # |0.05 - 0.09| - |0.08 - 0.09| = 0.03 (treatment better > 0).
+    assert deltas["haul_top_decile_gap"] == pytest.approx(0.03)
+    # Control regret GW1 = 12 - 2 = 10, GW2 = 0; treatment 0, 0 → mean 5.
+    assert deltas["captain_regret"] == pytest.approx(5.0)
+    metrics = [item["metric"] for item in deltas["intervals"]]
+    assert metrics == ["rmse", "mae", "spearman", "brier_haul", "captain_regret"]
+    text = "\n".join(_format_interval_lines(deltas))
+    assert "captain_regret:" in text
+
+
+def test_haul_interval_metrics_follow_keep_if() -> None:
+    plain = EvalSpec.model_validate(_base_payload())
+    assert haul_interval_metrics(plain) == ()
+    spec = load_eval_spec("match_conditioned_other_ab")
+    assert haul_interval_metrics(spec) == ("brier_haul", "log_haul", "captain_regret")
 
 
 def test_spa_mcs_from_ledger_branches() -> None:

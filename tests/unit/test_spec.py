@@ -288,20 +288,80 @@ def test_load_rejects_missing_extends_target(tmp_path: Path) -> None:
         load_model_specs(tmp_path)
 
 
-def test_load_rejects_extends_chain(tmp_path: Path) -> None:
-    (tmp_path / "base.yaml").write_text(
-        "name: base\nkind: rolling_mean\n",
+def test_load_resolves_multi_level_extends_chain(tmp_path: Path) -> None:
+    (tmp_path / "a_leaf.yaml").write_text(
+        "name: leaf\nextends: mid\noverrides:\n  params:\n    window: 9\n  seed: 3\n",
         encoding="utf-8",
+    )
+    (tmp_path / "b_mid.yaml").write_text(
+        "name: mid\nextends: base\noverrides:\n  params:\n    window: 7\n"
+        "    extra: 2\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "c_base.yaml").write_text(
+        "name: base\nkind: rolling_mean\nparams:\n  window: 5\n  keep: 1\n",
+        encoding="utf-8",
+    )
+    specs = load_model_specs(tmp_path)
+    assert specs["base"].params == {"window": 5, "keep": 1}
+    assert specs["mid"].params == {"window": 7, "extra": 2, "keep": 1}
+    assert specs["leaf"].params == {"window": 9, "extra": 2, "keep": 1}
+    assert specs["leaf"].seed == 3
+    assert specs["leaf"].kind == "rolling_mean"
+    # A chain resolves to the same spec as a full copy (model_id identity).
+    full = ModelSpec(
+        name="leaf",
+        kind="rolling_mean",
+        params={"window": 9, "extra": 2, "keep": 1},
+        seed=3,
+    )
+    assert specs["leaf"].model_id == full.model_id
+
+
+def test_load_rejects_extends_cycle(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text(
+        "name: a\nextends: b\noverrides: {}\n", encoding="utf-8"
+    )
+    (tmp_path / "b.yaml").write_text(
+        "name: b\nextends: c\noverrides: {}\n", encoding="utf-8"
+    )
+    (tmp_path / "c.yaml").write_text(
+        "name: c\nextends: a\noverrides: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"extends cycle \(a -> b -> c -> a\)"):
+        load_model_specs(tmp_path)
+
+
+def test_load_rejects_self_extends(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text(
+        "name: a\nextends: a\noverrides: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"extends cycle \(a -> a\)"):
+        load_model_specs(tmp_path)
+
+
+def test_load_reports_missing_target_deep_in_chain(tmp_path: Path) -> None:
+    (tmp_path / "leaf.yaml").write_text(
+        "name: leaf\nextends: mid\noverrides: {}\n", encoding="utf-8"
     )
     (tmp_path / "mid.yaml").write_text(
-        "name: mid\nextends: base\noverrides: {}\n",
-        encoding="utf-8",
+        "name: mid\nextends: gone\noverrides: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"mid\.yaml: extends target 'gone'"):
+        load_model_specs(tmp_path)
+
+
+def test_load_rejects_bad_parent_overrides_in_chain(tmp_path: Path) -> None:
+    (tmp_path / "base.yaml").write_text(
+        "name: base\nkind: rolling_mean\n", encoding="utf-8"
+    )
+    (tmp_path / "mid.yaml").write_text(
+        "name: mid\nextends: base\noverrides: [1]\n", encoding="utf-8"
     )
     (tmp_path / "leaf.yaml").write_text(
-        "name: leaf\nextends: mid\noverrides: {}\n",
-        encoding="utf-8",
+        "name: leaf\nextends: mid\noverrides: {}\n", encoding="utf-8"
     )
-    with pytest.raises(ValueError, match="deeper than one"):
+    with pytest.raises(ValueError, match="overrides must be a mapping"):
         load_model_specs(tmp_path)
 
 
