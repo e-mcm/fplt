@@ -8,6 +8,11 @@ from typing import Any, cast
 
 import yaml
 
+from fplt.backtest.experiment_register import (
+    default_experiment_register_path,
+    idea_register_view,
+    load_experiment_register,
+)
 from fplt.models.pipeline_patch import apply_patch, expand_grid
 from fplt.models.pipeline_spec import PipelineSpec
 from fplt.models.spec import ModelSpec
@@ -19,9 +24,6 @@ from fplt.schemas.loop_ideas import (
     InterventionSpec,
     ProposalSpec,
 )
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_REGISTER = _REPO_ROOT / "configs" / "experiments" / "register.yaml"
 
 BaseLoader = Callable[[str], PipelineSpec]
 
@@ -36,27 +38,26 @@ class IllegalStatusTransitionError(ValueError):
 
 def default_register_path() -> Path:
     """Return the repo-default ``configs/experiments/register.yaml`` path."""
-    return _DEFAULT_REGISTER
+    return default_experiment_register_path()
 
 
 def load_idea_register(path: Path | None = None) -> IdeaRegister:
-    """Load and validate the idea register YAML.
+    """Load the idea rows of the experiment register.
+
+    The register (``ExperimentRegister``, B2c) also holds written promote
+    calls; this returns only the records with a ``spec``.
 
     Args:
         path: Register file. Defaults to ``configs/experiments/register.yaml``.
 
     Returns:
-        Validated ``IdeaRegister``.
+        ``IdeaRegister`` view (``idea_register_view``).
 
     Raises:
         FileNotFoundError: The YAML path does not exist.
         ValueError: The file is empty, not a mapping, or fails validation.
     """
-    source = default_register_path() if path is None else path
-    if not source.is_file():
-        raise FileNotFoundError(f"idea register not found: {source}")
-    loaded = _load_mapping_yaml(source)
-    return IdeaRegister.model_validate(loaded)
+    return idea_register_view(load_experiment_register(path))
 
 
 def load_proposal_spec(path: Path) -> ProposalSpec:

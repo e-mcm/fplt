@@ -121,10 +121,10 @@ def _register(tmp_path: Path) -> Path:
     path.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
-                "ideas": [
+                "schema_version": 2,
+                "entries": [
                     {
-                        "idea_id": "a",
+                        "id": "a",
                         "hypothesis": "h-a",
                         "gap_ids": ["g1"],
                         "spec": "s/a.yaml",
@@ -133,7 +133,7 @@ def _register(tmp_path: Path) -> Path:
                         "reason": "no gain",
                     },
                     {
-                        "idea_id": "b",
+                        "id": "b",
                         "hypothesis": "h-b",
                         "gap_ids": ["g1", "g2"],
                         "spec": "s/b.yaml",

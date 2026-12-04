@@ -60,10 +60,10 @@ def _register(
     path.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
-                "ideas": [
+                "schema_version": 2,
+                "entries": [
                     {
-                        "idea_id": "idea-1",
+                        "id": "idea-1",
                         "hypothesis": "h",
                         "spec": f"configs/experiments/proposals/{spec}.yaml",
                         "status": status,

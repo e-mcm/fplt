@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from fplt.backtest.results_registry import load_results_registry
 from fplt.cli import _loop
 from fplt.loop.ideas import load_idea_register
 from fplt.loop.ideas_sync import read_updates, sync_register
@@ -20,7 +21,7 @@ HEADER = "# register header\n"
 def _register(path: Path, **statuses: str) -> Path:
     ideas = [
         {
-            "idea_id": idea_id,
+            "id": idea_id,
             "hypothesis": "h",
             "spec": f"{idea_id}.yaml",
             "status": status,
@@ -28,7 +29,7 @@ def _register(path: Path, **statuses: str) -> Path:
         for idea_id, status in statuses.items()
     ]
     path.write_text(
-        HEADER + yaml.safe_dump({"schema_version": 1, "ideas": ideas}),
+        HEADER + yaml.safe_dump({"schema_version": 2, "entries": ideas}),
         encoding="utf-8",
     )
     return path
@@ -62,6 +63,20 @@ def test_applies_valid_transition_and_preserves_header(tmp_path: Path) -> None:
     entry = load_idea_register(reg).ideas[0]
     assert (entry.status, entry.experiment_id, entry.reason) == ("keep", "e1", "won")
     assert entry.decided_at is not None
+
+
+def test_sync_keeps_written_calls_on_the_register(tmp_path: Path) -> None:
+    """B2c: the register also holds written calls; sync must not drop them."""
+    reg = _register(tmp_path / "r.yaml", a="running")
+    payload = yaml.safe_load(reg.read_text(encoding="utf-8"))
+    call = {"date": "2026-11-23", "path": "modelspec", "verdict": "keep"}
+    payload["entries"].insert(0, {"id": "call", "status": "keep", "written": call})
+    reg.write_text(HEADER + yaml.safe_dump(payload), encoding="utf-8")
+    ups = _jsonl(tmp_path / "u.jsonl", _row("a", "keep", "2026-01-02T00:00:00+00:00"))
+    assert sync_register(ups, reg).applied == ["a"]
+    written = load_results_registry(reg, require_audits=False)
+    assert [(e.id, e.verdict) for e in written.entries] == [("call", "keep")]
+    assert [e.status for e in load_idea_register(reg).ideas] == ["keep"]
 
 
 def test_replay_is_noop(tmp_path: Path) -> None:

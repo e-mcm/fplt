@@ -574,8 +574,9 @@ $FPLT_DATA_DIR/promote_eval/<eval_name>/<stamp>/
 
 `audit.json` is the reproducibility record. It does not need a tracking server.
 
-**Committed results registry.** After a written call, record the verdict in
-`configs/evals/results/registry.yaml` and commit the run's `audit.json` under
+**Committed results registry.** After a written call, record the verdict as
+a record's `written:` block on `configs/experiments/register.yaml` (the one
+experiment register, B2c) and commit the run's `audit.json` under
 `configs/evals/results/<id>/<role>/audit.json`. The registry links verdict ↔
 EvalSpec ↔ audit path ↔ window ↔ staged-data SHA-256 (loader:
 `fplt.backtest.results_registry`). Decision-policy boards (no EvalSpec) still
@@ -782,7 +783,7 @@ Copy these habits into the thin runner, without those dependencies: Evidently’
 6. Production change is a later PR. keep on an opt-out means "leave it on".
    A dose on one window does not promote. Confirmation is a fresh window
    (and a fresh FPLT_DATA_DIR / empty ledger — shared ledgers contaminate
-   summary and HAC). Commit the call to configs/evals/results/registry.yaml
+   summary and HAC). Commit the call to configs/experiments/register.yaml
    (+ audit.json); provisional keeps set provisional: true until FDB-73 /
    confirmation policy. Registry keep ≠ PRODUCTION flip.
 7. Multi-arm championship / dose ranking:

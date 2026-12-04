@@ -96,7 +96,7 @@ def _write_yaml(path: Path, payload: dict[str, Any]) -> Path:
 def test_default_register_loads_empty() -> None:
     """Repo register.yaml is a valid empty IdeaRegister."""
     register = load_idea_register(default_register_path())
-    assert register.schema_version == 1
+    # The committed register (B2c) holds written calls only, no idea rows yet.
     assert register.ideas == []
 
 
@@ -220,7 +220,7 @@ def test_check_proposal_path_round_trip(tmp_path: Path) -> None:
     """Filesystem helpers load YAML and report duplicates."""
     reg_path = _write_yaml(
         tmp_path / "register.yaml",
-        {"schema_version": 1, "ideas": []},
+        {"schema_version": 2, "entries": []},
     )
     spec_path = _write_yaml(tmp_path / "prop.yaml", _proposal_payload())
     hashes = check_proposal_path(
@@ -233,10 +233,10 @@ def test_check_proposal_path_round_trip(tmp_path: Path) -> None:
     _write_yaml(
         reg_path,
         {
-            "schema_version": 1,
-            "ideas": [
+            "schema_version": 2,
+            "entries": [
                 {
-                    "idea_id": "dup",
+                    "id": "dup",
                     "hypothesis": "h",
                     "gap_ids": ["g"],
                     "spec": "prop.yaml",
@@ -290,10 +290,10 @@ def test_cli_ideas_list_and_check(
     reg_path = _write_yaml(
         tmp_path / "register.yaml",
         {
-            "schema_version": 1,
-            "ideas": [
+            "schema_version": 2,
+            "entries": [
                 {
-                    "idea_id": "cli-idea",
+                    "id": "cli-idea",
                     "hypothesis": "h",
                     "gap_ids": ["g"],
                     "spec": "x.yaml",
@@ -325,7 +325,9 @@ def test_cli_ideas_list_and_check(
     )
     assert "no ideas with status=keep" in capsys.readouterr().out
 
-    empty_reg = _write_yaml(tmp_path / "empty.yaml", {"schema_version": 1, "ideas": []})
+    empty_reg = _write_yaml(
+        tmp_path / "empty.yaml", {"schema_version": 2, "entries": []}
+    )
     bad_spec = _write_yaml(tmp_path / "bad.yaml", {"hypothesis": "missing fields"})
     with pytest.raises(SystemExit) as exited:
         _loop(
@@ -378,7 +380,7 @@ def test_cli_ideas_missing_subcommand() -> None:
 
 def test_load_errors(tmp_path: Path) -> None:
     """Missing / non-mapping YAML raise clear errors."""
-    with pytest.raises(FileNotFoundError, match="idea register"):
+    with pytest.raises(FileNotFoundError, match="experiment register"):
         load_idea_register(tmp_path / "missing.yaml")
     bad = tmp_path / "bad.yaml"
     bad.write_text("- just a list\n", encoding="utf-8")
@@ -460,9 +462,8 @@ def test_cli_list_default_register_and_load_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """list with default register path; load failure exits 1."""
-    empty = IdeaRegister(schema_version=1, ideas=[])
     reg = tmp_path / "register.yaml"
-    _write_yaml(reg, empty.model_dump(mode="json"))
+    _write_yaml(reg, {"schema_version": 2, "entries": []})
     monkeypatch.setattr(
         "fplt.loop.ideas_cli.default_register_path",
         lambda: reg,
@@ -479,7 +480,7 @@ def test_cli_list_default_register_and_load_error(
             )
         )
     assert exited.value.code == 1
-    assert "idea register" in capsys.readouterr().err
+    assert "experiment register" in capsys.readouterr().err
 
 
 def test_cli_check_success_path(

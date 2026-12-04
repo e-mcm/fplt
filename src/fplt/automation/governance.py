@@ -119,14 +119,15 @@ def resolve_promote_eval_verdict(
 ) -> str | None:
     """Look up a promote-eval verdict for ``run_id``.
 
-    Search order: committed results registry entry id, then
+    Search order: a written call (``written.verdict``) on the experiment
+    register (``configs/experiments/register.yaml``, B2c), then
     ``configs/evals/results/<run_id>/summary.json``, then under
     ``$data_dir/promote_eval/**/summary.json`` / ``runs/run=<run_id>/``.
 
     Args:
         run_id: Linked promote-eval / registry id from the PR body.
         data_dir: Optional ``$FPLT_DATA_DIR`` mirror for live artifacts.
-        registry_path: Override path to ``registry.yaml``.
+        registry_path: Override path to the experiment register.
 
     Returns:
         Lowercased verdict string, or ``None`` when not found.

@@ -13,12 +13,16 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
 from pydantic import ValidationError
 
+from fplt.backtest.experiment_register import (
+    idea_register_view,
+    load_experiment_register,
+    with_idea_rows,
+    write_experiment_register,
+)
 from fplt.loop.ideas import (
     IllegalStatusTransitionError,
-    load_idea_register,
     transition_status,
 )
 from fplt.schemas.loop_ideas import IdeaRegister, RegisterUpdate
@@ -129,8 +133,8 @@ def sync_register(
     """Apply the jsonl at ``updates_path`` to the register file.
 
     The file is rewritten only when an update applied or seeded an idea
-    (leading
-    ``#`` comment lines are preserved).
+    (leading ``#`` comment lines are preserved). Only idea rows change; written
+    calls on the same register (B2c) are kept as they are.
 
     Args:
         updates_path: Local mirror of ``register_updates.jsonl``.
@@ -144,17 +148,12 @@ def sync_register(
         FileNotFoundError: The register file does not exist.
         ValueError: The register fails validation.
     """
-    register = load_idea_register(register_path)
+    full = load_experiment_register(register_path)
     updates, errors = read_updates(updates_path)
-    new, result = apply_updates(register, updates)
+    new, result = apply_updates(idea_register_view(full), updates)
     result.rejected.extend(errors)
     if (result.applied or result.seeded) and not dry_run:
-        text = register_path.read_text(encoding="utf-8")
-        header = [ln for ln in text.splitlines() if ln.startswith("#")]
-        body = yaml.safe_dump(new.model_dump(mode="json"), sort_keys=False)
-        register_path.write_text(
-            "".join(f"{ln}\n" for ln in header) + body, encoding="utf-8"
-        )
+        write_experiment_register(with_idea_rows(full, new), register_path)
     return result
 
 

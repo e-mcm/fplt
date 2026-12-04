@@ -15,12 +15,11 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `ops/model_health.yaml` | Model-health board: challengers, run-kind preference, calibration deciles, paired-gap alert `k` / `m` (B7; alert only) | `fplt.automation.model_health.load_model_health_config` |
 | `output_sanity.yaml` | Hard bounds on realised-points outputs (player–GW actuals, team GW totals) | `fplt.optimise.sanity.OutputBounds.load` |
 | `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) and inert-lever abort defaults (`inert_*`) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
-| `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |
+| `experiments/register.yaml` | The one experiment register (B2c, schema v2): idea rows (status machine + pipeline_hashes for duplicate checks) and written promote calls (`written`: verdict ↔ EvalSpec ↔ audit ↔ hashes) | `fplt.backtest.experiment_register`; views `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) and `fplt.backtest.results_registry` |
 | `experiments/proposals/` | Config-only proposal specs (`_template.yaml` + per-GW YAMLs) | proposer prompt `docs/agents/experiment-proposer.md` |
 | `boards/reference.yaml` | Frozen live-comparable board flags + deterministic HiGHS | `fplt.optimise.reference_board.load_reference_board` |
 | `evals/*.yaml` | Promote-eval / bakeoff specs | `fplt promote-eval` / `fplt bakeoff` |
-| `evals/results/registry.yaml` | Written promote calls (verdict ↔ EvalSpec ↔ audit ↔ hashes) | `fplt.backtest.results_registry` |
-| `evals/results/<id>/…/audit.json` | Committed promote-eval audits for registry rows | same |
+| `evals/results/<id>/…/audit.json` | Committed promote-eval audits for written calls on the register | `fplt.backtest.results_registry` |
 | `squad_state.yaml` | Local squad / banking / bench knobs | Optimiser / `fplt plan` |
 | `understat/`, `api_football/`, `football_data/` | External id / name maps | See each subdir README |
 
