@@ -73,16 +73,31 @@ Barnes +1.17, Szoboszlai +0.92, Bruno +0.91).
    found 0 non-null `penalties_order` in vaastav history. Backtests only fired the
    bump for past penalty-missers. 2026-27 is the first season where it fires for
    every designated taker, and 0.3 was never tuned for that.
+4. **More than one "taker" per team.** `rates.penalty_takers` treats a null
+   `penalties_order` as unknown and falls back to "has a visible penalty miss".
+   In live snapshots, null means "not on the list": 609 of 675 players at the
+   GW13 deadline, while every team has exactly one `order == 1`. So 60 players
+   got the bonus, not 20. Examples: Eze and Rice (Arsenal, Saka is order 1),
+   Enzo (Man City, Haaland), Watkins (Villa, McGinn). Enzo gains +0.63 xPts from
+   it, Strand Larsen +0.47, Evanilson +0.37, Eze +0.36. Fix: use the miss
+   fallback only when the snapshot has no order data for the player's team
+   (that is, vaastav).
+
+The bonus is a flat +0.30 per 90 on the goal *rate*, not +0.3 xG per match. It
+only changes the taker's share of his team's simulated goals, so its effect in
+xPts scales with team strength and his teammates' rates: +1.88 for Palmer,
++0.91 for Bruno, +0.23 for Haaland, whose own rate is already large.
 
 ## Other defects found on the way
 
-- **`explain --player` depth is wrong for layered models.**
+- **`explain --player` depth was wrong for layered models (fixed in this PR).**
   `fplt.optimise.explain._player_depth_rows` re-runs `parts.involvement.predict`
   and `parts.minutes.predict` on the **asked players only**. Team-share
   normalisation then divides the player's rate by itself: `goal_w` and
   `assist_w` always print 1.00, and xMins is likely inflated (86.6 printed vs
   65.6 in the stored minutes component). The stored-component path
-  (`component_tables.depth_rows_from_component_tables`) is correct.
+  (`component_tables.depth_rows_from_component_tables`) was already correct.
+  After the fix, the recompute path gives 0.106 / 65.7 for Bruno.
 - **GW13 results missing from curated data.** Every 15-minute snapshot through
   2026-12-04 11:07Z still shows all ten GW13 fixtures with null scores and
   `finished=false`, 1–2 days after kickoff. There are no GW13
@@ -115,9 +130,8 @@ explain output cost extra time.
 
 ## Recommended helpers (follow-up issues)
 
-1. Fix `explain --player` depth: predict involvement and minutes over the full
-   fixture squad, then filter. Add a regression test (2-player team, asserting
-   weight < 1).
+1. **Done in this PR.** Fix `explain --player` depth: predict involvement and
+   minutes over the full fixture squad, then filter (regression test included).
 2. Add an involvement trace to `explain --player`: fpl/xG/blend/penalty/set-piece
    rate pieces, `goal_weight`, and the expected on-pitch share (weight ÷ predicted
    XI weight sum). Label stored minutes as pre/post hard-XI.
@@ -126,10 +140,12 @@ explain output cost extra time.
 4. Counterfactual CLI: `fplt predict --model M --set
    components.involvement.params.penalty_bonus=0 --no-write`, printing a delta
    board versus the base spec for chosen players or teams.
-5. `fplt sql`: register latest-snapshot views of staged/curated tables
-   (`players`, `fixtures`, `gameweeks`, `player_fixture_stats`, `player_status`)
-   and the run component tables. Point to it from `docs/README.md` /
-   `ops-runbook.md` for "why was X's xPts …" questions.
+5. **Done in this PR (staged tables).** `fplt sql` registers `<table>` (latest
+   row per entity key) and `<table>_history` for every staged table, with
+   `--as-of SEASON:GW` / `--at ISO` cutoffs; the Python equivalent is
+   `fplt.store.snapshot_views.latest_rows`. Still open: run component tables
+   (`involvement`, `scoreline`, `other`) as views. Storage-side dedupe
+   (change-only snapshots) is a separate proposal issue.
 6. Warn (once per fit) when `market_cs_strength > 0` and `match_odds` is absent;
    alert when a GW past all kickoffs still has null fixture scores.
 
@@ -137,3 +153,16 @@ Modelling follow-up (EvalSpec, no production flip): penalty handling. Candidates
 are `penalty_bonus` dose (0 / 0.1 / 0.3) on 2026-27 live snapshots, and
 `use_penalty_event` with non-penalty xG. Native MC needs `p_penalty` support
 first.
+
+## Repeating Step 0 with the new views
+
+```bash
+uv run fplt sql --as-of 2026-27:13 -c "
+select s.gw, s.minutes, s.total_points, s.goals_scored, s.expected_goals,
+       st.penalties_order
+from player_fixture_stats s
+join players p using (season, player_key)
+left join player_status st using (season, player_key)
+where s.season = '2026-27' and p.web_name = 'B.Fernandes'
+order by s.gw desc"
+```
