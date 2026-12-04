@@ -24,7 +24,12 @@ from pathlib import Path
 import yaml
 
 from fplt.backtest.component_experiment import model_for_pipeline
-from fplt.backtest.exp_run import ExpRunResult, ScreenMetric, execute_stage1
+from fplt.backtest.exp_run import (
+    ExpRunResult,
+    ScreenMetric,
+    execute_stage1,
+    screen_candidates_for,
+)
 from fplt.backtest.experiment_speed import production_n_sims_from_params
 from fplt.loop.config import load_loop_config
 from fplt.loop.ideas import BaseLoader, load_proposal_spec
@@ -99,7 +104,7 @@ def stage1_screen_metric(proposal: ProposalSpec) -> ScreenMetric | None:
 
     The first gate entry whose ``stage`` is ``component:<slot>`` (arm_metrics
     stage ``components``) or ``prediction`` wins. ``None`` (no stage-1 gate)
-    keeps the ``STAGE1_METRIC_CANDIDATES`` fallback.
+    keeps the slot's default (``exp_run.screen_candidates_for``).
     """
     for gate in proposal.gates.gates:
         stage = gate.stage.strip()
@@ -252,6 +257,8 @@ def run_proposal_experiment(
         host=host,
         screen_metric=stage1_screen_metric(proposal),
         score_only=score_only,
+        screen_candidates=screen_candidates_for({slot}),
+        changed=frozenset({slot}),
     )
     return dataclasses.replace(result, stage2_skip_reason=stage2_skip_reason(proposal))
 

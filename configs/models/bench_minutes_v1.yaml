@@ -1,0 +1,25 @@
+# A2c (model review 2026-12-04): empirical_minutes_v2 at dc_layered_v4
+# params with an explicit bench-appearance model: P(sub | available, not
+# starting) from the player's shrunk recent bench rate, softly projected
+# toward each team's recent bench appearances per match. Eval-only.
+name: bench_minutes_v1
+kind: bench_minutes
+params:
+  windows: [3, 5, 10]
+  shrinkage: 5
+  doubtful_chance: 0.5
+  soft_squad: true
+  target_starters: 11.0
+  soft_squad_strength: 0.5
+  logistic_blend: 0.5
+  l2: 1.0
+  return_ramp_games: 2.0
+  availability_recovery_games: 3.0
+  calibrate_chance_flags: true
+  chance_cal_min_count: 20
+  bench_window: 10
+  bench_shrinkage: 5.0
+  team_sub_window: 10
+  sub_budget_strength: 0.5
+refit: every_gw
+seed: 0

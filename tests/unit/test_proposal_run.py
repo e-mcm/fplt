@@ -259,12 +259,14 @@ def test_cli_exp_run_proposal_stage1_only_then_full_run(
     assert not (results / "verdict.json").exists()
     main(argv)
     out = capsys.readouterr().out
-    # A one-GW stage-1 screen has no survivors: stage 1 stops, no crash.
-    assert "verdict=revert stopped_at=stage1" in out
-    assert "no stage-1 survivors" in (results / "summary.md").read_text()
+    # On the one-GW builder league the blend leaves brier_60 unchanged: stage 1
+    # stops inconclusive (tied screen metric), never revert, and no crash.
+    assert "verdict=inconclusive stopped_at=stage1" in out
+    summary = (results / "summary.md").read_text()
+    assert "components/brier_60 is identical" in summary
     verdict = json.loads((results / "verdict.json").read_text())
-    assert verdict["overall"] == "revert"
-    assert verdict["reason"] == "no stage-1 survivors"
+    assert verdict["overall"] == "inconclusive"
+    assert "identical for control and every treatment arm" in verdict["reason"]
 
 
 _SEASON_PRIMARY = {"stage": "season", "metric": "season_points", "window": "holdout"}
