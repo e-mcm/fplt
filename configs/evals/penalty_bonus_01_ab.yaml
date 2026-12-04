@@ -32,15 +32,16 @@ control: dc_layered_pen_fallback_v1
 treatment: dc_layered_pen_dose_01_v1
 
 window:
-  seasons: ["2025-26"]
+  seasons: ["2024-25"]
   from_gw: 1
-  to_gw: 19
+  to_gw: 38
   seasons_back: 4
   modes: [walk_forward]
   note: >
-    Development = 2025-26 GW1–19. Confirmation = 2025-26 GW20–38, then
-    2026-27 GW11+ (snapshot penalties_order) once finished. Do not retune
-    the dose on confirmation.
+    Development = 2024-25 GW1–38 (off the standing 2025-26 holdout, which
+    fplt exp run re-tests at stage 2). Confirmation = the 2025-26 holdout,
+    then 2026-27 GW11+ (snapshot penalties_order) once finished. Do not
+    retune the dose on confirmation.
 
 suites:
   prediction: true
