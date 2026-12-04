@@ -31,6 +31,7 @@ StopStage = Literal["control", "stage1", "stage2"]
 StopReason = Literal[
     "control",
     "stage1_fail",
+    "stage1_guardrail",
     "stage1_insufficient_gws",
     "stage2_cap",
     "stage2_complete",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
 import yaml
@@ -20,10 +21,13 @@ from fplt.backtest.exp_run import (
     SLOT_SCREEN_CANDIDATES,
     TOP_LEVEL,
     _pick_stage1_metric_frame,
+    _screen_from_metrics,
     _screened_label,
+    apply_screen_guardrails,
     changed_slots,
     run_experiment,
     screen_candidates_for,
+    screen_guardrails_for,
     screen_stop_reason,
     stage1_scores_from_arm_metrics,
 )
@@ -581,3 +585,97 @@ def test_exp_run_involvement_lever_screens_on_goal_log_loss(
         (pl.col("stage") == stage) & (pl.col("metric") == metric)
     )
     assert set(rows["arm"]) == {"control", "treatment"}
+
+
+# --- stage-1 screen guardrails (B2b) ----------------------------------------
+
+_MINUTES = SLOT_SCREEN_CANDIDATES["minutes"]
+_N_GW = 20
+
+
+def _wobble(n: int, scale: float, seed: int) -> list[float]:
+    rng = np.random.default_rng(seed)
+    return [float(x) for x in rng.normal(0.0, scale, size=n)]
+
+
+def _minutes_stage1(
+    log60_shift: float, log60_noise: float = 0.002
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Treatment wins brier_60 by ~0.003; log_60 moves by ``log60_shift``."""
+    brier_c = [0.20 + w for w in _wobble(_N_GW, 0.01, 1)]
+    brier_t = [
+        b - 0.003 + w for b, w in zip(brier_c, _wobble(_N_GW, 0.0005, 2), strict=True)
+    ]
+    log_c = [0.34 + w for w in _wobble(_N_GW, 0.02, 3)]
+    log_t = [
+        v + log60_shift + w
+        for v, w in zip(log_c, _wobble(_N_GW, log60_noise, 4), strict=True)
+    ]
+    metrics = _arm_metrics(
+        {
+            ("components", "brier_60"): {"control": 0.200, "treatment": 0.197},
+            ("components", "log_60"): {"control": 0.34, "treatment": 0.34},
+        }
+    )
+    by_gw = _by_gw(
+        {
+            ("components", "brier_60"): {"control": brier_c, "treatment": brier_t},
+            ("components", "log_60"): {"control": log_c, "treatment": log_t},
+        }
+    )
+    return metrics, by_gw
+
+
+def test_screen_guardrails_follow_the_minutes_default() -> None:
+    assert screen_guardrails_for(_MINUTES) == (("components", "log_60"),)
+    assert screen_guardrails_for(list(_MINUTES)) == (("components", "log_60"),)
+    assert screen_guardrails_for(SLOT_SCREEN_CANDIDATES["score"]) == ()
+    assert screen_guardrails_for(PLAYER_RMSE_SCREEN) == ()
+    assert screen_guardrails_for(None) == ()
+
+
+def test_minutes_screen_stops_brier_win_that_worsens_log_60() -> None:
+    """Regression (minutes_isotonic_ab): brier_60 passed, log_60 got worse."""
+    metrics, by_gw = _minutes_stage1(log60_shift=0.04)
+    screen = _screen_from_metrics(metrics, by_gw, None, _MINUTES)
+    row = screen.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert row["stop_reason"] == "stage1_guardrail"
+    assert row["stop_stage"] == "stage1"
+    assert row["stage2_selected"] is False
+    assert row["stage1_pass"] is False
+    assert row["stage1_effect"] == pytest.approx(0.003, abs=5e-4)
+    # A declared screen metric carries no guardrail: brier alone passes.
+    declared = _screen_from_metrics(metrics, by_gw, ("components", "brier_60"))
+    kept = declared.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert kept["stop_reason"] == "stage2_complete"
+    assert kept["stage2_selected"] is True
+
+
+def test_minutes_screen_lets_unresolved_or_flat_log_60_through() -> None:
+    for shift, noise in ((0.0, 0.0001), (0.0, 0.05)):
+        metrics, by_gw = _minutes_stage1(log60_shift=shift, log60_noise=noise)
+        screen = _screen_from_metrics(metrics, by_gw, None, _MINUTES)
+        row = screen.filter(pl.col("arm") == "treatment").row(0, named=True)
+        assert row["stop_reason"] == "stage2_complete", (shift, noise)
+
+
+def test_apply_screen_guardrails_passthrough_cases() -> None:
+    metrics, by_gw = _minutes_stage1(log60_shift=0.04)
+    screen = _screen_from_metrics(metrics, by_gw, ("components", "brier_60"))
+    guards = screen_guardrails_for(_MINUTES)
+    # no guardrails, or no per-GW rows: unchanged
+    assert apply_screen_guardrails(screen, by_gw, (), max_worsening=0.001).equals(
+        screen
+    )
+    assert apply_screen_guardrails(screen, None, guards, max_worsening=0.001).equals(
+        screen
+    )
+    # a generous tolerance keeps the arm
+    loose = apply_screen_guardrails(screen, by_gw, guards, max_worsening=0.5)
+    assert loose.equals(screen)
+    stopped = apply_screen_guardrails(screen, by_gw, guards, max_worsening=0.001)
+    assert stopped.filter(pl.col("stage2_selected")).is_empty()
+    # no survivors: nothing to test
+    assert apply_screen_guardrails(stopped, by_gw, guards, max_worsening=0.001).equals(
+        stopped
+    )

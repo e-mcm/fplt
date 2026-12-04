@@ -259,6 +259,10 @@ def test_out_text_edge_rows() -> None:
     assert exp_report._out_text(row, None, "x") == "S1"
     row["stop_reason"] = "stage2_complete"
     assert exp_report._out_text(row, "y", "x") == "S2: not selected"
+    row["stop_reason"] = "stage1_guardrail"
+    assert exp_report._out_text(row, None, "x") == (
+        "S1 ok; guardrail metric clearly worse"
+    )
 
 
 def test_missing_artifacts_still_render(tmp_path: Path) -> None:

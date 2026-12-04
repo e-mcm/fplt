@@ -145,6 +145,8 @@ def _out_text(row: dict[str, object] | None, selected: str | None, arm: str) -> 
         return f"S1: q {q:.2f} > {DEFAULT_FDR_ALPHA}" if isinstance(q, float) else "S1"
     if stage_reason == "stage2_cap":
         return "S1 ok; cut by stage-2 cap"
+    if stage_reason == "stage1_guardrail":
+        return "S1 ok; guardrail metric clearly worse"
     return "S2: selected" if arm == selected else "S2: not selected"
 
 

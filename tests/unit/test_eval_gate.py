@@ -21,6 +21,7 @@ from fplt.backtest.eval_gate import (
     GateGuardrail,
     decide_gate,
     gate_series,
+    guardrail_outcome,
 )
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.intervals import per_gw_losses
@@ -253,6 +254,23 @@ def test_guardrails_block_keep_or_drop() -> None:
     missing = decide_gate(gate, primary, {}, min_gws=8)
     assert missing.guardrails[0].status == "inconclusive"
     assert missing.verdict == "inconclusive"
+
+
+def test_guardrail_outcome_statuses_and_alpha() -> None:
+    worse = guardrail_outcome("log_60", 0.001, _series(-0.04, sd=0.002))
+    assert worse.status == "fail"
+    assert worse.metric == "log_60"
+    assert worse.max_worsening == 0.001
+    assert guardrail_outcome("log_60", 0.001, _series(0.0, sd=1e-5)).status == "pass"
+    unclear = guardrail_outcome("log_60", 0.001, _series(0.0, sd=0.05))
+    assert unclear.status == "inconclusive"
+    short = guardrail_outcome("log_60", 0.001, [0.1])
+    assert (short.status, short.detail["n_gw"]) == ("inconclusive", 1)
+    # alpha sets the interval width: a borderline series passes only loosely.
+    edge = _series(0.0005, sd=0.004, seed=3)
+    strict = guardrail_outcome("log_60", 0.001, edge, alpha=0.001)
+    loose = guardrail_outcome("log_60", 0.001, edge, alpha=0.4)
+    assert (loose.status, strict.status) == ("pass", "inconclusive")
 
 
 @given(

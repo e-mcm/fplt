@@ -202,6 +202,9 @@ def submit_batch(
         seeds = _crn_seeds(arms_plan)
         eval_hash = hash_eval_spec_payload(spec.model_dump(mode="json"))
         gates = spec.gates.model_dump(mode="json")
+        if spec.gate is not None:
+            # Stage 2 decides with the pre-registered gate (B2b).
+            gates["gate"] = spec.gate.model_dump(mode="json")
         experiment_arms = [
             ExperimentArm(
                 arm=plan.name,
