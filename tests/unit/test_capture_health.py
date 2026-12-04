@@ -10,9 +10,13 @@ import pytest
 
 from fplt.data.capture_health import (
     DEFAULT_THRESHOLD,
+    STATUS_OK,
+    STATUS_SKIPPED_NO_CREDENTIALS,
+    STATUS_UNAVAILABLE,
     load_unavailable_state,
     load_unavailable_threshold,
     record_capture_outcome,
+    record_capture_skipped_no_credentials,
     status_path,
 )
 
@@ -185,3 +189,118 @@ def test_repo_config_default_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
     # configs/ops/capture_health.yaml ships with the issue default of 3.
     monkeypatch.delenv("FPLT_CAPTURE_UNAVAILABLE_THRESHOLD", raising=False)
     assert load_unavailable_threshold() == 3
+
+
+def test_skipped_no_credentials_alerts_once_and_stays_green(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    status_dir = tmp_path / "status"
+    first = record_capture_skipped_no_credentials(
+        source="api_football",
+        status_dir=status_dir,
+        reason="API_FOOTBALL_KEY unset",
+        now=_NOW,
+    )
+    assert first.status == STATUS_SKIPPED_NO_CREDENTIALS
+    assert first.exit_code == 0
+    assert first.ping_heartbeat is False
+    assert first.available is False
+    assert first.credentials_alert is True
+    assert first.threshold == DEFAULT_THRESHOLD
+    assert "::warning::api_football skipped: no credentials" in capsys.readouterr().out
+    text = out.read_text(encoding="utf-8")
+    assert "source_ok=false" in text
+    assert "credentials_alert=true" in text
+
+    later = datetime(2026, 11, 28, 10, 34, tzinfo=UTC)
+    second = record_capture_skipped_no_credentials(
+        source="api_football",
+        status_dir=status_dir,
+        now=later,
+        emit_warning=False,
+    )
+    assert second.credentials_alert is False  # alert once, not every run
+    state = load_unavailable_state(second.status_path)
+    assert state is not None
+    assert state["status"] == STATUS_SKIPPED_NO_CREDENTIALS
+    assert state["skipped_since"] == "2026-11-28T04:34:00Z"
+    assert state["updated_at"] == "2026-11-28T10:34:00Z"
+    assert state["last_reason"] == "API credential not configured"
+
+
+def test_skipped_no_credentials_keeps_counter_and_rearms_after_success(
+    tmp_path: Path,
+) -> None:
+    status_dir = tmp_path / "status"
+    record_capture_outcome(
+        source="api_football",
+        status_dir=status_dir,
+        available=False,
+        reason="503",
+        threshold=5,
+        now=_NOW,
+        emit_warning=False,
+    )
+    skipped = record_capture_skipped_no_credentials(
+        source="api_football", status_dir=status_dir, now=_NOW, emit_warning=False
+    )
+    # The upstream was never asked: neither reset nor bump the outage counter.
+    assert skipped.consecutive_unavailable == 1
+    assert skipped.threshold == 5
+    assert skipped.credentials_alert is True  # entering from "unavailable"
+    ok = record_capture_outcome(
+        source="api_football",
+        status_dir=status_dir,
+        available=True,
+        threshold=5,
+        now=_NOW,
+    )
+    assert ok.status == STATUS_OK
+    again = record_capture_skipped_no_credentials(
+        source="api_football", status_dir=status_dir, now=_NOW, emit_warning=False
+    )
+    assert again.credentials_alert is True  # key removed again: alert again
+
+
+def test_status_field_on_outcomes(tmp_path: Path) -> None:
+    down = record_capture_outcome(
+        source="understat",
+        status_dir=tmp_path,
+        available=False,
+        threshold=3,
+        now=_NOW,
+        emit_warning=False,
+    )
+    assert down.status == STATUS_UNAVAILABLE
+    raw = json.loads(down.status_path.read_text(encoding="utf-8"))
+    assert raw["status"] == STATUS_UNAVAILABLE
+
+
+def test_skipped_no_credentials_naive_clock_and_null_counts(tmp_path: Path) -> None:
+    path = status_path(tmp_path, "api_football")
+    path.write_text(
+        json.dumps({"consecutive_unavailable": None, "threshold": None}),
+        encoding="utf-8",
+    )
+    result = record_capture_skipped_no_credentials(
+        source="api_football",
+        status_dir=tmp_path,
+        now=datetime(2026, 11, 28, 4, 34),  # noqa: DTZ001 - naive on purpose
+        emit_warning=False,
+    )
+    assert result.consecutive_unavailable == 0
+    assert result.threshold == DEFAULT_THRESHOLD
+    state = load_unavailable_state(path)
+    assert state is not None
+    assert state["updated_at"] == "2026-11-28T04:34:00Z"
+
+
+def test_skipped_no_credentials_default_clock(tmp_path: Path) -> None:
+    result = record_capture_skipped_no_credentials(
+        source="api_football", status_dir=tmp_path, emit_warning=False
+    )
+    assert result.status == STATUS_SKIPPED_NO_CREDENTIALS

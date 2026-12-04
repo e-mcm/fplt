@@ -5,6 +5,11 @@ and exit 0 would hide an outage. This helper records a consecutive-unavailable
 counter under ``status/<source>_unavailable.json`` (rewritable ``status/``
 prefix), emits a GitHub ``::warning::``, suppresses the heartbeat, and exits
 non-zero after ``unavailable_threshold`` consecutive failures.
+
+A third state, ``skipped_no_credentials``, covers a capture whose API key is
+not configured: the job stays green (exit 0, so no ntfy on every run) but the
+heartbeat is suppressed and ``credentials_alert`` is true on the first such
+run only, so the workflow alerts once.
 """
 
 from __future__ import annotations
@@ -24,6 +29,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_THRESHOLD = 3
 _THRESHOLD_ENV = "FPLT_CAPTURE_UNAVAILABLE_THRESHOLD"
 _THRESHOLD_LINE = re.compile(r"^unavailable_threshold\s*:\s*(\d+)\s*(?:#.*)?$")
+STATUS_OK = "ok"
+STATUS_UNAVAILABLE = "unavailable"
+STATUS_SKIPPED_NO_CREDENTIALS = "skipped_no_credentials"
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,8 @@ class CaptureHealthResult:
     exit_code: int
     status_path: Path
     message: str
+    status: str = STATUS_OK
+    credentials_alert: bool = False
 
 
 def default_config_path() -> Path:
@@ -138,11 +148,13 @@ def set_github_output(name: str, value: str) -> None:
 
 
 def apply_github_outputs(result: CaptureHealthResult) -> None:
-    """Write ``source_ok`` / ``ping_heartbeat`` for workflow heartbeat gating."""
+    """Write ``source_ok`` / ``ping_heartbeat`` / ``credentials_alert`` outputs."""
     ok = "true" if result.available else "false"
     ping = "true" if result.ping_heartbeat else "false"
+    alert = "true" if result.credentials_alert else "false"
     set_github_output("source_ok", ok)
     set_github_output("ping_heartbeat", ping)
+    set_github_output("credentials_alert", alert)
 
 
 def record_capture_outcome(
@@ -190,6 +202,7 @@ def record_capture_outcome(
             "last_reason": "",
             "updated_at": stamp,
             "available": True,
+            "status": STATUS_OK,
         }
         _write_state(path, payload)
         result = CaptureHealthResult(
@@ -219,6 +232,7 @@ def record_capture_outcome(
         "last_reason": detail,
         "updated_at": stamp,
         "available": False,
+        "status": STATUS_UNAVAILABLE,
     }
     _write_state(path, payload)
     message = f"{source} unavailable ({consecutive}/{limit} consecutive): {detail}"
@@ -240,6 +254,89 @@ def record_capture_outcome(
         exit_code=exit_code,
         status_path=path,
         message=message,
+        status=STATUS_UNAVAILABLE,
+    )
+    apply_github_outputs(result)
+    return result
+
+
+def _utc(now: datetime | None) -> datetime:
+    moment = now if now is not None else datetime.now(UTC)
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def record_capture_skipped_no_credentials(
+    *,
+    source: str,
+    status_dir: Path,
+    reason: str = "",
+    now: datetime | None = None,
+    emit_warning: bool = True,
+) -> CaptureHealthResult:
+    """Record a capture that never ran because its API credential is unset.
+
+    Distinct from ``unavailable``: the upstream was never asked, so the
+    consecutive-unavailable counter is left as it was and the job exits 0 (a
+    missing key must not fail the job, and so ntfy, on every run). It is still
+    a problem: ``source_ok`` is false, so the heartbeat is not pinged and the
+    healthchecks.io check goes down once. ``credentials_alert`` is true only
+    on the run that enters this state (``skipped_since`` is kept after that),
+    so the workflow sends one ntfy until the key is set and a capture succeeds.
+
+    Args:
+        source: Capture source key (``api_football``).
+        status_dir: Local directory mirroring R2 ``status/``.
+        reason: Which credential is missing (names only, never values).
+        now: Clock for ``updated_at`` (UTC). Defaults to wall clock.
+        emit_warning: When true, print a ``::warning::`` annotation.
+
+    Returns:
+        :class:`CaptureHealthResult` with ``exit_code=0`` and no heartbeat.
+    """
+    moment = _utc(now)
+    path = status_path(status_dir, source)
+    stamp = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    prior = load_unavailable_state(path) or {}
+    already = prior.get("status") == STATUS_SKIPPED_NO_CREDENTIALS
+    since = str(prior.get("skipped_since") or stamp) if already else stamp
+    raw_count = prior.get("consecutive_unavailable", 0)
+    consecutive = int(raw_count) if raw_count is not None else 0
+    raw_limit = prior.get("threshold")
+    limit = int(raw_limit) if raw_limit is not None else DEFAULT_THRESHOLD
+    detail = reason.strip() or "API credential not configured"
+    _write_state(
+        path,
+        {
+            "source": source,
+            "status": STATUS_SKIPPED_NO_CREDENTIALS,
+            "consecutive_unavailable": consecutive,
+            "threshold": limit,
+            "last_reason": detail,
+            "updated_at": stamp,
+            "skipped_since": since,
+            "available": False,
+        },
+    )
+    message = (
+        f"{source} skipped: no credentials since {since} ({detail}); nothing is "
+        "captured until the secret is set "
+        "(see docs/ops-runbook.md#capture-skipped-no-credentials)"
+    )
+    if emit_warning:
+        emit_github_warning(message)
+    result = CaptureHealthResult(
+        source=source,
+        available=False,
+        consecutive_unavailable=consecutive,
+        threshold=limit,
+        ping_heartbeat=False,
+        exit_code=0,
+        status_path=path,
+        message=message,
+        status=STATUS_SKIPPED_NO_CREDENTIALS,
+        credentials_alert=not already,
     )
     apply_github_outputs(result)
     return result
