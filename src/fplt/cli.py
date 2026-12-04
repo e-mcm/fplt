@@ -2027,7 +2027,8 @@ def main(argv: list[str] | None = None) -> None:
         parents=[log_flags],
         help=(
             "DuckDB over catalog + run tables (views: runs, official, "
-            "player_fixture, minutes, plans, outcomes, ledger)"
+            "player_fixture, minutes, plans, outcomes, ledger) and staged "
+            "tables (<table> latest per key, <table>_history all snapshots)"
         ),
     )
     sql.add_argument(
@@ -2045,6 +2046,17 @@ def main(argv: list[str] | None = None) -> None:
         "--rebuild-catalog",
         action="store_true",
         help="Rescan runs into catalog/runs.parquet before opening DuckDB",
+    )
+    sql_cutoff = sql.add_mutually_exclusive_group()
+    sql_cutoff.add_argument(
+        "--as-of",
+        dest="sql_as_of",
+        help="Staged views as models saw them at this deadline, e.g. 2026-27:13",
+    )
+    sql_cutoff.add_argument(
+        "--at",
+        dest="sql_at",
+        help="Staged views as of this ISO-8601 instant (naive means UTC)",
     )
     legacy = sub.add_parser(
         "legacy",
@@ -2861,18 +2873,27 @@ def _catalog_rebuild(args: argparse.Namespace) -> None:
 
 
 def _sql(args: argparse.Namespace) -> None:
+    from datetime import datetime
+
+    from fplt.store.snapshot_views import parse_as_of
     from fplt.store.sql import open_sql, run_sql, sql_repl
 
     data_dir = (
         Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
     )
     rebuild = bool(args.rebuild_catalog)
+    raw_as_of = getattr(args, "sql_as_of", None)
+    raw_at = getattr(args, "sql_at", None)
+    as_of = parse_as_of(str(raw_as_of)) if raw_as_of else None
+    at = datetime.fromisoformat(str(raw_at)) if raw_at else None
     query = getattr(args, "sql_command", None)
     if query:
-        frame = run_sql(str(query), data_dir, rebuild_catalog=rebuild)
+        frame = run_sql(
+            str(query), data_dir, rebuild_catalog=rebuild, as_of=as_of, at=at
+        )
         print(frame)
         return
-    con = open_sql(data_dir, rebuild_catalog=rebuild)
+    con = open_sql(data_dir, rebuild_catalog=rebuild, as_of=as_of, at=at)
     try:
         sql_repl(con, write_line=print)
     finally:

@@ -2,7 +2,9 @@
 
 Registers read-only views over the local ``$FPLT_DATA_DIR`` mirror so ad-hoc
 questions can join the same tables the ``Store`` API exposes
-(``docs/proposals/fplt-data-model.md`` §6).
+(``docs/proposals/fplt-data-model.md`` §6). Staged snapshot tables are added as
+``<table>`` (latest row per key) and ``<table>_history`` (every snapshot); see
+``fplt.store.snapshot_views``.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import logging
 import re
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
@@ -22,6 +25,12 @@ from fplt.store.api import Store
 from fplt.store.builds import CuratedBuildSource, latest_build_id
 from fplt.store.catalog import read_runs_catalog, rebuild_runs_catalog
 from fplt.store.runs import run_dir
+from fplt.store.snapshot_views import (
+    register_snapshot_views,
+    resolve_cutoff,
+    snapshot_source,
+)
+from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +55,8 @@ def open_sql(
     data_dir: Path | None = None,
     *,
     rebuild_catalog: bool = False,
+    as_of: GWKey | None = None,
+    at: datetime | None = None,
 ) -> duckdb.DuckDBPyConnection:
     """Open an in-memory DuckDB connection with Store views registered.
 
@@ -53,12 +64,21 @@ def open_sql(
         data_dir: Local data root; defaults to settings ``data_dir``.
         rebuild_catalog: When true, rescan runs into ``catalog/runs.parquet``
             before registering the ``runs`` view.
+        as_of: Limit staged snapshot views to this gameweek's deadline.
+        at: Limit staged snapshot views to this instant (naive means UTC).
 
     Returns:
         DuckDB connection with views ``runs``, ``official``, ``player_fixture``,
-        ``minutes``, ``plans``, ``outcomes``, and ``ledger``.
+        ``minutes``, ``plans``, ``outcomes``, and ``ledger``, plus
+        ``<table>`` / ``<table>_history`` for every staged table.
+
+    Raises:
+        ValueError: Both ``as_of`` and ``at`` are given.
+        KeyError: ``as_of`` is not in the staged ``gameweeks``.
     """
     root = data_dir if data_dir is not None else get_settings().data_dir
+    source = snapshot_source(root)
+    cutoff = resolve_cutoff(source, as_of=as_of, at=at)
     if rebuild_catalog:
         rebuild_runs_catalog(root)
     con = duckdb.connect(database=":memory:")
@@ -78,7 +98,15 @@ def open_sql(
     _register_frame(con, "plans", _concat_run_tables(root, "plans/plan.parquet"))
     _register_frame(con, "outcomes", _outcomes_frame(root))
     _register_frame(con, "ledger", store.ledger())
-    logger.info("fplt sql: registered views %s over %s", _VIEW_NAMES, root)
+    register_snapshot_views(con, source, cutoff)
+    logger.info(
+        "fplt sql: registered views %s and staged snapshot views (%s, cutoff=%s)"
+        " over %s",
+        _VIEW_NAMES,
+        source.label,
+        cutoff.isoformat() if cutoff is not None else "none",
+        root,
+    )
     return con
 
 
@@ -87,6 +115,8 @@ def run_sql(
     data_dir: Path | None = None,
     *,
     rebuild_catalog: bool = False,
+    as_of: GWKey | None = None,
+    at: datetime | None = None,
 ) -> pl.DataFrame:
     """Execute one SQL query against the Store views and return a DataFrame.
 
@@ -94,11 +124,13 @@ def run_sql(
         query: DuckDB SQL (may reference the registered views).
         data_dir: Local data root.
         rebuild_catalog: Rebuild ``catalog/runs.parquet`` first when true.
+        as_of: Limit staged snapshot views to this gameweek's deadline.
+        at: Limit staged snapshot views to this instant.
 
     Returns:
         Query result as a polars DataFrame.
     """
-    con = open_sql(data_dir, rebuild_catalog=rebuild_catalog)
+    con = open_sql(data_dir, rebuild_catalog=rebuild_catalog, as_of=as_of, at=at)
     try:
         return con.sql(query).pl()
     finally:
@@ -126,7 +158,10 @@ def sql_repl(
 
     emit = write_line if write_line is not None else _default_write
     emit(
-        "fplt sql — views: " + ", ".join(_VIEW_NAMES) + " (quit / exit / EOF to leave)"
+        "fplt sql — views: "
+        + ", ".join(_VIEW_NAMES)
+        + "; staged tables as <table> (latest per key) and <table>_history"
+        + " (quit / exit / EOF to leave)"
     )
     buffer = ""
     while True:

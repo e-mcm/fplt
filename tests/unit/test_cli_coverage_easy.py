@@ -91,7 +91,7 @@ def test_sql_one_shot_command(
 
     monkeypatch.setattr(
         "fplt.store.sql.run_sql",
-        lambda query, data_dir, rebuild_catalog=False: pl.DataFrame({"n": [1]}),
+        lambda query, data_dir, rebuild_catalog=False, **_k: pl.DataFrame({"n": [1]}),
     )
     _sql(
         SimpleNamespace(
