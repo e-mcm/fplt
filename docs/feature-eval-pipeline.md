@@ -583,7 +583,9 @@ EvalSpec ↔ audit path ↔ window ↔ staged-data SHA-256 (loader:
 get a row with `path: decision_policy` and tip / model hashes when available.
 Do not treat this file as a second `PRODUCTION_MODELS`. Mark keeps
 `provisional: true` when FDB-73 thresholds / independent confirmation are still
-outstanding (seed: defcon-rate and within-horizon price).
+outstanding (seed: defcon-rate and within-horizon price). Then run
+`uv run python scripts/render_results.py` so [`results.md`](results.md)
+shows the call (a drift test fails if you forget).
 
 | Field | How |
 |---|---|

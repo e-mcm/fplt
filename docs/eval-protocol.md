@@ -229,7 +229,7 @@ Live `fplt plan` keeps `HighsSolveOptions.open_fpl_defaults()` (600s, gap `1e-3`
 2. Declare development / confirmation / sealed windows (§1).
 3. Run primary / development suite; record SPA budget use (§3). An `inert` stop (§2.5) is a broken lever, not a result: fix its input and re-run.
 4. Run confirmation on a non-overlapping window (**fresh `FPLT_DATA_DIR` / empty ledger** — reusing the development data root contaminates prediction summary and HAC via the shared ledger cache).
-5. Written call under §2; mark **provisional** if confirmation is weak or nested.
+5. Written call under §2; mark **provisional** if confirmation is weak or nested. Record it as `written:` on `configs/experiments/register.yaml` and regenerate [`results.md`](results.md) with `scripts/render_results.py` (B2c).
 6. Flip PR only after keep; update defaults + prefs + design; never chat-only. Registry keep ≠ production flip.
 7. Decision boards: reference config (§4) + deterministic HiGHS (§5); tip + run-twice check.
 8. ModelSpec season/squad-points claims: `claim: squad_points` + `suites.decisions: true` (§8).

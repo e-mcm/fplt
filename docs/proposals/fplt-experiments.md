@@ -29,7 +29,7 @@ An experiment is **E = (Question, Base, Arms, Context, Measures, Decision)**.
 | **Arms** | Each arm is a **patch** on the base: dotted-path overrides, a component substitution (including `oracle`), or an environment change. The control is the empty patch. |
 | **Context** | Mode (`backtest`, `live_forward`, `snapshot` for "as of now"), deadlines / windows (primary, confirm, holdout), population filter, horizon, seeds (CRN), and the pinned data build. |
 | **Measures** | One or more `(stage, metrics, slices)` tuples, evaluated in order. Cheap stages first. **Short-circuit is on by default:** if a gated earlier stage fails clearly (the CI lies entirely on the wrong side of zero, or of the margin), later stages are skipped and recorded with the reason. `--no-short-circuit` forces every stage. |
-| **Decision** | `none` (look only), `superiority`, `non_inferiority` (with margin) or `equivalence` (with margin), plus a primary metric, gates and α. The code computes a verdict; you make the decision in `configs/experiments/register.yaml` (`written`). |
+| **Decision** | `none` (look only), `superiority`, `non_inferiority` (with margin) or `equivalence` (with margin), plus a primary metric, gates and α. The code computes a verdict; you make the decision in `configs/experiments/register.yaml` (`written`), and [`docs/results.md`](../results.md) is regenerated from it. |
 
 **Validity rules enforced at submit:**
 1. Each arm's resolved config differs from the base by **exactly its patch**. The harness computes the diff and refuses hidden changes.

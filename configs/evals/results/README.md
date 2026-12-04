@@ -18,3 +18,6 @@ keep/drop/tune call to the write-once `experiments/exp=<id>/` evidence folder
 (Stage C); leave it out on legacy entries. The v1 file
 `configs/evals/results/registry.yaml` was migrated by
 `scripts/migrate_registers.py`; git history keeps it.
+
+After changing a call, regenerate `docs/results.md` with
+`uv run python scripts/render_results.py` (a drift test checks it).
