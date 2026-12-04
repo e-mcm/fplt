@@ -96,6 +96,16 @@ Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 
 Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
 
+### Capture skipped (no credentials)
+
+| | |
+|---|---|
+| **Means** | A capture job ran without its API key (today: `api_football` without `API_FOOTBALL_KEY` / `APISPORTS_KEY` / `FPLT_API_FOOTBALL_KEY`). It writes `status/api_football_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt api_football skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. `player_injuries`, `competition_fixtures` and API-Football lineups stay empty, so curated builds lack those production inputs. |
+| **Urgency** | **Warning.** Production lines run degraded (no injury feed) until the key is set. |
+| **Fix** | Add the repo secret `API_FOOTBALL_KEY` (Settings → Secrets and variables → Actions), then `gh workflow run api_football.yml`. A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
+
+Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
+
 ### ops-04: Bad release
 
 | | |
