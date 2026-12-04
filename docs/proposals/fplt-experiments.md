@@ -92,7 +92,7 @@ What makes these cheap and clean:
 | 8 | Training configuration | model | component → season | superiority | window length, time-decay ξ, refit cadence, pooled seasons, prior strength |
 | 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(start); shrink xPts toward the position mean; mean-anchored simulation (`dc_layered_anchored_v1` vs `dc_layered_v4_native`, `configs/evals/anchored_mean_ab.yaml`, model-review A1a) |
 | 10 | Ensemble / combination | prediction | prediction → season | superiority | `forecast_combine` weights; model averaging |
-| 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty |
+| 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty (Gamma goal / assist rate draws per sim, `involvement_xg_gamma`, EvalSpec `rate_uncertainty_ab`: dev 2024-25, haul metrics + RMSE guardrail, Python MC only) |
 | 12 | Planner | planner | plan → season | superiority | horizon {3,5,7,9}; decay; pool size; robust vs mean objective; MIP gap |
 | 13 | Policy | policy | season | superiority | hit threshold; captain rule; chip scheduler; Free Hit timing |
 | 14 | Forecast × optimiser interaction | prediction × planner | season | none (diagnostic) | 2×2 swap: better forecasts vs better planning (`IdentityReferenceOptimiser` / `SwapProjectionSchema`) |

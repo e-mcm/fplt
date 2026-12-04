@@ -360,6 +360,93 @@ def test_every_draw_conserves_goals(
     assert result.assists[0, 0] == 0 or left > 0
 
 
+def test_rate_shapes_off_keeps_the_rng_stream() -> None:
+    kwargs = {
+        "scorelines": np.array([[2, 1], [0, 3], [4, 0]]),
+        "minutes": np.array([[90.0] * 3, [45.0] * 3, [90.0] * 3]),
+        "weights": [(0.4, 0.3), (0.6, 0.7), (1.0, 1.0)],
+        "own_goal_weight": 0.05,
+        "p_assist": 0.7,
+        "seed": 5,
+    }
+    plain = _play(**kwargs)
+    off = _play(**kwargs, rate_shapes=None)
+    assert np.array_equal(plain.goals, off.goals)
+    assert np.array_equal(plain.assists, off.assists)
+
+
+def test_rate_uncertainty_overdisperses_goals_at_the_same_total() -> None:
+    n = 4000
+    scorelines = np.tile(np.array([[3, 0]]), (n, 1))
+    minutes = np.full((3, n), 90.0)
+    weights = [(0.5, 0.5), (0.5, 0.5), (1.0, 1.0)]
+    fixed = _play(
+        scorelines=scorelines,
+        minutes=minutes,
+        weights=weights,
+        own_goal_weight=0.0,
+        p_assist=0.0,
+        seed=3,
+    )
+    shapes = (np.array([0.5, 0.5, 0.5]), np.array([1.0, 1.0, 1.0]))
+    noisy = _play(
+        scorelines=scorelines,
+        minutes=minutes,
+        weights=weights,
+        own_goal_weight=0.0,
+        p_assist=0.0,
+        seed=3,
+        rate_shapes=shapes,
+    )
+    # Goals conserved in every sim.
+    assert np.all(noisy.goals[:2].sum(axis=0) == 3)
+    # Symmetric players keep a ~1.5 goal mean, but the spread widens
+    # (binomial var 0.75 → beta-binomial with a Gamma(0.5) mixing weight).
+    assert noisy.goals[0].mean() == pytest.approx(1.5, abs=0.1)
+    assert noisy.goals[0].var() > fixed.goals[0].var() + 0.3
+    assert (noisy.goals[0] == 3).mean() > (fixed.goals[0] == 3).mean()
+
+
+def test_rate_shapes_validate_shape_and_sign() -> None:
+    base = {
+        "scorelines": np.array([[1, 0]]),
+        "minutes": np.array([[90.0], [90.0], [90.0]]),
+        "weights": [(1.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
+        "own_goal_weight": 0.0,
+        "p_assist": 0.5,
+        "seed": 1,
+    }
+    with pytest.raises(ValueError, match="rate_shapes"):
+        _play(**base, rate_shapes=(np.ones(2), np.ones(3)))
+    with pytest.raises(ValueError, match="rate_shapes"):
+        _play(**base, rate_shapes=(np.ones(3), np.zeros(3)))
+
+
+@settings(max_examples=40)
+@given(
+    home=st.integers(0, 4),
+    away=st.integers(0, 4),
+    shape=st.floats(0.05, 50.0),
+    seed=st.integers(0, 10_000),
+)
+def test_rate_uncertainty_conserves_goals_and_assists(
+    home: int, away: int, shape: float, seed: int
+) -> None:
+    result = _play(
+        scorelines=np.tile(np.array([[home, away]]), (5, 1)),
+        minutes=np.array([[90.0] * 5, [30.0] * 5, [90.0] * 5]),
+        weights=[(0.3, 0.6), (0.7, 0.4), (1.0, 1.0)],
+        own_goal_weight=0.1,
+        p_assist=0.8,
+        seed=seed,
+        rate_shapes=(np.full(3, shape), np.full(3, shape)),
+    )
+    assert np.all(result.goals[:2].sum(axis=0) + result.unattributed_home == home)
+    assert np.all(result.goals[2] + result.unattributed_away == away)
+    # An assist needs a claimed goal by someone else on the same side.
+    assert np.all(result.assists[:2].sum(axis=0) <= result.goals[:2].sum(axis=0))
+
+
 def _play(
     *,
     scorelines: np.ndarray,
@@ -376,6 +463,7 @@ def _play(
     sample_other: bool = False,
     p_penalty: float = 0.0,
     penalty_taker: np.ndarray | None = None,
+    rate_shapes: tuple[np.ndarray, np.ndarray] | None = None,
 ):
     players = _squad(weights, sides=sides, positions=positions)
     if other is None:
@@ -394,6 +482,7 @@ def _play(
         sample_other=sample_other,
         p_penalty=p_penalty,
         penalty_taker=penalty_taker,
+        rate_shapes=rate_shapes,
     )
 
 

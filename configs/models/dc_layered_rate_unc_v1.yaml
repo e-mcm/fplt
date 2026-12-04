@@ -1,0 +1,19 @@
+# A3b: dc_layered_v4 with involvement rate uncertainty (per-sim Gamma
+# goal / assist weights). Python MC only: the native kernel does not take
+# per-sim weights yet (v4's default backend is python). Eval-only
+# (EvalSpec rate_uncertainty_ab); a flip needs dc_layered_v5+ and native
+# support.
+name: dc_layered_rate_unc_v1
+extends: dc_layered_v4
+overrides:
+  components:
+    involvement:
+      name: involvement_xg_gamma_v1
+      kind: involvement_xg_gamma
+      params:
+        window: 10
+        shrinkage: 5
+        penalty_bonus: 0.3
+        xg_blend: 0.7
+        rate_shape_scale: 1.0
+        rate_min_shape: 1.0

@@ -26,6 +26,24 @@ class InvolvementSchema(pa.DataFrameModel):
         unique = ["player_key", "fixture_id"]  # noqa: RUF012
 
 
+class InvolvementRateShapeSchema(pa.DataFrameModel):
+    """Gamma shapes for one player's goal and assist rate in one fixture (A3b).
+
+    The layered simulator draws a per-sim weight multiplier
+    ``Gamma(shape, 1/shape)`` (mean 1, variance ``1/shape``) from these.
+    """
+
+    player_key: int
+    fixture_id: int
+    goal_shape: float = pa.Field(gt=0)
+    assist_shape: float = pa.Field(gt=0)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["player_key", "fixture_id"]  # noqa: RUF012
+
+
 class OtherPointsSchema(pa.DataFrameModel):
     """Expected points outside goals, assists, and clean sheets.
 
