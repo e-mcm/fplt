@@ -386,12 +386,17 @@ def test_resolve_verdict_from_registry_yaml(tmp_path: Path) -> None:
     registry.write_text(
         "\n".join(
             [
-                "version: 1",
+                "schema_version: 2",
                 "entries:",
                 "  - id: pe-reg-1",
-                "    date: '2026-01-01'",
-                "    path: modelspec",
-                "    verdict: keep",
+                "    written:",
+                "      date: '2026-01-01'",
+                "      path: modelspec",
+                "      verdict: keep",
+                "  - id: idea-only",
+                "    hypothesis: h",
+                "    spec: s.yaml",
+                "    status: keep",
             ]
         )
         + "\n",
@@ -399,6 +404,8 @@ def test_resolve_verdict_from_registry_yaml(tmp_path: Path) -> None:
     )
     assert resolve_promote_eval_verdict("pe-reg-1", registry_path=registry) == "keep"
     assert resolve_promote_eval_verdict("other", registry_path=registry) is None
+    # A runner status is not a written call: governance never reads it (B2c).
+    assert resolve_promote_eval_verdict("idea-only", registry_path=registry) is None
 
 
 def test_resolve_verdict_bad_registry_returns_none(tmp_path: Path) -> None:

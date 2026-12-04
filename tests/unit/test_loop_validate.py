@@ -121,7 +121,7 @@ def _write(path: Path, payload: dict[str, Any]) -> Path:
 
 def _empty_register(tmp_path: Path) -> Path:
     path = tmp_path / "register.yaml"
-    path.write_text("schema_version: 1\nideas: []\n", encoding="utf-8")
+    path.write_text("schema_version: 2\nentries: []\n", encoding="utf-8")
     return path
 
 
@@ -268,10 +268,10 @@ def test_reject_duplicate_without_rerun_reason(tmp_path: Path) -> None:
     reg.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
-                "ideas": [
+                "schema_version": 2,
+                "entries": [
                     {
-                        "idea_id": "prior",
+                        "id": "prior",
                         "hypothesis": "h",
                         "gap_ids": ["minutes.calibration.def.price_lt_5"],
                         "spec": "prior.yaml",

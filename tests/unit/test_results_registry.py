@@ -21,8 +21,9 @@ from fplt.backtest.results_registry import (
 def test_committed_registry_loads_and_links_audits() -> None:
     """Seeded registry resolves and matches committed audit digests."""
     registry = load_results_registry()
-    assert registry.version == 1
+    assert registry.version == 2
     assert default_results_registry_path().is_file()
+    assert default_results_registry_path().name == "register.yaml"
     assert len(registry.entries) >= 11
 
     defcon = entry_by_id(registry, "defcon_rate")
@@ -96,23 +97,26 @@ def test_registry_eval_specs_exist_when_named() -> None:
 def test_missing_audit_raises(tmp_path: Path) -> None:
     """Referenced audit paths must exist when require_audits is on."""
     payload = {
-        "version": 1,
+        "schema_version": 2,
         "entries": [
             {
                 "id": "demo",
-                "date": "2026-11-23",
-                "path": "modelspec",
-                "verdict": "drop",
-                "eval_spec": "demo_ab",
-                "windows": [
-                    {
-                        "role": "primary",
-                        "seasons": ["2024-25"],
-                        "from_gw": 1,
-                        "to_gw": 10,
-                        "audit": "results/missing/audit.json",
-                    }
-                ],
+                "status": "revert",
+                "written": {
+                    "date": "2026-11-23",
+                    "path": "modelspec",
+                    "verdict": "drop",
+                    "eval_spec": "demo_ab",
+                    "windows": [
+                        {
+                            "role": "primary",
+                            "seasons": ["2024-25"],
+                            "from_gw": 1,
+                            "to_gw": 10,
+                            "audit": "results/missing/audit.json",
+                        }
+                    ],
+                },
             }
         ],
     }
@@ -131,23 +135,25 @@ def test_data_digest_mismatch_raises(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     payload = {
-        "version": 1,
+        "schema_version": 2,
         "entries": [
             {
                 "id": "demo",
-                "date": "2026-11-23",
-                "path": "modelspec",
-                "verdict": "keep",
-                "windows": [
-                    {
-                        "role": "primary",
-                        "seasons": ["2024-25"],
-                        "from_gw": 1,
-                        "to_gw": 2,
-                        "audit": "results/demo/primary/audit.json",
-                        "data_sha256": {"fixtures": "b" * 64},
-                    }
-                ],
+                "written": {
+                    "date": "2026-11-23",
+                    "path": "modelspec",
+                    "verdict": "keep",
+                    "windows": [
+                        {
+                            "role": "primary",
+                            "seasons": ["2024-25"],
+                            "from_gw": 1,
+                            "to_gw": 2,
+                            "audit": "results/demo/primary/audit.json",
+                            "data_sha256": {"fixtures": "b" * 64},
+                        }
+                    ],
+                },
             }
         ],
     }

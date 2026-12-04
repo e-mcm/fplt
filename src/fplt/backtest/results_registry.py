@@ -1,98 +1,38 @@
 """Committed promote-results registry (verdict ↔ EvalSpec ↔ audit ↔ hashes).
 
 Written keep/drop/tune calls used to live only in Project-store markdown and
-git commit messages. This module loads ``configs/evals/results/registry.yaml``
-so each call also links the EvalSpec (when present), window, committed
-``audit.json`` path, and staged-data SHA-256 digests.
+git commit messages. Each call also links the EvalSpec (when present), window,
+committed ``audit.json`` path, and staged-data SHA-256 digests.
+
+Since model review B2c the calls live on the one experiment register
+(``configs/experiments/register.yaml``, ``ExperimentRecord.written``); this
+module keeps the ``ResultsRegistry`` view over the records that carry one.
+Audit paths still resolve under ``configs/evals``.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-WrittenVerdict = Literal[
-    "keep",
-    "tune",
-    "drop",
-    "inconclusive",
-    "inert",
-    "blocked",
-    "aborted",
-]
-PromotePath = Literal["modelspec", "decision_policy"]
-
-
-class DataDigest(BaseModel):
-    """SHA-256 digest for one staged parquet named in an audit."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    table: str
-    sha256: str = Field(min_length=64, max_length=64)
-
-
-class PromoteWindow(BaseModel):
-    """One primary / confirm / combined window for a promote call."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    role: str = Field(min_length=1)
-    seasons: list[str] = Field(default_factory=list)
-    from_gw: int | None = Field(default=None, ge=1)
-    to_gw: int | None = Field(default=None, ge=1)
-    audit: str | None = None
-    git_sha: str | None = None
-    git_dirty: bool | None = None
-    uv_lock_sha256: str | None = None
-    runner_verdict: str | None = None
-    control_model_id: str | None = None
-    treatment_model_id: str | None = None
-    control_spec_sha256: str | None = None
-    treatment_spec_sha256: str | None = None
-    model_id: str | None = None
-    data_sha256: dict[str, str] = Field(default_factory=dict)
-    reconstructed_from: str | None = None
-    notes: str | None = None
-    note: str | None = None
-
-    @field_validator("seasons")
-    @classmethod
-    def _season_names(cls, value: list[str]) -> list[str]:
-        cleaned = [s.strip() for s in value]
-        if any(not s for s in cleaned):
-            raise ValueError("seasons entries must be non-empty")
-        return cleaned
-
-    @field_validator("data_sha256")
-    @classmethod
-    def _digest_hex(cls, value: dict[str, str]) -> dict[str, str]:
-        for table, digest in value.items():
-            if not table.strip():
-                raise ValueError("data_sha256 keys must be non-empty table names")
-            if len(digest) != 64:
-                raise ValueError(
-                    f"data_sha256[{table!r}] must be a 64-char sha256 hex digest"
-                )
-        return value
-
-    @model_validator(mode="after")
-    def _gw_order(self) -> PromoteWindow:
-        if (
-            self.from_gw is not None
-            and self.to_gw is not None
-            and self.from_gw > self.to_gw
-        ):
-            raise ValueError("from_gw must be <= to_gw")
-        return self
+from fplt.backtest.experiment_register import (
+    default_experiment_register_path,
+    load_experiment_register,
+)
+from fplt.schemas.experiment_register import (
+    DataDigest,
+    ExperimentRegister,
+    PromotePath,
+    PromoteWindow,
+    WrittenVerdict,
+)
 
 
 class PromoteResult(BaseModel):
-    """One written promote call recorded in the committed registry."""
+    """One written promote call (a register record's ``written`` plus its id)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -148,13 +88,32 @@ class ResultsRegistry(BaseModel):
 
 
 def default_results_registry_path() -> Path:
-    """Return the repo-root path to ``configs/evals/results/registry.yaml``."""
-    return (
-        Path(__file__).resolve().parents[3]
-        / "configs"
-        / "evals"
-        / "results"
-        / "registry.yaml"
+    """Return the register holding the written calls (``configs/experiments``)."""
+    return default_experiment_register_path()
+
+
+def results_registry_view(register: ExperimentRegister) -> ResultsRegistry:
+    """Return the written calls of ``register`` as a ``ResultsRegistry``.
+
+    Each record with ``written`` becomes one ``PromoteResult`` (record ``id``
+    and ``experiment_id`` plus the call), in register order.
+
+    Raises:
+        ValueError: No record carries a written call.
+    """
+    entries = [
+        PromoteResult(
+            id=record.id,
+            experiment_id=record.experiment_id,
+            **record.written.model_dump(),
+        )
+        for record in register.entries
+        if record.written is not None
+    ]
+    return ResultsRegistry(
+        version=register.schema_version,
+        description=register.description,
+        entries=entries,
     )
 
 
@@ -169,29 +128,24 @@ def load_results_registry(
     evals_root: Path | None = None,
     require_audits: bool = True,
 ) -> ResultsRegistry:
-    """Load and validate the committed promote-results registry.
+    """Load the written promote calls from the experiment register.
 
     Args:
-        path: Registry YAML. Defaults to ``configs/evals/results/registry.yaml``.
+        path: Register YAML. Defaults to ``configs/experiments/register.yaml``.
         evals_root: Root for resolving ``window.audit`` paths (defaults to
             ``configs/evals``).
         require_audits: When True, every ``window.audit`` path must exist and
             its ``data`` digests (when present) must match ``data_sha256``.
 
     Returns:
-        Validated ``ResultsRegistry``.
+        Validated ``ResultsRegistry`` view (``results_registry_view``).
 
     Raises:
-        FileNotFoundError: Registry YAML or a referenced audit is missing.
-        ValueError: YAML shape / pydantic / audit digest mismatch.
+        FileNotFoundError: Register YAML or a referenced audit is missing.
+        ValueError: YAML shape / pydantic / audit digest mismatch, or no
+            written calls.
     """
-    source = default_results_registry_path() if path is None else path
-    if not source.is_file():
-        raise FileNotFoundError(f"promote results registry not found: {source}")
-    loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
-    if not isinstance(loaded, dict):
-        raise ValueError(f"{source.name} must contain a mapping")
-    registry = ResultsRegistry.model_validate(loaded)
+    registry = results_registry_view(load_experiment_register(path))
     if require_audits:
         root = default_evals_root() if evals_root is None else evals_root
         _validate_audits(registry, evals_root=root)
@@ -277,4 +231,5 @@ __all__ = [
     "entry_by_id",
     "load_results_registry",
     "provisional_entries",
+    "results_registry_view",
 ]

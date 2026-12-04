@@ -67,7 +67,7 @@ def test_proposals_panel_joins_brief_and_specs(tmp_path: Path) -> None:
     (exp / "bad.yaml").write_text("not: [valid\n", encoding="utf-8")
     (exp / "_template.yaml").write_text(_VALID_SPEC, encoding="utf-8")
     (tmp_path / "configs" / "experiments" / "register.yaml").write_text(
-        "schema_version: 1\nideas: []\n", encoding="utf-8"
+        "schema_version: 2\nentries: []\n", encoding="utf-8"
     )
     specs = scan_experiment_specs(tmp_path)
     paths = {s["path"] for s in specs}
