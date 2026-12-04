@@ -269,6 +269,41 @@ def test_repo_team_map_covers_fixture_names() -> None:
         assert name in repo
 
 
+def test_repo_team_map_covers_2026_27_clubs() -> None:
+    """Regression: the 2026-27 E0 CSV raised KeyError on Coventry / Hull.
+
+    Spellings are the 20 ``HomeTeam`` names in the 2026-12-02 E0 capture;
+    codes are the 2026-27 FPL team ``code`` values.
+    """
+    repo = load_team_names(default_team_map_path())
+    assert repo["Coventry"] == 9
+    assert repo["Hull"] == 88
+    e0_2026_27 = {
+        "Arsenal",
+        "Aston Villa",
+        "Bournemouth",
+        "Brentford",
+        "Brighton",
+        "Chelsea",
+        "Coventry",
+        "Crystal Palace",
+        "Everton",
+        "Fulham",
+        "Hull",
+        "Ipswich",
+        "Leeds",
+        "Liverpool",
+        "Man City",
+        "Man United",
+        "Newcastle",
+        "Nott'm Forest",
+        "Sunderland",
+        "Tottenham",
+    }
+    assert e0_2026_27 <= set(repo)
+    assert len({repo[name] for name in e0_2026_27}) == 20
+
+
 def _seed_deadlines(store: DataStore) -> None:
     store.write(
         "gameweeks",
