@@ -190,7 +190,7 @@ def _write_eval(
     name: str = "rolling_compare",
     screen_metric: str | None = None,
     control: str = "rolling_mean_v1",
-    treatment: str = "rolling_mean_v2",
+    treatment: str | dict[str, Any] = "rolling_mean_v2",
 ) -> None:
     payload: dict[str, Any] = {
         "name": name,
@@ -235,6 +235,21 @@ def test_validate_eval_spec_routes_non_layered_arms_to_the_compare_engine(
     _write_eval(tmp_path, name="component_screen", screen_metric="components/rps")
     with pytest.raises(ValueError, match="scores stage 'prediction' only"):
         validate_eval_spec(load_eval_ref("component_screen", evals_dir=tmp_path))
+
+
+def test_compare_engine_rejects_patched_arms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_structural(monkeypatch)
+    _write_eval(
+        tmp_path,
+        name="patched",
+        treatment={"base": "rolling_mean_v1", "patch": {"params.window": 3}},
+    )
+    with pytest.raises(ValueError, match="patched arms .* need layered arms"):
+        validate_eval_spec(load_eval_ref("patched", evals_dir=tmp_path))
+    with pytest.raises(ValueError, match="patched arms .* need layered arms"):
+        run_experiment(tmp_path / "data", "patched", evals_dir=tmp_path)
 
 
 def test_stacked_residual_spec_validates_through_the_compare_engine() -> None:

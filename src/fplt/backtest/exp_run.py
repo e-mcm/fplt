@@ -56,6 +56,7 @@ from fplt.backtest.inert import (
 )
 from fplt.backtest.promote_eval import (
     EvalSpec,
+    eval_spec_models,
     measure_eval_coverage,
     parse_screen_metric,
 )
@@ -314,15 +315,30 @@ def stage1_component_slot(spec: EvalSpec) -> str:
 
 def treatment_patches_from_eval(
     spec: EvalSpec,
+    models: Mapping[str, ModelSpec] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Build PipelineSpec patches + labels matching ``submit_batch`` arm names.
+
+    A registered arm is substituted by name; a patched arm (B3c) by its
+    materialised ``ModelSpec`` (inline), since it has no registry entry.
+
+    Args:
+        spec: EvalSpec under test.
+        models: ``eval_spec_models(spec)`` (built when omitted and needed).
 
     Returns:
         ``(patches, labels)`` for treatment / baseline arms (not control).
     """
     labels = ["treatment", *list(spec.arms)]
     names = [spec.treatment, *list(spec.arms)]
-    patches = [{"model": name} for name in names]
+    if spec.patched_arms and models is None:
+        models = eval_spec_models(spec)
+    patches: list[dict[str, Any]] = []
+    for name in names:
+        if name in spec.patched_arms and models is not None:
+            patches.append({"model": models[name]})
+        else:
+            patches.append({"model": name})
     return patches, labels
 
 
@@ -345,8 +361,9 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
 
     Raises:
         ValueError: Structural failure, no usable slot, an arm that does
-            not resolve, or a non-``prediction`` screen metric on the compare
-            engine.
+            not resolve, a patched arm that cannot be materialised
+            (``SpecPatchError``), or a compare-engine spec with a
+            non-``prediction`` screen metric or a patched arm.
         KeyError: An arm names an unknown ModelSpec or kind.
     """
     from fplt.backtest.eval_structure import structural_eval_failures
@@ -357,7 +374,8 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
             f"EvalSpec {spec.name!r} fails structural preflight (no fit run): "
             + "; ".join(failures)
         )
-    models = load_model_specs(models_dir)
+    # Patched arms (B3c) are materialised in memory; a bad patch raises here.
+    models = eval_spec_models(spec, models_dir=models_dir)
     names = (spec.control, spec.treatment, *spec.arms)
     for name in names:
         if name not in models:
@@ -365,19 +383,30 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
     if uses_compare_engine(names, models):
         eval_window_label(spec)
         compare_arm_labels(spec.control, spec.treatment, spec.arms)
-        _require_prediction_screen(spec)
+        _require_compare_ready(spec)
         return COMPARE_ENGINE
     component = stage1_component_slot(spec)
     eval_window_label(spec)
-    patches, labels = treatment_patches_from_eval(spec)
+    patches, labels = treatment_patches_from_eval(spec, models)
     resolve_arm_models(
         spec.control, component=component, arms=patches, arm_labels=labels
     )
     return component
 
 
-def _require_prediction_screen(spec: EvalSpec) -> None:
-    """Reject a declared screen metric the compare engine cannot score."""
+def _require_compare_ready(spec: EvalSpec) -> None:
+    """Reject what the compare engine cannot run: patched arms, non-prediction screens.
+
+    ``compare_models`` loads arms by registered ModelSpec name, so a patched
+    arm (B3c, in-memory only) has nothing to load.
+    """
+    if spec.patched_arms:
+        raise ValueError(
+            f"EvalSpec {spec.name!r}: patched arms "
+            f"{sorted(spec.patched_arms)} need layered arms; compare-engine "
+            "stage 1 (a non-layered arm) runs registered ModelSpecs only "
+            "(mint them with `fplt spec mint`)"
+        )
     if spec.screen_metric is None:
         return
     stage, _ = parse_screen_metric(spec.screen_metric)
@@ -520,7 +549,7 @@ def run_experiment(
         else load_eval_ref(str(spec), evals_dir=evals_dir)
     )
     loop = load_loop_config()
-    models = load_model_specs(models_dir)
+    models = eval_spec_models(loaded, models_dir=models_dir)
     compare_engine = uses_compare_engine(
         (loaded.control, loaded.treatment, *loaded.arms), models
     )
@@ -528,12 +557,12 @@ def run_experiment(
         # Each arm runs at its own n_sims; no reduced stage-1 count applies.
         cheap_sims = None
         component = COMPARE_ENGINE
-        _require_prediction_screen(loaded)
+        _require_compare_ready(loaded)
     else:
         cheap_sims = stage1_n_sims if stage1_n_sims is not None else loop.stage1_n_sims
         component = stage1_component_slot(loaded)
     window = eval_window_label(loaded)
-    patches, labels = treatment_patches_from_eval(loaded)
+    patches, labels = treatment_patches_from_eval(loaded, models)
     control_model = models[loaded.control]
     production_n_sims = production_n_sims_from_params(control_model.params)
     changed: set[str] = set()
