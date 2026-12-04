@@ -77,6 +77,7 @@ from fplt.optimise.realised import (
     model_board_label,
     summarise_decisions,
 )
+from fplt.optimise.sanity import check_player_gw_actuals, check_squad_gw_points
 from fplt.optimise.scenarios import ScenarioBundle
 from fplt.optimise.state import (
     ChipInventory,
@@ -343,6 +344,8 @@ def simulate_decisions(
     Raises:
         ValueError: A week has no candidates, the squad rules cannot be met,
             or ``mean_gw_delta`` is set without ``store``.
+        OutputSanityError: ``actuals`` or a played GW total breaks a hard
+            bound in ``fplt.optimise.sanity`` (checked before returning).
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(f"unknown chip_arm {chip_arm!r}")
@@ -365,6 +368,7 @@ def simulate_decisions(
     )
     current = _ensure_chip_inventory(state, rules) if rules is not None else state
     scored = _actuals(actuals)
+    check_player_gw_actuals(scored, season)
     rows: list[dict[str, object]] = []
     prior_plan: GameweekPlan | None = None
     for gameweek in gameweeks:
@@ -446,7 +450,9 @@ def simulate_decisions(
         return _empty_decisions()
     # Explicit schema: early null chips must not freeze the column as Null
     # before a later GW writes e.g. "bboost" (polars infer_schema_length).
-    return _decisions(pl.DataFrame(rows, schema=_empty_decisions().schema))
+    frame = _decisions(pl.DataFrame(rows, schema=_empty_decisions().schema))
+    check_squad_gw_points(frame, scored)
+    return frame
 
 
 def read_decisions(root: Path) -> pl.DataFrame:

@@ -306,3 +306,12 @@ def _row(
         "team_key": team_key,
         "price": 50,
     }
+
+
+def test_score_gameweeks_rejects_implausible_hindsight() -> None:
+    """A 577x-inflated oracle GW total must fail, not be clamped into regret."""
+    from fplt.optimise.sanity import OutputSanityError
+
+    gw1 = _decision_gw(xi_pts=[2] * 11, captain_index=0)
+    with pytest.raises(OutputSanityError, match="hindsight_best"):
+        score_gameweeks(gw1, hindsight_by_gw={1: 577 * 60})

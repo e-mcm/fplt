@@ -1,0 +1,21 @@
+# Hard plausibility bounds on realised-points outputs (fplt.optimise.sanity).
+# Loose on purpose: they exist to fail loudly on order-of-magnitude bugs such
+# as summed snapshot copies (#609, ~577x), not to judge plausible outliers.
+# Points per event come from configs/scoring/<season>.yaml, never from here.
+
+# Fixtures one player can play in a gameweek (double GW = 2; FPL has never
+# scheduled a triple). Raise this if it ever does.
+max_fixtures_per_gw: 2
+
+# FPL caps live minutes at 90 per fixture.
+max_minutes_per_fixture: 90
+
+# Per fixture, each scoring event (goal, assist, clean sheet, save band,
+# penalty saved/missed, card, own goal, goals-conceded band, bonus point)
+# counts at most this many times when deriving the per-fixture points range.
+# Observed 2021-22..2026-27 per-fixture extremes are -5..26; with 2026-27
+# rules this gives -36..84.
+max_events_per_fixture: 4
+
+# Net points for one squad in one gameweek, captain and chips included.
+max_team_gw_points: 250
