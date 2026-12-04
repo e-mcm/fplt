@@ -90,6 +90,7 @@ from fplt.backtest.metrics import (
     format_calibration_markdown,
     top_decile_calibration_gap,
 )
+from fplt.backtest.power import PowerEstimate, format_power, window_power_estimate
 from fplt.backtest.produce_ledger import (
     StaleLedgerCacheError,
     repo_root,
@@ -343,6 +344,32 @@ class GatesSpec(BaseModel):
         return data
 
 
+SCREEN_STAGES: tuple[str, ...] = ("components", "prediction")
+"""``arm_metrics`` stages a stage-1 screen metric can name."""
+
+
+def parse_screen_metric(raw: str) -> tuple[str, str]:
+    """Split a ``stage/metric`` stage-1 screen metric (e.g. ``prediction/log_goal``).
+
+    Args:
+        raw: ``<stage>/<metric>`` with ``stage`` in ``SCREEN_STAGES``.
+
+    Returns:
+        ``(stage, metric)``.
+
+    Raises:
+        ValueError: Not ``stage/metric``, unknown stage, or empty metric.
+    """
+    stage, sep, metric = raw.strip().partition("/")
+    if not sep or not metric.strip() or "/" in metric:
+        raise ValueError(f"screen_metric must be '<stage>/<metric>', got {raw!r}")
+    if stage not in SCREEN_STAGES:
+        raise ValueError(
+            f"screen_metric stage must be one of {SCREEN_STAGES}, got {stage!r}"
+        )
+    return stage, metric.strip()
+
+
 class ReportSpec(BaseModel):
     """Human-facing report metadata."""
 
@@ -386,6 +413,33 @@ class EvalSpec(BaseModel):
     gates: GatesSpec = Field(default_factory=GatesSpec)
     report: ReportSpec = Field(default_factory=ReportSpec)
     equivalence: EquivalenceSpec = Field(default_factory=EquivalenceSpec)
+    screen_metric: str | None = Field(
+        default=None,
+        description=(
+            "``fplt exp run`` stage-1 screen metric as ``<stage>/<metric>`` "
+            "(stage ``components`` or ``prediction``), e.g. "
+            "``prediction/log_goal``. Unset: the default follows the slot(s) "
+            "the treatment changes. Left out of the dump when unset, so "
+            "existing eval_spec_hash values do not change."
+        ),
+    )
+
+    @field_validator("screen_metric")
+    @classmethod
+    def _screen_metric_shape(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stage, metric = parse_screen_metric(value)
+        return f"{stage}/{metric}"
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_screen_metric(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        data = handler(self)
+        if self.screen_metric is None:
+            data.pop("screen_metric", None)
+        return data
 
     @field_validator("question")
     @classmethod
@@ -577,6 +631,7 @@ class PreflightResult:
     control_ref_sha: str | None = None
     treatment_ref_sha: str | None = None
     inert: InertCheck | None = None
+    power: PowerEstimate | None = None
 
 
 @dataclass
@@ -1005,7 +1060,40 @@ def preflight_promote_eval(
         treatment_ref=treatment_ref,
         control_ref_sha=control_ref_sha,
         treatment_ref_sha=treatment_ref_sha,
+        power=None if failures else _window_power(spec, plan, data_dir),
     )
+
+
+def _window_power(
+    spec: EvalSpec, plan: PromoteEvalPlan, data_dir: Path
+) -> PowerEstimate | None:
+    """Detectable ΔRMSE for the plan's window from earlier runs (B5).
+
+    Equivalence kinds (control == treatment) have no effect to detect. An
+    unreadable catalog or ledger logs a WARNING and returns ``None``.
+    """
+    if is_equivalence_kind(spec.kind):
+        return None
+    loop = load_loop_config()
+    try:
+        estimate = window_power_estimate(
+            data_dir,
+            control=plan.control,
+            treatment=plan.treatment,
+            seasons=plan.seasons,
+            from_gw=plan.from_gw,
+            to_gw=plan.to_gw,
+            alpha=loop.power_alpha,
+            power=loop.power_target,
+        )
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "promote-eval %s: power estimate unavailable: %s", spec.name, exc
+        )
+        return None
+    if estimate is not None:
+        logger.info("promote-eval %s: %s", spec.name, estimate.describe())
+    return estimate
 
 
 def execute_promote_eval(
@@ -1058,10 +1146,12 @@ def execute_promote_eval(
         (out / "plan.json").write_text(plan_to_json(plan), encoding="utf-8")
         structural = _structural_failures(spec, plan)
         holdout = _structural_warnings(spec)
+        power = _window_power(spec, plan, data_dir)
         text = (
             format_plan(plan)
             + format_structural_failures(structural)
             + format_structural_warnings(holdout)
+            + ("" if is_equivalence_kind(spec.kind) else format_power(power))
         )
         return PromoteEvalResult(
             eval_name=spec.name,
@@ -1070,7 +1160,7 @@ def execute_promote_eval(
             output_dir=out,
             plan=plan,
             preflight=PreflightResult(
-                ok=not structural, failures=structural, warnings=holdout
+                ok=not structural, failures=structural, warnings=holdout, power=power
             ),
             recommendation=text,
         )
@@ -1362,6 +1452,9 @@ def _execute_promote_eval_body(
                     "summary": summary.to_dicts(),
                     "deltas": deltas,
                     "component_deltas": component_deltas,
+                    "power": None
+                    if preflight.power is None
+                    else preflight.power.to_dict(),
                 },
                 indent=2,
                 default=str,
@@ -3967,6 +4060,7 @@ def _write_summary_json(
         "failures": preflight.failures,
         "warnings": preflight.warnings,
         "inert": None if preflight.inert is None else preflight.inert.to_dict(),
+        "power": None if preflight.power is None else preflight.power.to_dict(),
     }
     (out / "summary.json").write_text(
         json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8"
@@ -4052,6 +4146,7 @@ def _write_audit(
         },
         "force_inconclusive": preflight.force_inconclusive,
         "inert": None if preflight.inert is None else preflight.inert.to_dict(),
+        "power": None if preflight.power is None else preflight.power.to_dict(),
     }
     try:
         from fplt.models.simulation_native import native_provenance
@@ -4665,6 +4760,7 @@ __all__ = [
     "is_scoreline_lever",
     "load_eval_spec",
     "measure_eval_coverage",
+    "parse_screen_metric",
     "plan_promote_eval",
     "plan_to_json",
     "preflight_promote_eval",

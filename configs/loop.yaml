@@ -45,3 +45,9 @@ inert_prob_abs: 1.0e-9
 # pre-check predicts for every arm before the full run. 0 turns the pre-check off;
 # promote-eval still checks the full window before computing statistics.
 inert_precheck_gws: 3
+
+# Power estimate (model review B5). promote-eval --dry-run and preflight report
+# the smallest ΔRMSE the window detects at `power_target` power (two-sided
+# `power_alpha`), from earlier backtest runs of the arms on that window.
+power_alpha: 0.05
+power_target: 0.8

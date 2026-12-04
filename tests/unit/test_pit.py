@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from fplt.data.pit import PITData
 from fplt.data.raw import ingest_raw
@@ -84,6 +85,44 @@ def test_future_stats_stay_hidden(tmp_path: Path) -> None:
     assert 40 not in visible["total_points"].to_list()
 
 
+def test_rewind_hides_rows_after_the_earlier_cutoff(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    view = pit.view(GWKey("2024-25", 2)).within_seasons({"2024-25"})
+    earlier = pit.view(GWKey("2024-25", 1))
+    rewound = view.rewind(GWKey("2024-25", 1), earlier.cutoff)
+    assert rewound.as_of == GWKey("2024-25", 1)
+    assert rewound.cutoff == earlier.cutoff
+    expected = earlier.table("player_fixture_stats").collect()
+    got = rewound.table("player_fixture_stats").collect()
+    assert got.height == expected.height
+    assert got.height < view.table("player_fixture_stats").collect().height
+    # The season window survives the rewind.
+    assert rewound.cache_identity == view.cache_identity
+
+
+def test_rewind_refuses_a_later_cutoff(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    view = pit.view(GWKey("2024-25", 1))
+    later = pit.view(GWKey("2024-25", 2)).cutoff
+    with pytest.raises(ValueError, match="cannot rewind forward"):
+        view.rewind(GWKey("2024-25", 2), later)
+
+
+def test_cache_identity_matches_equal_sources(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    a = pit.view(GWKey("2024-25", 1)).within_seasons({"2024-25"})
+    b = pit.view(GWKey("2024-25", 2)).within_seasons({"2024-25"})
+    assert a.cache_identity == b.cache_identity
+    assert hash(a.cache_identity) == hash(b.cache_identity)
+    other_store = build_league(DataStore(tmp_path / "other"))
+    other = PITData(other_store).view(GWKey("2024-25", 1))
+    assert other.cache_identity != a.cache_identity
+    assert pit.view(GWKey("2024-25", 1)).cache_identity != a.cache_identity
+
+
 def test_ingest_raw_writes_staged_parquet(tmp_path: Path) -> None:
     captured = (
         tmp_path
@@ -126,3 +165,20 @@ def test_append_aligns_columns_before_concat(tmp_path: Path) -> None:
     store.write("teams", flipped)
     saved = store.read("teams").sort("team_key")
     assert saved["team_key"].to_list() == [1, 2]
+
+
+def test_rewind_moves_the_cutoff_back_and_keeps_the_season_window(
+    tmp_path: Path,
+) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    later = pit.view(GWKey("2024-25", 2)).within_seasons({"2024-25"})
+    earlier = later.rewind(GWKey("2024-25", 1))
+    assert earlier.as_of == GWKey("2024-25", 1)
+    assert earlier.cutoff == pit.deadline(GWKey("2024-25", 1))
+    assert earlier.table("player_fixture_stats").collect().is_empty()
+    assert later.table("player_fixture_stats").collect().height == 2
+    windowed = pit.view(GWKey("2024-25", 2)).within_seasons({"2023-24"})
+    assert windowed.rewind(GWKey("2024-25", 1)).table("players").collect().is_empty()
+    with pytest.raises(ValueError, match="cannot rewind"):
+        pit.view(GWKey("2024-25", 1)).rewind(GWKey("2024-25", 2))

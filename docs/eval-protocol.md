@@ -41,6 +41,8 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward. Check a spec without data with `fplt exp run <spec> --validate-only`; the `experiment` workflow runs it before `fplt data pull`.
 
+**Stage-1 screen metric (`fplt exp run`).** The default follows the slot the treatment changes (diff of control vs treatment component specs): score → `components/rps`; minutes → `components/brier_60`; involvement → `prediction/log_goal`; other → `prediction/log_haul`; a top-level change or several slots → `prediction/mse_mean` (player RMSE). An EvalSpec can name it as `screen_metric: <stage>/<metric>` (e.g. `prediction/log_goal` on the penalty specs). A screen metric that is identical for control and every treatment arm, or a component metric of a slot the treatment does not change, ends the run `inconclusive` at stage 1, never `revert` (design §7.4).
+
 ### 1.2 Score-slot levers (decided 2026-12-01)
 
 A lever that changes only the score component (Dixon–Coles decay, two-timescale, priors, state-space…) needs only fixture results, which go back far beyond the FPL-snapshot era. One season (~380 matches) is too few to separate close team-strength models, so score-slot levers use a long development window instead of the §1.1 map. Rationale and evidence: [`proposals/score-model-programme.md`](proposals/score-model-programme.md) §3.
@@ -112,6 +114,18 @@ An A/B whose arms cannot differ is not evidence. It burns a full run and then re
 3. **Full window (promote-eval).** After compare, the arms' own runs are compared on the whole window before deltas / intervals are computed.
 
 Tolerances and the pre-check size live in `configs/loop.yaml`; an EvalSpec overrides them under `gates.inert` (`enabled`, `xpts_abs`, `prob_abs`, `precheck_gws`; `precheck_gws: 0` turns only the pre-check off). `inert` is distinct from `drop` (the lever ran and lost) and `inconclusive` (the lever ran and the effect is unclear): it means fix the lever's input, flag wiring or window, then re-run. It is recorded in `recommendation.md`, `summary.json` / `audit.json` (`inert` block), the experiment `verdict.json` (`overall: inert`, `stopped_at: inert`), the idea register (`running → inert`) and, when written up, the promote-results registry (`verdict: inert`). Promote-eval exits 1 on `inert`.
+
+### 2.6 Power estimate (before a run)
+
+Most levers move player RMSE by about 1e-3, inside one season's noise, so a run on a window that cannot detect the plausible effect is wasted ([`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) B5). `promote-eval --dry-run` prints, and preflight records in `summary.json` / `audit.json` (`power` block), the smallest effect the window detects:
+
+`power: this window detects ΔRMSE >= x at 80% power (alpha 0.05; …)`, with x = (z₁₋α/₂ + z_power) · sd(d_t) / √n.
+
+- **Paired** (preferred): `d_t` are the per-GW RMSE differences of earlier backtest runs of the control and the treatment on this window.
+- **Control only** (no earlier treatment run): an upper bound, using √2 · sd of the control's per-GW RMSE. Paired arms share each GW's noise, so the real figure is usually far smaller.
+- **None**: no earlier backtest run of the control on the window. Nothing is fitted to produce one.
+
+`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. A warning when a pre-registered `min_effect` is below x (`power.min_effect_warning`) follows with the numeric `gate:` block.
 
 ---
 

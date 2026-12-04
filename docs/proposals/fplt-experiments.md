@@ -83,16 +83,16 @@ What makes these cheap and clean:
 | # | Kind | Intervene at | Measure at | Decision | Example |
 |---|---|---|---|---|---|
 | 1 | Parameter change / sweep | component or model | component → season | superiority on holdout | `xg_blend ∈ {0.3…0.9}`; Optuna trials are arms |
-| 2 | Component swap | component | component → season | superiority | `empirical_minutes_v2` vs a gated v3 |
+| 2 | Component swap | component | component → season | superiority | `empirical_minutes_v2` vs a gated v3; explicit P(sub \| not start) (`bench_minutes`, EvalSpec `minutes_bench_ab`: dev 2024-25, with a `hard_starters` ablation 2×2) |
 | 3 | Feature ablation / add | features | component → season | superiority | drop congestion features; feature v2 vs v1 |
 | 4 | Data source value | data | component → season | superiority | add deadline odds; add fplcache history; injuries overlay |
 | 5 | Data timing / freshness | data (checkpoint) | prediction → plan | superiority | predictions from T−24h vs T−90m data |
 | 6 | Data degradation | data | season | none (sensitivity) | run without Understat: how much do we lose if it disappears? |
 | 7 | Value of information (oracle) | component | season | none (upper bound) | perfect minutes / penalty taker / scoreline (eval-02) |
 | 8 | Training configuration | model | component → season | superiority | window length, time-decay ξ, refit cadence, pooled seasons, prior strength |
-| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(start); shrink xPts toward the position mean; mean-anchored simulation (`dc_layered_anchored_v1` vs `dc_layered_v4_native`, `configs/evals/anchored_mean_ab.yaml`, model-review A1a) |
-| 10 | Ensemble / combination | prediction | prediction → season | superiority | `forecast_combine` weights; model averaging |
-| 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty |
+| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(played) / P(≥60) fitted on prior seasons (`isotonic_minutes`, EvalSpec `minutes_isotonic_ab`: dev 2024-25, confirm 2025-26 holdout); shrink xPts toward the position mean; mean-anchored simulation (`dc_layered_anchored_v1` vs `dc_layered_v4_native`, `configs/evals/anchored_mean_ab.yaml`, model-review A1a) |
+| 10 | Ensemble / combination | prediction | prediction → season | superiority | `forecast_combine` weights; model averaging; stacked residual GBM on out-of-sample layered outputs (`stacked_gbm_v1` vs `dc_layered_v4_native`, arm `lgbm_direct_v2`, `configs/evals/stacked_residual_ab.yaml`, model-review A1b) |
+| 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty (Gamma goal / assist rate draws per sim, `involvement_xg_gamma`, EvalSpec `rate_uncertainty_ab`: dev 2024-25, haul metrics + RMSE guardrail, Python MC only) |
 | 12 | Planner | planner | plan → season | superiority | horizon {3,5,7,9}; decay; pool size; robust vs mean objective; MIP gap |
 | 13 | Policy | policy | season | superiority | hit threshold; captain rule; chip scheduler; Free Hit timing |
 | 14 | Forecast × optimiser interaction | prediction × planner | season | none (diagnostic) | 2×2 swap: better forecasts vs better planning (`IdentityReferenceOptimiser` / `SwapProjectionSchema`) |

@@ -1,0 +1,66 @@
+# A3b (model review 2026-12-04): involvement rate uncertainty.
+# The layered simulator treats each player's goal / assist weight as known,
+# so per-player goal counts are binomial thinnings of the team total. On
+# 2025-26 P(haul) is ~2.5x under-predicted at the top. Drawing a per-sim
+# Gamma multiplier on the weights (shape = Gamma–Poisson posterior evidence,
+# growing with effective minutes) overdisperses goals while conserving them.
+name: rate_uncertainty_ab
+kind: component
+question: >
+  Does drawing each player's goal and assist weight per simulation from a
+  mean-1 Gamma (shape from effective minutes) improve haul calibration
+  (brier_haul, log_haul) and captain regret without hurting player-fixture
+  RMSE?
+description: "Gamma rate uncertainty on involvement weights (A3b). Opt-in, Python MC."
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: involvement
+  control_kind: involvement_xg
+  treatment_kind: involvement_xg_gamma
+  tables: [player_fixture_stats]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.involvement.kind: involvement_xg → involvement_xg_gamma"
+  notes: >
+    Control dc_layered_v4 (Python MC). Treatment dc_layered_rate_unc_v1
+    (involvement_xg_v1 rates unchanged plus rate_shape_scale 1.0,
+    rate_min_shape 1.0). Weights and their means are unchanged, so the
+    components suite (goal-share MAE) cannot move and is off; the effect is
+    on the simulated distribution. Primary: brier_haul / log_haul /
+    captain_regret; RMSE is the guardrail (must not get worse). Native MC
+    does not support per-sim weights yet (raises), so a PRODUCTION flip
+    needs kernel support and dc_layered_v5+.
+
+control: dc_layered_v4
+treatment: dc_layered_rate_unc_v1
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1–38. Confirmation = the 2025-26 holdout, which
+    fplt exp run re-tests at stage 2. Do not retune rate_shape_scale on
+    confirmation.
+
+suites:
+  prediction: true
+  components: false
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [brier_haul, log_haul, captain_regret]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+report:
+  title: "Gamma rate uncertainty on involvement weights (A3b)"

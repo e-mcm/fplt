@@ -197,9 +197,22 @@ def _v1_hash(spec: ModelSpec) -> str:
     return hashlib.sha256(canonical_spec_json(_v1_payload(spec)).encode()).hexdigest()
 
 
+def _predates_v2(spec: ModelSpec) -> bool:
+    """True when every typed kind in ``spec`` existed when hash v2 landed.
+
+    A typed kind registered after v2 has no ``HASH_BASELINE_FIELDS`` entry
+    and hashes only its non-default params (design §5.2), so v1 and v2
+    differ for specs that use one; their lock entries are v2-only.
+    """
+    kind = spec.kind
+    if kind in PARAMS_BY_KIND and kind not in HASH_BASELINE_FIELDS:
+        return False
+    return all(_predates_v2(child) for child in spec.components.values())
+
+
 def test_spec_hash_v2_reproduces_v1_for_every_registered_spec() -> None:
-    """v2 equals v1 on every spec, so no locked hash can move."""
-    specs = load_model_specs()
+    """v2 equals v1 on every pre-v2 spec, so no locked hash can move."""
+    specs = {n: s for n, s in load_model_specs().items() if _predates_v2(s)}
     assert {n: spec_hash(s) for n, s in specs.items()} == {
         n: _v1_hash(s) for n, s in specs.items()
     }
@@ -212,8 +225,20 @@ def test_spec_hash_v2_reproduces_every_lock_entry() -> None:
     assert lock
     for name, digest in lock.items():
         assert spec_hash(specs[name]) == digest, name
-        assert _v1_hash(specs[name]) == digest, name
+        if _predates_v2(specs[name]):
+            assert _v1_hash(specs[name]) == digest, name
     assert SPEC_HASH_VERSION == 2
+
+
+def test_post_v2_kinds_hash_only_non_default_params() -> None:
+    """``isotonic_minutes`` (after v2) writes no params at their default."""
+    specs = load_model_specs()
+    spec = specs["isotonic_minutes_v1"]
+    assert not _predates_v2(spec)
+    assert _predates_v2(specs["dc_layered_v4"])
+    payload = resolved_spec_payload(spec)
+    assert payload["params"] == {}
+    assert spec_hash(spec) != _v1_hash(spec)
 
 
 class _InvolvementWithNewParam(InvolvementXgV2Params):

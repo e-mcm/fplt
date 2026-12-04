@@ -323,3 +323,26 @@ def test_per_unit_scorer_filters_window_metric_and_order(tmp_path: Path) -> None
 def test_default_decision_targets_holdout_season_points() -> None:
     assert DEFAULT_DECISION.primary is not None
     assert DEFAULT_DECISION.primary.window == "holdout"
+
+
+def test_stage1_stop_reason_is_inconclusive_not_revert(tmp_path: Path) -> None:
+    """Regression (#612): a tied stage-1 screen metric must not revert."""
+    scorer = _setup(tmp_path, {("treatment", "holdout"): _series(1.0)})
+    reason = "stage-1 screen metric prediction/log_goal is identical"
+    out = decide_experiment(
+        tmp_path,
+        _EXP,
+        _screen([]),
+        scorer,
+        loop=LoopConfig(max_holdout_touches=1),
+        computed_at=_TS,
+        stage1_stop_reason=reason,
+    )
+    assert out.label == "inconclusive"
+    assert out.stopped_at == "stage1"
+    assert out.reason == reason
+    assert holdout_touch_count(tmp_path, "2025-26") == 0
+    verdict = ExperimentVerdict.model_validate_json(
+        (_results(tmp_path) / "verdict.json").read_text()
+    )
+    assert verdict.overall == "inconclusive"
