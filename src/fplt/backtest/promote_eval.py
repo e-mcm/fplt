@@ -788,6 +788,22 @@ def is_effectively_on(key: str, value: Any) -> bool:
     return bool(value)
 
 
+def format_structural_failures(failures: list[str]) -> str:
+    """Render structural failures as a block appended to a plan (``""`` if none)."""
+    if not failures:
+        return ""
+    lines = ["", "  structural preflight FAILED (fix the EvalSpec before running):"]
+    lines.extend(f"    - {item}" for item in failures)
+    return "\n".join(lines)
+
+
+def _structural_failures(spec: EvalSpec, plan: PromoteEvalPlan) -> list[str]:
+    """Run ``structural_eval_failures`` (lazy import: it imports this module)."""
+    from fplt.backtest.eval_structure import structural_eval_failures
+
+    return structural_eval_failures(spec, plan)
+
+
 def preflight_promote_eval(
     spec: EvalSpec,
     plan: PromoteEvalPlan,
@@ -826,6 +842,7 @@ def preflight_promote_eval(
     failures.extend(
         decisions_claim_failures(spec, decisions_enabled=plan.suites.decisions)
     )
+    failures.extend(_structural_failures(spec, plan))
 
     specs = load_model_specs(models_dir)
     control = specs.get(spec.control)
@@ -976,14 +993,15 @@ def execute_promote_eval(
         out = output_dir or _default_output_dir(data_dir, spec.name)
         out.mkdir(parents=True, exist_ok=True)
         (out / "plan.json").write_text(plan_to_json(plan), encoding="utf-8")
-        text = format_plan(plan)
+        structural = _structural_failures(spec, plan)
+        text = format_plan(plan) + format_structural_failures(structural)
         return PromoteEvalResult(
             eval_name=spec.name,
             verdict="inconclusive",
-            exit_code=0,
+            exit_code=2 if structural else 0,
             output_dir=out,
             plan=plan,
-            preflight=PreflightResult(ok=True),
+            preflight=PreflightResult(ok=not structural, failures=structural),
             recommendation=text,
         )
 

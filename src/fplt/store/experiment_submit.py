@@ -115,6 +115,24 @@ def default_evals_dir() -> Path:
     return _default()
 
 
+def eval_spec_windows(spec: EvalSpec) -> list[ExperimentWindow]:
+    """Return the manifest windows ``submit_batch`` freezes for an EvalSpec.
+
+    An EvalSpec declares one screening window (role ``primary``) and no
+    holdout window, so stage 2 falls back to the standing holdout season.
+    Preflight reuses this so its holdout-overlap check sees the same windows
+    as the experiment.
+    """
+    return [
+        ExperimentWindow(
+            role="primary",
+            seasons=list(spec.window.seasons),
+            from_gw=spec.window.from_gw,
+            to_gw=spec.window.to_gw,
+        )
+    ]
+
+
 def submit_batch(
     data_dir: Path,
     specs: Sequence[EvalSpec],
@@ -174,14 +192,7 @@ def submit_batch(
 
     for spec in specs:
         arms_plan = _ab_arm_plans(spec, model_specs)
-        windows = [
-            ExperimentWindow(
-                role="primary",
-                seasons=list(spec.window.seasons),
-                from_gw=spec.window.from_gw,
-                to_gw=spec.window.to_gw,
-            )
-        ]
+        windows = eval_spec_windows(spec)
         deadlines = _window_deadlines(
             spec.window.seasons, spec.window.from_gw, spec.window.to_gw
         )
@@ -552,6 +563,7 @@ __all__ = [
     "BatchSubmitResult",
     "ComparisonSubmitResult",
     "default_evals_dir",
+    "eval_spec_windows",
     "load_eval_ref",
     "submit_batch",
     "submit_comparison",

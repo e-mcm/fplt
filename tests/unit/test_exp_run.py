@@ -701,12 +701,20 @@ def test_assemble_and_write_stage1_helpers(tmp_path: Path) -> None:
     _write_stage1_results(data_dir, exp_id, assembled, screen)
 
 
+def _skip_structural_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the one-GW builder league through ``fplt exp run``'s preflight."""
+    monkeypatch.setattr(
+        "fplt.backtest.eval_structure.structural_eval_failures", lambda spec: []
+    )
+
+
 def test_cli_exp_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data_dir = _league(tmp_path)
     evals = tmp_path / "evals"
     evals.mkdir()
     _write_eval(evals, name="cli_stage1")
     monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    _skip_structural_checks(monkeypatch)
     main(
         [
             "exp",
@@ -769,6 +777,7 @@ def test_cli_exp_run_writes_verdict_and_stage1_only_skips_it(
     evals.mkdir()
     _write_eval(evals, name="cli_verdict")
     monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    _skip_structural_checks(monkeypatch)
     argv = ["exp", "run", "cli_verdict", "--evals-dir", str(evals)]
     argv += ["--n-sims", "40", "--stage1-n-sims", "40", "--build-id", "cli_build"]
     main([*argv, "--stage1-only"])
