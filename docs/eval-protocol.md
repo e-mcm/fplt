@@ -222,3 +222,5 @@ Canonical detail: [`feature-eval-pipeline.md`](feature-eval-pipeline.md) §4.2 a
 ## 9. ModelSpec versioning (FDB-226 done)
 
 Production `dc_layered_v2` was edited in place when defcon-rate flipped (`4d715b5`). **FDB-226** froze mean-wire `dc_layered_v2` (pre-flip `model_id`) and moved production to `dc_layered_v3`. **FDB-267** moved production to `dc_layered_v4` (`market_cs_strength=0.5`) without editing `dc_layered_v3` in place. Do not edit a released production ModelSpec in place again — bump the versioned YAML and retarget ops / forks. Boards label `name (model_id)` so a stable name alone cannot hide a hash change.
+
+**Patched arms (B3c).** To test one param change, write the treatment (or a dose arm) as `{base: dc_layered_v4, patch: {components.involvement.params.penalty_bonus: 0.0}}` in the EvalSpec instead of forking a ModelSpec and adding a lock line. `fplt exp run` materialises the arm in memory under a deterministic `<base>__p<hash>` name. Only a keep mints a file: `fplt spec mint <eval> --name <new>` writes the ModelSpec YAML and lock entry. Run it in the promotion PR, which is still human-approved.

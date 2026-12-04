@@ -12,6 +12,7 @@ _ALLOWED_RELATIVE = frozenset(
     {
         "cli.py",
         "cli_exp_run.py",
+        "cli_spec.py",  # thin CLI surface for ``fplt spec mint`` (B3c)
         "loop/ideas_cli.py",  # thin CLI surface for ``fplt loop ideas`` (#443)
         "loop/exp_publish_cli.py",  # thin CLI surface for ``fplt exp publish`` (#447)
         "loop/exp_validate_cli.py",  # thin CLI surface for ``fplt exp validate`` (#444)
