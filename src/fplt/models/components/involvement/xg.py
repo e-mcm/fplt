@@ -10,12 +10,19 @@ history so the layered simulator can drop the YAML guesses.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import polars as pl
 
 from fplt.data.pit import PITView
-from fplt.models.component_params import InvolvementXgParams, parse_component_params
+from fplt.models.component_params import (
+    InvolvementXgParams,
+    InvolvementXgV2Params,
+    parse_component_params,
+)
 from fplt.models.components.involvement.rates import (
     POSITIONS,
+    MissFallback,
     appearance_history,
     current_teams,
     latest_rows,
@@ -53,9 +60,16 @@ class InvolvementXg:
     empty).
     """
 
+    _params_model: ClassVar[type[InvolvementXgParams]] = InvolvementXgParams
+
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
-        params = parse_component_params(InvolvementXgParams, spec.params)
+        params = parse_component_params(self._params_model, spec.params)
+        self._miss_fallback: MissFallback = (
+            params.penalty_miss_fallback
+            if isinstance(params, InvolvementXgV2Params)
+            else "any_null"
+        )
         self._window = params.window
         self._shrinkage = params.shrinkage
         self._penalty = params.penalty_bonus
@@ -86,7 +100,10 @@ class InvolvementXg:
         fpl_goal, fpl_assist = _fpl_rates(history, self._window, self._shrinkage)
         xg_goal, xg_assist = _xg_rates(view, history, self._window, self._shrinkage)
         takers = penalty_takers(
-            view, history, use_penalties_order=self._use_penalties_order
+            view,
+            history,
+            use_penalties_order=self._use_penalties_order,
+            miss_fallback=self._miss_fallback,
         )
         self.penalty_taker_keys = set(takers)
         if self._use_penalty_event:
@@ -347,4 +364,19 @@ def _sim_params(history: pl.DataFrame) -> tuple[float, float]:
     return own_goal_weight, p_assist
 
 
+class InvolvementXgV2(InvolvementXg):
+    """``InvolvementXg`` with the penalty-miss fallback scoped to unordered teams.
+
+    Identical to v1 except ``penalty_miss_fallback`` (default
+    ``"unordered_teams"``): a visible ``penalties_missed`` only makes a player a
+    penalty taker when his team-season has no ``penalties_order`` data, which
+    in practice means vaastav seasons. v1 also gave the bonus to listed
+    non-takers in live seasons (#612). A new kind keeps every released v1
+    spec's ``spec_hash`` unchanged.
+    """
+
+    _params_model: ClassVar[type[InvolvementXgParams]] = InvolvementXgV2Params
+
+
 register_component("involvement_xg")(InvolvementXg)
+register_component("involvement_xg_v2")(InvolvementXgV2)

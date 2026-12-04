@@ -1,0 +1,16 @@
+# #612: dc_layered_v4 with involvement_xg_v2 (penalty-miss fallback only on
+# team-seasons with no penalties_order). Everything else as dc_layered_v4.
+# Eval-only fork; no PRODUCTION flip from this file alone.
+name: dc_layered_pen_fallback_v1
+extends: dc_layered_v4
+overrides:
+  components:
+    involvement:
+      name: involvement_xg_v2
+      kind: involvement_xg_v2
+      params:
+        window: 10
+        shrinkage: 5
+        penalty_bonus: 0.3
+        xg_blend: 0.7
+        penalty_miss_fallback: unordered_teams

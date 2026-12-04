@@ -1,0 +1,13 @@
+# #612: involvement_xg with the penalties_missed fallback scoped to team-seasons
+# that carry no penalties_order (vaastav). v1 also gave the +penalty_bonus to
+# listed non-takers in live seasons. New kind so released v1 spec_hashes stay put.
+name: involvement_xg_v2
+kind: involvement_xg_v2
+params:
+  window: 10
+  shrinkage: 5
+  penalty_bonus: 0.3
+  xg_blend: 0.7
+  penalty_miss_fallback: unordered_teams
+refit: every_gw
+seed: 0
