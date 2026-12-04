@@ -703,3 +703,111 @@ def _utc(frame: pl.DataFrame) -> pl.DataFrame:
         if isinstance(dtype, pl.Datetime)
     ]
     return frame.with_columns(columns) if columns else frame
+
+
+def _two_team_store(root: Path) -> DataStore:
+    """Team 1 lists a taker (1) and a non-taker with an old miss (2).
+
+    Team 2 has no ``penalties_order`` at all (vaastav-like), and player 3
+    missed a penalty there.
+    """
+    return _store(
+        root,
+        fpl=[
+            _row(1, "FWD", 1),
+            _row(2, "FWD", 1, pens_missed=1),
+            _row(3, "FWD", 2, pens_missed=1),
+            _row(4, "FWD", 2),
+        ],
+        understat=[_ust(p, t, xg=0.0) for p, t in ((1, 1), (2, 1), (3, 2), (4, 2))],
+        status=[_status(1, order=1), _status(2), _status(3), _status(4)],
+    )
+
+
+def test_miss_fallback_scope_skips_listed_non_takers(tmp_path: Path) -> None:
+    from fplt.models.components.involvement.rates import (
+        appearance_history,
+        penalty_takers,
+    )
+
+    view = PITData(_two_team_store(tmp_path)).view(GWKey(_SEASON, 3))
+    history = appearance_history(view)
+    # v1: a null order anywhere falls back to the miss (#612 bug).
+    assert penalty_takers(view, history) == {1, 2, 3}
+    # Scoped: team 1 has an order list, so player 2's null means "not a taker";
+    # team 2 has none, so player 3 keeps the miss fallback.
+    assert penalty_takers(view, history, miss_fallback="unordered_teams") == {1, 3}
+    # use_penalties_order=False ignores the scope (miss-only control).
+    assert penalty_takers(
+        view, history, use_penalties_order=False, miss_fallback="unordered_teams"
+    ) == {2, 3}
+
+
+def test_players_on_ordered_teams_edge_cases(tmp_path: Path) -> None:
+    from fplt.models.components.involvement.rates import _players_on_ordered_teams
+
+    view = PITData(_two_team_store(tmp_path)).view(GWKey(_SEASON, 3))
+    assert _players_on_ordered_teams(view, "penalties_order") == {1, 2}
+    assert _players_on_ordered_teams(view, "not_a_column") == set()
+    bare = _store(
+        tmp_path / "bare",
+        fpl=[_row(1, "FWD", 1, pens_missed=1)],
+        understat=[_ust(1, 1)],
+    )
+    bare_view = PITData(bare).view(GWKey(_SEASON, 3))
+    assert _players_on_ordered_teams(bare_view, "penalties_order") == set()
+
+
+def test_involvement_xg_v2_drops_bonus_for_listed_non_takers(tmp_path: Path) -> None:
+    from fplt.models.components.involvement.xg import InvolvementXgV2
+
+    store = _two_team_store(tmp_path)
+    view = PITData(store).view(GWKey(_SEASON, 3))
+    v1 = InvolvementXg(_xg_spec())
+    v2 = InvolvementXgV2(
+        ModelSpec(
+            name="involvement_xg_v2", kind="involvement_xg_v2", params=_xg_spec().params
+        )
+    )
+    for model in (v1, v2):
+        model.fit(view)
+    assert v1.penalty_taker_keys == {1, 2, 3}
+    assert v2.penalty_taker_keys == {1, 3}
+    v1_w = dict(v1.predict(view, _ASK).select("player_key", "goal_weight").iter_rows())
+    v2_w = dict(v2.predict(view, _ASK).select("player_key", "goal_weight").iter_rows())
+    # Zero xG: v1 splits team 1's goals between both "takers"; v2 gives all to 1.
+    assert v1_w[1] == pytest.approx(0.5)
+    assert v1_w[2] == pytest.approx(0.5)
+    assert v2_w[1] == pytest.approx(1.0)
+    assert v2_w[2] == pytest.approx(0.0)
+
+
+def test_involvement_xg_v2_params_and_registry() -> None:
+    from fplt.models.components.involvement.xg import InvolvementXgV2
+
+    assert get_component("involvement_xg_v2") is InvolvementXgV2
+    assert InvolvementXg(_xg_spec())._miss_fallback == "any_null"
+    v2_spec = ModelSpec(name="v2", kind="involvement_xg_v2", params=_xg_spec().params)
+    assert InvolvementXgV2(v2_spec)._miss_fallback == "unordered_teams"
+    legacy = ModelSpec(
+        name="v2",
+        kind="involvement_xg_v2",
+        params={**_xg_spec().params, "penalty_miss_fallback": "any_null"},
+    )
+    assert InvolvementXgV2(legacy)._miss_fallback == "any_null"
+    with pytest.raises(ValueError, match="penalty_miss_fallback"):
+        InvolvementXgV2(
+            ModelSpec(
+                name="v2",
+                kind="involvement_xg_v2",
+                params={**_xg_spec().params, "penalty_miss_fallback": "sometimes"},
+            )
+        )
+    # v1 rejects the v2-only knob, so released v1 specs cannot drift into it.
+    with pytest.raises(ValueError, match="penalty_miss_fallback"):
+        InvolvementXg(_xg_spec(penalty_miss_fallback="unordered_teams"))
+    specs = load_model_specs()
+    fork = specs["dc_layered_pen_fallback_v1"].components["involvement"]
+    assert fork.kind == "involvement_xg_v2"
+    assert fork.params["penalty_miss_fallback"] == "unordered_teams"
+    assert specs["involvement_xg_v2"].kind == "involvement_xg_v2"
