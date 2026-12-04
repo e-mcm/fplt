@@ -179,3 +179,71 @@ def test_layered_and_direct_share_walk_forward_slices(tmp_path: Path) -> None:
     right = direct.select(_KEYS).sort(_KEYS)
     assert left.equals(right)
     assert not left.is_empty()
+
+
+def test_rolling_form_v2_counts_each_appearance_once(tmp_path: Path) -> None:
+    """Regression (#609): v1 rolls over snapshot copies of the latest match."""
+    from fplt.features.form import latest_form
+    from tests.builders import add_recaptured_history
+
+    store = add_recaptured_history(
+        build_league(DataStore(tmp_path)), player_key=100, season="2023-24"
+    )
+    view = PITData(store).view(GWKey("2024-25", 2))
+    v1 = get_feature("rolling_form", 1).fn(view, [GWKey("2024-25", 2)])
+    v2 = get_feature("rolling_form", 2).fn(view, [GWKey("2024-25", 2)])
+    row1 = v1.filter(pl.col("player_key") == 100).row(0, named=True)
+    row2 = v2.filter(pl.col("player_key") == 100).row(0, named=True)
+    # Visible: six 2023-24 appearances (1..6 pts) + the 2024-25 GW1 match (8).
+    # v1's newest rows are the 2024-25 match, then five GW6 copies.
+    assert row1["total_points_rolling_3"] == pytest.approx((8 + 6 + 6) / 3)
+    assert row2["total_points_rolling_3"] == pytest.approx((8 + 6 + 5) / 3)
+    assert row2["total_points_rolling_5"] == pytest.approx((8 + 6 + 5 + 4 + 3) / 5)
+    stats = view.table("player_fixture_stats").collect()
+    assert latest_form(stats, unique=True).equals(
+        latest_form(stats.sample(fraction=1.0, shuffle=True, seed=3), unique=True)
+    )
+
+
+def test_training_frame_unique_has_one_row_per_appearance(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    # The builder's late-published row (after the GW2 deadline) stays hidden.
+    cutoff = PITData(store).view(_AS_OF).cutoff
+    gw1 = store.read("player_fixture_stats").filter(pl.col("available_at") <= cutoff)
+    for i in range(1, 4):
+        store.write(
+            "player_fixture_stats",
+            gw1.with_columns(pl.col("available_at") + pl.duration(hours=i)),
+        )
+    view = PITData(store).view(_AS_OF)
+    assert training_frame(view).height == 4 * training_frame(view, unique=True).height
+    assert training_frame(view, unique=True).height == gw1.height
+
+
+@pytest.mark.parametrize(
+    ("features", "expected"),
+    [
+        (["context@1", "rolling_form@1", "opponent_strength@1"], False),
+        (["context@1", "rolling_form@2"], True),
+        (["rolling_form@10"], True),
+        (["rolling_form@x", "other@2"], False),
+    ],
+)
+def test_training_rows_follow_rolling_form_version(
+    features: list[str], expected: bool
+) -> None:
+    from fplt.models.direct.lgbm import _unique_appearances
+
+    assert _unique_appearances(features) is expected
+
+
+def test_v2_specs_only_swap_rolling_form() -> None:
+    specs = load_model_specs()
+    for v1, v2 in (
+        ("lgbm_direct_v1", "lgbm_direct_v2"),
+        ("lgbm_probs_v1", "lgbm_probs_v2"),
+    ):
+        assert specs[v2].params == specs[v1].params
+        assert specs[v2].features == [
+            f.replace("rolling_form@1", "rolling_form@2") for f in specs[v1].features
+        ]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITView
 from fplt.features.registry import feature
 from fplt.models.universe import player_fixtures
@@ -109,11 +110,25 @@ def _annotate_fixtures(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def latest_form(stats: pl.DataFrame) -> pl.DataFrame:
+def _appearance_order(stats: pl.DataFrame, *, unique: bool) -> pl.DataFrame:
+    """Rows to roll over, in per-player match order.
+
+    ``unique=False`` is the released v1 behaviour: every staged row, ordered by
+    ``available_at``. In a recaptured live season those rows are mostly copies
+    of the latest match and share one stamp (#609). ``unique=True`` collapses
+    copies to one row per appearance in first-seen order.
+    """
+    if unique:
+        return unique_appearances(stats)
+    return stats.sort(["player_key", "available_at"])
+
+
+def latest_form(stats: pl.DataFrame, *, unique: bool = False) -> pl.DataFrame:
     """Rolling means of the last appearances visible for each player.
 
     Windows match the legacy LightGBM starter list. The caller's current
     fixture is never in ``stats``, so these values are safe for prediction.
+    ``unique`` selects ``rolling_form@2`` semantics (one row per appearance).
     """
     schema = {
         "player_key": pl.Int64(),
@@ -133,7 +148,7 @@ def latest_form(stats: pl.DataFrame) -> pl.DataFrame:
     }
     if stats.is_empty():
         return pl.DataFrame(schema=schema)
-    ordered = stats.sort(["player_key", "available_at"])
+    ordered = _appearance_order(stats, unique=unique)
     exprs: list[pl.Expr] = []
     for column in _ROLLING_MEAN_COLS:
         for window in _WINDOWS:
@@ -156,11 +171,15 @@ def latest_form(stats: pl.DataFrame) -> pl.DataFrame:
     return rolled.group_by("player_key").tail(1).select(list(schema))
 
 
-def shifted_form(stats: pl.DataFrame) -> pl.DataFrame:
-    """Add rolling means that exclude the row itself, for training."""
+def shifted_form(stats: pl.DataFrame, *, unique: bool = False) -> pl.DataFrame:
+    """Add rolling means that exclude the row itself, for training.
+
+    ``unique`` collapses snapshot copies first, so each appearance is one
+    training row (pairs with ``rolling_form@2``).
+    """
     if stats.is_empty():
         return stats
-    ordered = stats.sort(["player_key", "available_at"])
+    ordered = _appearance_order(stats, unique=unique)
     exprs: list[pl.Expr] = []
     for column in _ROLLING_MEAN_COLS:
         shifted = pl.col(column).shift(1)
@@ -258,9 +277,29 @@ def context(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     schema=RollingFormSchema,
 )
 def rolling_form(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
-    """Prior appearance means attached to each horizon fixture."""
+    """Prior appearance means attached to each horizon fixture (v1, raw rows)."""
+    return _rolling_form(view, horizon, unique=False)
+
+
+@feature(
+    name="rolling_form",
+    version=2,
+    grain="player_fixture",
+    inputs=["player_fixture_stats"],
+    schema=RollingFormSchema,
+)
+def rolling_form_v2(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
+    """Prior appearance means with one row per appearance (#609).
+
+    v1 rolled over every staged row; in a recaptured live season those are
+    mostly copies of the latest match, so ``*_rolling_5`` was that match.
+    """
+    return _rolling_form(view, horizon, unique=True)
+
+
+def _rolling_form(view: PITView, horizon: list[GWKey], *, unique: bool) -> pl.DataFrame:
     rows = player_fixtures(view, horizon)
-    form = latest_form(view.table("player_fixture_stats").collect())
+    form = latest_form(view.table("player_fixture_stats").collect(), unique=unique)
     if rows.is_empty():
         return pl.DataFrame(
             schema={
@@ -320,13 +359,15 @@ def opponent_strength(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     )
 
 
-def training_frame(view: PITView) -> pl.DataFrame:
-    """One row per visible appearance. Rolling columns exclude that appearance.
+def training_frame(view: PITView, *, unique: bool = False) -> pl.DataFrame:
+    """One row per visible staged row. Rolling columns exclude that row.
 
     Also carries ``kickoff_time`` so trainers can apply ``TrainWindow.time_decay``,
     and ``minutes`` so optional probability heads can label P(≥60) / P(played).
+    ``unique=False`` keeps v1: snapshot copies of an appearance are separate
+    rows. ``unique=True`` gives one row per appearance (``rolling_form@2``).
     """
-    stats = shifted_form(view.table("player_fixture_stats").collect())
+    stats = shifted_form(view.table("player_fixture_stats").collect(), unique=unique)
     empty = pl.DataFrame(
         schema={column: pl.Float64() for column in FEATURE_COLUMNS}
         | {
