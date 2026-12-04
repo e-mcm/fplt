@@ -174,6 +174,8 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 | **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
 | **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml`; `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
+Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
+
 ### ops-07: Season rollover
 
 | | |
@@ -205,6 +207,16 @@ Idempotent: a rerun must not double-notify.
 
 Governance: production ModelSpecs are immutable; a change needs a new spec
 name plus a linked promote-eval `run_id`.
+
+### Model health
+
+| | |
+|---|---|
+| **Means** | `fplt model-health` (B7) found the production model worse than a configured challenger (default `lgbm_direct_v2`, `ep_next_v1`, `archive:ep_next`). The season-to-date paired squared-error gap sat beyond `k` standard errors for `m` consecutive scored gameweeks (defaults 3 and 4). It alerts once per episode (`alerts_sent.json` next to the reports). Alert only: no auto model switch. |
+| **Urgency** | **Warning.** A standing regression, not an outage. Look before the next `prod` move. |
+| **Fix** | `uv run fplt model-health --season <s>`, then read `status/model_health/season=<s>/summary.md` (per-GW gap, calibration by position). Act through a promote-eval / experiment, never by editing `configs/ops/production.yaml` directly. |
+
+Settings: `configs/ops/model_health.yaml`. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
 
 ### ops-10: Status
 

@@ -1539,6 +1539,39 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Skip ntfy/SMTP even when alerts fire",
     )
+    model_health = sub.add_parser(
+        "model-health",
+        parents=[log_flags],
+        help=(
+            "Production vs challengers paired gap + calibration board; "
+            "alert once per sustained regression (B7; alert only)"
+        ),
+    )
+    model_health.add_argument(
+        "--season", help="Target season (default: latest scored season)"
+    )
+    model_health.add_argument("--from-gw", type=int, help="First target GW")
+    model_health.add_argument("--to-gw", type=int, help="Last target GW")
+    model_health.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Report root (default: <data-dir>/status/model_health)",
+    )
+    model_health.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    model_health.add_argument(
+        "--config",
+        type=Path,
+        help="Board settings YAML (default: configs/ops/model_health.yaml)",
+    )
+    model_health.add_argument(
+        "--notify",
+        action="store_true",
+        help="ntfy/SMTP once per new alert episode (uses FPLT_NTFY_URL)",
+    )
     release = sub.add_parser(
         "release",
         parents=[log_flags],
@@ -1982,6 +2015,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.cli_exp_run import add_exp_run_parser
 
     add_exp_run_parser(exp_sub, log_flags)
+    from fplt.cli_exp_cache import add_exp_cache_parser
+
+    add_exp_cache_parser(exp_sub, log_flags)
     from fplt.loop.exp_publish_cli import register_exp_publish_parser
 
     register_exp_publish_parser(exp_sub, log_flags)
@@ -2325,6 +2361,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "drift-check":
         _drift_check(args)
+        return
+    if args.command == "model-health":
+        _model_health(args)
         return
     if args.command == "release":
         _release(args)
@@ -3185,6 +3224,40 @@ def _governance_check(args: argparse.Namespace) -> None:
     raise SystemExit(1)
 
 
+def _model_health(args: argparse.Namespace) -> None:
+    from fplt.automation import model_health_report as report
+    from fplt.automation.model_health import (
+        format_alert_lines,
+        load_model_health_config,
+    )
+
+    settings = get_settings()
+    data_dir = Path(args.data_dir) if args.data_dir is not None else settings.data_dir
+    result = report.run_model_health(
+        data_dir,
+        season=args.season,
+        from_gw=args.from_gw,
+        to_gw=args.to_gw,
+        output_dir=args.output_dir,
+        notify=bool(args.notify),
+        settings=settings,
+        config=load_model_health_config(args.config),
+    )
+    if result is None:
+        print("model-health: no scored production rows in the ledger")
+        return
+    summary = result.board.summary
+    print(
+        f"model-health {result.board.season}: paired_challengers={summary.height} "
+        f"alerts={result.board.alerts.height} notified={list(result.notified)}"
+    )
+    alerts = format_alert_lines(result.board, result.labels)
+    if alerts:
+        print(alerts)
+    for path in result.paths:
+        print(f"wrote {path}")
+
+
 def _drift_check(args: argparse.Namespace) -> None:
     from fplt.automation.drift import format_drift_alerts, run_live_drift_monitor
 
@@ -3509,6 +3582,11 @@ def _exp(args: argparse.Namespace) -> None:
 
         with run_guard("exp-run"):
             run_exp_run_cli(args)
+        return
+    if command == "cache":
+        from fplt.cli_exp_cache import run_exp_cache_cli
+
+        run_exp_cache_cli(args)
         return
     if command == "summary":
         from fplt.loop.exp_report_cli import run_exp_summary_cli

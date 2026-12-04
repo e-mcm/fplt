@@ -2,10 +2,15 @@
 
 Toolkit §2.2 / ``fplt-experiments.md`` §4 and §9 step 4: a component's fitted
 state is addressed by ``(component spec hash, upstream component hashes,
-code_sha, lockfile_hash, build_id, deadline)``. Arms that share an upstream
-slot reuse the cached fit instead of refitting (e.g. a minutes arm keeps the
-control's scoreline / involvement / other). Cross-slot dependencies are
-explicit so a changed upstream invalidates downstream keys.
+code fingerprint, lockfile_hash, build_id, deadline)``. Arms that share an
+upstream slot reuse the cached fit instead of refitting (e.g. a minutes arm
+keeps the control's scoreline / involvement / other). Cross-slot dependencies
+are explicit so a changed upstream invalidates downstream keys.
+
+The code fingerprint (B6a, ``fplt.models.code_fingerprint``) hashes the
+component module's source plus its transitive module-level ``fplt`` imports,
+so a commit that does not touch that code (docs, workflows, another
+component) keeps every cached fit valid. It replaced the repo ``code_sha``.
 """
 
 from __future__ import annotations
@@ -13,11 +18,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import pickle
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from fplt.models.code_fingerprint import component_code_fingerprint
 from fplt.models.spec import ModelSpec
 from fplt.models.spec_identity import canonical_spec_json, spec_hash
 from fplt.types import GWKey
@@ -145,20 +153,21 @@ def component_cache_key(
     *,
     component_spec_hash: str,
     upstream_hashes: Mapping[str, str],
-    code_sha: str,
+    code_fingerprint: str,
     lockfile_hash: str,
     build_id: str,
     deadline: GWKey,
 ) -> str:
     """Sha256 cache key for one fitted component at one deadline.
 
-    Payload is ``(component spec hash, upstream hashes, code_sha,
+    Payload is ``(component spec hash, upstream hashes, code fingerprint,
     lockfile_hash, build_id, deadline)`` per experiments §4 / toolkit §2.2.
 
     Args:
         component_spec_hash: ``spec_hash`` of this slot's ``ModelSpec``.
         upstream_hashes: Upstream slot → ``spec_hash`` (may be empty).
-        code_sha: Git HEAD of the checkout that produced the fit.
+        code_fingerprint: ``component_code_fingerprint`` of the slot's kind
+            (B6a; replaced the repo ``code_sha``).
         lockfile_hash: Digest of ``uv.lock``.
         build_id: Curated build id the PITView was made from.
         deadline: ``as_of`` gameweek the fit is for.
@@ -169,7 +178,7 @@ def component_cache_key(
     payload = {
         "component_spec_hash": component_spec_hash,
         "upstream": {key: upstream_hashes[key] for key in sorted(upstream_hashes)},
-        "code_sha": code_sha,
+        "code_fingerprint": code_fingerprint,
         "lockfile_hash": lockfile_hash,
         "build_id": build_id,
         "deadline": {"season": deadline.season, "gw": deadline.gw},
@@ -291,13 +300,56 @@ def load_component(data_dir: Path, cache_key: str) -> Any | None:
         data_dir: Local data root.
         cache_key: Digest from ``component_cache_key``.
 
+    A hit refreshes the entry's mtime so ``prune_component_cache`` keeps
+    entries that are still in use.
+
     Returns:
         The unpickled component, or ``None`` when the entry is absent.
     """
     state_path = component_cache_dir(data_dir, cache_key) / "state.pkl"
     if not state_path.exists():
         return None
-    return pickle.loads(state_path.read_bytes())
+    loaded = pickle.loads(state_path.read_bytes())
+    os.utime(state_path)
+    return loaded
+
+
+def prune_component_cache(
+    data_dir: Path, *, max_age_days: float, now: float | None = None
+) -> int:
+    """Delete cache entries whose ``state.pkl`` is older than ``max_age_days``.
+
+    Entries are content-addressed, so an unused one is never read again once
+    its code fingerprint or build moves on. Pruning by age (refreshed on every
+    hit) bounds the GHA cache (B6b) without dropping live fits.
+
+    Args:
+        data_dir: Local data root holding ``component_cache/``.
+        max_age_days: Keep entries used or written within this many days.
+        now: Clock override (tests), seconds since the epoch.
+
+    Returns:
+        Number of entries deleted.
+
+    Raises:
+        ValueError: ``max_age_days`` is negative.
+    """
+    if max_age_days < 0:
+        raise ValueError(f"max_age_days must be >= 0, got {max_age_days}")
+    root = data_dir / "component_cache"
+    if not root.is_dir():
+        return 0
+    cutoff = (time.time() if now is None else now) - max_age_days * 86_400
+    removed = 0
+    for entry in sorted(root.glob("key=*")):
+        state = entry / "state.pkl"
+        if state.is_file() and state.stat().st_mtime >= cutoff:
+            continue
+        for child in entry.iterdir():
+            child.unlink()
+        entry.rmdir()
+        removed += 1
+    return removed
 
 
 def fit_or_load_component(
@@ -306,35 +358,42 @@ def fit_or_load_component(
     slot: str,
     component_spec: ModelSpec,
     component_hashes: Mapping[str, str],
-    code_sha: str,
     lockfile_hash: str,
     build_id: str,
     deadline: GWKey,
     fit: Any,
     graph: Mapping[str, Sequence[str]] | None = None,
+    code_fingerprint: str | None = None,
 ) -> tuple[Any, str, bool]:
     """Return a fitted component from cache or by calling ``fit``.
 
     Args:
         data_dir: Local data root.
         slot: Component slot name.
-        component_spec: Spec for this slot (used only for the hash / meta).
+        component_spec: Spec for this slot (hash, meta and default
+            fingerprint).
         component_hashes: Full ``slot → spec_hash`` map for upstream lookup.
-        code_sha: Git HEAD.
         lockfile_hash: ``uv.lock`` digest.
         build_id: Curated build id.
         deadline: Fit deadline.
         fit: Zero-arg callable that returns a fitted component on a miss.
         graph: Optional dependency-graph override.
+        code_fingerprint: Override (tests); defaults to
+            ``component_code_fingerprint(component_spec.kind)``.
 
     Returns:
         ``(component, cache_key, cache_hit)``.
     """
     digest = spec_hash(component_spec)
+    fingerprint = (
+        code_fingerprint
+        if code_fingerprint is not None
+        else component_code_fingerprint(component_spec.kind)
+    )
     key = component_cache_key(
         component_spec_hash=digest,
         upstream_hashes=upstream_component_hashes(slot, component_hashes, graph=graph),
-        code_sha=code_sha,
+        code_fingerprint=fingerprint,
         lockfile_hash=lockfile_hash,
         build_id=build_id,
         deadline=deadline,
@@ -352,6 +411,7 @@ def fit_or_load_component(
         meta={
             "slot": slot,
             "component_spec_hash": digest,
+            "code_fingerprint": fingerprint,
             "build_id": build_id,
             "deadline": {"season": deadline.season, "gw": deadline.gw},
         },

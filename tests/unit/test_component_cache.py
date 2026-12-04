@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 import pytest
@@ -11,6 +15,10 @@ import pytest
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
+from fplt.models.code_fingerprint import (
+    component_code_fingerprint,
+    registered_components_fingerprint,
+)
 from fplt.models.component_cache import (
     LAYERED_COMPONENT_SLOTS,
     LAYERED_COMPONENT_UPSTREAM,
@@ -21,6 +29,7 @@ from fplt.models.component_cache import (
     component_upstream,
     fit_or_load_component,
     load_component,
+    prune_component_cache,
     reusable_slots,
     save_component,
     transitive_dependents,
@@ -95,7 +104,7 @@ def test_upstream_change_invalidates_downstream_cache_key() -> None:
     """A changed upstream hash changes the downstream cache key."""
     deadline = _AS_OF
     common = {
-        "code_sha": "abc",
+        "code_fingerprint": "f" * 64,
         "lockfile_hash": "d" * 64,
         "build_id": "build_1",
         "deadline": deadline,
@@ -163,7 +172,6 @@ def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
         slot="score",
         component_spec=control.components["score"],
         component_hashes=hashes,
-        code_sha="deadbeef",
         lockfile_hash="e" * 64,
         build_id="build_x",
         deadline=_AS_OF,
@@ -177,7 +185,6 @@ def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
         slot="score",
         component_spec=control.components["score"],
         component_hashes=hashes,
-        code_sha="deadbeef",
         lockfile_hash="e" * 64,
         build_id="build_x",
         deadline=_AS_OF,
@@ -360,3 +367,95 @@ def test_component_hashes_require_all_slots() -> None:
     assert (
         spec_hash(base.components["score"]) == component_hashes_for_spec(base)["score"]
     )
+
+
+def test_code_fingerprint_change_misses_cache(tmp_path: Path) -> None:
+    """B6a: a different code fingerprint is a different cache entry."""
+    control = _layered_small()
+    hashes = component_hashes_for_spec(control)
+    common: dict[str, Any] = {
+        "slot": "score",
+        "component_spec": control.components["score"],
+        "component_hashes": hashes,
+        "lockfile_hash": "e" * 64,
+        "build_id": "build_fp",
+        "deadline": _AS_OF,
+    }
+    _, key_a, hit_a = fit_or_load_component(
+        tmp_path, fit=lambda: {"v": 1}, code_fingerprint="1" * 64, **common
+    )
+    _, key_b, hit_b = fit_or_load_component(
+        tmp_path, fit=lambda: {"v": 2}, code_fingerprint="2" * 64, **common
+    )
+    assert (hit_a, hit_b) == (False, False)
+    assert key_a != key_b
+    # Default fingerprint is the component kind's real code fingerprint.
+    _, key_default, _ = fit_or_load_component(tmp_path, fit=lambda: {"v": 3}, **common)
+    expected = component_cache_key(
+        component_spec_hash=spec_hash(control.components["score"]),
+        upstream_hashes={},
+        code_fingerprint=component_code_fingerprint(control.components["score"].kind),
+        lockfile_hash="e" * 64,
+        build_id="build_fp",
+        deadline=_AS_OF,
+    )
+    assert key_default == expected
+    meta = json.loads(
+        (component_cache_dir(tmp_path, key_default) / "meta.json").read_text()
+    )
+    assert meta["code_fingerprint"] == component_code_fingerprint(
+        control.components["score"].kind
+    )
+
+
+def test_prune_component_cache_keeps_recent_and_hit_entries(tmp_path: Path) -> None:
+    assert prune_component_cache(tmp_path, max_age_days=1) == 0
+    old_key, fresh_key, hit_key = "1" * 64, "2" * 64, "3" * 64
+    for key in (old_key, fresh_key, hit_key):
+        save_component(tmp_path, key, {"k": key}, meta={"k": key})
+    now = time.time()
+    stale = now - 30 * 86_400
+    for key in (old_key, hit_key):
+        state = component_cache_dir(tmp_path, key) / "state.pkl"
+        os.utime(state, (stale, stale))
+    # A hit refreshes the mtime, so the entry survives the prune.
+    assert load_component(tmp_path, hit_key) == {"k": hit_key}
+    # An entry dir without state.pkl (interrupted write) is pruned too.
+    broken = component_cache_dir(tmp_path, "4" * 64)
+    broken.mkdir(parents=True)
+    (broken / "meta.json").write_text("{}")
+    assert prune_component_cache(tmp_path, max_age_days=14, now=now) == 2
+    assert not component_cache_dir(tmp_path, old_key).exists()
+    assert not broken.exists()
+    assert component_cache_dir(tmp_path, fresh_key).is_dir()
+    assert component_cache_dir(tmp_path, hit_key).is_dir()
+    with pytest.raises(ValueError, match="max_age_days"):
+        prune_component_cache(tmp_path, max_age_days=-1)
+
+
+def test_cli_exp_cache_key_and_prune(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.cli import main
+    from fplt.settings import get_settings
+
+    main(["exp", "cache", "--key"])
+    out = capsys.readouterr().out
+    assert out.strip() == f"key={registered_components_fingerprint()}"
+    save_component(tmp_path, "5" * 64, {"x": 1})
+    state = component_cache_dir(tmp_path, "5" * 64) / "state.pkl"
+    os.utime(state, (0, 0))
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()  # settings were loaded before the env was set
+    main(["exp", "cache", "--prune-days", "1"])
+    assert "pruned=1" in capsys.readouterr().out
+    main(["exp", "cache", "--prune-days", "1", "--data-dir", str(tmp_path)])
+    assert "pruned=0" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as excinfo:
+        main(["exp", "cache"])
+    assert excinfo.value.code == 2
+    with pytest.raises(SystemExit) as excinfo:
+        main(["exp", "cache", "--prune-days", "-2"])
+    assert excinfo.value.code == 2
