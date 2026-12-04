@@ -102,6 +102,7 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
 | Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md). Live default stays. |
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
+| Native MC → production `dc_layered_v4_native` | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
 
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
 
