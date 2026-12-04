@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import pytest
 
+import fplt.models.spec as spec_module
 from fplt.models.code_fingerprint import (
     code_fingerprint,
     component_code_fingerprint,
     direct_fplt_imports,
+    external_code_fingerprint,
     module_import_closure,
     module_source_path,
     registered_components_fingerprint,
@@ -142,3 +145,64 @@ def test_registered_components_fingerprint_is_deterministic() -> None:
     first = registered_components_fingerprint()
     assert first == registered_components_fingerprint()
     assert len(first) == 64
+
+
+class _ExternalMinutes:
+    """A component defined outside ``fplt`` (like ``test_isotonic_minutes``)."""
+
+
+def test_component_registered_outside_fplt_is_fingerprinted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression (#639 CI): a test-module component broke the registry walk.
+
+    ``registered_components_fingerprint`` raised ``ModuleNotFoundError: no fplt
+    source for module 'test_isotonic_minutes'`` once a test had registered a
+    component class from its own module. Such kinds now fingerprint from
+    their own file and are left out of the shipped-code key.
+    """
+    baseline = registered_components_fingerprint()
+    kind = "b6a_external_minutes_regression"
+    monkeypatch.setitem(spec_module._COMPONENTS, kind, _ExternalMinutes)
+    component_code_fingerprint.cache_clear()
+    try:
+        assert _ExternalMinutes.__module__ != "fplt"
+        assert not _ExternalMinutes.__module__.startswith("fplt.")
+        first = component_code_fingerprint(kind)
+        assert len(first) == 64
+        assert first == external_code_fingerprint(
+            _ExternalMinutes.__module__, Path(__file__)
+        )
+        assert registered_components_fingerprint() == baseline
+    finally:
+        component_code_fingerprint.cache_clear()
+
+
+def test_external_fingerprint_tracks_file_and_fplt_imports(tmp_path: Path) -> None:
+    path = tmp_path / "plugin_comp.py"
+    path.write_text("from fplt.types import GWKey\nimport json\n", encoding="utf-8")
+    first = external_code_fingerprint("plugin_comp", path)
+    assert first == external_code_fingerprint("plugin_comp", path)
+    assert first != external_code_fingerprint("other_name", path)
+    path.write_text("from fplt.types import GWKey\nimport json\nX = 1\n")
+    assert external_code_fingerprint("plugin_comp", path) != first
+    no_fplt = tmp_path / "bare.py"
+    no_fplt.write_text("import json\n", encoding="utf-8")
+    assert len(external_code_fingerprint("bare", no_fplt)) == 64
+
+
+def test_external_component_without_source_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ghost = type("Ghost", (), {"__module__": "no_such_module_b6a"})
+    monkeypatch.setitem(spec_module._COMPONENTS, "b6a_ghost", ghost)
+    monkeypatch.setitem(spec_module._COMPONENTS, "b6a_nofile", _ExternalMinutes)
+    component_code_fingerprint.cache_clear()
+    try:
+        with pytest.raises(ModuleNotFoundError, match="b6a_ghost"):
+            component_code_fingerprint("b6a_ghost")
+        monkeypatch.setattr(inspect, "getsourcefile", lambda _obj: None)
+        with pytest.raises(ModuleNotFoundError, match="b6a_nofile"):
+            component_code_fingerprint("b6a_nofile")
+    finally:
+        component_code_fingerprint.cache_clear()

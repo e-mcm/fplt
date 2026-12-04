@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import inspect
 from collections.abc import Iterable, Iterator
 from functools import cache
 from pathlib import Path
@@ -182,11 +183,48 @@ def code_fingerprint(modules: Iterable[str], *, root: Path | None = None) -> str
     return digest.hexdigest()
 
 
+def external_code_fingerprint(module: str, source_file: Path) -> str:
+    """Fingerprint a module that lives outside the ``fplt`` package.
+
+    Components may be registered from elsewhere (tests, plugins). Their own
+    file is hashed directly, together with the ``fplt`` closure of the
+    modules it imports at module level, so the result is deterministic and
+    still moves when that file or the ``fplt`` code it uses changes.
+
+    Args:
+        module: Dotted module name (part of the digest).
+        source_file: The module's source file.
+
+    Returns:
+        64-character lowercase hex digest.
+    """
+    source = source_file.read_text(encoding="utf-8")
+    imports = sorted(
+        name
+        for name in direct_fplt_imports(
+            module, source, is_package=source_file.name == "__init__.py"
+        )
+        if module_source_path(name) is not None
+    )
+    digest = hashlib.sha256()
+    digest.update(f"external:{module}".encode())
+    digest.update(b"\0")
+    digest.update(hashlib.sha256(source_file.read_bytes()).digest())
+    digest.update(code_fingerprint(imports).encode())
+    return digest.hexdigest()
+
+
+def _is_fplt_component(component: type) -> bool:
+    return module_source_path(component.__module__) is not None
+
+
 @cache
 def component_code_fingerprint(kind: str) -> str:
     """Code fingerprint of the registered component class for ``kind``.
 
     Cached per process: sources do not change while a run is executing.
+    A class defined outside ``fplt`` (a test or plugin module) is
+    fingerprinted by ``external_code_fingerprint`` instead.
 
     Args:
         kind: Registered component kind (``fplt.models.spec.get_component``).
@@ -196,8 +234,21 @@ def component_code_fingerprint(kind: str) -> str:
 
     Raises:
         KeyError: ``kind`` is not a registered component.
+        ModuleNotFoundError: The class is outside ``fplt`` and has no
+            source file.
     """
-    return code_fingerprint([get_component(kind).__module__])
+    component = get_component(kind)
+    if _is_fplt_component(component):
+        return code_fingerprint([component.__module__])
+    try:
+        source_file = inspect.getsourcefile(component)
+    except (TypeError, OSError):  # not in sys.modules / built-in
+        source_file = None
+    if source_file is None:
+        raise ModuleNotFoundError(
+            f"no source for component {kind!r} (module {component.__module__!r})"
+        )
+    return external_code_fingerprint(component.__module__, Path(source_file))
 
 
 def registered_components_fingerprint() -> str:
@@ -208,6 +259,10 @@ def registered_components_fingerprint() -> str:
     addressed per component, so restoring an older set is safe; only the
     changed components miss.
 
+    Only kinds whose class is defined inside ``fplt`` count. Kinds a test or
+    plugin registered at runtime are skipped, so the key depends on the
+    shipped code alone, not on what else the process happened to import.
+
     Returns:
         64-character lowercase hex digest over sorted ``kind=fingerprint``.
     """
@@ -215,7 +270,9 @@ def registered_components_fingerprint() -> str:
     import fplt.models.composite  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
     lines = [
-        f"{kind}={component_code_fingerprint(kind)}" for kind in registered_components()
+        f"{kind}={component_code_fingerprint(kind)}"
+        for kind in registered_components()
+        if _is_fplt_component(get_component(kind))
     ]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
