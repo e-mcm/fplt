@@ -90,7 +90,7 @@ Either of:
 A spec is runnable only once it's on `main` (the proposal PR is merged), so every run is traceable to reviewed config.
 
 ### 4.2 Auto-run (opt-in, off by default)
-With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-only**, validate cleanly and fit the **weekly budget** (`budget_gha_minutes_per_week`, default 360) are dispatched automatically after merge. Everything else waits for a manual run. The budget is checked against `status/experiments/budget.json` (the sum of recorded runtimes in the current ISO week).
+With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-only**, validate cleanly and fit the **weekly budget** (`budget_gha_minutes_per_week`, default 360) are dispatched automatically after merge. Everything else waits for a manual run. The budget is checked against `status/experiments/budget.json` (the sum of recorded runtimes in the current ISO week). **Built (model review B4):** `.github/workflows/experiment-autorun.yml` runs on pushes to `main` that touch `configs/experiments/proposals/**`. It lists the proposals the push added, asks `fplt loop auto-run` (`fplt.loop.auto_run.plan_auto_runs`) which to dispatch, and runs `gh workflow run experiment.yml -f spec=<path> -f ref=<merge sha>` for each `dispatch=` line. `plan_auto_runs` dispatches nothing while `auto_run` is false, re-validates each proposal (brief rule off, as in CI), and spends `est_cost_minutes` in sorted order against the week's remaining budget, read-only from `fplt-lab`. Runs dispatched but not yet published are not in the ledger yet, so a batch can overrun by the runs in flight; `concurrency: experiments` still runs them one at a time.
 
 ## 5. Runner
 

@@ -1,0 +1,84 @@
+name: experiment-autorun
+
+# Model review B4 step 3 / experiment-loop §4.2: when a merged push adds
+# proposals under configs/experiments/proposals/, dispatch experiment.yml for
+# each one that `fplt loop auto-run` approves: `auto_run: true` in
+# configs/loop.yaml (default false, so this does nothing until a human flips
+# it), the proposal still validates, and its est_cost_minutes fits the weekly
+# GHA budget left in fplt-lab status/experiments/budget.json (read-only).
+# Logic lives in fplt.loop.auto_run; this workflow only lists files and runs
+# `gh workflow run`.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "configs/experiments/proposals/**"
+
+concurrency:
+  group: experiment-autorun
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: r2
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: List proposals added by this push
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/added.txt"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "no previous commit to diff against; nothing to dispatch"
+            exit 0
+          fi
+          git diff --name-only --diff-filter=A "$BEFORE" "$AFTER" \
+            -- 'configs/experiments/proposals/*.yaml' > "$RUNNER_TEMP/added.txt"
+          cat "$RUNNER_TEMP/added.txt"
+
+      - name: Plan (auto_run gate, validate, weekly budget)
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FPLT_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FPLT_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_LAB_BUCKET: ${{ vars.LAB_BUCKET }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$FPLT_DATA_DIR"
+          mapfile -t added < "$RUNNER_TEMP/added.txt"
+          uv run fplt loop auto-run "${added[@]}" | tee "$RUNNER_TEMP/plan.txt"
+
+      - name: Dispatch experiment.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          sed -n 's/^dispatch=\([^ ]*\) .*/\1/p' "$RUNNER_TEMP/plan.txt" > "$RUNNER_TEMP/dispatch.txt"
+          while read -r spec; do
+            echo "dispatching experiment.yml spec=${spec} ref=${REF}"
+            gh workflow run experiment.yml -f spec="$spec" -f ref="$REF"
+          done < "$RUNNER_TEMP/dispatch.txt"
