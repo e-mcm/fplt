@@ -1222,9 +1222,8 @@ def _player_depth_rows(
     empty = _empty_player_depth()
     if not keys:
         return empty
-    asked = player_fixtures(view, [GWKey(season, target_gw)]).filter(
-        pl.col("player_key").is_in(keys)
-    )
+    universe = player_fixtures(view, [GWKey(season, target_gw)])
+    asked = universe.filter(pl.col("player_key").is_in(keys))
     if asked.is_empty():
         # Blank week / unknown player: one null-fixture stub per key.
         stubs = [
@@ -1286,16 +1285,19 @@ def _player_depth_rows(
         .select("season", "fixture_id", "team_h_key", "team_a_key")
         .unique(subset=["fixture_id"])
     )
+    # Minutes (soft squad) and involvement (team shares) normalise within a
+    # fixture's squads, so predict over every player in the asked fixtures and
+    # filter afterwards. Predicting the asked players alone made each player
+    # the whole team: goal_w / assist_w came out 1.0 and xMins inflated.
+    squads = universe.join(
+        fixture_rows.select("fixture_id"), on="fixture_id", how="semi"
+    ).select("player_key", "fixture_id")
     try:
         score_dist = parts.score.predict(view, fixture_rows)
         eg = score_dist.expected_goals()
-        minutes_dist = parts.minutes.predict(
-            view, asked.select("player_key", "fixture_id")
-        )
+        minutes_dist = parts.minutes.predict(view, squads)
         xmins = xmins_from_minutes_pmf(minutes_dist)
-        weights = parts.involvement.predict(
-            view, asked.select("player_key", "fixture_id")
-        )
+        weights = parts.involvement.predict(view, squads)
     except Exception as exc:  # noqa: BLE001 — depth is best-effort
         logger.warning("player depth components failed: %s", exc)
         return _checked_player_depth(base)
