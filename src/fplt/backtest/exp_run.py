@@ -170,6 +170,48 @@ def treatment_patches_from_eval(
     return patches, labels
 
 
+def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str:
+    """Check an EvalSpec can drive ``fplt exp run`` without reading any data.
+
+    Runs the same config-only steps ``run_experiment`` runs before it
+    touches ``FPLT_DATA_DIR``: structural preflight (window bounds, holdout
+    overlap, minimum paired GWs), the stage-1 slot, and arm resolution (every
+    arm ModelSpec exists and patches onto the control). ``experiment.yml``
+    calls this before ``fplt data pull`` so a broken spec fails in seconds.
+
+    Args:
+        spec: Loaded EvalSpec.
+        models_dir: Registry override.
+
+    Returns:
+        The stage-1 component slot.
+
+    Raises:
+        ValueError: Structural failure, no usable slot, or an arm that does
+            not resolve.
+        KeyError: An arm names an unknown ModelSpec.
+    """
+    from fplt.backtest.eval_structure import structural_eval_failures
+
+    failures = structural_eval_failures(spec)
+    if failures:
+        raise ValueError(
+            f"EvalSpec {spec.name!r} fails structural preflight (no fit run): "
+            + "; ".join(failures)
+        )
+    models = load_model_specs(models_dir)
+    for name in (spec.control, spec.treatment, *spec.arms):
+        if name not in models:
+            raise KeyError(f"EvalSpec {spec.name!r}: unknown ModelSpec {name!r}")
+    component = stage1_component_slot(spec)
+    eval_window_label(spec)
+    patches, labels = treatment_patches_from_eval(spec)
+    resolve_arm_models(
+        spec.control, component=component, arms=patches, arm_labels=labels
+    )
+    return component
+
+
 def stage1_scores_from_arm_metrics(
     arm_metrics: pl.DataFrame,
     arm_metrics_by_gw: pl.DataFrame | None = None,
@@ -885,5 +927,6 @@ __all__ = [
     "stage1_inert_check",
     "stage1_scores_from_arm_metrics",
     "treatment_patches_from_eval",
+    "validate_eval_spec",
     "window_label",
 ]
