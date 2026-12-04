@@ -77,6 +77,7 @@ from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSche
 from fplt.schemas.manifests import (
     ExperimentArm,
     ExperimentEvent,
+    ExperimentManifest,
     ExperimentWindow,
 )
 from fplt.store.experiments import (
@@ -991,6 +992,106 @@ def _fit_layered_cached(
     return fitted
 
 
+@dataclass(frozen=True)
+class FitCacheAddress:
+    """Component-cache address fields shared by stage 1 and stage 2 (B6c).
+
+    Taken from the experiment manifest, so stage 2 looks fits up under the
+    exact keys stage 1 wrote for the same component spec and deadline.
+    """
+
+    code_sha: str
+    lockfile_hash: str
+    build_id: str
+
+    @classmethod
+    def from_manifest(cls, manifest: ExperimentManifest) -> FitCacheAddress:
+        """Address stage 1 used: manifest code / lockfile, ``build_id`` or local."""
+        return cls(
+            code_sha=manifest.code_sha,
+            lockfile_hash=manifest.lockfile_hash,
+            build_id=manifest.build_id or "local",
+        )
+
+
+class CachedFitPredictor:
+    """``dc_layered`` predictor whose component fits go through the cache.
+
+    Stage 2 (``DecisionSeriesProducer``) walks deadlines stage 1 already
+    fitted. Each ``fit(view)`` looks every layered slot up in the component
+    cache under the key stage 1 wrote (component ``spec_hash``, address,
+    ``view.as_of``) and fits only the misses, which are cached for the next
+    run. Stage 2's production ``n_sims`` is a top-level param, so it changes
+    no component key. Predictions are not reused: stage 1 screens at reduced
+    ``n_sims`` on the production seed streams, while stage 2 needs production
+    fidelity on the paired (CRN) evaluation seed.
+
+    Attributes:
+        spec: The arm ``ModelSpec`` (``dc_layered``).
+        cache: Hit / miss counts across every ``fit``.
+    """
+
+    def __init__(
+        self,
+        spec: ModelSpec,
+        *,
+        data_dir: Path,
+        address: FitCacheAddress,
+        cache: CacheStats | None = None,
+    ) -> None:
+        self.spec = spec
+        self.cache = cache if cache is not None else CacheStats()
+        self._data_dir = data_dir
+        self._address = address
+        self._inner = CompositePredictor(spec)
+
+    def fit(self, view: PITView) -> None:
+        """Inject cached component fits for ``view.as_of``; fit only misses."""
+        fitted = _fit_layered_cached(
+            self._data_dir,
+            spec=self.spec,
+            view=view,
+            as_of=view.as_of,
+            code_sha=self._address.code_sha,
+            lockfile_hash=self._address.lockfile_hash,
+            build_id=self._address.build_id,
+            cache=self.cache,
+        )
+        self._inner.fit(view, precomputed=fitted)
+
+    def predict(self, view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
+        """Delegate to the wrapped ``CompositePredictor``."""
+        return self._inner.predict(view, horizon)
+
+    def save(self, path: Path) -> None:
+        """Delegate to the wrapped ``CompositePredictor``."""
+        self._inner.save(path)
+
+    @classmethod
+    def load(cls, path: Path, spec: ModelSpec) -> CompositePredictor:
+        """Load a saved artifact as a plain ``CompositePredictor``."""
+        return CompositePredictor.load(path, spec)
+
+
+def cached_fit_predictor(
+    spec: ModelSpec,
+    *,
+    data_dir: Path,
+    address: FitCacheAddress,
+    cache: CacheStats | None = None,
+) -> CachedFitPredictor | None:
+    """Return a ``CachedFitPredictor`` for a layered spec, else ``None``.
+
+    Only ``dc_layered`` specs that carry every layered slot go through the
+    component cache; any other kind is fitted normally by ``produce_ledger``.
+    """
+    if spec.kind != "dc_layered":
+        return None
+    if any(slot not in spec.components for slot in LAYERED_COMPONENT_SLOTS):
+        return None
+    return CachedFitPredictor(spec, data_dir=data_dir, address=address, cache=cache)
+
+
 def _score_only_arm(
     data_dir: Path,
     *,
@@ -1439,7 +1540,10 @@ def _deadline_utc(store: DataStore, as_of: GWKey) -> datetime:
 __all__ = [
     "CONTROL_ARM",
     "CacheStats",
+    "CachedFitPredictor",
     "ComponentExperimentResult",
+    "FitCacheAddress",
+    "cached_fit_predictor",
     "ParsedWindow",
     "ScreeningStageArg",
     "empty_arm_metrics_by_gw",

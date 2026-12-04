@@ -122,7 +122,8 @@ def simulate_arm_gw_nets(
         horizon: Planner look-ahead (also the prediction ``steps``).
         eval_seed: Paired-evaluation seed (``paired_eval_seed``); ``None`` keeps
             the production ``seed_for`` streams.
-        model: Optional pre-built predictor (tests).
+        model: Optional pre-built predictor (tests, or stage 2's
+            ``CachedFitPredictor`` that reuses stage-1 component fits).
 
     Returns:
         ``gw``, ``net_points`` (see ``gw_net_points``); empty when the arm has
