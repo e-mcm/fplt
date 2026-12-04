@@ -449,3 +449,19 @@ def test_new_covariates_deterministic_and_screened(tmp_path: Path) -> None:
     SignalCovariatesSchema.validate(a)
     screen = screen_pit_signals(panel, data)
     assert set(screen["covariate"].to_list()) == set(COVARIATE_COLUMNS)
+
+
+def test_minutes_last_3_counts_each_appearance_once(tmp_path: Path) -> None:
+    """Regression (#609): live captures restage played fixtures every capture."""
+    store = _store(tmp_path)
+    stats = store.read("player_fixture_stats").filter(pl.col("gw") <= 2)
+    # Recapture GW1-2 three more times before the GW3 deadline.
+    for i in range(1, 4):
+        store.write(
+            "player_fixture_stats",
+            stats.with_columns(
+                pl.lit(_kick(3) - timedelta(days=1, hours=i)).alias("available_at")
+            ),
+        )
+    out = build_pit_covariates(_panel([3]), PITData(store))
+    assert _row(out, 3, 100)["minutes_last_3"] == float(_mins(1, 100) + _mins(2, 100))

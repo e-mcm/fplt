@@ -150,3 +150,27 @@ def test_early_season_keeps_priced_players_without_minutes(tmp_path: Path) -> No
     kept = filter_decision_pool(early, store)
     # price 40 still out; mid-price without minutes kept via early-season gate.
     assert sorted(kept["player_key"].to_list()) == [1, 2, 4]
+
+
+def test_prior_minutes_count_each_appearance_once(tmp_path: Path) -> None:
+    """Regression (#609): restaged copies must not inflate prior minutes."""
+    store = DataStore(tmp_path)
+    _seed(store)
+    base = store.read("player_fixture_stats").filter(pl.col("player_key") == 2)
+    # Player 4: one 30-minute GW1 appearance captured four times before GW3.
+    copies = pl.concat(
+        [
+            base.with_columns(
+                pl.lit(4).alias("player_key"),
+                pl.lit(30).alias("minutes"),
+                (pl.col("available_at") + timedelta(minutes=15 * i)).alias(
+                    "available_at"
+                ),
+            )
+            for i in range(4)
+        ]
+    )
+    store.write("player_fixture_stats", copies)
+    kept = filter_decision_pool(_ledger_rows(), store)
+    # 30 < 90 prior minutes: player 4 stays out (4 copies summed to 120).
+    assert sorted(kept["player_key"].to_list()) == [1, 2]

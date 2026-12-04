@@ -28,6 +28,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.backtest.ledger import read_predictions
+from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
@@ -264,8 +265,10 @@ def actuals_from_staged(store: DataStore, season: str) -> pl.DataFrame:
     chosen = stats.filter(pl.col("season") == season)
     if chosen.is_empty():
         return empty
+    # Live captures restage each played fixture; sum one row per appearance.
     return (
-        chosen.group_by("gw", "player_key")
+        unique_appearances(chosen)
+        .group_by("gw", "player_key")
         .agg(
             pl.col("total_points").sum().alias("actual_pts"),
             pl.col("minutes").sum().alias("actual_minutes"),

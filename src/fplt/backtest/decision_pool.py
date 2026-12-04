@@ -170,6 +170,7 @@ def decision_pool_keys(
             pl.col("season").alias("as_of_season"),
             pl.col("gw").alias("stat_gw"),
             "player_key",
+            "fixture_id",
             "minutes",
             "available_at",
         )
@@ -182,6 +183,13 @@ def decision_pool_keys(
             pl.col("stat_gw").is_not_null()
             & (pl.col("stat_gw") < pl.col("as_of_gw"))
             & (pl.col("available_at") <= pl.col("deadline_time"))
+        )
+        # Live captures restage each played fixture: keep the newest visible
+        # row per appearance and as-of deadline before summing minutes.
+        .sort("available_at")
+        .unique(
+            subset=["as_of_season", "as_of_gw", "player_key", "fixture_id"],
+            keep="last",
         )
         .group_by(["as_of_season", "as_of_gw", "player_key"])
         .agg(pl.col("minutes").sum().alias("prior_minutes"))

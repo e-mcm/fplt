@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import polars as pl
 import pytest
 
@@ -489,8 +491,10 @@ def test_actuals_from_staged_filters_and_empty() -> None:
             "season": ["2023-24", "2024-25", "2024-25"],
             "gw": [1, 1, 1],
             "player_key": [1, 1, 2],
+            "fixture_id": [1, 1, 1],
             "total_points": [9, 5, 3],
             "minutes": [90, 90, 45],
+            "available_at": [datetime(2024, 8, 17, tzinfo=UTC)] * 3,
         }
     )
     assert actuals_from_staged(_Store(stats), "2099-00").is_empty()
@@ -1055,3 +1059,39 @@ def test_resolve_oracle_actuals_ledger_miss_falls_to_staged(
     rows = mod._actual_rows_for_oracle(ledger, "m", "2024-25")
     assert rows.height == 1
     assert int(rows["actual_pts"][0]) == 2
+
+
+def test_actuals_from_staged_counts_each_appearance_once() -> None:
+    """Regression (#609): live captures restage each fixture; sum must not."""
+    from fplt.optimise.attainable import actuals_from_staged
+
+    class _Store:
+        def __init__(self, frame: pl.DataFrame) -> None:
+            self._frame = frame
+
+        def read(self, _name: str) -> pl.DataFrame:
+            return self._frame
+
+    t0 = datetime(2024, 8, 17, 17, tzinfo=UTC)
+    # Player 1: GW1 fixture 1 captured three times (last one corrected to 6),
+    # plus a double-GW second fixture 2 captured twice.
+    stats = pl.DataFrame(
+        {
+            "season": ["2024-25"] * 5,
+            "gw": [1] * 5,
+            "player_key": [1] * 5,
+            "fixture_id": [1, 1, 1, 2, 2],
+            "total_points": [5, 5, 6, 2, 2],
+            "minutes": [90, 90, 90, 30, 30],
+            "available_at": [
+                t0,
+                t0 + timedelta(minutes=15),
+                t0 + timedelta(minutes=30),
+                t0 + timedelta(hours=3),
+                t0 + timedelta(hours=4),
+            ],
+        }
+    )
+    got = actuals_from_staged(_Store(stats), "2024-25")
+    assert got["actual_pts"].to_list() == [8]
+    assert got["actual_minutes"].to_list() == [120]
