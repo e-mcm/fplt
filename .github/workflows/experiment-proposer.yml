@@ -1,0 +1,200 @@
+name: experiment-proposer
+
+# Model review B4: the scheduled proposer agent. It runs a coding agent on the
+# latest post-GW brief and context pack, following
+# docs/agents/experiment-proposer.md, to write config-only proposal specs.
+# This job, not the agent, then validates them and opens one PR for a human.
+# Gate, target and prompt live in fplt.loop.proposer (`fplt loop proposer`).
+#
+# The agent needs the ANTHROPIC_API_KEY repo secret. Without it the job logs
+# one notice and exits green (docs/ops-runbook.md "Experiment proposer
+# agent"). Reads fplt-data / fplt-lab only; writes nothing to R2; never pushes
+# to main; never edits configs/ops/.
+
+on:
+  schedule:
+    # Tuesday morning, after Monday's post-GW briefs and context packs land.
+    - cron: "23 10 * * 2"
+  workflow_dispatch:
+    inputs:
+      season:
+        description: Season of the brief (empty = latest)
+        type: string
+        default: ""
+      gw:
+        description: GW of the brief (needs season; empty = latest)
+        type: string
+        default: ""
+      max_budget_usd:
+        description: Spend cap for the agent run (USD)
+        type: string
+        default: "5"
+
+concurrency:
+  group: experiment-proposer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  propose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: r2
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write  # dispatch ci.yml on the bot branch
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: Gate on the agent's API key
+        id: gate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          out="$(uv run fplt loop proposer --gate-only)"
+          echo "$out"
+          if [ "$out" = "enabled=true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=experiment-proposer skipped::${out#skip=}"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check required secrets are non-empty
+        if: steps.gate.outputs.enabled == 'true'
+        uses: ./.github/actions/check-nonempty-env
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        with:
+          names: R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+
+      - name: Install rclone (pinned static binary, cached)
+        if: steps.gate.outputs.enabled == 'true'
+        uses: ./.github/actions/install-rclone
+
+      - name: Pull briefs, context packs and experiment status (read-only)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FPLT_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FPLT_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+          FPLT_LAB_BUCKET: ${{ vars.LAB_BUCKET }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$FPLT_DATA_DIR"
+          uv run fplt data pull --experiments --since 14d
+
+      - name: Plan the proposer run
+        id: plan
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SEASON: ${{ inputs.season }}
+          INPUT_GW: ${{ inputs.gw }}
+        run: |
+          set -euo pipefail
+          args=(--prompt-out "$RUNNER_TEMP/prompt.md")
+          if [ -n "${INPUT_SEASON:-}" ]; then
+            args+=(--season "$INPUT_SEASON")
+          fi
+          if [ -n "${INPUT_GW:-}" ]; then
+            args+=(--gw "$INPUT_GW")
+          fi
+          uv run fplt loop proposer "${args[@]}" | tee "$RUNNER_TEMP/plan.out"
+          branch="$(sed -n 's/^branch=//p' "$RUNNER_TEMP/plan.out")"
+          if [ -z "$branch" ]; then
+            echo "::notice title=experiment-proposer skipped::$(sed -n 's/^skip=//p' "$RUNNER_TEMP/plan.out")"
+            exit 0
+          fi
+          # One PR per GW: an earlier run's branch means this GW is in review.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" > /dev/null 2>&1; then
+            echo "::notice title=experiment-proposer skipped::branch ${branch} already exists"
+            exit 0
+          fi
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+
+      # The agent gets the prompt and file tools plus `uv run fplt ...` only:
+      # no git, no gh token, no R2 credentials in its environment.
+      - name: Run the proposer agent
+        if: steps.plan.outputs.branch != ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          BUDGET: ${{ inputs.max_budget_usd || '5' }}
+        run: |
+          set -euo pipefail
+          npx -y @anthropic-ai/claude-code@2.1.332 -p "$(cat "$RUNNER_TEMP/prompt.md")" \
+            --permission-mode acceptEdits \
+            --allowedTools "Read" "Write" "Edit" "Glob" "Grep" "Bash(uv run fplt:*)" \
+            --max-budget-usd "$BUDGET" | tee "$RUNNER_TEMP/agent.out"
+
+      # The commit goes through the contents API on a new branch, so the
+      # checkout never holds a write token (zizmor artipacked).
+      - name: Validate and open the proposals PR
+        if: steps.plan.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          BRANCH: ${{ steps.plan.outputs.branch }}
+        run: |
+          set -euo pipefail
+          changed="$(git status --porcelain --untracked-files=all | awk '{print $2}')"
+          if [ -z "$changed" ]; then
+            echo "::notice title=experiment-proposer::the agent wrote no files; no PR"
+            exit 0
+          fi
+          echo "$changed"
+          # Only configs/experiments/ may change (specs + register).
+          outside="$(printf '%s\n' "$changed" | grep -v '^configs/experiments/' || true)"
+          if [ -n "$outside" ]; then
+            echo "::error::the agent changed files outside configs/experiments/: ${outside}"
+            exit 1
+          fi
+          uv run fplt exp validate --allow-missing-brief
+          title="$(sed -n 's/^target=//p' "$RUNNER_TEMP/plan.out") experiment proposals"
+          base_sha="$(git rev-parse HEAD)"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/heads/${BRANCH}" -f sha="$base_sha" > /dev/null
+          while IFS= read -r path; do
+            args=(-f message="Propose: ${path}" -f content="$(base64 -w0 "$path")" -f branch="$BRANCH")
+            if old="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${base_sha}" --jq .sha 2>/dev/null)"; then
+              args+=(-f sha="$old")
+            fi
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${path}" "${args[@]}" > /dev/null
+          done <<< "$changed"
+          {
+            echo "Automated: experiment-proposer.yml ran the proposer agent (docs/agents/experiment-proposer.md); \`fplt exp validate\` passed. Review each hypothesis before merging."
+            echo
+            echo "CI does not start on its own for a bot PR (GITHUB_TOKEN events trigger no pull_request run). The job dispatched ci.yml on this branch, whose checks show on the PR head; if they are missing, run ci.yml by hand on this branch or push a commit to it."
+            echo
+            echo "Agent summary:"
+            echo
+            tail -n 40 "$RUNNER_TEMP/agent.out"
+          } > "$RUNNER_TEMP/body.md"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f title="$title" -f head="$BRANCH" -f base=main \
+            -F body=@"$RUNNER_TEMP/body.md" --jq .html_url; then
+            echo "::warning::could not open the PR (Actions may not create PRs here); branch ${BRANCH} holds the proposals"
+          fi
+          if ! gh workflow run ci.yml --ref "$BRANCH"; then
+            echo "::warning::could not dispatch ci.yml on ${BRANCH}; run it by hand"
+          fi

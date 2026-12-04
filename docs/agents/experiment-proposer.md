@@ -3,6 +3,8 @@
 Agent-agnostic prompt for the weekly experiment-loop **proposal** step
 (`docs/proposals/experiment-loop.md` §3 / #443).
 
+`.github/workflows/experiment-proposer.yml` runs this prompt on a schedule when the `ANTHROPIC_API_KEY` secret is set (`fplt loop proposer` builds the run's prompt; without the key it skips, see `docs/ops-runbook.md`). There the job, not the agent, validates the specs and opens the PR, so skip steps that need git or the network.
+
 Use this after the GW proposal issue is open (label `experiment-proposal`,
 body = that GW's `brief.md`). Produce **config-only** experiment specs and one
 PR. Do not change library code, scoring rules, production lines, or data.
