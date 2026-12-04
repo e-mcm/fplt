@@ -1952,6 +1952,9 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="POST ntfy when a check fails (uses FPLT_NTFY_URL)",
     )
+    from fplt.cli_spec import add_spec_parser
+
+    add_spec_parser(sub, log_flags)
     exp = sub.add_parser(
         "exp",
         parents=[log_flags],
@@ -2324,6 +2327,11 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "catalog":
         logger.info("fplt catalog")
         _catalog(args)
+        return
+    if args.command == "spec":
+        from fplt.cli_spec import run_spec_cli
+
+        run_spec_cli(args)
         return
     if args.command == "exp":
         logger.info("fplt exp")

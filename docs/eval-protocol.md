@@ -104,6 +104,7 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
 | Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md). Live default stays. |
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
+| Native MC → production `dc_layered_v4_native` | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
 
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
 
@@ -261,3 +262,5 @@ Canonical detail: [`feature-eval-pipeline.md`](feature-eval-pipeline.md) §4.2 a
 ## 9. ModelSpec versioning (FDB-226 done)
 
 Production `dc_layered_v2` was edited in place when defcon-rate flipped (`4d715b5`). **FDB-226** froze mean-wire `dc_layered_v2` (pre-flip `model_id`) and moved production to `dc_layered_v3`. **FDB-267** moved production to `dc_layered_v4` (`market_cs_strength=0.5`) without editing `dc_layered_v3` in place. Do not edit a released production ModelSpec in place again — bump the versioned YAML and retarget ops / forks. Boards label `name (model_id)` so a stable name alone cannot hide a hash change.
+
+**Patched arms (B3c).** To test one param change, write the treatment (or a dose arm) as `{base: dc_layered_v4, patch: {components.involvement.params.penalty_bonus: 0.0}}` in the EvalSpec instead of forking a ModelSpec and adding a lock line. `fplt exp run` materialises the arm in memory under a deterministic `<base>__p<hash>` name. Only a keep mints a file: `fplt spec mint <eval> --name <new>` writes the ModelSpec YAML and lock entry. Run it in the promotion PR, which is still human-approved.

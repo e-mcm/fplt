@@ -112,6 +112,7 @@ from fplt.models.spec import (
     registered_components,
     registered_kinds,
 )
+from fplt.models.spec_patch import SpecPatch, SpecPatchError, materialise_patch
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.realised import DEFAULT_MAX_MEAN_PPG
 from fplt.scoring.rules import Rules
@@ -405,13 +406,30 @@ class EvalSpec(BaseModel):
     )
     change: ChangeSpec
     control: str
-    treatment: str
+    treatment: str = Field(
+        description=(
+            "Treatment ModelSpec name. In YAML it may instead be a patched arm "
+            "``{base: <spec name>, patch: {...}}`` (B3c): no ModelSpec file or "
+            "lock entry; the loader replaces it with the deterministic patched "
+            "name and records the patch under ``patched_arms``."
+        ),
+    )
     arms: list[str] = Field(
         default_factory=list,
         description=(
             "Optional extra ModelSpec names for a dose / multi-arm readout. "
             "Control and treatment stay the promote pair; arms share the "
-            "compare window so SPA/MCS can run. Descriptive — not a keep."
+            "compare window so SPA/MCS can run. Descriptive — not a keep. "
+            "Entries may be patched arms like ``treatment``."
+        ),
+    )
+    patched_arms: dict[str, SpecPatch] = Field(
+        default_factory=dict[str, SpecPatch],
+        description=(
+            "Patched arm name → ``{base, patch}``. Filled by the loader from "
+            "inline ``treatment`` / ``arms`` patches; materialised in memory "
+            "by ``eval_spec_models``. Minted to a ModelSpec file only on "
+            "promotion (``fplt spec mint``)."
         ),
     )
     window: WindowSpec = Field(default_factory=WindowSpec)
@@ -470,6 +488,34 @@ class EvalSpec(BaseModel):
             raise ValueError("gate (suite prediction) needs suites.prediction: true")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def _inline_patched_arms(cls, data: Any) -> Any:
+        """Replace inline ``{base, patch}`` arms by their deterministic names."""
+        if not isinstance(data, dict):
+            return data
+        raw = dict(cast(dict[str, Any], data))
+        patched_obj: object = raw.get("patched_arms") or {}
+        if not isinstance(patched_obj, dict):
+            return raw  # field validation reports the bad type
+        patched: dict[str, Any] = dict(cast(dict[str, Any], patched_obj))
+
+        def _name(ref: Any) -> Any:
+            if not isinstance(ref, dict):
+                return ref
+            arm = SpecPatch.model_validate(ref)
+            patched[arm.name] = arm.model_dump(mode="json")
+            return arm.name
+
+        if "treatment" in raw:
+            raw["treatment"] = _name(raw["treatment"])
+        arms_obj: object = raw.get("arms")
+        if isinstance(arms_obj, list):
+            raw["arms"] = [_name(ref) for ref in cast(list[Any], arms_obj)]
+        if patched:
+            raw["patched_arms"] = patched
+        return raw
+
     @field_validator("question")
     @classmethod
     def _question_nonblank(cls, value: str) -> str:
@@ -477,6 +523,22 @@ class EvalSpec(BaseModel):
         if not cleaned:
             raise ValueError("question must be non-blank")
         return cleaned
+
+    @model_validator(mode="after")
+    def _patched_arms_consistent(self) -> EvalSpec:
+        """Patched names must match their patch and be used by an arm."""
+        used = {self.treatment, *self.arms}
+        for name, arm in self.patched_arms.items():
+            if name != arm.name:
+                raise ValueError(
+                    f"patched_arms key {name!r} does not match its patch "
+                    f"(expected {arm.name!r})"
+                )
+            if name not in used:
+                raise ValueError(f"patched arm {name!r} is not treatment or an arm")
+        if self.control in self.patched_arms:
+            raise ValueError("control must be a registered ModelSpec, not a patch")
+        return self
 
     @model_validator(mode="after")
     def _kind_lever_align(self) -> EvalSpec:
@@ -581,6 +643,35 @@ def decisions_claim_failures(
                 "suites.decisions: true, or reword to a forecast metric"
             )
     return failures
+
+
+def eval_spec_models(
+    spec: EvalSpec,
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+    models_dir: Path | None = None,
+) -> dict[str, ModelSpec]:
+    """Return registered ModelSpecs plus the EvalSpec's patched arms (B3c).
+
+    Patched arms are materialised in memory under their deterministic names,
+    so name lookups (submit, stage 1, stage 2, preflight) treat them like
+    registered specs without a YAML file or lock entry.
+
+    Args:
+        spec: EvalSpec whose ``patched_arms`` to add.
+        specs: Pre-loaded registry; defaults to ``load_model_specs(models_dir)``.
+        models_dir: Registry folder override.
+
+    Returns:
+        A new mapping: the registry plus every materialised patched arm.
+
+    Raises:
+        SpecPatchError: A patched arm cannot be materialised.
+    """
+    loaded = dict(specs if specs is not None else load_model_specs(models_dir))
+    for name, arm in spec.patched_arms.items():
+        loaded[name] = materialise_patch(arm, loaded)
+    return loaded
 
 
 def compare_arm_names(spec: EvalSpec) -> list[str]:
@@ -776,7 +867,16 @@ def plan_promote_eval(
     if start > end:
         raise ValueError(f"from_gw {start} > to_gw {end}")
 
-    model_names = set(load_model_specs(models_dir))
+    try:
+        model_names = set(eval_spec_models(spec, models_dir=models_dir))
+    except SpecPatchError as exc:
+        warnings.append(str(exc))
+        model_names = set(load_model_specs(models_dir))
+    if spec.patched_arms:
+        warnings.append(
+            "patched arms run through `fplt exp run` only; promote-eval needs "
+            "registered specs (`fplt spec mint`)"
+        )
     for arm in compare_arm_names(spec):
         if arm not in model_names:
             warnings.append(f"ModelSpec {arm!r} not found under configs/models")
@@ -991,7 +1091,16 @@ def preflight_promote_eval(
     failures.extend(_structural_failures(spec, plan))
     warnings.extend(_structural_warnings(spec))
 
-    specs = load_model_specs(models_dir)
+    if spec.patched_arms:
+        failures.append(
+            "patched arms run through `fplt exp run` only; promote-eval "
+            "compare subprocesses see registered specs (mint with `fplt spec mint`)"
+        )
+    try:
+        specs = eval_spec_models(spec, models_dir=models_dir)
+    except SpecPatchError as exc:
+        failures.append(str(exc))
+        specs = load_model_specs(models_dir)
     control = specs.get(spec.control)
     treatment = specs.get(spec.treatment)
     if control is None:
@@ -4865,6 +4974,7 @@ __all__ = [
     "SuitesSpec",
     "WindowSpec",
     "compare_arm_names",
+    "eval_spec_models",
     "default_evals_dir",
     "effective_param",
     "execute_promote_eval",

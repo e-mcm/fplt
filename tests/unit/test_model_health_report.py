@@ -282,3 +282,97 @@ def test_cli_model_health_nothing_scored(
     )
     cli.main(["model-health", "--data-dir", str(tmp_path), "--notify"])
     assert "no scored production rows" in capsys.readouterr().out
+
+
+def test_predict_post_gw_challengers_calls_and_skips_failures(tmp_path: Path) -> None:
+    from fplt.automation.model_health_report import predict_post_gw_challengers
+    from fplt.types import GWKey
+
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_predict(data_dir: Path, name: str, horizon: int, **kw: object) -> Path:
+        assert (data_dir, horizon) == (tmp_path, 1)
+        calls.append((name, kw))
+        if name == "bad":
+            raise ValueError("boom")
+        return tmp_path / "x.parquet"
+
+    done = predict_post_gw_challengers(
+        tmp_path,
+        GWKey(_SEASON, 7),
+        config=_cfg(post_gw_predict=["bad", "chal_spec"]),
+        predict=fake_predict,
+    )
+    assert done == ("chal_spec",)
+    name, kw = calls[1]
+    assert name == "chal_spec"
+    assert kw["season"] == _SEASON
+    assert kw["gw"] == 7
+    assert kw["kind"] == "benchmark"
+    assert kw["ledger_run_kind"] == "backtest"
+
+
+def test_predict_post_gw_challengers_default_predictor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation.model_health_report import predict_post_gw_challengers
+    from fplt.types import GWKey
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        "fplt.backtest.predict_live.run_predict",
+        lambda _d, name, _h, **_k: seen.append(name) or tmp_path,
+    )
+    done = predict_post_gw_challengers(
+        tmp_path, GWKey(_SEASON, 1), config=_cfg(post_gw_predict=["chal_spec"])
+    )
+    assert done == ("chal_spec",)
+    assert seen == ["chal_spec"]
+
+
+def test_post_gw_model_health_predicts_each_key_and_boards_each_season(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation import model_health_report as mod
+    from fplt.types import GWKey
+
+    predicted: list[GWKey] = []
+    boards: list[tuple[str, object]] = []
+
+    def fake_run(_root: Path, **kw: object) -> object:
+        boards.append((str(kw["season"]), kw["to_gw"]))
+        return None if kw["season"] == "2024-25" else "result"
+
+    monkeypatch.setattr(mod, "run_model_health", fake_run)
+    out = mod.post_gw_model_health(
+        tmp_path,
+        [GWKey(_SEASON, 3), GWKey("2024-25", 38), GWKey(_SEASON, 2)],
+        config=_cfg(post_gw_predict=["chal_spec"]),
+        predict=lambda _d, _n, _h, **kw: (
+            predicted.append(
+                GWKey(str(kw["season"]), int(kw["gw"]))  # type: ignore[arg-type]
+            )
+            or tmp_path
+        ),
+        notify=False,
+    )
+    assert predicted == [GWKey("2024-25", 38), GWKey(_SEASON, 2), GWKey(_SEASON, 3)]
+    assert boards == [("2024-25", 38), (_SEASON, 3)]
+    assert out == ["result"]
+
+
+def test_post_gw_model_health_default_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation import model_health_report as mod
+
+    monkeypatch.setattr(mod, "run_model_health", lambda *_a, **_k: None)
+    assert mod.post_gw_model_health(tmp_path, [], notify=False) == []
+
+
+def test_committed_config_retro_predicts_lgbm_challenger() -> None:
+    from fplt.automation.model_health import load_model_health_config
+
+    cfg = load_model_health_config()
+    assert cfg.post_gw_predict == ("lgbm_direct_v2",)
+    assert set(cfg.post_gw_predict) <= set(cfg.challengers)

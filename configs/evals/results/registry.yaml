@@ -512,3 +512,34 @@ entries:
     Strict L6 FAIL on FWD signed-ΔxPts CI (+7.8e-4). Mean |ΔxPts| and haul-Brier
     CI pass. No PRODUCTION flip. Longer window / FWD bias follow-up before keep.
 
+- id: dc_layered_v4_native_production
+  date: '2026-12-04'
+  task: FDB-293
+  path: modelspec
+  verdict: keep
+  provisional: true
+  provisional_reason: Written keep overrides a failed strict L6 gate (FDB-292 FWD signed
+    ΔxPts +7.8e-4, HAC CI [+8.9e-5, +1.47e-3]; unadjusted p=0.027 over five position
+    tests). Production runs dc_layered_v4_native since FDB-293 with no surviving
+    write-up; retained pending human re-approval — no silent un-flip (eval-protocol §2.4).
+  eval_spec: dc_layered_v4_native_ab
+  control: dc_layered_v4
+  treatment: dc_layered_v4_native
+  store_doc: archive/native-mc-promote.md
+  windows:
+  - role: primary
+    seasons: [2025-26]
+    from_gw: 10
+    to_gw: 17
+    audit: results/dc_layered_v4_native/primary/audit.json
+    git_sha: 8af0a28e55dba323e875a45c51469305647c8a64
+    git_dirty: false
+    uv_lock_sha256: e9ae5f72e824c4d614230105110022eb159fb9c422befd6ad0c0ea8e26a5dd73
+    runner_verdict: inconclusive
+    control_model_id: 1a1a9fd52db7250e
+    treatment_model_id: 62c56f72c4e7eca4
+    note: Same board as FDB-292 (no separate FDB-293 run survives).
+  notes: >
+    Production flip FDB-293 (ops models: [dc_layered_v4_native]). Decision date
+    unknown (between FDB-292 on 2026-11-23 and the #529 squash); this entry is the
+    2026-12-04 reconstruction. The FDB-292 entry keeps its drop verdict for the board.

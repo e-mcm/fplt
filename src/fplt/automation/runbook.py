@@ -29,6 +29,7 @@ RECOMMENDATION = "docs/ops-runbook.md#recommendation"
 DATA_AUDIT = "docs/ops-runbook.md#data-audit"
 MODEL_HEALTH = "docs/ops-runbook.md#model-health"
 PRODUCTION_INPUTS_MISSING = "docs/ops-runbook.md#production-inputs-missing"
+CURATE_PARITY = "docs/ops-runbook.md#curate-parity-and-restage"
 
 # Every ops-01..ops-13 alert anchor (heartbeat shares ops-03's pair).
 ALERT_ANCHORS: tuple[str, ...] = (

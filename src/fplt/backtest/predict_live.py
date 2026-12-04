@@ -18,6 +18,7 @@ from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
 from fplt.models.predictions import require_scored_predictions
 from fplt.models.spec import ModelSpec, artifact_dir, get_model, load_model_specs
+from fplt.schemas.manifests import RunKind
 from fplt.store.runs import run_dir, write_predict_run
 from fplt.types import GWKey
 
@@ -91,6 +92,9 @@ def run_predict(
     gw: int | None = None,
     now: datetime | None = None,
     append_ledger: bool = True,
+    kind: RunKind = "adhoc",
+    ledger_run_kind: str = "live",
+    purpose: str = "",
 ) -> Path:
     """Fit or load ``model_name`` and write a predict run for the next gameweeks.
 
@@ -107,6 +111,10 @@ def run_predict(
         now: Clock used when resolving the as-of automatically.
         append_ledger: Ignored (CLI compatibility). Ledger rows always go
             through the run folder; there is no mutable ledger.
+        kind: Run manifest kind (``benchmark`` for post-GW challengers).
+        ledger_run_kind: ``run_kind`` written on the prediction rows
+            (``backtest`` for a retro predict of an already-played GW).
+        purpose: Optional manifest purpose (default ``predict <spec> …``).
 
     Returns:
         The parquet path written inside the predict run.
@@ -138,7 +146,7 @@ def run_predict(
     predicted = model.predict(view, horizon_for(as_of, horizon))
     require_scored_predictions(predicted, model_name)
     _ = append_ledger  # CLI flag retained; mutation path removed in B9.
-    rows = ledger_rows(predicted, view, as_of, "live")
+    rows = ledger_rows(predicted, view, as_of, ledger_run_kind)
     deadline_utc = store.deadline(as_of)
     run = write_predict_run(
         data_dir,
@@ -147,6 +155,8 @@ def run_predict(
         deadline_utc=deadline_utc,
         horizon=horizon,
         frame=rows,
+        kind=kind,
+        purpose=purpose,
         components_for_run_id=component_builder_for(
             model, view, as_of=as_of, deadline_utc=deadline_utc, horizon=horizon
         ),

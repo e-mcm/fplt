@@ -40,7 +40,9 @@ logger = logging.getLogger(__name__)
 # (``fplt.automation.curate``), so history reaches the new table too.
 # 2: football_data ``match_odds`` staged by curate (A0).
 # 3: unchanged ``player_fixture_stats`` snapshot copies collapse at write (D2).
-STAGING_VERSION = 3
+# 4: football_data ``fixtures.csv`` → ``match_odds`` ``prematch_captured``;
+#    ``available_at`` joins the ``match_odds`` key.
+STAGING_VERSION = 4
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

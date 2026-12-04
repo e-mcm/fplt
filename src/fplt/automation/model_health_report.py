@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -31,6 +31,7 @@ from fplt.automation.model_health import (
 from fplt.automation.notify import notify_recommendation
 from fplt.automation.runbook import MODEL_HEALTH
 from fplt.settings import Settings
+from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
 
@@ -268,3 +269,96 @@ def run_model_health(
     for row in board.alerts.iter_rows(named=True):
         logger.warning("model health alert: %s", episode_key(row))
     return ModelHealthResult(board=board, labels=labels, paths=paths, notified=notified)
+
+
+PredictFn = Callable[..., Path]
+
+
+def predict_post_gw_challengers(
+    data_dir: Path,
+    key: GWKey,
+    *,
+    config: ModelHealthConfig,
+    predict: PredictFn | None = None,
+) -> tuple[str, ...]:
+    """Retro-predict ``config.post_gw_predict`` specs for a just-checked GW.
+
+    Each spec is fitted / loaded on the PIT view at ``key``'s deadline and
+    predicts horizon 1 as a ``benchmark`` run whose rows carry
+    ``run_kind=backtest``: it is a walk-forward step, not a live forecast,
+    and never an official line. Failures are logged and skipped so one bad
+    challenger cannot block the board.
+
+    Args:
+        data_dir: ``$FPLT_DATA_DIR`` root (staged tables, ``runs/``).
+        key: Checked gameweek to predict.
+        config: Board settings (``post_gw_predict``).
+        predict: Injected predictor (default ``run_predict``) for tests.
+
+    Returns:
+        Spec names that wrote a run.
+    """
+    if predict is None:
+        from fplt.backtest.predict_live import run_predict
+
+        predict = run_predict
+    done: list[str] = []
+    for name in config.post_gw_predict:
+        try:
+            predict(
+                data_dir,
+                name,
+                1,
+                season=key.season,
+                gw=key.gw,
+                kind="benchmark",
+                ledger_run_kind="backtest",
+                purpose=f"model_health challenger {name} {key.season} gw{key.gw}",
+            )
+        except Exception:
+            logger.exception("model health: challenger %s failed for %s", name, key)
+            continue
+        done.append(name)
+    return tuple(done)
+
+
+def post_gw_model_health(
+    data_dir: Path,
+    keys: Sequence[GWKey],
+    *,
+    settings: Settings | None = None,
+    notify: bool = True,
+    config: ModelHealthConfig | None = None,
+    predict: PredictFn | None = None,
+    output_dir: Path | None = None,
+) -> list[ModelHealthResult]:
+    """Post-GW step: challenger predicts for new checked GWs, then the board.
+
+    Called by ``ops_tick`` after write-once post_gw runs, so each checked GW
+    is handled once. The board runs once per season touched, through the
+    latest new GW, and alerts once per episode.
+
+    Returns:
+        One result per season with scored production rows.
+    """
+    cfg = load_model_health_config() if config is None else config
+    ordered = sorted(keys)
+    for key in ordered:
+        predict_post_gw_challengers(data_dir, key, config=cfg, predict=predict)
+    latest: dict[str, int] = {}
+    for key in ordered:
+        latest[key.season] = key.gw
+    results: list[ModelHealthResult] = []
+    for season, gw in latest.items():
+        result = run_model_health(
+            data_dir,
+            season=season,
+            to_gw=gw,
+            output_dir=output_dir,
+            notify=notify,
+            settings=settings,
+            config=cfg,
+        )
+        if result is not None:
+            results.append(result)
+    return results

@@ -251,6 +251,11 @@ class MatchOddsSchema(pa.DataFrameModel):
     - ``prematch_scheduled``: non-closing columns only, with ``available_at``
       at the conservative football-data collection estimate (Fri/Tue 17:00
       London). Use the deadline coverage gate before board use.
+    - ``prematch_captured``: the same non-closing columns from
+      ``fixtures.csv`` (upcoming matches), with ``available_at`` = capture
+      time. One row per capture whose line changed (unchanged recaptures
+      collapse at write), so ``PITView.latest`` sees the last line before
+      the deadline.
 
     ``fixture_id`` is null until joined to staged FPL fixtures on
     ``(season, team_h_key, team_a_key, kickoff date)``.
@@ -354,6 +359,8 @@ STAGED_SCHEMAS: dict[str, type[pa.DataFrameModel]] = {
 # correction stays a new row with its own later ``available_at`` (PIT-safe).
 COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
     "player_fixture_stats": ["season", "player_key", "fixture_id"],
+    # fixtures.csv is captured several times a day; unchanged lines collapse.
+    "match_odds": ["season", "team_h_key", "team_a_key", "kickoff_time", "odds_kind"],
 }
 
 TABLE_KEYS: dict[str, list[str]] = {
@@ -382,6 +389,7 @@ TABLE_KEYS: dict[str, list[str]] = {
         "team_a_key",
         "kickoff_time",
         "odds_kind",
+        "available_at",
     ],
     "predicted_lineups": [
         "season",

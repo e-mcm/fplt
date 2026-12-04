@@ -833,7 +833,7 @@ BAKEOFF  ≥3 ModelSpecs, shared window; SPA/MCS + RMSE rank (MAE secondary). No
 | Dose on one window is not a promotion | SPA and the model confidence set describe the set. `keep` is a fresh window. |
 | Scoreline reports include the book | Raw de-vig 1X2, plus HAC and a stationary bootstrap on gameweeks. `odds_poisson` is a model column. Not an auto-keep. |
 | `audit.json`, not MLflow | Git SHA, lockfile hash, data hashes, resolved spec, folds, wall-clock, peak RSS. `--allow-dirty` forces `inconclusive`. |
-| Next odds model is the history rating prior | W7: raw closing 1X2 RPS 0.366, DC 0.334, odds-Poisson 0.363. The landed λ blend only sees the fixtures passed to `predict`. |
+| Next odds model is the history rating prior | The landed λ blend only sees the fixtures passed to `predict`. (The W7 1X2 RPS once quoted here, 0.366 / 0.334 / 0.363, came from the pre-#602 null-outcome scorer and is void. On one clock with one scorer, market and DC are indistinguishable: [`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) A5.) |
 | Equivalence is a second verdict | Identical predictions adopt a lockfile or a refactor. An interval entirely on the bad side pins the old one. Improvement levers do not use this `keep`. |
 | `extends` (one parent at first; chains since B3b) | The off-forks were full copies. Deep-merge, then pydantic. Hash-check the migration. Multi-level chains resolve parent-first; cycles are rejected. |
 | Paired seeds do not change `seed_for` | The production stream includes `model_id`. The eval stream does not. |
@@ -862,7 +862,7 @@ Taken:
 
 Left:
 
-- `odds_poisson_v1` as the market column. The book is raw de-vigged 1X2 (RPS 0.366 against 0.363 for odds-Poisson, 2024-25 GW1–38).
+- `odds_poisson_v1` as the market column. The book is raw de-vigged 1X2. (The RPS figures once quoted here were scored by the pre-#602 null-outcome bug: [`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) A5.)
 - OmegaConf and `joblib.Memory`.
 - CRN, `statsmodels`, and `arch` inside the P1+P2 PR.
 - Replacing `seed_for`. Today it hashes `(model_id, season, gw, fixture_id)` and one generator serves every player in that fixture, in `player_key` order.

@@ -86,7 +86,7 @@ Soft skip of missing R2 credentials is allowed **only off `main`** (PR / feature
 Heartbeat table and secrets: [Heartbeats and failure alerts](#heartbeats-and-failure-alerts-ops-03).
 Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 
-### Source unavailable {#source-unavailable}
+### Source unavailable
 
 | | |
 |---|---|
@@ -158,7 +158,7 @@ Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audi
 The #609 recapture bug showed as about 96 captures a day on every check.
 Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so its copies and `event_live` rate checks only count captures that changed something; a recapture loop shows in the bootstrap-table checks instead.
 
-### Curate parity and restage {#data-curate}
+### Curate parity and restage
 
 | | |
 |---|---|
@@ -172,7 +172,7 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 |---|---|
 | **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads, so live predictions run **degraded**: the model falls back where the evaluated model had the input (e.g. no `match_odds` → no market clean-sheet prior; no `player_injuries` / `predicted_lineups` → no live availability news). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
 | **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
-| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml`; `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
+| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its 3-hourly `fixtures.csv` capture; E0 has played matches only); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
 Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
 
@@ -216,7 +216,7 @@ name plus a linked promote-eval `run_id`.
 | **Urgency** | **Warning.** A standing regression, not an outage. Look before the next `prod` move. |
 | **Fix** | `uv run fplt model-health --season <s>`, then read `status/model_health/season=<s>/summary.md` (per-GW gap, calibration by position). Act through a promote-eval / experiment, never by editing `configs/ops/production.yaml` directly. |
 
-Settings: `configs/ops/model_health.yaml`. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
+Settings: `configs/ops/model_health.yaml`. `ops-tick` runs the board after each new post_gw run, first retro-predicting `post_gw_predict` challengers (`benchmark` runs) for the checked GW. A failure there is logged as `ops_tick: model health failed (non-fatal)` and never blocks the tick. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
 
 ### ops-10: Status
 
@@ -609,7 +609,7 @@ publish — #461).
 | `fplt-snapshot` | `snapshot.yml` | 15 min | 45 min | `*/15 * * * *` |
 | `fplt-understat` | `understat.yml` | 3 days | 1 day | `30 22 * * 0,1,6` |
 | `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
-| `fplt-football-data` | `football_data.yml` | 35 days | 7 days | `0 6 1 * *` |
+| `fplt-football-data` | `football_data.yml` | 3 h | 3 h | `20 */3 * * *` (fixtures.csv) + `0 6 1 * *` (E0) |
 | `fplt-ops-tick` | `ops-tick.yml` | 15 min | 45 min | `7,22,37,52 * * * *` |
 | `fplt-secret-rotation` | `secret-rotation-reminder.yml` | 2 days | 1 day | `0 9 * * *` |
 | `fplt-auth-check` | `auth-check.yml` | 1 day | 12 h | `17 8 * * *` |
