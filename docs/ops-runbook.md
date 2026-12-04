@@ -94,7 +94,9 @@ Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 | **Urgency** | **Warning** while consecutive &lt; K (heartbeat miss is the dead-man's switch). **High** once ntfy fires (outage outlasted the threshold). |
 | **Fix** | Open the workflow run annotation / logs. Confirm the upstream in a browser (Understat league page, API-Football status, football-data.co.uk, vaastav GitHub). Wait for the source to recover, or re-run once it is up: `gh workflow run understat.yml` (or `api_football` / `football_data` / `vaastav`). A successful capture resets the counter and resumes heartbeats. |
 
-Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
+Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources).
+
+**Known: Understat is unavailable from GHA (since 2026-12).** Both the league page and the `getLeagueData` JSON endpoint return maintenance HTML to GitHub-hosted runners (run 47368961157: `getLeagueData is a maintenance HTML response (league page is maintenance HTML too)`), most likely an IP-based block. Re-running does not help. `understat_player_matches` / `understat_team_matches` stay absent, so builds are degraded for them and the [Production inputs missing](#production-inputs-missing) alert lists them. This is expected until a capture path Understat answers exists (for example a self-hosted runner, or a local capture uploaded to `raw/understat/`). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
 
 ### Capture skipped (no credentials)
 
