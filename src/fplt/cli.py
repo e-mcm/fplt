@@ -2743,6 +2743,7 @@ def _data(args: argparse.Namespace) -> None:
 
 def _data_curate(args: argparse.Namespace) -> None:
     from fplt.automation.curate import CurateParityError, run_curate
+    from fplt.automation.input_coverage import InputCoverageError
     from fplt.data.remote import RemoteError
     from fplt.data.snapshots import SnapshotFetchError
     from fplt.store.pull_official import OfficialPullError
@@ -2762,6 +2763,7 @@ def _data_curate(args: argparse.Namespace) -> None:
         RemoteError,
         OfficialPullError,
         CurateParityError,
+        InputCoverageError,
         ValueError,
     ) as exc:
         print(str(exc), file=sys.stderr)

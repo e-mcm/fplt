@@ -1,0 +1,70 @@
+# Model-review A1b: stacked residual model. LightGBM on out-of-sample layered
+# outputs (xpts, p_60, p_cs, team lambda, ...) plus lgbm_direct_v2 features,
+# target actual points. Bakeoff vs production and lgbm_direct_v2 (arm).
+name: stacked_residual_ab
+kind: model
+question: >
+  Does a GBM stacked on out-of-sample dc_layered_v4_native outputs plus the
+  lgbm_direct_v2 features (stacked_gbm_v1) beat production dc_layered_v4_native,
+  and the lgbm_direct_v2 arm, on player-fixture RMSE and Spearman?
+description: >
+  A1b stacked residual model. Production and lgbm_direct_v2 errors correlate
+  0.97 but lgbm_direct_v2 is better calibrated for regular starters (2025-26
+  H=1 pool RMSE 2.681 vs 2.738, Spearman 0.588 vs 0.537). The stack learns
+  when to trust each.
+
+change:
+  lever: model_fork
+  orientation: opt_in
+  slot: null
+  control_kind: dc_layered
+  treatment_kind: stacked_gbm
+  tables: [player_fixture_stats]
+  features: [context@1, rolling_form@2, opponent_strength@1]
+  allow_multi_lever: false
+  diff:
+    - "kind: dc_layered → stacked_gbm (member dc_layered_v4_native)"
+    - "xpts: layered simulation mean → LightGBM on OOS layered outputs + lgbm_direct_v2 features"
+  notes: >
+    Control dc_layered_v4_native (production). Treatment stacked_gbm_v1. Arm
+    lgbm_direct_v2 (descriptive three-model board; SPA/MCS budget per
+    eval-protocol §3). Training rows are one-step out-of-sample layered
+    forecasts from the last 19 finished GWs (nested walk-forward via
+    PITView.rewind); the first deadline of a run refits the member 19 times,
+    later deadlines once. The stack's xpts_sd / p_haul are null, so haul Brier
+    is not comparable. Runner: fplt promote-eval (prediction suite). fplt exp
+    run stage 1 builds layered arms only and cannot screen this kind yet. No
+    PRODUCTION flip.
+
+control: dc_layered_v4_native
+treatment: stacked_gbm_v1
+arms: [lgbm_direct_v2]
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1-38 (off the standing 2025-26 holdout). The
+    first stack trains on 2023-24 GW20-38 OOS forecasts. Confirmation = the
+    2025-26 holdout. Do not retune stack_gws, layered_columns or LightGBM
+    params on the confirmation season.
+
+suites:
+  prediction: true
+  components: false
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse, spearman]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+report:
+  title: "A1b stacked residual GBM vs dc_layered_v4_native (+ lgbm_direct_v2)"

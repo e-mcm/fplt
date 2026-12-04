@@ -102,6 +102,36 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
     },
+    "bench_minutes": {
+        "windows": [3, 5, 10],
+        "shrinkage": 5.0,
+        "doubtful_chance": 0.5,
+        "soft_squad": True,
+        "target_starters": 11.0,
+        "soft_squad_strength": 0.5,
+        "logistic_blend": 0.5,
+        "l2": 1.0,
+        "return_ramp_games": 2.0,
+        "availability_recovery_games": 3.0,
+        "use_injury_overlay": False,
+        "use_availability_gate": True,
+        "calibrate_chance_flags": True,
+        "chance_cal_min_count": 20,
+        "predicted_xi": False,
+        "predicted_xi_window_hours": 72.0,
+        "predicted_xi_strength": 0.75,
+        "bench_window": 10,
+        "bench_shrinkage": 5.0,
+        "team_sub_window": 10,
+        "sub_budget_strength": 0.5,
+    },
+    "isotonic_minutes": {
+        "calibration_seasons": 1,
+        "calibration_every": 4,
+        "min_count": 500,
+        "calibrate_played": True,
+        "calibrate_60": True,
+    },
     "other_player": {
         "window": 10,
         "shrinkage": 5.0,
@@ -271,6 +301,40 @@ class EmpiricalMinutesV2Params(BaseModel):
     predicted_xi_strength: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
+class BenchMinutesParams(EmpiricalMinutesV2Params):
+    """Params for ``bench_minutes`` (A2c): v2 plus the bench-appearance model.
+
+    ``bench_window`` recent available non-starts and ``bench_shrinkage``
+    pseudo-games toward the position rate give P(sub | not start);
+    ``team_sub_window`` recent matches give each team's bench budget, and
+    ``sub_budget_strength`` (0 = off) projects expected bench appearances
+    toward it.
+    """
+
+    bench_window: int = Field(default=10, ge=1)
+    bench_shrinkage: float = Field(default=5.0, ge=0.0)
+    team_sub_window: int = Field(default=10, ge=1)
+    sub_budget_strength: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class IsotonicMinutesParams(BaseModel):
+    """Params for ``isotonic_minutes`` (A2b recalibration wrapper).
+
+    ``calibration_seasons`` prior complete seasons are used; inside each, the
+    wrapped ``components.base`` is refit at every ``calibration_every``-th GW
+    deadline. With fewer than ``min_count`` calibration rows the wrapper is
+    the identity. ``calibrate_played`` / ``calibrate_60`` switch each map.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    calibration_seasons: int = Field(default=1, ge=1)
+    calibration_every: int = Field(default=4, ge=1, le=38)
+    min_count: int = Field(default=500, ge=1)
+    calibrate_played: bool = True
+    calibrate_60: bool = True
+
+
 class OtherPlayerParams(BaseModel):
     """Params for ``other_player``."""
 
@@ -394,6 +458,8 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "empirical_minutes_v2": EmpiricalMinutesV2Params,
     # v3 (#609) only changes the logistic training-row order; same params.
     "empirical_minutes_v3": EmpiricalMinutesV2Params,
+    "bench_minutes": BenchMinutesParams,
+    "isotonic_minutes": IsotonicMinutesParams,
     "other_player": OtherPlayerParams,
     "other_match_conditioned": OtherMatchConditionedParams,
     "other_priors": OtherPriorsParams,

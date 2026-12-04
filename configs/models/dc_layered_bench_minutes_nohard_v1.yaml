@@ -1,0 +1,28 @@
+# A2c ablation: dc_layered_bench_minutes_v1 without the hard-XI draw
+# (hard_starters off). Eval-only arm of minutes_bench_ab.
+name: dc_layered_bench_minutes_nohard_v1
+extends: dc_layered_v4
+overrides:
+  params:
+    hard_starters: false
+  components:
+    minutes:
+      name: bench_minutes_v1
+      kind: bench_minutes
+      params:
+        windows: [3, 5, 10]
+        shrinkage: 5
+        doubtful_chance: 0.5
+        soft_squad: true
+        target_starters: 11.0
+        soft_squad_strength: 0.5
+        logistic_blend: 0.5
+        l2: 1.0
+        return_ramp_games: 2.0
+        availability_recovery_games: 3.0
+        calibrate_chance_flags: true
+        chance_cal_min_count: 20
+        bench_window: 10
+        bench_shrinkage: 5.0
+        team_sub_window: 10
+        sub_budget_strength: 0.5
