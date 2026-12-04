@@ -218,9 +218,10 @@ class PITView:
         """match_odds with odds_kind=closing_proxy, ignoring cutoff.
         Closing lines are stamped available_at=kickoff — labelled probe only,
         not deadline-safe PIT. Season windows from within_seasons still apply."""
-    def rewind(self, as_of: GWKey, cutoff: datetime) -> "PITView":
-        """Same source and season window at an earlier cutoff (raises if
-        cutoff > self.cutoff). For out-of-sample refits on past deadlines."""
+    def rewind(self, as_of: GWKey, cutoff: datetime | None = None) -> "PITView":
+        """Same source and season window at an earlier cutoff (default:
+        as_of's deadline; raises if cutoff > self.cutoff). For out-of-sample
+        refits on past deadlines (isotonic_minutes, stacked_gbm)."""
     @property
     def cache_identity(self) -> Hashable:
         """Opaque identity of the source + season window, for in-process
@@ -332,6 +333,7 @@ Implementations:
 | Direct predictors | LightGBM on total points per player-fixture. Optional `params.emit_probs` (`lgbm_probs_v1`) adds binary heads for `p_haul` / `p_60` / `p_played` (single-class labels → constant prior); `xpts_sd` stays null. |
 | Forecast combination | `forecast_combine`: convex blend of member PointsPredictors (`params.members` expanded into `components` at load). Equal weights or fixed per-position weights. Equal-weight promote **dropped**; position + `lgbm_probs_v1` revisit is `forecast_combine_probs_v1` (FDB-245). OpenFPL omitted until Deep/PPDA. |
 | Mean-anchored layered | `dc_layered_anchored` (`fplt.models.ensemble.anchored`, model-review A1a): a `CompositePredictor` plus an `anchor` component (a direct predictor, `lgbm_direct_v2` in `dc_layered_anchored_v1`) fitted on the same `PITView`. The simulation supplies the distribution; appearance-sim points are rescaled so each player-fixture mean matches the anchor (§5.6). Implements `sample`. Not production. |
+| Stacked residual | `stacked_gbm` (`fplt.models.ensemble.stacked`, model-review A1b): LightGBM on one layered member's outputs (`params.members`, expanded into `components` like `forecast_combine`; `params.layered_columns` from `xpts`, `xpts_sd`, `p_*`, team / opponent λ) plus the `lgbm_direct` feature matrix, target actual `total_points`. **Nested PIT fit:** every training row is an out-of-sample layered forecast. For each of the last `stack_gws` finished GWs `g`, the member is fitted on `view.rewind(g)` and predicts `g`; the label is the latest `total_points` visible at `as_of`. Forecasts are cached per deadline on the instance, so a walk-forward refits the member once per GW. Below `min_train_rows`, `xpts` falls back to the member's. Layered event probabilities pass through; `xpts_sd` / `p_haul` are null. `stacked_gbm_v1` stacks `dc_layered_v4_native`. Not production. |
 | Baselines | Rolling mean points; FPL `ep_next` (from snapshots) |
 | External | OpenFPL adapter (§7.4) |
 

@@ -82,3 +82,4 @@ hashes:
   poisson_score_v1: 2c394acede31c375e6a7e8427b05fd2a432a1edc7f884c559418b11f1ba4bc21
   rolling_mean_v1: d1f51bd6967e7c8dd586f8adfd902fd41445ea93cbc5c24d599437cfcda66047
   rolling_mean_v2: f83305a70b5d5acb3d9048bd0bc3c02da53917661b8102e01d0fc94c8a948a83
+  stacked_gbm_v1: 9fa5af57a2970bc12c88332a8a0bb5bf8f8b4dee855f8a08964703c2830e3e2f
