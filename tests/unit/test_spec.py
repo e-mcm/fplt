@@ -401,3 +401,46 @@ def test_loader_does_not_import_omegaconf() -> None:
 
     assert not hasattr(spec_mod, "OmegaConf")
     assert "omegaconf" not in dir(spec_mod)
+
+
+def test_stacked_gbm_members_expand_like_forecast_combine(tmp_path: Path) -> None:
+    (tmp_path / "base.yaml").write_text(
+        "name: base\nkind: rolling_mean\nparams:\n  window: 5\n", encoding="utf-8"
+    )
+    (tmp_path / "stack.yaml").write_text(
+        "name: stack\nkind: stacked_gbm\nparams:\n  members: [base]\n  stack_gws: 2\n",
+        encoding="utf-8",
+    )
+    spec = load_model_specs(tmp_path)["stack"]
+    assert list(spec.components) == ["base"]
+    assert spec.params == {"stack_gws": 2}
+
+
+@pytest.mark.parametrize(
+    ("member_kind", "match"),
+    [("stacked_gbm", "cannot be stacked_gbm"), ("forecast_combine", "cannot be")],
+)
+def test_ensemble_members_cannot_be_ensembles(
+    tmp_path: Path, member_kind: str, match: str
+) -> None:
+    (tmp_path / "inner.yaml").write_text(
+        f"name: inner\nkind: {member_kind}\ncomponents:\n"
+        "  x: {name: x, kind: rolling_mean}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "outer.yaml").write_text(
+        "name: outer\nkind: stacked_gbm\nparams:\n  members: [inner]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=match):
+        load_model_specs(tmp_path)
+
+
+def test_stacked_gbm_without_members_or_components_is_rejected(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "outer.yaml").write_text(
+        "name: outer\nkind: stacked_gbm\nparams: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="stacked_gbm needs params.members"):
+        load_model_specs(tmp_path)
