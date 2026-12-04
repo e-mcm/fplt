@@ -419,7 +419,7 @@ def proposal_power_check(
     Args:
         proposal: Validated proposal document.
         data_dir: Local data root; ``None`` skips the rule.
-        loop_config: ``power_alpha`` / ``power_target``.
+        loop_config: ``power_target`` (alpha is the proposal's ``gates.alpha``).
         base_loader: Base pipeline loader override.
 
     Returns:
@@ -495,7 +495,9 @@ def _proposal_power(
         losses["loss"].to_list(),
         n_gw=n_planned,
         metric=metric,
-        alpha=loop_config.power_alpha,
+        # Same convention as promote-eval's gate power (#656): the proposal's
+        # pre-registered alpha, the loop's target power.
+        alpha=proposal.gates.alpha,
         power=loop_config.power_target,
     )
 

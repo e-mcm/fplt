@@ -702,6 +702,11 @@ def test_power_rule_fails_undetectable_expected_effect(
     assert seen["model"] == "dc_layered_v4"
     assert list(seen["seasons"]) == ["2023-24"]
     assert seen["metric"] == "rmse"
+    assert any("(alpha 0.05;" in n for n in small.notes)
+    loose = _rmse_payload(0.001)
+    loose["gates"]["alpha"] = 0.1
+    looser = _validate(loose, register_path=reg, data_dir=tmp_path)
+    assert any("(alpha 0.1;" in n for n in looser.notes)
     big = _validate(_rmse_payload(5.0), register_path=reg, data_dir=tmp_path)
     assert big.ok
 
