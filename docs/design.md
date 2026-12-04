@@ -601,6 +601,15 @@ Control is the off state and treatment is the on state. Production stays whichev
 
 **Power estimate (B5).** `fplt.backtest.power` turns a per-GW series into the smallest detectable effect, using the normal approximation to the two-sided paired test: `detectable_effect` for paired `d_t`, `detectable_effect_control_only` for the √2 · sd(loss) upper bound, and `min_effect_warning`. `window_power_estimate` reads earlier runs without fitting anything: succeeded `backtest` predict runs in the runs catalog whose `spec_label` is the arm's ModelSpec name, restricted to the window, with the latest run winning per GW, scored by `intervals.per_gw_losses`. `promote-eval --dry-run` appends the line to the plan. Preflight stores it as `PreflightResult.power` and in `summary.json` / `audit.json`. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). Protocol: [`eval-protocol.md`](eval-protocol.md) §2.6.
 
+**Pre-registered numeric gate (FDB-73).** `EvalSpec.gate` (`fplt.backtest.eval_gate.EvalGateSpec`) holds:
+
+- the primary metric, one of `GATE_METRICS`: `rmse` / `mae` / `spearman` / `top10_precision` / `brier_*` / `log_*` for played, 60, goal, assist, CS and haul;
+- `min_effect` and `alpha`;
+- an optional `min_gws`;
+- non-inferiority `guardrails`.
+
+When set, `_prediction_deltas` builds oriented paired per-GW series with `gate_series` (`intervals.per_gw_losses`, decision pool) and `decide_gate` applies the rule. `keep` needs both CIs above 0, a mean ≥ `min_effect` and every guardrail passing. `drop` follows when both CIs lie below `min_effect` or a guardrail clearly fails. Anything else is `inconclusive`. `gate_verdict` turns that into the promote-eval verdict; `force_inconclusive` overrides it, and `drop` exits 1. `intervals.MetricName` gains the per-GW event Brier / log losses, using the `summarise` definitions. An unset gate is omitted from the EvalSpec dump, so `eval_spec_hash` does not change. Structural preflight rejects a gate the window cannot decide, and the schema rejects a gate on equivalence kinds or without `suites.prediction`. With a gate, the B5 power estimate uses the gate's metric and `alpha`, and a positive `min_effect` below the detectable effect adds a preflight / dry-run warning (`power.min_effect_warning`). Protocol: [`eval-protocol.md`](eval-protocol.md) §2.7.
+
 ### 7.5 Benchmarks
 
 Internal: `rolling_mean` baseline, `fpl_ep_next` (from snapshots; only for snapshot-backed GWs), direct LightGBM, each layered variant.

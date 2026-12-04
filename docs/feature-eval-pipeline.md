@@ -627,7 +627,7 @@ Player metrics stay on per-GW win counts, mean xPts versus mean actual, and posi
 
 1. Preflight fail → exit 2. No recommendation file required.
 2. Coverage exactly 0, or control and treatment predictions identical (sampled-GW pre-check, then the full window) → `inert` before any statistics ([`eval-protocol.md`](eval-protocol.md) §2.5). Coverage under `min_coverage` → `drop`, unless `allow_low_coverage` (then `inconclusive`; coverage 0 is then not `inert`).
-3. Otherwise P2 writes **`inconclusive`** and the delta table. It does not apply `keep_if`.
+3. Otherwise P2 writes **`inconclusive`** and the delta table. It does not apply `keep_if`. An EvalSpec with a pre-registered `gate:` block is decided `keep` / `drop` / `inconclusive` by that gate instead ([`eval-protocol.md`](eval-protocol.md) §2.7). `drop` exits 1.
 4. **Written** `keep` / `tune` / `drop` for improvement levers follows the interim rule in [`eval-protocol.md`](eval-protocol.md) §2 (non-overlapping confirmation window, SPA/MCS budget, RMSE headline). Auto-verdict stays `inconclusive` until numeric `keep_if` lands. Defcon-rate and within-horizon price keeps are **provisional** under that protocol.
 5. Decisions mean-PPG above `max_mean_ppg` → `drop`, and only when that suite ran.
 6. Component slot metric gates xPts `keep` once P3 exists. An xPts-only win with a worse slot metric is `tune`.
