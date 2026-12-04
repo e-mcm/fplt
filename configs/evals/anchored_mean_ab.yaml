@@ -1,0 +1,73 @@
+# Model-review A1a: mean-calibrated simulation. The layered stack keeps the
+# distribution (p_*, scenarios, captaincy) but each player-fixture's
+# appearance-sim points are rescaled so the mean matches lgbm_direct_v2's xPts
+# (anchor fitted on the same PIT view). Opt-in; production unchanged.
+name: anchored_mean_ab
+kind: model
+question: >
+  Does anchoring the layered simulation's per-player-fixture mean to
+  lgbm_direct_v2 (dc_layered_anchored_v1) beat production dc_layered_v4_native
+  on player-fixture RMSE and Spearman, without changing the simulated event
+  probabilities?
+description: >
+  A1a mean-calibrated simulation vs production-equivalent native layered stack.
+  Production under-predicts xPts deciles 6-8 by 12-18% and DEF by ~14% while
+  lgbm_direct_v2 does not (2025-26 H=1 pool RMSE 2.681 vs 2.738).
+
+change:
+  lever: model_fork
+  orientation: opt_in
+  slot: null
+  control_kind: dc_layered
+  treatment_kind: dc_layered_anchored
+  tables: []
+  features: [context@1, rolling_form@2, opponent_strength@1]
+  allow_multi_lever: false
+  diff:
+    - "kind: dc_layered → dc_layered_anchored"
+    - "components.anchor: (none) → lgbm_direct_v2"
+    - "params.anchor_strength: (none) → 1.0 (clips [0.5, 2.0], floor 0.2)"
+  notes: >
+    Control dc_layered_v4_native (production). Treatment dc_layered_anchored_v1
+    = the same components and params plus the anchor. p_goal / p_assist / p_cs
+    / p_played / p_60 are identical by construction under paired seeds (only
+    points are rescaled; design §5.6), so Brier on those events is not a lever
+    metric; haul Brier and xpts_sd move with the rescale. Native MC predict
+    materialises sample planes (return_samples=True) so it is slower than the
+    control. Runner: fplt promote-eval (prediction suite). fplt exp run
+    stage 1 screens the first of components brier_60 / brier_played, which are
+    identical here by construction, so it would stop the arm at stage 1; use it
+    only once stage 1 can screen on prediction RMSE. No PRODUCTION flip; a flip
+    needs a dc_layered_v5+ ModelSpec.
+
+control: dc_layered_v4_native
+treatment: dc_layered_anchored_v1
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1-38 (off the standing 2025-26 holdout, which
+    fplt exp run re-tests at stage 2 for the selected arm). Confirmation =
+    the 2025-26 holdout. Do not retune anchor_strength or the clips on the
+    confirmation season.
+
+suites:
+  prediction: true
+  components: false
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse, spearman]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+report:
+  title: "A1a mean-anchored layered simulation vs dc_layered_v4_native"

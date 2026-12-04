@@ -154,6 +154,88 @@ def test_capture_raises_on_maintenance_html(tmp_path: Path) -> None:
         fetch.capture(client, tmp_path / "raw", "2025-26", now=_NOW, delay=0)
 
 
+def test_capture_tries_league_data_when_league_page_is_maintenance(
+    tmp_path: Path,
+) -> None:
+    """Regression (2026-12): a maintenance league page stopped the capture.
+
+    The scraper raised before ever calling ``getLeagueData``, the JSON
+    endpoint it actually reads, on every GHA run.
+    """
+    payload = json.loads(_LEAGUE_DATA_AJAX)
+    match = _load("match_ajax.json")
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        seen.append(path)
+        if path == "/league/EPL/2025":
+            return httpx.Response(200, text=_MAINTENANCE_HTML)
+        if path == "/getLeagueData/EPL/2025":
+            return httpx.Response(200, json=payload)
+        if path.startswith("/getMatchData/"):
+            return httpx.Response(200, json=match)
+        raise AssertionError(path)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    now = datetime(2025, 8, 16, 10, 0, tzinfo=UTC)
+    result = fetch.capture(client, tmp_path / "raw", "2025-26", now=now, delay=0)
+    assert "/getLeagueData/EPL/2025" in seen
+    assert result.wrote_dates
+    assert result.wrote_teams
+    assert result.match_ids == [28778, 28779]
+
+
+def test_capture_tries_league_data_when_league_page_errors(tmp_path: Path) -> None:
+    payload = json.loads(_LEAGUE_DATA_AJAX)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/league/EPL/2025":
+            return httpx.Response(503, text="busy")
+        if path == "/getLeagueData/EPL/2025":
+            return httpx.Response(200, json=payload)
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    now = datetime(2025, 8, 16, 10, 0, tzinfo=UTC)
+    result = fetch.capture(client, tmp_path / "raw", "2025-26", now=now, delay=0)
+    assert result.wrote_dates
+    assert result.match_ids == []  # getMatchData 404s are skipped
+
+
+def test_capture_unavailable_when_page_and_league_data_both_fail(
+    tmp_path: Path,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/league/EPL/2025":
+            return httpx.Response(200, text=_MAINTENANCE_HTML)
+        return httpx.Response(503, text="down")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    now = datetime(2025, 8, 16, 10, 0, tzinfo=UTC)
+    with pytest.raises(fetch.UnderstatUnavailable, match="league page is maintenance"):
+        fetch.capture(client, tmp_path / "raw", "2025-26", now=now, delay=0)
+
+
+def test_fetch_league_data_http_error_with_healthy_page_propagates() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="err")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch.fetch_league_data(client, "2024", _LEAGUE_HTML)
+
+
+def test_fetch_league_data_non_json_names_maintenance_page() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="not json")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(fetch.UnderstatUnavailable, match="maintenance HTML too"):
+        fetch.fetch_league_data(client, "2024", _MAINTENANCE_HTML)
+
+
 def test_main_maintenance_warns_suppresses_heartbeat_and_counts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

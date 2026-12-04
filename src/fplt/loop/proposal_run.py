@@ -137,6 +137,37 @@ def stage2_skip_reason(proposal: ProposalSpec) -> str | None:
     return "proposal declares no stage-2 (decision / season) measure"
 
 
+def validate_proposal_ref(
+    ref: str,
+    *,
+    proposals_dir: Path | None = None,
+    base_loader: BaseLoader | None = None,
+    specs: dict[str, ModelSpec] | None = None,
+) -> str:
+    """Check a proposal can drive ``fplt exp run`` without reading any data.
+
+    Same config-only steps ``run_proposal_experiment`` runs before submit:
+    load the proposal, pick the stage-1 slot and resolve control + treatment
+    arms through the patch engine.
+
+    Args:
+        ref: Proposal path or stem.
+        proposals_dir / base_loader / specs: Registry overrides (tests).
+
+    Returns:
+        The stage-1 component slot.
+
+    Raises:
+        FileNotFoundError: Proposal missing.
+        ValueError: Invalid proposal, unsupported slot or unresolvable arm.
+    """
+    path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
+    proposal = load_proposal_spec(path)
+    slot = component_slot(proposal)
+    resolve_proposal_arms(proposal, base_loader=base_loader, specs=specs)
+    return slot
+
+
 def run_proposal_experiment(
     data_dir: Path,
     ref: str,
@@ -240,4 +271,5 @@ __all__ = [
     "run_proposal_experiment",
     "stage1_screen_metric",
     "stage2_skip_reason",
+    "validate_proposal_ref",
 ]

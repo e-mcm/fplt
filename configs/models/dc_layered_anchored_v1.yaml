@@ -1,0 +1,39 @@
+# Model-review A1a: mean-calibrated simulation. Production layered stack
+# (dc_layered_v4 components, native MC like dc_layered_v4_native) keeps the
+# distribution (p_*, scenarios, captaincy); each player-fixture's appearance-sim
+# points are scaled so the mean matches the anchor's xPts. The anchor is a
+# verbatim copy of lgbm_direct_v2 (a unit test pins it), fitted on the same
+# PIT view. Rationale for the multiplicative rescale and the clips: design §5.6
+# and fplt.models.ensemble.anchored. Not production.
+name: dc_layered_anchored_v1
+extends: dc_layered_v4
+overrides:
+  kind: dc_layered_anchored
+  params:
+    mc_backend: native
+    # Close the whole gap to the anchor mean (0 = plain dc_layered_v4).
+    anchor_strength: 1.0
+    # Clip the per-player factor; production under-predicts mid deciles by
+    # 12-18%, so [0.5, 2.0] never binds for regular starters.
+    anchor_min_ratio: 0.5
+    anchor_max_ratio: 2.0
+    # Below this appearance-sim mean the factor is 1 (rotation risks).
+    anchor_min_layered_xpts: 0.2
+  components:
+    anchor:
+      name: lgbm_direct_v2
+      kind: lgbm_direct
+      params:
+        num_boost_round: 100
+        learning_rate: 0.05
+        num_leaves: 63
+        min_child_samples: 20
+        feature_fraction: 0.8
+        bagging_fraction: 0.8
+        bagging_freq: 5
+      features:
+        - context@1
+        - rolling_form@2
+        - opponent_strength@1
+      refit: every_gw
+      seed: 0

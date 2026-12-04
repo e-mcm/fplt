@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import polars as pl
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     CacheStats,
+    parse_component_window,
     resolve_arm_models,
     run_component_experiment,
 )
@@ -35,7 +37,18 @@ from fplt.backtest.exp_decide import (
 )
 from fplt.backtest.exp_summary import render_summary
 from fplt.backtest.experiment_speed import production_n_sims_from_params
-from fplt.backtest.promote_eval import EvalSpec, parse_screen_metric
+from fplt.backtest.inert import (
+    InertCheck,
+    inert_from_coverage,
+    resolve_inert_settings,
+    run_inert_precheck,
+    sample_gws,
+)
+from fplt.backtest.promote_eval import (
+    EvalSpec,
+    measure_eval_coverage,
+    parse_screen_metric,
+)
 from fplt.backtest.two_stage_screening import (
     ArmStageScore,
     ScreeningConfig,
@@ -47,6 +60,7 @@ from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import PipelineSpec
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
+from fplt.schemas.manifests import ExperimentVerdict
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
 from fplt.store.experiment_submit import load_eval_ref, submit_batch
 from fplt.store.experiments import (
@@ -128,6 +142,8 @@ class ExpRunResult:
     """``stage/metric`` stage 1 screened on (``None`` when nothing was scored)."""
     stage2_skip_reason: str | None = None
     """Why stage 2 is skipped (no stage-2 measure declared); ``None`` runs it."""
+    inert: InertCheck | None = None
+    """Set when the inert-lever abort stopped the run before stage 1 (B1)."""
     screen_stop_reason: str | None = None
     """Why stage 1 cannot judge the lever (tied or untouched screen metric).
 
@@ -300,6 +316,48 @@ def treatment_patches_from_eval(
     return patches, labels
 
 
+def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str:
+    """Check an EvalSpec can drive ``fplt exp run`` without reading any data.
+
+    Runs the same config-only steps ``run_experiment`` runs before it
+    touches ``FPLT_DATA_DIR``: structural preflight (window bounds, holdout
+    overlap, minimum paired GWs), the stage-1 slot, and arm resolution (every
+    arm ModelSpec exists and patches onto the control). ``experiment.yml``
+    calls this before ``fplt data pull`` so a broken spec fails in seconds.
+
+    Args:
+        spec: Loaded EvalSpec.
+        models_dir: Registry override.
+
+    Returns:
+        The stage-1 component slot.
+
+    Raises:
+        ValueError: Structural failure, no usable slot, or an arm that does
+            not resolve.
+        KeyError: An arm names an unknown ModelSpec.
+    """
+    from fplt.backtest.eval_structure import structural_eval_failures
+
+    failures = structural_eval_failures(spec)
+    if failures:
+        raise ValueError(
+            f"EvalSpec {spec.name!r} fails structural preflight (no fit run): "
+            + "; ".join(failures)
+        )
+    models = load_model_specs(models_dir)
+    for name in (spec.control, spec.treatment, *spec.arms):
+        if name not in models:
+            raise KeyError(f"EvalSpec {spec.name!r}: unknown ModelSpec {name!r}")
+    component = stage1_component_slot(spec)
+    eval_window_label(spec)
+    patches, labels = treatment_patches_from_eval(spec)
+    resolve_arm_models(
+        spec.control, component=component, arms=patches, arm_labels=labels
+    )
+    return component
+
+
 def stage1_scores_from_arm_metrics(
     arm_metrics: pl.DataFrame,
     arm_metrics_by_gw: pl.DataFrame | None = None,
@@ -454,6 +512,11 @@ def run_experiment(
         manifest = load_experiment_manifest(data_dir, exp_id)
         batch_id_resolved = manifest.batch_id or batch_id or "resumed"
         logger.info("exp run resume: reusing experiment %s for eval_spec_hash", exp_id)
+        previous = _stored_inert(data_dir, exp_id)
+        if previous is not None:
+            return _inert_run_result(
+                batch_id_resolved, exp_id, previous, cheap_sims, production_n_sims
+            )
     else:
         batch = submit_batch(
             data_dir,
@@ -472,6 +535,14 @@ def run_experiment(
         exp_id = batch.experiment_ids[0]
         batch_id_resolved = batch.batch_id
         manifest = load_experiment_manifest(data_dir, exp_id)
+        inert = stage1_inert_check(
+            data_dir, loaded, models=models, loop=loop, models_dir=models_dir
+        )
+        if inert is not None and inert.inert:
+            _write_inert_verdict(data_dir, exp_id, inert, eval_hash)
+            return _inert_run_result(
+                batch_id_resolved, exp_id, inert, cheap_sims, production_n_sims
+            )
 
     return execute_stage1(
         data_dir,
@@ -494,6 +565,131 @@ def run_experiment(
         screen_metric=declared,
         screen_candidates=screen_candidates_for(changed),
         changed=frozenset(changed),
+    )
+
+
+def stage1_inert_check(
+    data_dir: Path,
+    spec: EvalSpec,
+    *,
+    models: Mapping[str, ModelSpec],
+    loop: LoopConfig,
+    models_dir: Path | None = None,
+) -> InertCheck | None:
+    """Run the inert-lever abort for an EvalSpec before stage 1 (B1).
+
+    Coverage 0 on ``gates.coverage`` (unless ``allow_low_coverage``) is inert
+    without predicting anything. Otherwise the pre-check predicts
+    ``inert_precheck_gws`` GWs of the stage-1 window for control and every
+    treatment arm under the CRN seed and compares the frames.
+
+    Args:
+        data_dir: Local data root.
+        spec: EvalSpec under test.
+        models: Loaded ModelSpecs (control / treatment / arms).
+        loop: Loop config (default tolerances and pre-check size).
+        models_dir: Optional models override for the coverage plan.
+
+    Returns:
+        The check, or ``None`` when it is disabled or nothing was checked.
+    """
+    settings = resolve_inert_settings(spec.gates.inert, loop)
+    if not settings.enabled:
+        return None
+    treatment = models[spec.treatment]
+    if spec.gates.coverage.metric is not None and not spec.gates.allow_low_coverage:
+        try:
+            coverage = measure_eval_coverage(
+                spec, data_dir=data_dir, treatment=treatment, models_dir=models_dir
+            )
+        except ValueError:
+            logger.warning("inert check: coverage unavailable", exc_info=True)
+            coverage = None
+        if coverage is not None:
+            hit = inert_from_coverage(
+                coverage.metric, coverage.numerator, coverage.denominator
+            )
+            if hit is not None:
+                return hit
+    if settings.precheck_gws <= 0:
+        return None
+    window = parse_component_window(eval_window_label(spec))
+    control = models[spec.control]
+    arms = {"treatment": treatment, **{name: models[name] for name in spec.arms}}
+    return run_inert_precheck(
+        data_dir,
+        control,
+        arms,
+        season=window.seasons[0],
+        gws=sample_gws(window.from_gw, window.to_gw, settings.precheck_gws),
+        seasons_back=spec.window.seasons_back,
+        eval_seed=int(control.seed),
+        tolerance=settings.tolerance,
+    )
+
+
+def _write_inert_verdict(
+    data_dir: Path, exp_id: str, check: InertCheck, eval_hash: str
+) -> None:
+    """Write ``verdict.json`` (``overall: inert``) and a short ``summary.md``."""
+    verdict = ExperimentVerdict(
+        overall="inert",
+        gates=[{"inert": check.to_dict()}],
+        computed_at=datetime.now(UTC),
+        eval_spec_hash=eval_hash,
+        stopped_at="inert",
+        reason=check.reason,
+    )
+    summary = (
+        f"# Experiment {exp_id}: INERT\n\n"
+        f"Stopped before stage 1 ({check.source}): {check.reason}.\n\n"
+        "The arms cannot differ on this window, so no statistics were run. "
+        "Fix the lever's input (coverage, flag wiring, window) and resubmit.\n"
+    )
+    write_experiment_results(data_dir, exp_id, verdict=verdict, summary_md=summary)
+
+
+def _stored_inert(data_dir: Path, exp_id: str) -> InertCheck | None:
+    """Return the stored inert check when ``verdict.json`` says ``inert``."""
+    path = experiment_dir(data_dir, exp_id) / "results" / "verdict.json"
+    if not path.is_file():
+        return None
+    verdict = ExperimentVerdict.model_validate_json(path.read_text(encoding="utf-8"))
+    if verdict.overall != "inert":
+        return None
+    payload: dict[str, Any] = verdict.gates[0].get("inert", {}) if verdict.gates else {}
+    source = payload.get("source", "precheck")
+    return InertCheck(
+        inert=True,
+        source=source
+        if source in ("coverage", "precheck", "full_window")
+        else "precheck",
+        reason=verdict.reason or str(payload.get("reason", "inert")),
+        n_rows=int(payload.get("n_rows", 0)),
+        max_abs_diff=payload.get("max_abs_diff"),
+        gws=tuple(int(g) for g in payload.get("gws", [])),
+    )
+
+
+def _inert_run_result(
+    batch_id: str,
+    exp_id: str,
+    check: InertCheck,
+    stage1_n_sims: int | None,
+    production_n_sims: int | None,
+) -> ExpRunResult:
+    """Stage-1 result for an inert stop: no metrics, stage 2 skipped."""
+    return ExpRunResult(
+        batch_id=batch_id,
+        experiment_id=exp_id,
+        arm_metrics=pl.DataFrame(),
+        screen=pl.DataFrame(),
+        skipped_arms=(),
+        cache=CacheStats(),
+        stage1_n_sims=stage1_n_sims,
+        production_n_sims=production_n_sims,
+        stage2_skip_reason=f"inert: {check.reason}",
+        inert=check,
     )
 
 
@@ -941,7 +1137,9 @@ __all__ = [
     "screen_candidates_for",
     "screen_stop_reason",
     "stage1_component_slot",
+    "stage1_inert_check",
     "stage1_scores_from_arm_metrics",
     "treatment_patches_from_eval",
+    "validate_eval_spec",
     "window_label",
 ]

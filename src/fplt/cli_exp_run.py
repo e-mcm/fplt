@@ -72,6 +72,34 @@ def add_exp_run_parser(
         action="store_true",
         help="Stop after the stage-1 screen (no stage 2, holdout or verdict)",
     )
+    exp_run.add_argument(
+        "--validate-only",
+        action="store_true",
+        help=(
+            "Check the spec from config alone (structural preflight, slot, arm "
+            "resolution) and exit; reads no data and fits nothing (B6d)"
+        ),
+    )
+
+
+def _validate_only(args: argparse.Namespace) -> None:
+    """``fplt exp run --validate-only``: config-only checks, no data access."""
+    from fplt.backtest.exp_run import validate_eval_spec
+    from fplt.loop.proposal_run import is_proposal_ref, validate_proposal_ref
+    from fplt.store.experiment_submit import load_eval_ref
+
+    ref = str(args.spec)
+    try:
+        if is_proposal_ref(ref):
+            kind, slot = "proposal", validate_proposal_ref(ref)
+        else:
+            evals_dir = Path(args.evals_dir) if args.evals_dir is not None else None
+            spec = load_eval_ref(ref, evals_dir=evals_dir)
+            kind, slot = "evalspec", validate_eval_spec(spec)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        print(f"spec invalid: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    print(f"spec_ok={ref} kind={kind} slot={slot}")
 
 
 def run_exp_run_cli(args: argparse.Namespace) -> None:
@@ -83,6 +111,9 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
     )
     from fplt.loop.proposal_run import is_proposal_ref, run_proposal_experiment
 
+    if getattr(args, "validate_only", False):
+        _validate_only(args)
+        return
     data_dir = (
         Path(args.data_dir) if args.data_dir is not None else get_settings().data_dir
     )
@@ -134,11 +165,18 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
         print(f"stage1_n_sims={result.stage1_n_sims}")
     if result.screen_metric is not None:
         print(f"screen_metric={result.screen_metric}")
-    if result.stage2_skip_reason is not None and not args.stage1_only:
+    if (
+        result.stage2_skip_reason is not None
+        and result.inert is None
+        and not args.stage1_only
+    ):
         print(f"stage2_skipped={result.stage2_skip_reason}")
     hits = sum(result.cache.hits.values())
     misses = sum(result.cache.misses.values())
     print(f"cache_hits={hits} cache_misses={misses}")
+    if result.inert is not None:
+        print(f"verdict=inert stopped_at=inert source={result.inert.source}")
+        print(f"reason={result.inert.reason}")
     if decision is not None:
         print(f"verdict={decision.label} stopped_at={decision.stopped_at}")
         print(f"reason={decision.reason}")

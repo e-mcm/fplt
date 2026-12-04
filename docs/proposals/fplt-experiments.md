@@ -90,7 +90,7 @@ What makes these cheap and clean:
 | 6 | Data degradation | data | season | none (sensitivity) | run without Understat: how much do we lose if it disappears? |
 | 7 | Value of information (oracle) | component | season | none (upper bound) | perfect minutes / penalty taker / scoreline (eval-02) |
 | 8 | Training configuration | model | component → season | superiority | window length, time-decay ξ, refit cadence, pooled seasons, prior strength |
-| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(start); shrink xPts toward the position mean |
+| 9 | Post-hoc calibration | component / prediction | prediction | superiority | isotonic P(played) / P(≥60) fitted on prior seasons (`isotonic_minutes`, EvalSpec `minutes_isotonic_ab`: dev 2024-25, confirm 2025-26 holdout); shrink xPts toward the position mean; mean-anchored simulation (`dc_layered_anchored_v1` vs `dc_layered_v4_native`, `configs/evals/anchored_mean_ab.yaml`, model-review A1a) |
 | 10 | Ensemble / combination | prediction | prediction → season | superiority | `forecast_combine` weights; model averaging |
 | 11 | Simulator fidelity | simulator | prediction → plan | superiority or equivalence | `n_sims` 5k vs 10k; hard XI; correlated bonus; parameter uncertainty |
 | 12 | Planner | planner | plan → season | superiority | horizon {3,5,7,9}; decay; pool size; robust vs mean objective; MIP gap |

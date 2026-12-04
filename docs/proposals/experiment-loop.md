@@ -70,7 +70,7 @@ Sources, all already built:
   - write each as a spec file `configs/experiments/proposals/<season>-gw<N>-<slug>.yaml` with `hypothesis`, `gap_ids` (must exist in the brief), `intervention` (a patch: path, component swap or sweep grid), `measures` (the stage(s) consistent with the intervention point), `expected_effect` (direction plus rough size), `gates`, and `est_cost_minutes`;
   - append an entry to the idea register;
   - open **one PR** referencing the issue.
-- **Idea register:** `configs/experiments/register.yaml`, git-tracked, one entry per idea: `idea_id`, `hypothesis`, `gap_ids`, `spec`, `status` (`proposed` → `queued` → `running` → `keep` / `revert` / `inconclusive` / `rejected`), `experiment_id`, `decided_at`, `reason`. `fplt loop ideas check <spec>` fails when an equivalent patch (same resolved `pipeline_hash` vs the same base) already ran, unless the spec sets `rerun_reason`.
+- **Idea register:** `configs/experiments/register.yaml`, git-tracked, one entry per idea: `idea_id`, `hypothesis`, `gap_ids`, `spec`, `status` (`proposed` → `queued` → `running` → `keep` / `revert` / `inconclusive` / `inert` / `rejected`; `inert` = the B1 abort found arms that cannot differ), `experiment_id`, `decided_at`, `reason`. `fplt loop ideas check <spec>` fails when an equivalent patch (same resolved `pipeline_hash` vs the same base) already ran, unless the spec sets `rerun_reason`.
 - **Validation in CI:** `fplt exp validate <spec>` runs on every proposal PR (a CI job filtered on `configs/experiments/**`) and checks:
   - the patch resolves, and the diff equals the patch;
   - the measure stage is at or after the intervention point;
