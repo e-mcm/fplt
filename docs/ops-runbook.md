@@ -163,6 +163,14 @@ The #609 recapture bug showed as about 96 captures a day on every check.
 | **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
 | **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
 
+### Production inputs missing
+
+| | |
+|---|---|
+| **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads, so live predictions run **degraded**: the model falls back where the evaluated model had the input (e.g. no `match_odds` → no market clean-sheet prior; no `player_injuries` / `predicted_lineups` → no live availability news). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
+| **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
+| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml`; `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
+
 ### ops-07: Season rollover
 
 | | |

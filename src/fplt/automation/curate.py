@@ -19,6 +19,7 @@ from pathlib import Path
 
 import polars as pl
 
+from fplt.automation.input_coverage import check_build_inputs
 from fplt.automation.notify import notify
 from fplt.data.api_football import (
     default_id_maps_path as api_football_id_maps_path,
@@ -481,34 +482,6 @@ def _log_source_counts(
     return counts
 
 
-def missing_required_tables(manifest: BuildManifest) -> list[str]:
-    """WARN (never raise) about tables live decision lines need but ``manifest`` lacks.
-
-    Uses ``tables_for_slate`` over ``load_production_ops()`` decision lines.
-
-    Returns:
-        Sorted missing table names (empty when none or when the check failed).
-    """
-    # Lazy: ops_data imports this module at import time.
-    from fplt.automation.ops_data import tables_for_slate
-    from fplt.automation.production import load_production_ops
-
-    try:
-        needed = tables_for_slate(load_production_ops())
-    except Exception:  # noqa: BLE001 - diagnostics must never fail the curate job
-        logger.warning("curate: could not compute required tables", exc_info=True)
-        return []
-    missing = sorted(needed - set(manifest.tables))
-    if missing:
-        logger.warning(
-            "curate: build %s lacks %d table(s) required by production lines: %s",
-            manifest.build_id,
-            len(missing),
-            ", ".join(missing),
-        )
-    return missing
-
-
 def _side_ingest(
     store: DataStore, raw_root: Path, *, until: datetime | None = None
 ) -> None:
@@ -624,13 +597,15 @@ def run_curate(
         code_sha: Override git HEAD on the build manifest (tests).
         push_remote: Optional remote for pointer / build push (tests).
         data_remote: Optional data-bucket remote for listing/pulling (tests).
-        notify_parity: When True, ntfy on full-rebuild sha mismatch.
+        notify_parity: When True, ntfy on full-rebuild sha mismatch and on a
+            build that newly lacks production inputs (``check_build_inputs``).
 
     Returns:
         ``CurateResult`` summarizing the run.
 
     Raises:
         CurateParityError: Full rebuild table shas diverged from the pointer.
+        InputCoverageError: Production inputs missing and ``on_missing: fail``.
         OfficialPullError: Previous curated build missing from the bucket.
         RemoteError: rclone failed.
         ValueError: No staged tables to build.
@@ -669,16 +644,20 @@ def run_curate(
                 "build_id": result.manifest.build_id if result.manifest else None,
                 "parity_ok": result.parity_ok,
             }
-            missing = (
-                missing_required_tables(result.manifest)
-                if result.manifest is not None
-                else []
-            )
-            meta["missing_tables"] = len(missing)
+            coverage = None
+            if result.manifest is not None:
+                coverage = check_build_inputs(
+                    root,
+                    result.manifest,
+                    ntfy_url=secret_value(cfg.ntfy_url) if notify_parity else None,
+                    remote=push_remote if push_remote is not None else bucket,
+                )
+            missing = len(coverage.coverage.missing) if coverage is not None else 0
+            meta["missing_tables"] = missing
             logger.info(
                 "%s missing_tables=%d",
                 format_kind_summary("curate", session, meta=meta),
-                len(missing),
+                missing,
             )
             write_timing_record("curate", session, meta=meta)
     return result
