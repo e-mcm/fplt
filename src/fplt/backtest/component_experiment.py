@@ -25,6 +25,7 @@ from typing import Any, Literal, cast
 import numpy as np
 import polars as pl
 
+import fplt.models.ensemble  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from fplt.backtest.component_eval import (
     SCORE_JOINT_METRICS,
     scoreline_fixture_metrics,
@@ -63,7 +64,13 @@ from fplt.models.pipeline_spec import (
     pipeline_hash,
     resolve_pipeline_model,
 )
-from fplt.models.spec import ModelSpec, get_component, git_sha, load_model_specs
+from fplt.models.spec import (
+    ModelSpec,
+    get_component,
+    get_model,
+    git_sha,
+    load_model_specs,
+)
 from fplt.models.universe import player_fixtures
 from fplt.schemas.component_eval import COMPONENT_EVAL_COLUMNS
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
@@ -543,7 +550,7 @@ def run_component_experiment(
                         build_id=build_id,
                         cache=cache,
                     )
-                    control_model = CompositePredictor(control_spec)
+                    control_model = layered_model(control_spec)
                     control_model.fit(view, precomputed=control_fitted)
                 with timed_phase(f"arm/{CONTROL_ARM}"), timed_phase("predict"):
                     _score_tracked(
@@ -569,7 +576,7 @@ def run_component_experiment(
                             precomputed_prefer=control_fitted,
                             reusable=reuse,
                         )
-                        treatment = CompositePredictor(arm.model)
+                        treatment = layered_model(arm.model)
                         treatment.fit(view, precomputed=arm_fitted)
                     with timed_phase(f"arm/{arm.label}"), timed_phase("predict"):
                         _score_tracked(
@@ -870,6 +877,32 @@ def _maybe_override_sims(model: ModelSpec, n_sims: int | None) -> ModelSpec:
 
 def _pipeline_with_model(pipeline: PipelineSpec, model: ModelSpec) -> PipelineSpec:
     return pipeline.model_copy(update={"model": model})
+
+
+def layered_model(spec: ModelSpec) -> CompositePredictor:
+    """Build the registered predictor for a layered arm.
+
+    Arms are built through the registry so a ``CompositePredictor`` subclass
+    (e.g. ``dc_layered_anchored``) keeps its own behaviour; constructing
+    ``CompositePredictor`` directly silently dropped the subclass (the arm
+    then scored as plain ``dc_layered``).
+
+    Args:
+        spec: Arm ModelSpec.
+
+    Returns:
+        The predictor, ready for ``fit(view, precomputed=…)``.
+
+    Raises:
+        ValueError: ``spec.kind`` is not a layered (``CompositePredictor``) kind.
+    """
+    model = get_model(spec.kind)(spec)
+    if not isinstance(model, CompositePredictor):
+        raise ValueError(
+            f"component experiments need a layered arm; {spec.name!r} has kind "
+            f"{spec.kind!r}"
+        )
+    return model
 
 
 def _fit_layered_cached(
