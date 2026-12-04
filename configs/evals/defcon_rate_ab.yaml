@@ -37,8 +37,18 @@ window:
   modes: [walk_forward]
   note: >
     Live-only DC awards: 2025-26 only. Development = GW1–19 (default map).
-    Confirmation = GW20–38 via --from-gw/--to-gw (non-overlapping). Do not
-    use nested GW1–38 primary + GW20–38 confirm (FDB-211 anti-pattern).
+    Confirmation = GW20–38 (confirm_window for fplt exp run; promote-eval:
+    --from-gw/--to-gw), non-overlapping. Do not use nested GW1–38 primary +
+    GW20–38 confirm (FDB-211 anti-pattern).
+
+# Confirm protocol (B2): fplt exp run screens and selects on the development
+# window and re-tests the selected arm on the disjoint confirmation window
+# instead of the standing holdout. 2026-27 stays sealed.
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 38
 
 suites:
   prediction: true

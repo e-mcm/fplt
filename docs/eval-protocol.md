@@ -39,7 +39,24 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Anti-pattern (do not repeat):** primary GW1–38 + “confirmation” GW20–38 on the same season. That confirmation is nested, not independent.
 
-**Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward. Check a spec without data with `fplt exp run <spec> --validate-only`; the `experiment` workflow runs it before `fplt data pull`.
+**Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward, or use the confirm protocol below. Check a spec without data with `fplt exp run <spec> --validate-only`; the `experiment` workflow runs it before `fplt data pull`.
+
+**Confirm protocol (`protocol: confirm`, B2).** Some levers can only be tested on the standing-holdout season, such as the live-only defcon awards (2025-26 onward). Their EvalSpec can opt in to the development / confirmation split of the table above instead of the holdout:
+
+```yaml
+window: {seasons: ["2025-26"], from_gw: 1, to_gw: 19, ...}   # development
+protocol: confirm
+confirm_window: {season: "2025-26", from_gw: 20, to_gw: 38}  # confirmation
+```
+
+How `fplt exp run` treats it:
+
+- **Selection.** Stage 1 screens on `window`, and stage 2 selects on it.
+- **Re-test.** The selected arm alone is re-tested on `confirm_window`, not on the standing holdout. The window is frozen in the manifest with role `confirm_retest`, and the touch is logged under its season.
+- **Overlap.** The season-level holdout guard is waived only in this mode. The two windows must instead share no `(season, GW)`: the EvalSpec rejects an overlap at load, and stage 2 re-checks it.
+- **Sealed GWs.** Both windows must lie in complete seasons, at or before the standing holdout. A later season (2026-27, the sealed row above) is a structural failure, so `fplt exp run` never plays it.
+
+promote-eval ignores `confirm_window` and runs `window`, as before; the confirmation run there stays `--from-gw/--to-gw`. Both fields are left out of the dump when unset, so other specs keep their `eval_spec_hash`. `defcon_rate_ab` and `defcon_bucket_minutes_ab` use this protocol.
 
 **Stage-1 screen metric (`fplt exp run`).** The default follows the slot the treatment changes (diff of control vs treatment component specs): score → `components/rps`; minutes → `components/brier_60`; involvement → `prediction/log_goal`; other → `prediction/log_haul`; a top-level change or several slots → `prediction/mse_mean` (player RMSE). An EvalSpec can name it as `screen_metric: <stage>/<metric>` (e.g. `prediction/log_goal` on the penalty specs). **Any registered kind (B2a):** when an arm is not a layered `CompositePredictor` (`stacked_gbm`, `forecast_combine`, `lgbm_direct`, baselines ...), stage 1 runs promote-eval's compare engine instead: a walk-forward `compare_models` run per arm on the stage-1 window under the promote-eval CRN seed, scored on the decision pool with the paired per-GW losses of `intervals.per_gw_losses` (`prediction/mse_mean` by default; a declared `screen_metric` must be a `prediction/*` loss such as `prediction/mae` or `prediction/log_haul`). Each arm runs at its own `n_sims` (no reduced stage-1 count). `fplt exp run <spec> --validate-only` prints `slot=compare` for these specs. A screen metric that is identical for control and every treatment arm, or a component metric of a slot the treatment does not change, ends the run `inconclusive` at stage 1, never `revert` (design §7.4).
 

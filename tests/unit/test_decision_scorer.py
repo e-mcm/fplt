@@ -115,6 +115,13 @@ def test_windows_from_manifest_splits_selection_and_holdout() -> None:
     ]
     assert holdout == DecisionWindow("2025-26", 1, 3)
     assert windows_from_manifest(_manifest([_PRIMARY]))[1] is None
+    # protocol: confirm (B2): the confirmation window is the re-test window.
+    confirm = ExperimentWindow(
+        role="confirm_retest", seasons=["2024-25"], from_gw=4, to_gw=6
+    )
+    selection, retest = windows_from_manifest(_manifest([_PRIMARY, confirm]))
+    assert len(selection) == 2
+    assert retest == DecisionWindow("2024-25", 4, 6)
 
 
 def test_selection_series_pairs_each_arm_with_control_across_seasons(

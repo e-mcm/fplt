@@ -1,6 +1,7 @@
 # Model review A6 #1: defcon rate model λ from empirical bucket minutes.
 # Defcon is testable only on DC-awarding seasons (2025-26+), so this spec
-# follows the defcon_rate_ab confirm protocol, not the exp-run holdout path.
+# follows the defcon_rate_ab confirm protocol (protocol: confirm), not the
+# exp-run holdout path.
 name: defcon_bucket_minutes_ab
 kind: config
 question: >
@@ -43,11 +44,21 @@ window:
   modes: [walk_forward]
   note: >
     DC awards exist from 2025-26 only, which is also the standing holdout, so
-    no window satisfies the fplt exp run holdout guard (develop off 2025-26):
-    run with fplt promote-eval. Development = 2025-26 GW1-19 (default map).
-    Confirmation = 2025-26 GW20-38 via --from-gw 20 --to-gw 38 (disjoint).
+    this spec uses protocol: confirm (fplt exp run re-tests on confirm_window,
+    never the holdout). Development = 2025-26 GW1-19 (default map).
+    Confirmation = 2025-26 GW20-38 (confirm_window; promote-eval: --from-gw 20
+    --to-gw 38). Disjoint.
     Sealed = 2026-27 finished GWs (live partial season, eval-protocol 1.1
     2026-27+ row), kept for a second confirmation after the written call.
+
+# Confirm protocol (B2): fplt exp run screens and selects on the development
+# window and re-tests the selected arm on the disjoint confirmation window
+# instead of the standing holdout. 2026-27 stays sealed.
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 38
 
 suites:
   prediction: true

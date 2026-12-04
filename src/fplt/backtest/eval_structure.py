@@ -14,6 +14,9 @@ same specs:
   ``LoopConfig.stage1_min_gws`` (below it stage 1 does not test an arm).
 * A pre-registered ``gate:`` whose window has fewer GWs than the gate needs
   (``gate.min_gws``, default ``stage1_min_gws``) to decide.
+* Under ``protocol: confirm``, a development or confirmation season after the
+  standing holdout (the latest complete season): those GWs are sealed
+  (eval-protocol §1.1) and ``fplt exp run`` never plays them.
 
 Equivalence kinds (``environment`` / ``refactor``) never reach the decision
 engine, so only the GW bounds apply to them.
@@ -29,6 +32,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from fplt.backtest.component_experiment import parse_component_window
+from fplt.backtest.decision_engine import standing_holdout_season
 from fplt.backtest.equivalence import is_equivalence_kind
 from fplt.backtest.exp_decide import holdout_overlap_reason, holdout_season_for
 from fplt.backtest.exp_run import eval_window_label, window_label
@@ -80,6 +84,7 @@ def structural_eval_failures(
 
     if check_holdout:
         failures.extend(holdout_warnings(spec, holdout_season=holdout_season))
+        failures.extend(_sealed_failures(spec))
 
     need = (
         min_paired_gws
@@ -137,6 +142,21 @@ def holdout_warnings(spec: EvalSpec, *, holdout_season: str | None = None) -> li
         f"window: {overlap} (window.seasons={list(spec.window.seasons)}); "
         f"fplt exp run stage 2 would stop inconclusive. Move development off "
         f"{holdout}."
+    ]
+
+
+def _sealed_failures(spec: EvalSpec) -> list[str]:
+    """A ``protocol: confirm`` window in a season after the standing holdout."""
+    confirm = spec.confirm_window
+    if spec.protocol != "confirm" or confirm is None:
+        return []
+    latest = standing_holdout_season()
+    late = sorted({s for s in [*spec.window.seasons, confirm.season] if s > latest})
+    if not late:
+        return []
+    return [
+        f"protocol: confirm windows use complete seasons only (<= {latest}); "
+        f"{late} is sealed (eval-protocol §1.1)"
     ]
 
 

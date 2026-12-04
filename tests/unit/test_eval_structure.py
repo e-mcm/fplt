@@ -33,10 +33,6 @@ from fplt.store.experiments import list_experiment_ids
 # entry once its spec is fixed (the test fails if a listed spec passes).
 KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
     "dc_layered_v4_native_ab": "overlaps",
-    "defcon_rate_ab": "overlaps",
-    # Deliberate: 2025-26 is the only complete DC-awarding season, so there
-    # is no holdout off it; run via the GW1-19 / GW20-38 confirm protocol.
-    "defcon_bucket_minutes_ab": "overlaps",
     "forecast_combine_equal_ab": "overlaps",
     "pens_order_involvement_ab": "overlaps",
     "set_piece_involvement_ab": "overlaps",
@@ -368,3 +364,127 @@ def test_window_label_matches_stage1_labels() -> None:
     assert window_label(["2024-25"], 1, 38) == "2024-25"
     assert window_label(["2024-25", "2025-26"], 1, 38) == "2024-25:1-38"
     assert window_label(["2024-25"], 11, 12) == "2024-25:11-12"
+
+
+# --- protocol: confirm (B2) ---------------------------------------------------
+
+
+def _confirm_spec(
+    *, dev: dict[str, Any] | None = None, confirm: dict[str, Any] | None = None
+) -> EvalSpec:
+    payload = _payload(**(dev or {"seasons": ["2025-26"], "to_gw": 19}))
+    payload["protocol"] = "confirm"
+    payload["confirm_window"] = confirm or {
+        "season": "2025-26",
+        "from_gw": 20,
+        "to_gw": 38,
+    }
+    return EvalSpec.model_validate(payload)
+
+
+def test_confirm_protocol_waives_the_season_overlap_only() -> None:
+    spec = _confirm_spec()
+    assert structural_eval_failures(spec) == []
+    windows = eval_spec_windows(spec)
+    assert [w.role for w in windows] == ["primary", "confirm_retest"]
+    assert (windows[1].seasons, windows[1].from_gw, windows[1].to_gw) == (
+        ["2025-26"],
+        20,
+        38,
+    )
+    # The re-test season is the confirmation season, not the standing holdout.
+    assert holdout_season_for(windows) == "2025-26"
+    assert holdout_overlap_reason(windows, "2025-26") is None
+    # The plain spec on the same development window still fails.
+    assert structural_eval_failures(_spec(seasons=["2025-26"], to_gw=19))
+
+
+def test_confirm_overlap_is_checked_per_gameweek() -> None:
+    windows = [
+        ExperimentWindow(role="primary", seasons=["2025-26"], from_gw=1, to_gw=19),
+        ExperimentWindow(
+            role="confirm_retest", seasons=["2025-26"], from_gw=15, to_gw=38
+        ),
+    ]
+    reason = holdout_overlap_reason(windows, "2025-26")
+    assert reason == "confirm window overlaps the screening window on 5 GW(s)"
+
+
+def test_confirm_protocol_keeps_the_sealed_season_out() -> None:
+    latest = standing_holdout_season()
+    sealed = _confirm_spec(confirm={"season": "2026-27", "from_gw": 1, "to_gw": 10})
+    (failure,) = structural_eval_failures(sealed)
+    assert f"complete seasons only (<= {latest})" in failure
+    assert "['2026-27'] is sealed" in failure
+    dev_sealed = _confirm_spec(dev={"seasons": ["2026-27"], "to_gw": 10})
+    assert "is sealed" in " ".join(structural_eval_failures(dev_sealed))
+    # promote-eval (check_holdout=False) runs only the development window.
+    assert structural_eval_failures(sealed, check_holdout=False) == []
+
+
+def test_defcon_specs_take_the_confirm_protocol() -> None:
+    for stem in ("defcon_rate_ab", "defcon_bucket_minutes_ab"):
+        spec = load_eval_spec(stem)
+        assert spec.protocol == "confirm"
+        assert spec.confirm_window is not None
+        window, confirm = spec.window, spec.confirm_window
+        assert (window.seasons, window.from_gw, window.to_gw) == (["2025-26"], 1, 19)
+        assert (confirm.season, confirm.from_gw, confirm.to_gw) == ("2025-26", 20, 38)
+        assert structural_eval_failures(spec) == []
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"protocol": "confirm"}, "needs a confirm_window"),
+        (
+            {"confirm_window": {"season": "2025-26", "from_gw": 20, "to_gw": 38}},
+            "needs protocol: confirm",
+        ),
+        (
+            {
+                "protocol": "holdout",
+                "confirm_window": {"season": "2025-26", "from_gw": 20, "to_gw": 38},
+            },
+            "needs protocol: confirm",
+        ),
+        (
+            {
+                "protocol": "confirm",
+                "confirm_window": {"season": "2025-26", "from_gw": 19, "to_gw": 38},
+            },
+            "overlaps the development window",
+        ),
+        (
+            {
+                "protocol": "confirm",
+                "confirm_window": {"season": "2025-26", "from_gw": 30, "to_gw": 20},
+            },
+            "from_gw must be <=",
+        ),
+    ],
+)
+def test_confirm_protocol_validation(patch: dict[str, Any], match: str) -> None:
+    payload = _payload(seasons=["2025-26"], to_gw=19)
+    payload.update(patch)
+    with pytest.raises(ValueError, match=match):
+        EvalSpec.model_validate(payload)
+
+
+def test_confirm_protocol_other_season_and_hash_stability() -> None:
+    # A confirmation season the development window does not use never overlaps.
+    spec = _confirm_spec(
+        dev={"seasons": ["2024-25"], "to_gw": 38},
+        confirm={"season": "2025-26", "from_gw": 1, "to_gw": 38},
+    )
+    assert structural_eval_failures(spec) == []
+    dumped = spec.model_dump(mode="json")
+    assert dumped["protocol"] == "confirm"
+    assert EvalSpec.model_validate(dumped) == spec
+    # Unset protocol fields are left out, so existing eval_spec_hash values hold.
+    plain = _spec().model_dump(mode="json")
+    assert "protocol" not in plain
+    assert "confirm_window" not in plain
+    explicit = EvalSpec.model_validate({**_payload(), "protocol": "holdout"})
+    assert explicit.model_dump(mode="json")["protocol"] == "holdout"
+    assert eval_spec_windows(explicit) == eval_spec_windows(_spec())

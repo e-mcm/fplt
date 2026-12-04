@@ -39,6 +39,8 @@ from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.manifests import (
+    CONFIRM_RETEST_ROLE,
+    RETEST_ROLES,
     ExperimentManifest,
     ExperimentVerdict,
     ExperimentWindow,
@@ -306,13 +308,14 @@ def _decision_for(manifest: ExperimentManifest) -> tuple[DecisionSpec, str]:
 
 
 def holdout_season_for(windows: Sequence[ExperimentWindow]) -> str:
-    """Return the holdout season: the manifest's holdout window, else standing.
+    """Return the holdout season: the manifest's re-test window, else standing.
 
-    EvalSpec manifests carry no holdout window, so they get
-    ``standing_holdout_season()``.
+    The re-test window is a ``holdout`` window or an EvalSpec ``protocol:
+    confirm`` window (``RETEST_ROLES``). Other EvalSpec manifests carry none,
+    so they get ``standing_holdout_season()``.
     """
     for window in windows:
-        if window.role == "holdout":
+        if window.role in RETEST_ROLES:
             return window.seasons[-1]
     return standing_holdout_season()
 
@@ -323,12 +326,35 @@ def holdout_overlap_reason(
     """Return why ``season`` cannot serve as holdout, or ``None`` when it can.
 
     The holdout must not be a season any screening (non-holdout) window
-    scores; otherwise stage 2 stops ``inconclusive`` with this reason.
+    scores; otherwise stage 2 stops ``inconclusive`` with this reason. Under
+    an EvalSpec ``protocol: confirm`` (a ``CONFIRM_RETEST_ROLE`` window) the
+    season rule is waived: the confirmation window must only share no
+    (season, GW) with the screening windows, so a development / confirmation
+    split inside one season (eval-protocol §1.1) is allowed.
     """
-    screened = {s for w in windows if w.role != "holdout" for s in w.seasons}
+    screening = [w for w in windows if w.role not in RETEST_ROLES]
+    confirm = [w for w in windows if w.role == CONFIRM_RETEST_ROLE]
+    if confirm:
+        shared = _window_gws(confirm) & _window_gws(screening)
+        if shared:
+            return (
+                f"confirm window overlaps the screening window on {len(shared)} GW(s)"
+            )
+        return None
+    screened = {s for w in screening for s in w.seasons}
     if season in screened:
         return f"holdout {season} overlaps the screening window"
     return None
+
+
+def _window_gws(windows: Sequence[ExperimentWindow]) -> set[tuple[str, int]]:
+    """Every ``(season, gw)`` the windows cover."""
+    return {
+        (season, gw)
+        for w in windows
+        for season in w.seasons
+        for gw in range(w.from_gw, w.to_gw + 1)
+    }
 
 
 def _test(series: Sequence[float]) -> TestResult:

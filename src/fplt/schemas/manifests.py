@@ -313,6 +313,18 @@ class ExperimentArm(BaseModel):
         return value
 
 
+CONFIRM_RETEST_ROLE = "confirm_retest"
+"""Window role of an EvalSpec ``protocol: confirm`` confirmation window.
+
+The selected arm is re-tested there in place of the standing holdout. Holdout
+overlap is then checked per (season, GW) rather than per season. Proposal
+``confirm`` windows are selection windows instead.
+"""
+
+RETEST_ROLES: tuple[str, ...] = ("holdout", CONFIRM_RETEST_ROLE)
+"""Window roles the selected arm is re-tested on (never used for selection)."""
+
+
 class ExperimentWindow(BaseModel):
     """One primary / confirm / holdout window pinned at experiment submit."""
 

@@ -156,6 +156,7 @@ CoverageMetric = Literal[
 CoverageRead = Literal["strict_pit", "closing_proxy_labelled", "prematch_scheduled"]
 Verdict = Literal["keep", "tune", "drop", "inconclusive", "inert"]
 ClaimKind = Literal["forecasts", "squad_points"]
+EvalProtocol = Literal["holdout", "confirm"]
 
 # Prose that asserts a season / squad points outcome without ``claim: squad_points``.
 _POINTS_CLAIM_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -279,6 +280,22 @@ class WindowSpec(BaseModel):
             raise ValueError("window.seasons must be non-empty")
         if not self.modes:
             raise ValueError("window.modes must be non-empty")
+        return self
+
+
+class ConfirmWindowSpec(BaseModel):
+    """Confirmation window of an EvalSpec run under ``protocol: confirm``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    season: str = Field(min_length=1)
+    from_gw: int = Field(ge=1, le=38)
+    to_gw: int = Field(ge=1, le=38)
+
+    @model_validator(mode="after")
+    def _gw_order(self) -> ConfirmWindowSpec:
+        if self.from_gw > self.to_gw:
+            raise ValueError("confirm_window.from_gw must be <= confirm_window.to_gw")
         return self
 
 
@@ -447,6 +464,24 @@ class EvalSpec(BaseModel):
             "dump when unset, so existing eval_spec_hash values do not change."
         ),
     )
+    protocol: EvalProtocol | None = Field(
+        default=None,
+        description=(
+            "``fplt exp run`` re-test protocol. Unset or ``holdout``: the "
+            "selected arm is re-tested on the standing holdout. ``confirm``: "
+            "it is re-tested on ``confirm_window`` instead (eval-protocol §1.1 "
+            "development / confirmation split), and the holdout-overlap rule "
+            "becomes per (season, GW) disjointness. Left out of the dump when "
+            "unset."
+        ),
+    )
+    confirm_window: ConfirmWindowSpec | None = Field(
+        default=None,
+        description=(
+            "Confirmation window for ``protocol: confirm``; must share no "
+            "(season, GW) with ``window``. Left out of the dump when unset."
+        ),
+    )
     screen_metric: str | None = Field(
         default=None,
         description=(
@@ -471,10 +506,30 @@ class EvalSpec(BaseModel):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        for key in ("gate", "screen_metric"):
+        for key in ("gate", "screen_metric", "protocol", "confirm_window"):
             if getattr(self, key) is None:
                 data.pop(key, None)
         return data
+
+    @model_validator(mode="after")
+    def _confirm_protocol(self) -> EvalSpec:
+        confirm = self.confirm_window
+        if self.protocol != "confirm":
+            if confirm is not None:
+                raise ValueError("confirm_window needs protocol: confirm")
+            return self
+        if confirm is None:
+            raise ValueError("protocol: confirm needs a confirm_window")
+        window = self.window
+        dev = range(window.from_gw, window.to_gw + 1)
+        if confirm.season in window.seasons and any(
+            gw in dev for gw in range(confirm.from_gw, confirm.to_gw + 1)
+        ):
+            raise ValueError(
+                f"confirm_window {confirm.season} GW{confirm.from_gw}-"
+                f"{confirm.to_gw} overlaps the development window"
+            )
+        return self
 
     @model_validator(mode="after")
     def _gate_needs_prediction(self) -> EvalSpec:
@@ -4963,6 +5018,7 @@ def record_promote_eval_experiment(
 
 __all__ = [
     "ChangeSpec",
+    "ConfirmWindowSpec",
     "CoverageResult",
     "CoverageSpec",
     "EvalSpec",
