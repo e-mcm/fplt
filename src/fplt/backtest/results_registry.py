@@ -20,6 +20,7 @@ WrittenVerdict = Literal[
     "tune",
     "drop",
     "inconclusive",
+    "inert",
     "blocked",
     "aborted",
 ]

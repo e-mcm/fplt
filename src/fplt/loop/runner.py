@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 STATUS_PREFIX = "status/experiments"
 BUDGET_KEY = f"{STATUS_PREFIX}/budget.json"
 REGISTER_UPDATES_KEY = f"{STATUS_PREFIX}/register_updates.jsonl"
-_VERDICT_STATUSES = ("keep", "revert", "inconclusive")
+_VERDICT_STATUSES = ("keep", "revert", "inconclusive", "inert")
 # Lifecycle steps that precede a verdict (STATUS_TRANSITIONS: proposed -> queued
 # -> running -> verdict), in order.
 _PRE_VERDICT_STATUSES = ("queued", "running")
@@ -83,7 +83,8 @@ def register_update_row(
     Args:
         spec: Spec path or stem the runner executed.
         experiment_id: Experiment that produced the verdict.
-        overall: Verdict label (``keep`` / ``revert`` / ``inconclusive``).
+        overall: Verdict label (``keep`` / ``revert`` / ``inconclusive`` /
+            ``inert``).
         when: Decision time (UTC).
         register_path: Idea register override (default: the repo register).
 

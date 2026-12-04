@@ -5,7 +5,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | Path | Purpose | Entrypoint / loader |
 |---|---|---|
 | `models/*.yaml` | `ModelSpec` per registered kind | `fplt.models.spec` / `@register_model` |
-| `models/registry.lock.yaml` | `name → spec_hash` pin (B8) | `fplt.models.spec_identity.check_registry_lock` |
+| `models/registry.lock.yaml` | `name → spec_hash` pin (B8; hash scheme v2 reproduces every v1 entry, and a new default-off param does not drift it) | `fplt.models.spec_identity.check_registry_lock` |
 | `scoring/<season>.yaml` | FPL points rules for that season | `fplt.scoring.Rules.for_season` |
 | `chips/<season>.yaml` | Chip grants / windows | `fplt.scoring.chips` |
 | `ops/production.yaml` | Live unattended models + plan horizon + `pipeline:` (B11 PipelineSpec) | `fplt.automation.production.load_production_ops` / `load_production_pipeline` |
@@ -13,7 +13,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `ops/data_audit.yaml` | Curated-store audit thresholds: copies per key, capture rate, `available_at` (#609) | `fplt.data.audit.load_data_audit_config` |
 | `ops/drift_monitor.yaml` | Live vs backtest drift thresholds (ops-09; alert only) | `fplt.automation.drift.load_drift_monitor_config` |
 | `output_sanity.yaml` | Hard bounds on realised-points outputs (player–GW actuals, team GW totals) | `fplt.optimise.sanity.OutputBounds.load` |
-| `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
+| `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) and inert-lever abort defaults (`inert_*`) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
 | `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |
 | `experiments/proposals/` | Config-only proposal specs (`_template.yaml` + per-GW YAMLs) | proposer prompt `docs/agents/experiment-proposer.md` |
 | `boards/reference.yaml` | Frozen live-comparable board flags + deterministic HiGHS | `fplt.optimise.reference_board.load_reference_board` |
