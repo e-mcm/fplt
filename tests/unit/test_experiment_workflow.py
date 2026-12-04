@@ -40,10 +40,12 @@ def test_run_job_shape() -> None:
 
 def test_steps_pull_run_publish_in_order() -> None:
     runs = _runs()
+    validate = runs.index('fplt exp run "$SPEC" --validate-only')
     pull = runs.index("fplt data pull --build latest")
-    run = runs.index('fplt exp run "$SPEC"')
+    run = runs.index('fplt exp run "$SPEC" 2>&1')
     publish = runs.index("fplt exp publish")
-    assert pull < run < publish
+    # B6d: the config-only validation runs before the data pull.
+    assert validate < pull < run < publish
     assert "uv sync --frozen" in runs
     assert "--experiments" not in runs
 
