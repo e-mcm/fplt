@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import polars as pl
 
 from fplt.data.pit import PITView
 from fplt.schemas.components import InvolvementSchema
 from fplt.utils.frames import require_dataframe
+
+MissFallback = Literal["any_null", "unordered_teams"]
 
 POSITIONS = ("GK", "DEF", "MID", "FWD")
 
@@ -92,6 +96,7 @@ def penalty_takers(
     history: pl.DataFrame,
     *,
     use_penalties_order: bool = True,
+    miss_fallback: MissFallback = "any_null",
 ) -> set[int]:
     """Players who should get the penalty-taker goal bonus.
 
@@ -101,6 +106,13 @@ def penalty_takers(
     ``penalties_missed > 0``. A non-null order other than 1 gates off the
     miss heuristic for that player.
 
+    ``miss_fallback`` scopes that fallback. ``"any_null"`` (v1 behaviour)
+    applies it to every null order. ``"unordered_teams"`` applies it only to
+    players whose team-season has no non-null order at all. In live FPL
+    snapshots each team lists its takers and null means "not on the list",
+    so the fallback there handed the bonus to non-takers with an old miss
+    (#612). Vaastav seasons carry no orders, so they keep the fallback.
+
     When ``use_penalties_order`` is false, ignore order and use the miss
     heuristic only (A/B control / pre-W2 behaviour).
     """
@@ -108,7 +120,10 @@ def penalty_takers(
         return _miss_takers(history)
     order_by_player = _latest_status_orders(view, "penalties_order")
     takers = {player for player, order in order_by_player.items() if order == 1}
-    for player in _miss_takers(history):
+    misses = _miss_takers(history)
+    if miss_fallback == "unordered_teams":
+        misses -= _players_on_ordered_teams(view, "penalties_order")
+    for player in misses:
         if order_by_player.get(player) is None:
             takers.add(player)
     return takers
@@ -143,6 +158,31 @@ def _latest_status_orders(view: PITView, column: str) -> dict[int, int | None]:
         order = row[column]
         orders[int(row["player_key"])] = None if order is None else int(order)
     return orders
+
+
+def _players_on_ordered_teams(view: PITView, column: str) -> set[int]:
+    """Players on a team-season where some latest PIT ``column`` is non-null.
+
+    Teams come from the latest ``players`` row per season, so a player who
+    moved clubs counts against his club in each season he was staged.
+    """
+    roster = (
+        view.latest("players", ["season", "player_key"])
+        .select("season", "player_key", "team_key")
+        .collect()
+    )
+    status = view.latest("player_status", ["season", "player_key"]).collect()
+    if roster.is_empty() or status.is_empty() or column not in status.columns:
+        return set()
+    orders = status.select("season", "player_key", column)
+    joined = roster.join(orders, on=["season", "player_key"], how="left")
+    ordered = (
+        joined.filter(pl.col(column).is_not_null())
+        .select("season", "team_key")
+        .unique()
+    )
+    on_ordered = joined.join(ordered, on=["season", "team_key"], how="semi")
+    return {int(player) for player in on_ordered["player_key"]}
 
 
 def _miss_takers(history: pl.DataFrame) -> set[int]:

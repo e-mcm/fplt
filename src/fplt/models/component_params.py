@@ -38,6 +38,18 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
     },
+    "involvement_xg_v2": {
+        "window": 10,
+        "shrinkage": 5.0,
+        "penalty_bonus": 0.3,
+        "xg_blend": 0.7,
+        "use_penalties_order": True,
+        "use_penalty_event": False,
+        "p_penalty": 0.12,
+        "use_set_piece_orders": False,
+        "set_piece_bonus": 0.1,
+        "penalty_miss_fallback": "unordered_teams",
+    },
     "empirical_minutes": {
         "window": 5,
         "shrinkage": 5.0,
@@ -184,6 +196,17 @@ class InvolvementXgParams(BaseModel):
     p_penalty: float = Field(default=0.12, ge=0.0, le=1.0)
     use_set_piece_orders: bool = False
     set_piece_bonus: float = Field(default=0.1, ge=0.0)
+
+
+class InvolvementXgV2Params(InvolvementXgParams):
+    """Params for ``involvement_xg_v2``: v1 plus a scoped penalty-miss fallback.
+
+    ``penalty_miss_fallback`` defaults to ``"unordered_teams"``: the
+    ``penalties_missed`` fallback only applies on team-seasons with no
+    ``penalties_order`` data (vaastav), not to listed non-takers (#612).
+    """
+
+    penalty_miss_fallback: Literal["any_null", "unordered_teams"] = "unordered_teams"
 
 
 class EmpiricalMinutesParams(BaseModel):
@@ -341,6 +364,7 @@ class OddsPoissonParams(BaseModel):
 PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "involvement_shares": InvolvementSharesParams,
     "involvement_xg": InvolvementXgParams,
+    "involvement_xg_v2": InvolvementXgV2Params,
     "empirical_minutes": EmpiricalMinutesParams,
     "empirical_minutes_v2": EmpiricalMinutesV2Params,
     "other_player": OtherPlayerParams,
