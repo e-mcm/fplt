@@ -568,6 +568,30 @@ def test_xg_blend_and_set_piece_evals_load() -> None:
     )
 
 
+def test_penalty_bonus_dose_evals_isolate_the_dose() -> None:
+    from fplt.models.spec import load_model_specs
+
+    specs = load_model_specs()
+    control = specs["dc_layered_pen_fallback_v1"].components["involvement"]
+    assert control.params["penalty_bonus"] == 0.3
+    for stem, model, dose in (
+        ("penalty_bonus_0_ab", "dc_layered_pen_dose_0_v1", 0.0),
+        ("penalty_bonus_01_ab", "dc_layered_pen_dose_01_v1", 0.1),
+    ):
+        spec = load_eval_spec(stem)
+        assert spec.control == "dc_layered_pen_fallback_v1"
+        assert spec.treatment == model
+        assert spec.change.lever == "hyperparam"
+        assert spec.change.treatment_kind == "involvement_xg_v2"
+        treat = specs[model].components["involvement"]
+        assert treat.kind == "involvement_xg_v2"
+        assert treat.params["penalty_bonus"] == dose
+        # Only the dose differs from the control arm.
+        assert {k: v for k, v in treat.params.items() if k != "penalty_bonus"} == {
+            k: v for k, v in control.params.items() if k != "penalty_bonus"
+        }
+
+
 def test_n_sims_lever_omits_skip_sims(tmp_path: Path) -> None:
     payload = _base_payload(
         name="n_sims_ab",
