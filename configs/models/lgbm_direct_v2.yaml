@@ -1,0 +1,10 @@
+# #609: lgbm_direct_v1 rolled form over snapshot copies of player_fixture_stats
+# and trained on each copy as a separate row. v2 uses rolling_form@2 and a
+# training frame with one row per appearance. Not production.
+name: lgbm_direct_v2
+extends: lgbm_direct_v1
+overrides:
+  features:
+    - context@1
+    - rolling_form@2
+    - opponent_strength@1

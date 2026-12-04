@@ -1,0 +1,12 @@
+# #609: lgbm_probs_v1 on the deduped rolling_form@2 / one-row-per-appearance
+# training frame (same as lgbm_direct_v2 plus emit_probs). Extends v1 because
+# specs allow one level of extends. Not production — combine member only.
+name: lgbm_probs_v2
+extends: lgbm_direct_v1
+overrides:
+  params:
+    emit_probs: true
+  features:
+    - context@1
+    - rolling_form@2
+    - opponent_strength@1

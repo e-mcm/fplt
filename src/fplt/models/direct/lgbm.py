@@ -66,7 +66,7 @@ class LGBMDirectPredictor:
         When ``spec.train_window.time_decay`` is set, rows are weighted by
         ``exp(-λ × days_before_cutoff)`` via ``calendar_sample_weights``.
         """
-        train = training_frame(view)
+        train = training_frame(view, unique=_unique_appearances(self._features))
         if train.height < 2:
             self._booster = None
             for name in _PROB_HEADS:
@@ -302,3 +302,16 @@ def _predict_binary(
         dtype=np.float64,
     )
     return np.clip(raw, 0.0, 1.0)
+
+
+def _unique_appearances(features: list[str]) -> bool:
+    """Train on one row per appearance when inference uses ``rolling_form@2+``.
+
+    Training rows must match the inference feature version: v1 rolled over
+    snapshot copies, v2 collapses them (#609).
+    """
+    for ident in features:
+        name, _, version = ident.partition("@")
+        if name == "rolling_form" and version.isdigit() and int(version) >= 2:
+            return True
+    return False
