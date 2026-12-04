@@ -1,0 +1,45 @@
+# Daily curated-store audit (#609). Thresholds live here, not in code.
+# A metric above `warn` is a warning; above `fail` fails `fplt data audit`.
+#
+# Expected post-#619 capture cadence (scripts/snapshot.py): bootstrap every
+# 15 min in the last 3h before a deadline, hourly 3-6h before, otherwise
+# every 12h -> at most ~17 bootstrap captures on a deadline day.
+# event/{gw}/live: once when a GW is data_checked, then at most every 24h for
+# the two newest checked GWs -> at most 1 capture per GW per UTC day.
+# The #609 bug captured both every 15 min (96/day, every checked GW).
+
+# Rows with available_at before this stamp are known history from the
+# pre-#619 recapture bug (deduping them is a separate decision). Every window
+# starts no earlier than this so the audit flags only NEW duplication. Remove
+# (null) once the history is deduped; it is harmless once older than the
+# longest window below.
+ignore_before: "2026-12-04T15:00:00Z"
+
+# Copies per logical key: rows / distinct TABLE_KEYS (minus available_at),
+# per season, over rows with available_at in the last `copies_window_hours`.
+copies_window_hours: 24
+# Tables not listed below (understat, API-Football, lineups, odds, outcomes).
+copies_default: {warn: 30, fail: 60}
+copies:
+  # One row per bootstrap capture: <= ~17 a day post-#619, 96 with the bug.
+  players: {warn: 30, fail: 60}
+  teams: {warn: 30, fail: 60}
+  gameweeks: {warn: 30, fail: 60}
+  fixtures: {warn: 30, fail: 60}
+  player_status: {warn: 30, fail: 60}
+  # One row per event_live capture: <= 1 per 24h post-#619, 96 with the bug.
+  player_fixture_stats: {warn: 2, fail: 4}
+
+# Capture rate, from distinct fpl_api available_at stamps per UTC day in the
+# staged tables (the local raw/ only holds the captures one curate pulled).
+capture_window_days: 3
+# Distinct bootstrap capture stamps (gameweeks table) per day.
+bootstrap_captures_per_day: {warn: 30, fail: 60}
+# Distinct event_live capture stamps (player_fixture_stats) per GW per day.
+event_live_captures_per_gw_day: {warn: 1, fail: 3}
+# Distinct GWs with an event_live capture per day (2 newest + one newly checked).
+event_live_gws_per_day: {warn: 3, fail: 6}
+
+# available_at sanity: nulls and non-UTC zones always fail; a max available_at
+# more than this many minutes after the audit time fails.
+max_future_skew_minutes: 15
