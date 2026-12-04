@@ -82,7 +82,7 @@ def upstream_fit_fp(
     *,
     component_spec_hash: str,
     upstream_hashes: Mapping[str, str],
-    code_sha: str,
+    code_fingerprint: str,
     lockfile_hash: str,
     build_id: str,
     deadline: GWKey,
@@ -95,7 +95,7 @@ def upstream_fit_fp(
     return component_cache_key(
         component_spec_hash=component_spec_hash,
         upstream_hashes=upstream_hashes,
-        code_sha=code_sha,
+        code_fingerprint=code_fingerprint,
         lockfile_hash=lockfile_hash,
         build_id=build_id,
         deadline=deadline,

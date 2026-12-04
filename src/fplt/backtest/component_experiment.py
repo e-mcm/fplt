@@ -49,6 +49,7 @@ from fplt.backtest.produce_ledger import uv_lock_sha256
 from fplt.data.outcomes import build_player_fixture_outcomes
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
+from fplt.models.code_fingerprint import component_code_fingerprint
 from fplt.models.component_cache import (
     LAYERED_COMPONENT_SLOTS,
     component_hashes_for_spec,
@@ -536,7 +537,6 @@ def run_component_experiment(
                                     view=view,
                                     as_of=as_of,
                                     store=store,
-                                    code_sha=sha,
                                     lockfile_hash=lock_hash,
                                     build_id=build_id,
                                     cache=cache,
@@ -551,7 +551,6 @@ def run_component_experiment(
                         spec=control_spec,
                         view=view,
                         as_of=as_of,
-                        code_sha=sha,
                         lockfile_hash=lock_hash,
                         build_id=build_id,
                         cache=cache,
@@ -575,7 +574,6 @@ def run_component_experiment(
                             spec=arm.model,
                             view=view,
                             as_of=as_of,
-                            code_sha=sha,
                             lockfile_hash=lock_hash,
                             build_id=build_id,
                             cache=cache,
@@ -918,7 +916,6 @@ def _fit_layered_cached(
     spec: ModelSpec,
     view: PITView,
     as_of: GWKey,
-    code_sha: str,
     lockfile_hash: str,
     build_id: str,
     cache: CacheStats,
@@ -934,6 +931,10 @@ def _fit_layered_cached(
     ``("score",)``.
     """
     hashes = component_hashes_for_spec(spec)
+    # Per-component code fingerprint (B6a), not the repo commit.
+    fingerprints = {
+        slot: component_code_fingerprint(spec.components[slot].kind) for slot in slots
+    }
     fitted: dict[str, Any] = {}
     prefer = dict(precomputed_prefer or {})
     reuse: frozenset[str] = reusable if reusable is not None else frozenset()
@@ -954,7 +955,7 @@ def _fit_layered_cached(
             fit_fp = upstream_fit_fp(
                 component_spec_hash=hashes[slot_name],
                 upstream_hashes=upstream_component_hashes(slot_name, hashes),
-                code_sha=code_sha,
+                code_fingerprint=fingerprints[slot_name],
                 lockfile_hash=lockfile_hash,
                 build_id=build_id,
                 deadline=as_of,
@@ -965,7 +966,6 @@ def _fit_layered_cached(
                 slot=slot_name,
                 component_spec=spec.components[slot_name],
                 component_hashes=hashes,
-                code_sha=code_sha,
                 lockfile_hash=lockfile_hash,
                 build_id=build_id,
                 deadline=as_of,
@@ -987,7 +987,6 @@ def _fit_layered_cached(
             slot=slot,
             component_spec=spec.components[slot],
             component_hashes=hashes,
-            code_sha=code_sha,
             lockfile_hash=lockfile_hash,
             build_id=build_id,
             deadline=as_of,
@@ -1003,18 +1002,18 @@ class FitCacheAddress:
     """Component-cache address fields shared by stage 1 and stage 2 (B6c).
 
     Taken from the experiment manifest, so stage 2 looks fits up under the
-    exact keys stage 1 wrote for the same component spec and deadline.
+    exact keys stage 1 wrote for the same component spec and deadline. Code
+    identity is the per-component code fingerprint (B6a), computed from the
+    slot kind, so it is not part of the address.
     """
 
-    code_sha: str
     lockfile_hash: str
     build_id: str
 
     @classmethod
     def from_manifest(cls, manifest: ExperimentManifest) -> FitCacheAddress:
-        """Address stage 1 used: manifest code / lockfile, ``build_id`` or local."""
+        """Address stage 1 used: manifest lockfile, ``build_id`` or local."""
         return cls(
-            code_sha=manifest.code_sha,
             lockfile_hash=manifest.lockfile_hash,
             build_id=manifest.build_id or "local",
         )
@@ -1058,7 +1057,6 @@ class CachedFitPredictor:
             spec=self.spec,
             view=view,
             as_of=view.as_of,
-            code_sha=self._address.code_sha,
             lockfile_hash=self._address.lockfile_hash,
             build_id=self._address.build_id,
             cache=self.cache,
@@ -1105,7 +1103,6 @@ def _score_only_arm(
     view: PITView,
     as_of: GWKey,
     store: DataStore,
-    code_sha: str,
     lockfile_hash: str,
     build_id: str,
     cache: CacheStats,
@@ -1122,7 +1119,6 @@ def _score_only_arm(
             spec=arm.model,
             view=view,
             as_of=as_of,
-            code_sha=code_sha,
             lockfile_hash=lockfile_hash,
             build_id=build_id,
             cache=cache,

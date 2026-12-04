@@ -225,7 +225,7 @@ def test_cached_fit_predictor_scope_and_delegation(
     stage1: tuple[Path, ExpRunResult], tmp_path: Path
 ) -> None:
     data_dir, result = stage1
-    address = FitCacheAddress(code_sha="x", lockfile_hash="b" * 64, build_id="other")
+    address = FitCacheAddress(lockfile_hash="b" * 64, build_id="other")
     plain = ModelSpec(name="rm", kind="rolling_mean", params={})
     assert cached_fit_predictor(plain, data_dir=data_dir, address=address) is None
     control = result.arm_models["control"]
@@ -257,7 +257,6 @@ def test_fit_cache_address_defaults_build_to_local(
     unpinned = manifest.model_copy(update={"build_id": None})
     address = FitCacheAddress.from_manifest(unpinned)
     assert address == FitCacheAddress(
-        code_sha=manifest.code_sha,
         lockfile_hash=manifest.lockfile_hash,
         build_id="local",
     )
