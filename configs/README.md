@@ -5,7 +5,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | Path | Purpose | Entrypoint / loader |
 |---|---|---|
 | `models/*.yaml` | `ModelSpec` per registered kind | `fplt.models.spec` / `@register_model` |
-| `models/registry.lock.yaml` | `name → spec_hash` pin (B8) | `fplt.models.spec_identity.check_registry_lock` |
+| `models/registry.lock.yaml` | `name → spec_hash` pin (B8; hash scheme v2 reproduces every v1 entry, and a new default-off param does not drift it) | `fplt.models.spec_identity.check_registry_lock` |
 | `scoring/<season>.yaml` | FPL points rules for that season | `fplt.scoring.Rules.for_season` |
 | `chips/<season>.yaml` | Chip grants / windows | `fplt.scoring.chips` |
 | `ops/production.yaml` | Live unattended models + plan horizon + `pipeline:` (B11 PipelineSpec) | `fplt.automation.production.load_production_ops` / `load_production_pipeline` |
