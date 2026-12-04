@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from fplt.data.remote import RemoteError
 from fplt.loop.ideas import (
     DuplicateIdeaError,
     check_proposal_path,
@@ -76,6 +77,14 @@ def register_ideas_parser(
     )
     ideas_sync.add_argument(
         "--dry-run", action="store_true", help="Report without writing the register"
+    )
+    ideas_sync.add_argument(
+        "--pull",
+        action="store_true",
+        help=(
+            "First pull status/experiments/ from fplt-lab (read-only) into the "
+            "data dir (B4: experiment-register-sync.yml)"
+        ),
     )
     ideas_check = ideas_sub.add_parser(
         "check",
@@ -147,8 +156,13 @@ def _ideas_sync(args: argparse.Namespace) -> None:
         else get_settings().data_dir / REGISTER_UPDATES_KEY
     )
     try:
+        if getattr(args, "pull", False):
+            from fplt.loop.runner import pull_status
+            from fplt.store.pull_experiments import require_lab_remote
+
+            pull_status(get_settings().data_dir, require_lab_remote())
         result = sync_register(updates_path, register_path, dry_run=args.dry_run)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, RemoteError) as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1) from exc
     for report in result.rejected:
@@ -156,7 +170,7 @@ def _ideas_sync(args: argparse.Namespace) -> None:
     verb = "would apply" if args.dry_run else "applied"
     print(
         f"{verb}={len(result.applied)} already_applied={len(result.skipped)} "
-        f"rejected={len(result.rejected)}"
+        f"rejected={len(result.rejected)} seeded={len(result.seeded)}"
     )
 
 

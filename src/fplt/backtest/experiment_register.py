@@ -120,7 +120,9 @@ def with_idea_rows(
 ) -> ExperimentRegister:
     """Return ``register`` with each idea row's fields replaced from ``ideas``.
 
-    Records are matched by id; written calls and record order are kept.
+    Records are matched by id; written calls and record order are kept. An
+    idea row without a record (one ``fplt loop ideas sync`` seeded, B4) is
+    appended as a new record.
 
     Args:
         register: Current register.
@@ -128,14 +130,9 @@ def with_idea_rows(
 
     Returns:
         The updated register.
-
-    Raises:
-        KeyError: An idea row has no record in ``register``.
     """
     by_id = {entry.idea_id: entry for entry in ideas.ideas}
-    missing = sorted(set(by_id) - {record.id for record in register.entries})
-    if missing:
-        raise KeyError(f"idea rows without a register record: {missing}")
+    known = {record.id for record in register.entries}
     entries = [
         record.model_copy(
             update={name: getattr(by_id[record.id], name) for name in _IDEA_FIELDS}
@@ -144,6 +141,14 @@ def with_idea_rows(
         else record
         for record in register.entries
     ]
+    entries.extend(
+        ExperimentRecord(
+            id=entry.idea_id,
+            **{name: getattr(entry, name) for name in _IDEA_FIELDS},
+        )
+        for entry in ideas.ideas
+        if entry.idea_id not in known
+    )
     return register.model_copy(update={"entries": entries})
 
 

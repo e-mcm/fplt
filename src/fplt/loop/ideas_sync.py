@@ -36,11 +36,14 @@ class SyncResult:
         applied: ``idea_id`` values whose status changed, in application order.
         skipped: ``idea_id`` values whose update was already applied (replay).
         rejected: Human-readable reports for invalid, unknown or malformed rows.
+        seeded: ``idea_id`` values added at ``proposed`` from a row's
+            ``entry`` seed (B4) before their status was applied.
     """
 
     applied: list[str] = field(default_factory=list[str])
     skipped: list[str] = field(default_factory=list[str])
     rejected: list[str] = field(default_factory=list[str])
+    seeded: list[str] = field(default_factory=list[str])
 
 
 def read_updates(path: Path) -> tuple[list[RegisterUpdate], list[str]]:
@@ -81,9 +84,23 @@ def apply_updates(
         The new register and a ``SyncResult``.
     """
     ideas = {entry.idea_id: entry for entry in register.ideas}
+    order = [entry.idea_id for entry in register.ideas]
     result = SyncResult()
     for update in updates:
         entry = ideas.get(update.idea_id)
+        if entry is None and update.entry is not None:
+            # B4: a spec run without a register entry seeds one at proposed.
+            entry = update.entry.model_copy(
+                update={
+                    "status": "proposed",
+                    "experiment_id": None,
+                    "decided_at": None,
+                    "reason": None,
+                }
+            )
+            ideas[update.idea_id] = entry
+            order.append(update.idea_id)
+            result.seeded.append(update.idea_id)
         if entry is None:
             result.rejected.append(f"unknown idea_id {update.idea_id!r}")
             continue
@@ -106,7 +123,7 @@ def apply_updates(
             }
         )
         result.applied.append(update.idea_id)
-    ordered = [ideas[entry.idea_id] for entry in register.ideas]
+    ordered = [ideas[idea_id] for idea_id in order]
     return register.model_copy(update={"ideas": ordered}), result
 
 
@@ -115,9 +132,9 @@ def sync_register(
 ) -> SyncResult:
     """Apply the jsonl at ``updates_path`` to the register file.
 
-    The file is rewritten only when at least one update applied (leading
-    ``#`` comment lines are preserved). Only idea rows change; written calls
-    on the same register (B2c) are kept as they are.
+    The file is rewritten only when an update applied or seeded an idea
+    (leading ``#`` comment lines are preserved). Only idea rows change; written
+    calls on the same register (B2c) are kept as they are.
 
     Args:
         updates_path: Local mirror of ``register_updates.jsonl``.
@@ -135,7 +152,7 @@ def sync_register(
     updates, errors = read_updates(updates_path)
     new, result = apply_updates(idea_register_view(full), updates)
     result.rejected.extend(errors)
-    if result.applied and not dry_run:
+    if (result.applied or result.seeded) and not dry_run:
         write_experiment_register(with_idea_rows(full, new), register_path)
     return result
 

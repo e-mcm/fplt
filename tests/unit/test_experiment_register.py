@@ -220,9 +220,16 @@ def test_with_idea_rows_updates_ideas_and_keeps_calls() -> None:
     assert [r.status for r in updated.entries] == ["revert", "queued", "keep"]
     assert updated.entries[0] == register.entries[0]
     assert updated.entries[2].written == register.entries[2].written
-    ghost = IdeaRegister(ideas=[ideas.ideas[0].model_copy(update={"idea_id": "z"})])
-    with pytest.raises(KeyError, match="'z'"):
-        with_idea_rows(register, ghost)
+    # A seeded idea row (B4) without a record is appended as a new record.
+    seeded = IdeaRegister(
+        ideas=[ideas.ideas[0].model_copy(update={"idea_id": "z", "status": "queued"})]
+    )
+    grown = with_idea_rows(register, seeded)
+    assert [r.id for r in grown.entries] == ["call", "idea", "both", "z"]
+    assert grown.entries[:3] == register.entries
+    new = grown.entries[3]
+    assert (new.spec, new.hypothesis, new.status) == ("i.yaml", "h", "queued")
+    assert new.written is None
 
 
 def test_write_round_trips_and_keeps_the_header(tmp_path: Path) -> None:
