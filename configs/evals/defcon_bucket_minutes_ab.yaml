@@ -67,5 +67,11 @@ gates:
     coverage_below_min: true
     mean_ppg_gate_fail: true
 
+# Pre-registered gate (model review B2): RMSE is the eval-protocol headline.
+# Default min_effect (0) and alpha (0.05). promote-eval and fplt exp run stage 2
+# then auto-decide keep / drop / inconclusive on paired per-GW RMSE.
+gate:
+  metric: rmse
+
 report:
   title: "Defcon rate λ from empirical bucket minutes (2025-26)"
