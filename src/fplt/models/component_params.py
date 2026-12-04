@@ -152,6 +152,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_defensive_contribution": True,
         "defcon_mode": "mean",
         "defcon_bucket_minutes": None,
+        "defcon_minutes_source": "fixed",
     },
     "other_match_conditioned": {
         "window": 10,
@@ -160,6 +161,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_defensive_contribution": True,
         "defcon_mode": "mean",
         "defcon_bucket_minutes": None,
+        "defcon_minutes_source": "fixed",
         "match_shrinkage": 20.0,
     },
     "other_priors": {},
@@ -370,6 +372,10 @@ class OtherPlayerParams(BaseModel):
     use_defensive_contribution: bool = True
     defcon_mode: Literal["mean", "rate"] = "mean"
     defcon_bucket_minutes: dict[str, float] | None = None
+    # ``empirical``: per position × bucket mean minutes of the PIT training
+    # appearances drive the rate model's λ; ``defcon_bucket_minutes`` (or the
+    # 0 / 45 / 75 defaults) is the fallback for an empty cell (model review A6).
+    defcon_minutes_source: Literal["fixed", "empirical"] = "fixed"
 
 
 class OtherMatchConditionedParams(OtherPlayerParams):
