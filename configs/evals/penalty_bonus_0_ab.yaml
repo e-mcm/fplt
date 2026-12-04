@@ -43,6 +43,10 @@ window:
     then 2026-27 GW11+ (snapshot penalties_order) once finished. Do not
     retune the dose on confirmation.
 
+# Stage-1 screen for `fplt exp run`: the involvement lever moves goal
+# probabilities, so screen on goal log loss, not the points PMF RPS.
+screen_metric: prediction/log_goal
+
 suites:
   prediction: true
   components: true

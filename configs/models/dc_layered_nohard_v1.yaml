@@ -1,0 +1,7 @@
+# A2c ablation: production dc_layered_v4 without the hard-XI draw
+# (hard_starters off). Eval-only arm of minutes_bench_ab.
+name: dc_layered_nohard_v1
+extends: dc_layered_v4
+overrides:
+  params:
+    hard_starters: false

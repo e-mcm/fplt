@@ -32,7 +32,7 @@ from fplt.store.builds import (
     hydrate_staged_from_build,
     load_build_manifest,
 )
-from tests.builders import build_league
+from tests.builders import build_league, uncollapsed_writes
 
 _BOOTSTRAP = {
     "teams": [
@@ -1536,12 +1536,14 @@ def test_ingest_raw_event_live_until_is_inclusive_upper_bound(tmp_path: Path) ->
         _write_event_live(raw, index=i)
     until = datetime(2024, 8, 11, 12, 0, tzinfo=UTC)
     store = DataStore(tmp_path)
-    count = ingest_raw(
-        store,
-        raw,
-        snapshots=[s for s in iter_snapshots(raw) if s.captured_at <= until],
-        event_live_until=until,
-    )
+    # Identical event_live payloads: keep every copy so the bound is visible.
+    with uncollapsed_writes():
+        count = ingest_raw(
+            store,
+            raw,
+            snapshots=[s for s in iter_snapshots(raw) if s.captured_at <= until],
+            event_live_until=until,
+        )
     assert count == 4  # 2 bootstraps + 2 event_live; capture 2 is ignored
     assert store.read("player_fixture_stats").height == 2
 

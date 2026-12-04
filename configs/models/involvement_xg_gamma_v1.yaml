@@ -1,0 +1,13 @@
+# A3b (model review 2026-12-04): involvement_xg_v1 rates plus per-player
+# Gamma rate uncertainty (shape from effective minutes). Eval-only.
+name: involvement_xg_gamma_v1
+kind: involvement_xg_gamma
+params:
+  window: 10
+  shrinkage: 5
+  penalty_bonus: 0.3
+  xg_blend: 0.7
+  rate_shape_scale: 1.0
+  rate_min_shape: 1.0
+refit: every_gw
+seed: 0

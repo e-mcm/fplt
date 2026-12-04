@@ -114,9 +114,30 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
             "predicted_lineups",
         }
     ),
+    "bench_minutes": frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "gameweeks",
+            "player_injuries",
+            "competition_fixtures",
+            "predicted_lineups",
+        }
+    ),
     # Wrapper (A2b): its base minutes component adds its own tables.
     "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
     "involvement_xg": frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "understat_player_matches",
+        }
+    ),
+    "involvement_xg_gamma": frozenset(
         {
             "players",
             "fixtures",

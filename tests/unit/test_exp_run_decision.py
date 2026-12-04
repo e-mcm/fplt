@@ -10,11 +10,21 @@ import polars as pl
 import pytest
 
 from fplt.backtest import decision_scorer
-from fplt.backtest.component_experiment import resolve_arm_models
+from fplt.backtest.component_experiment import (
+    CachedFitPredictor,
+    FitCacheAddress,
+    cached_fit_predictor,
+    resolve_arm_models,
+)
 from fplt.backtest.exp_run import ExpRunResult, decide_and_summarise, run_experiment
+from fplt.data.pit import PITData
+from fplt.data.store import DataStore
+from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
+from fplt.models.composite import CompositePredictor
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
-from fplt.store.experiments import experiment_dir
+from fplt.store.experiments import experiment_dir, load_experiment_manifest
+from fplt.types import GWKey
 from tests.unit.test_exp_run import _league, _write_eval
 
 
@@ -152,3 +162,102 @@ def test_no_survivors_simulates_nothing_and_writes_no_per_unit(
     assert sim.calls == []
     results = experiment_dir(data_dir, result.experiment_id) / "results"
     assert not (results / "per_unit.parquet").exists()
+
+
+class _ModelSpy(_Sim):
+    """``_Sim`` that also records the ``model`` stage 2 passes per arm."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.models: dict[str, object] = {}
+
+    def __call__(
+        self,
+        data_dir: Path,
+        spec: ModelSpec,
+        season: str,
+        from_gw: int,
+        to_gw: int,
+        horizon: int,
+        **kw: Any,
+    ) -> pl.DataFrame:
+        self.models[spec.name] = kw.get("model")
+        return super().__call__(data_dir, spec, season, from_gw, to_gw, horizon)
+
+
+def test_stage2_passes_cached_fit_predictors(
+    stage1: tuple[Path, ExpRunResult], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B6c: decide_and_summarise wires the stage-1 cache address into stage 2."""
+    data_dir, result = stage1
+    spy = _ModelSpy()
+    monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", spy)
+    assert decide_and_summarise(data_dir, _with_survivor(result)) is not None
+    assert set(spy.models) == {"dc_layered_v2", "dc_layered_v4"}
+    for model in spy.models.values():
+        assert isinstance(model, CachedFitPredictor)
+
+
+def test_stage2_fit_reuses_every_stage1_component_fit(
+    stage1: tuple[Path, ExpRunResult],
+) -> None:
+    """B6c: fitting stage 2's control at a stage-1 deadline is all cache hits."""
+    data_dir, result = stage1
+    manifest = load_experiment_manifest(data_dir, result.experiment_id)
+    address = FitCacheAddress.from_manifest(manifest)
+    assert address.build_id == "build_decide"
+    control = result.arm_models["control"]
+    production = control.model_copy(update={"params": {**control.params, "n_sims": 80}})
+    model = cached_fit_predictor(production, data_dir=data_dir, address=address)
+    assert model is not None
+    view = PITData(DataStore(data_dir)).view(GWKey("2024-25", 1))
+    model.fit(view)
+    assert sum(model.cache.misses.values()) == 0
+    assert set(model.cache.hits) == set(LAYERED_COMPONENT_SLOTS)
+    # Same predictions as a fresh fit (fits are deterministic; n_sims equal).
+    fresh = CompositePredictor(production)
+    fresh.fit(view)
+    horizon = [GWKey("2024-25", 1)]
+    assert model.predict(view, horizon).equals(fresh.predict(view, horizon))
+
+
+def test_cached_fit_predictor_scope_and_delegation(
+    stage1: tuple[Path, ExpRunResult], tmp_path: Path
+) -> None:
+    data_dir, result = stage1
+    address = FitCacheAddress(code_sha="x", lockfile_hash="b" * 64, build_id="other")
+    plain = ModelSpec(name="rm", kind="rolling_mean", params={})
+    assert cached_fit_predictor(plain, data_dir=data_dir, address=address) is None
+    control = result.arm_models["control"]
+    partial = control.model_copy(
+        update={"components": {"score": control.components["score"]}}
+    )
+    assert cached_fit_predictor(partial, data_dir=data_dir, address=address) is None
+    model = cached_fit_predictor(control, data_dir=data_dir, address=address)
+    assert model is not None
+    view = PITData(DataStore(data_dir)).view(GWKey("2024-25", 1))
+    model.fit(view)
+    # A different address misses, fits, and is cached for the next run.
+    assert sum(model.cache.misses.values()) == len(LAYERED_COMPONENT_SLOTS)
+    again = cached_fit_predictor(control, data_dir=data_dir, address=address)
+    assert again is not None
+    again.fit(view)
+    assert sum(again.cache.hits.values()) == len(LAYERED_COMPONENT_SLOTS)
+    dest = tmp_path / "artifact"
+    model.save(dest)
+    loaded = CachedFitPredictor.load(dest, control)
+    assert isinstance(loaded, CompositePredictor)
+
+
+def test_fit_cache_address_defaults_build_to_local(
+    stage1: tuple[Path, ExpRunResult],
+) -> None:
+    data_dir, result = stage1
+    manifest = load_experiment_manifest(data_dir, result.experiment_id)
+    unpinned = manifest.model_copy(update={"build_id": None})
+    address = FitCacheAddress.from_manifest(unpinned)
+    assert address == FitCacheAddress(
+        code_sha=manifest.code_sha,
+        lockfile_hash=manifest.lockfile_hash,
+        build_id="local",
+    )

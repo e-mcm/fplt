@@ -1,7 +1,10 @@
 """Synthetic staged seasons for contract tests. No network and no real FPL dumps."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import polars as pl
 
@@ -12,6 +15,18 @@ _DEADLINE_GW1 = datetime(2024, 8, 16, 17, tzinfo=UTC)
 _KICKOFF_GW1 = datetime(2024, 8, 17, 14, tzinfo=UTC)
 _DEADLINE_GW2 = datetime(2024, 8, 23, 17, tzinfo=UTC)
 _KICKOFF_GW2 = datetime(2024, 8, 24, 14, tzinfo=UTC)
+
+
+@contextmanager
+def uncollapsed_writes() -> Iterator[None]:
+    """Write staged tables as pre-D2 staging did (no collapse of unchanged copies).
+
+    Curated builds before ``STAGING_VERSION`` 3 still hold restaged
+    ``player_fixture_stats`` copies (#609), and readers plus the store audit
+    must keep handling them; tests that model that history write inside this.
+    """
+    with patch.dict("fplt.data.store.COLLAPSE_UNCHANGED_KEYS", {}, clear=True):
+        yield
 
 
 def _utc(frame: pl.DataFrame) -> pl.DataFrame:
@@ -327,21 +342,19 @@ def add_recaptured_history(
     rows = [(gw, start + timedelta(days=7 * gw + 1)) for gw in range(1, 7)]
     rows += [(gw, start + timedelta(days=60)) for gw in range(1, 7)]
     rows += [(6, start + timedelta(days=61, minutes=15 * i)) for i in range(5)]
-    root.write(
-        "player_fixture_stats",
-        _utc(
-            pl.DataFrame(
-                {
-                    "season": [season] * len(rows),
-                    "gw": [gw for gw, _ in rows],
-                    "player_key": [player_key] * len(rows),
-                    "fixture_id": [500 + gw for gw, _ in rows],
-                    "minutes": [90] * len(rows),
-                    "total_points": [gw for gw, _ in rows],
-                    "available_at": [at for _, at in rows],
-                    "source": ["fpl_api"] * len(rows),
-                }
-            )
-        ),
+    frame = pl.DataFrame(
+        {
+            "season": [season] * len(rows),
+            "gw": [gw for gw, _ in rows],
+            "player_key": [player_key] * len(rows),
+            "fixture_id": [500 + gw for gw, _ in rows],
+            "minutes": [90] * len(rows),
+            "total_points": [gw for gw, _ in rows],
+            "available_at": [at for _, at in rows],
+            "source": ["fpl_api"] * len(rows),
+        }
     )
+    # Pre-D2 history: staging now collapses these copies at write.
+    with uncollapsed_writes():
+        root.write("player_fixture_stats", _utc(frame))
     return root
