@@ -79,6 +79,18 @@ jobs:
           mkdir -p "$FPLT_DATA_DIR"
           uv run fplt data curate --source bucket 2>&1 | tee -a "$RUNNER_TEMP/console.log"
 
+      # Store audit (#609): warn rows become ::warning annotations; a fail
+      # posts ntfy and fails the job. The build and pointer are already
+      # published, so a failing audit never blocks curation.
+      - name: Data audit
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_NTFY_URL: ${{ secrets.NTFY_URL }}
+          FPLT_LOG_FORMAT: text
+        run: |
+          set -euo pipefail
+          uv run fplt data audit --notify 2>&1 | tee -a "$RUNNER_TEMP/console.log"
+
       # Summary + ::error annotations from timing artifacts and the tee'd console
       # (fplt.automation.ci_report). Never fails the job.
       - name: Job report
