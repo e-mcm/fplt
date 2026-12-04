@@ -501,7 +501,29 @@ def compare_prediction_frames(
     except AssertionError:
         pass
 
-    joined = left.join(right, on=list(_KEY_COLS), how="inner", suffix="_t")
+    keys = list(_KEY_COLS)
+    # Cast keys to text: arms built on different lockfiles may differ in int width.
+    left_keys = left.select(pl.col(keys).cast(pl.Utf8))
+    right_keys = right.select(pl.col(keys).cast(pl.Utf8))
+    if not left_keys.equals(right_keys):
+        # Same row count but different (or duplicated) player-fixture keys:
+        # the inner join below would drop or double rows and an all-zero diff
+        # would wrongly read as identical (test_compare_prediction_frames_key_mismatch).
+        matched = left_keys.join(right_keys, on=keys, how="semi")
+        return EquivalenceDiff(
+            identical=False,
+            n_rows=matched.height,
+            n_beyond_tolerance=left.height - matched.height,
+            max_abs_diff=None,
+            top_offenders=[
+                {
+                    "reason": "key_mismatch",
+                    "control_rows": left.height,
+                    "matched_rows": matched.height,
+                }
+            ],
+        )
+    joined = left.join(right, on=keys, how="inner", suffix="_t")
     beyond = 0
     max_diff = 0.0
     offenders: list[dict[str, Any]] = []

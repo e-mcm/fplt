@@ -1,7 +1,8 @@
 name: experiment
 
 # Loop 7 (#447, docs/proposals/experiment-loop.md §5): run one experiment spec.
-# Pull the latest curated build (read-only from fplt-data), `fplt exp run`, then
+# Validate the spec (config only), pull the latest curated build (read-only
+# from fplt-data), `fplt exp run`, then
 # `fplt exp publish` (library: push to fplt-lab ONLY, weekly budget ledger,
 # idea-register update log, ntfy one-liner). Logic lives in fplt.loop.runner.
 # Never builds fplt-mc (locked wheel only), never writes fplt-data, never
@@ -65,6 +66,14 @@ jobs:
 
       - name: Install Python deps (locked fplt-mc wheel, never built)
         run: uv sync --frozen
+
+      # B6d: a broken spec fails here in seconds, before the data pull.
+      - name: Validate spec (config only, no data)
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: |
+          set -euo pipefail
+          uv run fplt exp run "$SPEC" --validate-only 2>&1 | tee -a "$RUNNER_TEMP/console.log"
 
       - name: Install rclone (pinned static binary, cached)
         uses: ./.github/actions/install-rclone

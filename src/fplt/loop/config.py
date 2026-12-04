@@ -28,6 +28,9 @@ class LoopConfig(BaseModel):
     oracle_share_metric: str = "mse_mean"
     stage1_n_sims: int | None = Field(default=2000, ge=1)
     stage1_min_gws: int = Field(default=8, ge=2)
+    inert_xpts_abs: float = Field(default=1.0e-6, ge=0.0)
+    inert_prob_abs: float = Field(default=1.0e-9, ge=0.0)
+    inert_precheck_gws: int = Field(default=3, ge=0)
 
     @field_validator("oracle_share_metric")
     @classmethod

@@ -114,6 +114,8 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
             "predicted_lineups",
         }
     ),
+    # Wrapper (A2b): its base minutes component adds its own tables.
+    "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
     "involvement_xg": frozenset(
         {
             "players",
@@ -136,6 +138,9 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
         {"players", "fixtures", "player_fixture_stats", "player_status"}
     ),
     "forecast_combine": frozenset({"players", "fixtures"}),
+    # Labels (total_points) and team λ; the layered member and features add
+    # their own inputs through the component / feature walk.
+    "stacked_gbm": frozenset({"players", "fixtures", "player_fixture_stats"}),
 }
 # Mean-anchored layered model reads what dc_layered reads; its anchor
 # component's feature inputs come in through the recursive component walk.

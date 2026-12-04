@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from fplt.backtest.compare import CompareResult, CompareRun
 from fplt.backtest.component_eval import ComponentEvalResult
 from fplt.backtest.equivalence import EquivalenceDiff, LockfileDiff
+from fplt.backtest.inert import InertSpec
 from fplt.backtest.intervals import McsResult, PairedInterval, SpaResult
 from fplt.backtest.promote_eval import (
     CoverageResult,
@@ -1139,7 +1140,14 @@ def test_preflight_multi_lever_without_allow(tmp_path: Path) -> None:
 
 def test_execute_coverage_drop_writes_recommendation(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
-    spec = load_eval_spec("pens_order_involvement_ab")
+    loaded = load_eval_spec("pens_order_involvement_ab")
+    # Coverage 0 is ``inert`` by default (test_inert_wiring.py); with the inert
+    # abort off, a coverage miss is the coverage drop gate.
+    spec = loaded.model_copy(
+        update={
+            "gates": loaded.gates.model_copy(update={"inert": InertSpec(enabled=False)})
+        }
+    )
     out = tmp_path / "out"
     with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
         result = execute_promote_eval(
@@ -1366,7 +1374,7 @@ def test_cli_promote_eval_execute_coverage_drop(
             )
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "**drop**" in out
+    assert "**inert**" in out  # coverage 0: the lever cannot move anything
     get_settings.cache_clear()
 
 

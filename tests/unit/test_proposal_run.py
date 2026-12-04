@@ -25,6 +25,7 @@ from fplt.loop.proposal_run import (
     run_proposal_experiment,
     stage1_screen_metric,
     stage2_skip_reason,
+    validate_proposal_ref,
 )
 from fplt.schemas.experiment_results import ArmMetricsSchema
 from fplt.schemas.loop_ideas import ProposalSpec
@@ -491,3 +492,29 @@ def test_cli_skips_stage2_without_stage2_measure_and_publish_works(
     assert len(sent) == 1
     body = sent[0].data.decode()
     assert body != line  # the rendered summary, not the one-line fallback
+
+
+def test_validate_proposal_ref_config_only(tmp_path: Path) -> None:
+    """B6d: a proposal validates without a data dir; bad ones raise."""
+    path = _write(tmp_path / "props", _payload(), "ok")
+    assert validate_proposal_ref(str(path)) == "minutes"
+    bad = _write(
+        tmp_path / "props",
+        _payload(intervention={"patch": {"planner.horizon": 5}}),
+        "bad",
+    )
+    with pytest.raises(ValueError, match="#494"):
+        validate_proposal_ref(str(bad))
+
+
+def test_cli_exp_run_validate_only_proposal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data_dir = tmp_path / "never_created"
+    monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    path = _write(tmp_path / "props", _payload(), "cli-validate")
+    main(["exp", "run", str(path), "--validate-only"])
+    assert "kind=proposal slot=minutes" in capsys.readouterr().out
+    assert not data_dir.exists()

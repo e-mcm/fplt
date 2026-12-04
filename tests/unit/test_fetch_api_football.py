@@ -105,14 +105,34 @@ def test_capture_writes_from_mock_http(tmp_path: Path) -> None:
     assert result.path.exists()
 
 
-def test_main_exits_without_key(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_main_without_key_records_skipped_no_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Regression: a missing secret soft-skipped as healthy, so nobody noticed."""
     from scripts import fetch_api_football as mod
 
     for name in ("FPLT_API_FOOTBALL_KEY", "API_FOOTBALL_KEY", "APISPORTS_KEY"):
         monkeypatch.delenv(name, raising=False)
-    assert mod.main(["--out", str(tmp_path), "--season", "2024-25"]) == 2
+    output = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    status_dir = tmp_path / "status"
+    argv = ["--out", str(tmp_path), "--season", "2024-25"]
+    argv += ["--status-dir", str(status_dir)]
+    assert mod.main(argv) == 0  # green job: no ntfy spam every 6h
+    state = json.loads(
+        (status_dir / "api_football_unavailable.json").read_text(encoding="utf-8")
+    )
+    assert state["status"] == "skipped_no_credentials"
+    assert "API_FOOTBALL_KEY" in state["last_reason"]
+    text = output.read_text(encoding="utf-8")
+    assert "source_ok=false" in text  # heartbeat suppressed
+    assert "credentials_alert=true" in text  # first skip alerts
+    assert "::warning::" in capsys.readouterr().out
+    output.write_text("", encoding="utf-8")
+    assert mod.main(argv) == 0
+    assert "credentials_alert=false" in output.read_text(encoding="utf-8")
 
 
 def test_main_unavailable_http_warns_and_counts(
