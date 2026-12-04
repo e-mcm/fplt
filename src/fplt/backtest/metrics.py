@@ -177,6 +177,54 @@ def top_decile_calibration_gap(
     return abs(mean_p - mean_y)
 
 
+def event_score_rows(frame: pl.DataFrame) -> list[dict[str, object]]:
+    """Brier and log scores per binary event, as ``summarise`` defines them.
+
+    ``frame`` is ledger-shaped (``p_*`` probability columns plus
+    ``actual_minutes`` / ``actual_goals`` / ``actual_assists`` / ``actual_cs`` /
+    ``actual_pts``). Events whose probability column is missing or has no
+    usable rows are omitted. Used by the stage-1 component experiment so a
+    slot lever can screen on the target it moves (e.g. ``log_goal`` for an
+    involvement lever).
+
+    Args:
+        frame: Scored prediction rows (one deadline or pooled).
+
+    Returns:
+        ``{"metric": "brier_<event>" | "log_<event>", "value": float, "n": int}``
+        rows, Brier before log for each event.
+    """
+    scored = _with_outcomes(frame.filter(pl.col("actual_pts").is_not_null()))
+    rows: list[dict[str, object]] = []
+    if scored.is_empty():
+        return rows
+    for event, p_col, y_col in _EVENT_SPECS:
+        if p_col not in scored.columns:
+            continue
+        usable = scored.filter(
+            pl.col(p_col).is_not_null() & pl.col(y_col).is_not_null()
+        )
+        if usable.is_empty():
+            continue
+        probs = usable[p_col].cast(pl.Float64)
+        outcomes = usable[y_col].cast(pl.Float64)
+        rows.append(
+            {
+                "metric": f"brier_{event}",
+                "value": _brier(probs, outcomes),
+                "n": usable.height,
+            }
+        )
+        rows.append(
+            {
+                "metric": f"log_{event}",
+                "value": _log_score(probs, outcomes),
+                "n": usable.height,
+            }
+        )
+    return rows
+
+
 def format_calibration_markdown(calibration: pl.DataFrame, *, limit: int = 40) -> str:
     """Render a short markdown table of calibration rows for reports."""
     if calibration.is_empty():
@@ -520,6 +568,7 @@ def _empty_calibration() -> pl.DataFrame:
 
 __all__ = [
     "calibration_tables",
+    "event_score_rows",
     "format_calibration_markdown",
     "overall_summary",
     "summarise",
