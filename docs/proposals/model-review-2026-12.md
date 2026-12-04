@@ -153,6 +153,29 @@ Order is by expected impact on the points the optimiser sees.
 - DEF mean is 1.06 predicted vs 1.23 actual. This season adds defensive contributions, and the defcon `rate` model failed confirmation (A0).
 - **Experiment:** run `fplt other-measure` sliced to DEF to split appearance, CS, defcon and bonus residuals. Then re-run `defcon_rate_ab` on 2024-25 vs 2025-26 with the confirm protocol, including the `mean` arm.
 
+**Findings (2026-12-04):**
+
+- **The DEF gap is defcon.** Production (`dc_layered_v4_native`), 2025-26 walk-forward H=1, all scored DEF rows: xPts 1.062 vs actual 1.231, a gap of 0.169. The other components are calibrated (predicted / actual): `p_played` 0.396 / 0.405, `p_60` 0.310 / 0.310, `p_cs` 0.082 / 0.084, goal 0.012 / 0.013, assist 0.022 / 0.023. Realised defcon points per DEF row are 0.169, the whole gap. MID: gap 0.061, realised defcon 0.088.
+- **The defcon prediction is low, worst for the best defcon defenders.** `other-measure`, GW1–10: DEF predicted other-points 0.060 vs actual 0.170. Top-quartile defcon DEFs: 0.37 predicted vs 1.25 actual defcon points per 60+ game.
+- **Cold start, verified in code.** `OtherPlayer._fit_defcon_rates` skips every season whose rules award no DC (`src/fplt/models/components/other/player.py:223`, `if not rules.defensive_contributions: continue`). `configs/scoring/2024-25.yaml:31` has `defensive_contributions: []`, so only 2025-26+ rows feed the rate. The older rows carry nothing anyway: staged CBIT, tackles and recoveries are 0 for every 2021-22 to 2024-25 row in the mirror, because the vaastav adapter maps missing columns to 0 (`src/fplt/data/vaastav.py:610–615`, `_as_int` default 0). In a 2025-26 backtest the rate is therefore fitted only on GW1..k−1 of the same season. At GW1 there is no award rule at all, so the DC channel is exactly 0 (`player.py:234`, `257–259`). This does **not** apply live in 2026-27, where 2025-26 history is in the window, so the 2025-26 backtest overstates the live gap.
+- **A larger cause than the cold start: the minutes representative.** `_with_rate_defcon` turns a bucket into minutes with `defcon_bucket_minutes`, defaulting to **75** for `60+` (`defcon_rate.py:21–25`; `other_player_defcon_rate_v1.yaml` keeps the default). 2025-26 DEF appearances of 60+ minutes average **87.5** minutes (MID 83.2, FWD 81.1). The `1-59` representative of 45 compares with an actual 21.9. With a threshold of 10 actions, the Poisson tail is steep in λ. An oracle check gives full-season in-sample per-90 rates to 2025-26 DEFs with ≥ 10 games of 60+ minutes (123 players):
+
+  | Slice | Realised P(award \| 60+) | Poisson, oracle rate, 75 min | Poisson, oracle rate, actual min |
+  |---|---:|---:|---:|
+  | All DEF (n = 123) | 0.264 | 0.144 | 0.247 |
+  | Top quartile by award rate (n = 31) | 0.540 | 0.320 | 0.503 |
+  | MID, threshold 12 (n = 137) | 0.171 | 0.095 | 0.155 |
+
+  Even with a perfect rate, 75 minutes halves P(award). Actual minutes recover most of it. The remainder fits over-dispersion (DEF action var / mean ≈ 1.4 per 60+ game vs 1 for Poisson).
+- **The planned 2024-25 window cannot test defcon.** 2024-25 awards no DC, so `defcon_rate_ab` arms are identical there for the DC channel. Run defcon A/Bs on 2025-26 (disjoint GW halves) and 2026-27.
+
+**Follow-up experiments (in order):**
+
+1. **Bucket minutes (cheap, one lever):** an `other_player` fork with `defcon_bucket_minutes: {"0": 0, "1-59": 22, "60+": 87}` (2025-26 DEF means; or per position), evaluated against `dc_layered_v4` on 2025-26 GW1–19 / GW20–38 with the DEF and MID `other-measure` slices. Better: drive λ from the minutes component's expected minutes within the bucket rather than a constant.
+2. **Measure the non-cold-start regime:** the same DEF `other-measure` and `defcon_rate_ab` (with the `mean` arm) on 2026-27 GW1–13. The mirror has 2026-27 CBIT, and the 2025-26 history is in the window.
+3. **Prior for the first DC season:** a position-level (or player-level, carried by `player_key`) prior rate when the train window has no DC season, e.g. 2025-26 position rates fixed in config for 2025-26-only backtests. Or reconstruct pre-2025-26 CBIT / tackles from an external per-match source with PIT `available_at` (not in staged data today; FPL / vaastav never published them).
+4. **Dispersion:** if 1–3 leave a top-quartile gap, swap Poisson for a negative binomial with a per-position dispersion.
+
 ## B. Framework changes for easier hypothesising and testing
 
 ### B1. Prove the evaluated model is the deployed model
