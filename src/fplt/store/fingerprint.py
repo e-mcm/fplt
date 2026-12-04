@@ -102,6 +102,18 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
             "predicted_lineups",
         }
     ),
+    "empirical_minutes_v3": frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "gameweeks",
+            "player_injuries",
+            "competition_fixtures",
+            "predicted_lineups",
+        }
+    ),
     "involvement_xg": frozenset(
         {
             "players",

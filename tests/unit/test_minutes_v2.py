@@ -648,3 +648,97 @@ def test_predict_runs_with_competition_fixtures(tmp_path: Path) -> None:
     dist = _predict(store, pl.DataFrame({"player_key": [1], "fixture_id": [8]}))
     assert dist.pmf.shape[0] == 1
     assert dist.pmf.sum() == pytest.approx(1.0)
+
+
+def _rotation_stats() -> list[tuple[int, str, int, int, int, int]]:
+    """Six players with GW-dependent start / minutes patterns over GW1–7."""
+    rows: list[tuple[int, str, int, int, int, int]] = []
+    for player in range(1, 7):
+        for gw in range(1, 8):
+            starts = int((gw + player) % 3 != 0)
+            minutes = (90 - 10 * ((gw * player) % 4)) if starts else (gw % 2) * 25
+            rows.append((player, "MID", 1, gw, minutes, starts))
+    return rows
+
+
+def _recapture(store: DataStore) -> DataStore:
+    """Copy every stats row at one later stamp, like a live full recapture."""
+    copies = store.read("player_fixture_stats").with_columns(
+        pl.lit(_kick(7) + timedelta(days=2))
+        .cast(pl.Datetime("us", "UTC"))
+        .alias("available_at")
+    )
+    store.write("player_fixture_stats", copies)
+    return store
+
+
+def _fit(cls: type[EmpiricalMinutesV2], kind: str, store: DataStore):
+    spec = _spec().model_copy(update={"kind": kind, "name": kind})
+    model = cls(spec)
+    model.fit(PITData(store).view(GWKey(_SEASON, 8)))
+    return model
+
+
+def test_v3_logistic_fit_is_unchanged_by_recapture(tmp_path: Path) -> None:
+    """#609: v2 trains on tied capture stamps; v3 uses match order."""
+    from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV3
+
+    status = {p: ("a", 100.0) for p in range(1, 7)}
+    once = _store(tmp_path / "once", stats=_rotation_stats(), status=status)
+    again = _recapture(
+        _store(tmp_path / "again", stats=_rotation_stats(), status=status)
+    )
+    v2_once = _fit(EmpiricalMinutesV2, "empirical_minutes_v2", once)
+    v3_once = _fit(EmpiricalMinutesV3, "empirical_minutes_v3", once)
+    v3_again = _fit(EmpiricalMinutesV3, "empirical_minutes_v3", again)
+    for beta in ("_start_beta", "_long_beta"):
+        # Staged once: v3 is v2 exactly.
+        np.testing.assert_array_equal(getattr(v3_once, beta), getattr(v2_once, beta))
+        # Recaptured: v3 still trains in match order.
+        np.testing.assert_array_equal(getattr(v3_again, beta), getattr(v2_once, beta))
+    keys = pl.DataFrame({"player_key": list(range(1, 7)), "fixture_id": [8] * 6})
+    view = PITData(again).view(GWKey(_SEASON, 8))
+    np.testing.assert_array_equal(
+        v3_again.predict(view, keys).pmf,
+        v2_once.predict(PITData(once).view(GWKey(_SEASON, 8)), keys).pmf,
+    )
+
+
+def test_v3_registers_with_v2_params_and_handles_empty_history(
+    tmp_path: Path,
+) -> None:
+    from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV3
+
+    assert get_component("empirical_minutes_v3") is EmpiricalMinutesV3
+    empty = _store(tmp_path, stats=[], status={}, extra_players=[(1, "MID", 1)])
+    model = _fit(EmpiricalMinutesV3, "empirical_minutes_v3", empty)
+    dist = model.predict(
+        PITData(empty).view(GWKey(_SEASON, 8)),
+        pl.DataFrame({"player_key": [1], "fixture_id": [8]}),
+    )
+    assert dist.pmf.sum() == pytest.approx(1.0)
+    fork = load_model_specs()["dc_layered_minutes_order_v1"].components["minutes"]
+    prod = load_model_specs()["dc_layered_v4"].components["minutes"]
+    assert fork.kind == "empirical_minutes_v3"
+    assert fork.params == prod.params
+
+
+def test_training_rows_order_by_first_seen_fixes_tied_stamps(tmp_path: Path) -> None:
+    """#609: tied ``available_at`` leaves v2's training rows in input order."""
+    from fplt.data.appearances import unique_appearances
+    from fplt.models.components.minutes.empirical_v2 import _training_rows
+
+    status = {p: ("a", 100.0) for p in range(1, 7)}
+    store = _store(tmp_path, stats=_rotation_stats(), status=status)
+    view = PITData(store).view(GWKey(_SEASON, 8))
+    staged = unique_appearances(view.table("player_fixture_stats").collect())
+    # Recaptured: every copy carries one stamp; rows arrive newest GW first.
+    tied = staged.with_columns(pl.col("available_at").max().alias("available_at")).sort(
+        "gw", descending=True
+    )
+    windows = (3, 5, 10)
+    truth = _training_rows(view, staged, windows)
+    v2 = _training_rows(view, tied, windows)
+    v3 = _training_rows(view, tied, windows, order_by="first_seen_at")
+    assert v3.equals(truth)
+    assert not v2.equals(truth)
