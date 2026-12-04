@@ -14,7 +14,10 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.request import Request
+
+import yaml
 
 from fplt.automation.notify import notify
 from fplt.automation.runbook import OPS_03_WORKFLOW_FAILURE
@@ -23,6 +26,7 @@ from fplt.loop.exp_delivery import DEFAULT_EXPIRE, send_summary
 from fplt.loop.ideas import load_idea_register
 from fplt.loop.ideas_sync import read_updates
 from fplt.schemas.loop_budget import BudgetLedger, BudgetRun
+from fplt.schemas.loop_ideas import IdeaEntry
 from fplt.schemas.manifests import ExperimentVerdict
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
 
@@ -63,6 +67,28 @@ def week_minutes(ledger: BudgetLedger, now: datetime) -> float:
     return sum(r.minutes for r in ledger.weeks.get(iso_week_key(now), []))
 
 
+def pull_status(data_dir: Path, lab: Remote) -> Path:
+    """Mirror ``status/experiments/`` from ``fplt-lab`` (read-only).
+
+    Args:
+        data_dir: Local data root.
+        lab: The ``fplt-lab`` remote.
+
+    Returns:
+        The local status folder (created even when the lab has none yet).
+
+    Raises:
+        ValueError: ``lab`` is not a lab-kind remote.
+    """
+    if lab.kind != "lab":
+        raise ValueError(f"experiment status lives in the lab bucket; got {lab.kind!r}")
+    status_dir = data_dir / STATUS_PREFIX
+    if lsf(lab, STATUS_PREFIX):
+        pull(lab, STATUS_PREFIX, status_dir)
+    status_dir.mkdir(parents=True, exist_ok=True)
+    return status_dir
+
+
 def verdict_status(overall: str | None) -> str:
     """Map a verdict label to an idea-register status (unknown → inconclusive)."""
     if overall in _VERDICT_STATUSES:
@@ -77,7 +103,7 @@ def register_update_row(
     when: datetime,
     *,
     register_path: Path | None = None,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Build one ``register_updates.jsonl`` row, or ``None`` if no idea has ``spec``.
 
     Args:
@@ -89,8 +115,11 @@ def register_update_row(
         register_path: Idea register override (default: the repo register).
 
     Returns:
-        Row with ``idea_id`` / ``status`` / ``experiment_id`` / ``decided_at``,
-        or ``None`` when the register has no entry for ``spec``.
+        Row with ``idea_id`` / ``status`` / ``experiment_id`` / ``decided_at``.
+        When the register has no entry for ``spec``, the row also carries an
+        ``entry`` seed built from the spec (``seed_idea_entry``, B4) so the
+        verdict still reaches the register; ``None`` only when the spec
+        cannot be read either.
     """
     stem = Path(spec).stem
     for idea in load_idea_register(register_path).ideas:
@@ -101,8 +130,64 @@ def register_update_row(
                 "experiment_id": experiment_id,
                 "decided_at": when.isoformat(),
             }
-    logger.warning("no idea-register entry for spec %s; skipping update", spec)
-    return None
+    seed = seed_idea_entry(spec)
+    if seed is None:
+        logger.warning("no idea-register entry for spec %s; skipping update", spec)
+        return None
+    logger.info("idea register: seeding %s from spec %s", seed.idea_id, spec)
+    return {
+        "idea_id": seed.idea_id,
+        "status": verdict_status(overall),
+        "experiment_id": experiment_id,
+        "decided_at": when.isoformat(),
+        "entry": seed.model_dump(mode="json"),
+    }
+
+
+def seed_idea_entry(spec: str) -> IdeaEntry | None:
+    """Build a register entry for a spec that ran without one (B4).
+
+    Experiment runs logged "no idea-register entry for spec ...; skipping
+    update" for every EvalSpec and for proposals whose entry was never
+    appended, so verdicts never reached the register. The seed uses the
+    spec's own fields: a proposal's ``hypothesis`` / ``gap_ids`` / ``base``,
+    or an EvalSpec's ``question`` with its control as the base.
+
+    Args:
+        spec: Spec path or EvalSpec stem the runner executed.
+
+    Returns:
+        ``IdeaEntry`` at ``proposed`` keyed by the spec stem, or ``None`` when
+        the spec cannot be loaded as a proposal or an EvalSpec.
+    """
+    from fplt.loop.ideas import load_proposal_spec
+    from fplt.store.experiment_submit import load_eval_ref
+
+    path = Path(spec)
+    if path.is_file():
+        try:
+            proposal = load_proposal_spec(path)
+        except (FileNotFoundError, ValueError):
+            proposal = None
+        if proposal is not None:
+            return IdeaEntry(
+                idea_id=path.stem,
+                hypothesis=proposal.hypothesis,
+                gap_ids=list(proposal.gap_ids),
+                spec=spec,
+                base=proposal.base,
+            )
+    try:
+        evalspec = load_eval_ref(spec)
+    except (FileNotFoundError, ValueError, KeyError, yaml.YAMLError):
+        # An unreadable spec must not break publishing a finished experiment.
+        return None
+    return IdeaEntry(
+        idea_id=path.stem,
+        hypothesis=evalspec.question,
+        spec=spec,
+        base=evalspec.control,
+    )
 
 
 def current_idea_status(
@@ -130,8 +215,8 @@ def current_idea_status(
 
 
 def lifecycle_rows(
-    verdict_row: dict[str, str], current_status: str
-) -> list[dict[str, str]]:
+    verdict_row: dict[str, Any], current_status: str
+) -> list[dict[str, Any]]:
     """Expand a verdict row into the legal sequence from ``current_status``.
 
     ``STATUS_TRANSITIONS`` rejects a verdict for an idea still at ``proposed`` or
@@ -155,7 +240,7 @@ def lifecycle_rows(
     )
     steps = _PRE_VERDICT_STATUSES[start:]
     decided = datetime.fromisoformat(verdict_row["decided_at"])
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
     for offset, status in enumerate(steps, start=-len(steps)):
         rows.append(
             {
