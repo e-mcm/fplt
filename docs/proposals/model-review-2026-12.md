@@ -25,7 +25,7 @@ Everything in A and B was built or measured on 2026-12-04. Production is unchang
 | A3b | Per-sim Gamma rate uncertainty (#643), `rate_uncertainty_ab`. | Every metric slightly better (log_goal 0.1218 → 0.1209, PIT 80% 0.787 → 0.798), none significant: stage 1 revert. |
 | A4 | Penalty dose specs re-run after the screen fix (#640). | Bonus 0 best on every goal metric (log_goal 0.1209 → 0.1198, MZ slope 0.977 → 0.995). Holdout inconclusive. Recommendation: adopt `penalty_bonus: 0.0` as a new spec version. |
 | A5 | Market vs DC on one clock (#655). | Both quoted numbers were void (pre-#602 scorer). On one clock: indistinguishable (RPS 0.2126 vs 0.2137, n = 113). |
-| A6 | DEF decomposition (#654), `defcon_minutes_source: empirical` (#662), confirm-protocol defcon specs with an RMSE gate (#668, #673). | The DEF gap is defcon; the 75-minute representative halves P(award). Defcon A/Bs running on 2025-26 GW1–19 / GW20–38. |
+| A6 | DEF decomposition (#654), `defcon_minutes_source: empirical` (#662), confirm-protocol defcon specs with an RMSE gate (#668, #673). | The DEF gap is defcon; the 75-minute representative halves P(award). **`defcon_bucket_minutes_ab`: keep** (`exp_20261204T194516Z_f4a779`). Empirical minutes drive the defcon λ (`dc_layered_defcon_minutes_v1` vs production). The RMSE gain is +0.0072 [0.0043, 0.0102] on GW1–19 and +0.0038 [0.0010, 0.0067] on the disjoint GW20–38 confirmation. This is the first conclusive keep of the review; promotion is a human call. **`defcon_rate_ab`: revert at stage 1** (`exp_20261204T201725Z_17a1e1`): the rate model alone does not beat the mean wire on player MSE (−0.0025, q 0.66), so the provisional defcon-rate row (eval-protocol §2.4) stays provisional. A first run screened on `log_haul` despite its RMSE gate; #676 makes a gate set the default screen. |
 
 **Next arms suggested by these results:** bench minutes plus match-conditioned other (each fixes a different part of the distribution); anchoring the mean with a per-player shift that keeps the simulated shape (A1a without the density damage); fix the OpenFPL adapter's availability inputs before using it as a benchmark.
 
@@ -34,7 +34,7 @@ Everything in A and B was built or measured on 2026-12-04. Production is unchang
 | Item | Delivered |
 |---|---|
 | B1 | Inert-lever abort before stage 1 (`inert` verdict); missing-input degrade + alert; post-GW retro-predict of the challenger (#649). |
-| B2 | `fplt exp run` stage 1 on the compare engine for any registered kind (#659); stage 2 decides with the EvalSpec gate, minutes log_60 guardrail (#667); confirm protocol (#668); all-insufficient stage 1 ends inconclusive (#663); one register (#671); generated results page (#674). |
+| B2 | `fplt exp run` stage 1 on the compare engine for any registered kind (#659); stage 2 decides with the EvalSpec gate, minutes log_60 guardrail (#667); confirm protocol (#668); all-insufficient stage 1 ends inconclusive (#663); one register (#671); generated results page (#674); a gate sets the default stage-1 screen (#676). |
 | B3 | Non-default-only `spec_hash`; EvalSpec patch arms `{base, patch}`; `fplt spec mint` (#644). |
 | B4 | Context pack (#661), proposal validation incl. inert/power/`max_proposals` (#665), auto-run on merge with `auto_run` off by default (#666), register sync (#669), challenger PR on keep (#670), weekly proposer that skips without `ANTHROPIC_API_KEY` (#672). |
 | B5 | EvalSpec `gate:` with auto-verdict (#656); power estimate in preflight (#648). |
