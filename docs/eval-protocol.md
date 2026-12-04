@@ -115,6 +115,18 @@ An A/B whose arms cannot differ is not evidence. It burns a full run and then re
 
 Tolerances and the pre-check size live in `configs/loop.yaml`; an EvalSpec overrides them under `gates.inert` (`enabled`, `xpts_abs`, `prob_abs`, `precheck_gws`; `precheck_gws: 0` turns only the pre-check off). `inert` is distinct from `drop` (the lever ran and lost) and `inconclusive` (the lever ran and the effect is unclear): it means fix the lever's input, flag wiring or window, then re-run. It is recorded in `recommendation.md`, `summary.json` / `audit.json` (`inert` block), the experiment `verdict.json` (`overall: inert`, `stopped_at: inert`), the idea register (`running → inert`) and, when written up, the promote-results registry (`verdict: inert`). Promote-eval exits 1 on `inert`.
 
+### 2.6 Power estimate (before a run)
+
+Most levers move player RMSE by about 1e-3, inside one season's noise, so a run on a window that cannot detect the plausible effect is wasted ([`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) B5). `promote-eval --dry-run` prints, and preflight records in `summary.json` / `audit.json` (`power` block), the smallest effect the window detects:
+
+`power: this window detects ΔRMSE >= x at 80% power (alpha 0.05; …)`, with x = (z₁₋α/₂ + z_power) · sd(d_t) / √n.
+
+- **Paired** (preferred): `d_t` are the per-GW RMSE differences of earlier backtest runs of the control and the treatment on this window.
+- **Control only** (no earlier treatment run): an upper bound, using √2 · sd of the control's per-GW RMSE. Paired arms share each GW's noise, so the real figure is usually far smaller.
+- **None**: no earlier backtest run of the control on the window. Nothing is fitted to produce one.
+
+`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. A warning when a pre-registered `min_effect` is below x (`power.min_effect_warning`) follows with the numeric `gate:` block.
+
 ---
 
 ## 3. SPA / MCS budget
