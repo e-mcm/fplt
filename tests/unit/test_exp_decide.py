@@ -352,6 +352,51 @@ def test_stage1_stop_reason_is_inconclusive_not_revert(tmp_path: Path) -> None:
     assert verdict.overall == "inconclusive"
 
 
+def test_confirm_protocol_retests_on_the_confirm_window(tmp_path: Path) -> None:
+    """B2: dev GW1-19 / confirm GW20-38 of one season is not a holdout overlap."""
+    windows = [
+        ExperimentWindow(role="primary", seasons=["2025-26"], from_gw=1, to_gw=19),
+        ExperimentWindow(
+            role="confirm_retest", seasons=["2025-26"], from_gw=20, to_gw=38
+        ),
+    ]
+    scorer = _setup(
+        tmp_path,
+        {
+            ("treatment", "primary"): _series(0.8),
+            ("treatment", "holdout"): _series(0.8, 5),
+        },
+        windows=windows,
+    )
+    out = _decide(tmp_path, scorer)
+    assert (out.label, out.stopped_at) == ("keep", "holdout")
+    assert out.verdict.holdout_season == "2025-26"
+    assert holdout_touch_count(tmp_path, "2025-26") == 1
+
+
+def test_confirm_window_overlapping_development_is_inconclusive(
+    tmp_path: Path,
+) -> None:
+    windows = [
+        ExperimentWindow(role="primary", seasons=["2025-26"], from_gw=1, to_gw=25),
+        ExperimentWindow(
+            role="confirm_retest", seasons=["2025-26"], from_gw=20, to_gw=38
+        ),
+    ]
+    scorer = _setup(
+        tmp_path,
+        {
+            ("treatment", "primary"): _series(0.8),
+            ("treatment", "holdout"): _series(0.8, 5),
+        },
+        windows=windows,
+    )
+    out = _decide(tmp_path, scorer)
+    assert out.label == "inconclusive"
+    assert out.reason == "confirm window overlaps the screening window on 6 GW(s)"
+    assert holdout_touch_count(tmp_path, "2025-26") == 0
+
+
 # --- B2b: stage 2 decided by the frozen EvalSpec gate -------------------------
 
 _GATE = {

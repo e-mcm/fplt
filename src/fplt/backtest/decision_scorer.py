@@ -40,7 +40,7 @@ from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
-from fplt.schemas.manifests import ExperimentManifest
+from fplt.schemas.manifests import RETEST_ROLES, ExperimentManifest
 from fplt.types import GWKey
 from fplt.utils.rng import seed_for
 
@@ -72,9 +72,10 @@ def windows_from_manifest(
 ) -> tuple[list[DecisionWindow], DecisionWindow | None]:
     """Split manifest windows into selection windows and the holdout.
 
-    Selection windows are every non-holdout role (primary, confirm, ...), one
-    per season. The holdout is the last season of the ``holdout`` window,
-    matching ``decide_experiment``.
+    Selection windows are every non-re-test role (primary, confirm, ...), one
+    per season. The holdout is the last season of the ``holdout`` window, or
+    of an EvalSpec ``protocol: confirm`` window (``RETEST_ROLES``), matching
+    ``decide_experiment``.
 
     Returns:
         ``(selection_windows, holdout_or_None)``.
@@ -82,7 +83,7 @@ def windows_from_manifest(
     selection: list[DecisionWindow] = []
     holdout: DecisionWindow | None = None
     for window in manifest.windows:
-        if window.role == "holdout":
+        if window.role in RETEST_ROLES:
             holdout = DecisionWindow(window.seasons[-1], window.from_gw, window.to_gw)
         else:
             selection.extend(

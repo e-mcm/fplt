@@ -19,6 +19,7 @@ from fplt.backtest.produce_ledger import uv_lock_sha256
 from fplt.models.spec import ModelSpec, git_sha, load_model_specs
 from fplt.models.spec_identity import spec_hash as model_spec_hash
 from fplt.schemas.manifests import (
+    CONFIRM_RETEST_ROLE,
     AsOfDeadline,
     BatchManifest,
     ExperimentArm,
@@ -120,10 +121,12 @@ def eval_spec_windows(spec: EvalSpec) -> list[ExperimentWindow]:
 
     An EvalSpec declares one screening window (role ``primary``) and no
     holdout window, so stage 2 falls back to the standing holdout season.
-    Preflight reuses this so its holdout-overlap check sees the same windows
-    as the experiment.
+    Under ``protocol: confirm`` its ``confirm_window`` is pinned as role
+    ``CONFIRM_RETEST_ROLE``, which stage 2 re-tests the selected arm on in
+    place of the holdout. Preflight reuses this so its holdout-overlap check
+    sees the same windows as the experiment.
     """
-    return [
+    windows = [
         ExperimentWindow(
             role="primary",
             seasons=list(spec.window.seasons),
@@ -131,6 +134,17 @@ def eval_spec_windows(spec: EvalSpec) -> list[ExperimentWindow]:
             to_gw=spec.window.to_gw,
         )
     ]
+    confirm = spec.confirm_window
+    if spec.protocol == "confirm" and confirm is not None:
+        windows.append(
+            ExperimentWindow(
+                role=CONFIRM_RETEST_ROLE,
+                seasons=[confirm.season],
+                from_gw=confirm.from_gw,
+                to_gw=confirm.to_gw,
+            )
+        )
+    return windows
 
 
 def submit_batch(
