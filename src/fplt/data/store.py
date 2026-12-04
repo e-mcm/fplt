@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandera.polars as pa
 import polars as pl
 
-from fplt.schemas.staged import POLARS_SCHEMAS, STAGED_SCHEMAS, TABLE_KEYS
+from fplt.schemas.staged import (
+    COLLAPSE_UNCHANGED_KEYS,
+    POLARS_SCHEMAS,
+    STAGED_SCHEMAS,
+    TABLE_KEYS,
+)
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 
@@ -59,6 +65,34 @@ def _with_schema_columns(frame: pl.DataFrame, name: str) -> pl.DataFrame:
     return filled.select(list(wanted))
 
 
+def collapse_unchanged(frame: pl.DataFrame, entity_keys: Sequence[str]) -> pl.DataFrame:
+    """Drop snapshot copies whose values equal the previous copy of the entity.
+
+    Rows are ordered by ``entity_keys`` then ``available_at``. A row survives
+    when it is the first of its entity or any non-key column differs from the
+    row before it (nulls compare equal to nulls). So identical restaged copies
+    collapse to the earliest ``available_at``, while a correction, and a later
+    revert to earlier values, each stay as their own row: the latest row
+    visible at any as-of time has the same values as before collapsing.
+
+    Args:
+        frame: Staged rows with ``entity_keys`` and ``available_at``.
+        entity_keys: Columns naming one entity (e.g. one player-fixture).
+
+    Returns:
+        The collapsed frame, sorted by ``entity_keys`` and ``available_at``.
+    """
+    keys = list(entity_keys)
+    ordered = frame.sort([*keys, "available_at"])
+    if ordered.height < 2:
+        return ordered
+    values = [c for c in ordered.columns if c not in (*keys, "available_at")]
+    keep = pl.int_range(pl.len()).over(keys) == 0
+    for column in values:
+        keep = keep | pl.col(column).ne_missing(pl.col(column).shift(1).over(keys))
+    return ordered.filter(keep)
+
+
 class DataStore:
     """Read and append staged parquet under ``root/staged``."""
 
@@ -70,7 +104,11 @@ class DataStore:
         return self.root / "staged" / name / "part.parquet"
 
     def write(self, name: str, frame: pl.DataFrame) -> pl.DataFrame:
-        """Validate ``frame``, append it, and collapse exact key duplicates."""
+        """Validate ``frame``, append it, and collapse exact key duplicates.
+
+        Tables in ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged copies whose
+        values match the previous copy of the same entity (D2).
+        """
         schema = STAGED_SCHEMAS[name]
         frame = _ensure_utc(_with_schema_columns(frame, name).lazy()).collect()
         checked = schema.validate(frame)
@@ -86,6 +124,9 @@ class DataStore:
             checked = pl.concat([existing, checked], how="vertical_relaxed")
         keys = TABLE_KEYS[name]
         checked = checked.unique(subset=keys, keep="last").sort(keys)
+        entity = COLLAPSE_UNCHANGED_KEYS.get(name)
+        if entity is not None:
+            checked = collapse_unchanged(checked, entity).sort(keys)
         checked.write_parquet(path)
         return checked
 

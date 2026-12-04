@@ -31,6 +31,8 @@ class LoopConfig(BaseModel):
     inert_xpts_abs: float = Field(default=1.0e-6, ge=0.0)
     inert_prob_abs: float = Field(default=1.0e-9, ge=0.0)
     inert_precheck_gws: int = Field(default=3, ge=0)
+    power_alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    power_target: float = Field(default=0.8, gt=0.0, lt=1.0)
 
     @field_validator("oracle_share_metric")
     @classmethod

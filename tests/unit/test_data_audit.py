@@ -35,7 +35,7 @@ from fplt.data.audit import (
 from fplt.data.store import DataStore
 from fplt.schemas.data_audit import DataAuditSchema
 from fplt.schemas.staged import POLARS_SCHEMAS
-from tests.builders import add_recaptured_history
+from tests.builders import add_recaptured_history, uncollapsed_writes
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 SEASON = "2026-27"
@@ -76,7 +76,15 @@ def _bootstrap(store: DataStore, stamps: list[datetime], season: str = SEASON) -
 
 
 def _event_live(store: DataStore, captures: list[tuple[int, datetime]]) -> None:
+    # Identical copies model pre-D2 stores; staging now collapses them.
     rows = [(gw, at, player) for gw, at in captures for player in (1, 2, 3)]
+    with uncollapsed_writes():
+        _write_event_live_rows(store, rows)
+
+
+def _write_event_live_rows(
+    store: DataStore, rows: list[tuple[int, datetime, int]]
+) -> None:
     store.write(
         "player_fixture_stats",
         pl.DataFrame(
