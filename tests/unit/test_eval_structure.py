@@ -34,6 +34,9 @@ from fplt.store.experiments import list_experiment_ids
 KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
     "dc_layered_v4_native_ab": "overlaps",
     "defcon_rate_ab": "overlaps",
+    # Deliberate: 2025-26 is the only complete DC-awarding season, so there
+    # is no holdout off it; run via the GW1-19 / GW20-38 confirm protocol.
+    "defcon_bucket_minutes_ab": "overlaps",
     "forecast_combine_equal_ab": "overlaps",
     "pens_order_involvement_ab": "overlaps",
     "set_piece_involvement_ab": "overlaps",

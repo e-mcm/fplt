@@ -2,7 +2,9 @@
 
 Freezes gates via ``submit_batch`` (catalog arm reuse), then scores stage 1
 through the component-cache / ``fplt exp component`` machinery with optional
-reduced ``n_sims`` (recorded on the manifest). Writes ``arm_metrics`` and
+reduced ``n_sims`` (recorded on the manifest). An EvalSpec with any arm that
+is not a layered ``CompositePredictor`` is screened through promote-eval's
+compare engine instead (``exp_compare``, B2a). Writes ``arm_metrics`` and
 ``screen`` under ``experiments/exp=<id>/results/``. Re-runs skip completed
 arms (per-arm stage-1 markers + existing result tables).
 """
@@ -29,6 +31,13 @@ from fplt.backtest.component_experiment import (
 from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
+)
+from fplt.backtest.exp_compare import (
+    COMPARE_ENGINE,
+    COMPARE_STAGE,
+    compare_arm_labels,
+    run_compare_stage1,
+    uses_compare_engine,
 )
 from fplt.backtest.exp_decide import (
     DecisionScorer,
@@ -347,13 +356,15 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
         models_dir: Registry override.
 
     Returns:
-        The stage-1 component slot.
+        The stage-1 component slot, or ``COMPARE_ENGINE`` when an arm is not
+        layered (stage 1 then runs through the compare engine).
 
     Raises:
         ValueError: Structural failure, no usable slot, an arm that does
-            not resolve, or a patched arm that cannot be materialised
-            (``SpecPatchError``).
-        KeyError: An arm names an unknown ModelSpec.
+            not resolve, a patched arm that cannot be materialised
+            (``SpecPatchError``), or a compare-engine spec with a
+            non-``prediction`` screen metric or a patched arm.
+        KeyError: An arm names an unknown ModelSpec or kind.
     """
     from fplt.backtest.eval_structure import structural_eval_failures
 
@@ -365,9 +376,15 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
         )
     # Patched arms (B3c) are materialised in memory; a bad patch raises here.
     models = eval_spec_models(spec, models_dir=models_dir)
-    for name in (spec.control, spec.treatment, *spec.arms):
+    names = (spec.control, spec.treatment, *spec.arms)
+    for name in names:
         if name not in models:
             raise KeyError(f"EvalSpec {spec.name!r}: unknown ModelSpec {name!r}")
+    if uses_compare_engine(names, models):
+        eval_window_label(spec)
+        compare_arm_labels(spec.control, spec.treatment, spec.arms)
+        _require_compare_ready(spec)
+        return COMPARE_ENGINE
     component = stage1_component_slot(spec)
     eval_window_label(spec)
     patches, labels = treatment_patches_from_eval(spec, models)
@@ -375,6 +392,30 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
         spec.control, component=component, arms=patches, arm_labels=labels
     )
     return component
+
+
+def _require_compare_ready(spec: EvalSpec) -> None:
+    """Reject what the compare engine cannot run: patched arms, non-prediction screens.
+
+    ``compare_models`` loads arms by registered ModelSpec name, so a patched
+    arm (B3c, in-memory only) has nothing to load.
+    """
+    if spec.patched_arms:
+        raise ValueError(
+            f"EvalSpec {spec.name!r}: patched arms "
+            f"{sorted(spec.patched_arms)} need layered arms; compare-engine "
+            "stage 1 (a non-layered arm) runs registered ModelSpecs only "
+            "(mint them with `fplt spec mint`)"
+        )
+    if spec.screen_metric is None:
+        return
+    stage, _ = parse_screen_metric(spec.screen_metric)
+    if stage != COMPARE_STAGE:
+        raise ValueError(
+            f"EvalSpec {spec.name!r}: screen_metric {spec.screen_metric!r} needs "
+            "layered arms; compare-engine stage 1 (a non-layered arm) scores "
+            f"stage {COMPARE_STAGE!r} only"
+        )
 
 
 def stage1_scores_from_arm_metrics(
@@ -499,7 +540,7 @@ def run_experiment(
         Batch / experiment ids, measure tables, skipped arms, cache stats.
 
     Raises:
-        ValueError: Spec cannot drive a component stage-1 screen.
+        ValueError: Spec cannot drive a stage-1 screen.
         FileNotFoundError: Spec path missing.
     """
     loaded = (
@@ -508,10 +549,19 @@ def run_experiment(
         else load_eval_ref(str(spec), evals_dir=evals_dir)
     )
     loop = load_loop_config()
-    cheap_sims = stage1_n_sims if stage1_n_sims is not None else loop.stage1_n_sims
-    component = stage1_component_slot(loaded)
-    window = eval_window_label(loaded)
     models = eval_spec_models(loaded, models_dir=models_dir)
+    compare_engine = uses_compare_engine(
+        (loaded.control, loaded.treatment, *loaded.arms), models
+    )
+    if compare_engine:
+        # Each arm runs at its own n_sims; no reduced stage-1 count applies.
+        cheap_sims = None
+        component = COMPARE_ENGINE
+        _require_compare_ready(loaded)
+    else:
+        cheap_sims = stage1_n_sims if stage1_n_sims is not None else loop.stage1_n_sims
+        component = stage1_component_slot(loaded)
+    window = eval_window_label(loaded)
     patches, labels = treatment_patches_from_eval(loaded, models)
     control_model = models[loaded.control]
     production_n_sims = production_n_sims_from_params(control_model.params)
@@ -563,6 +613,17 @@ def run_experiment(
                 batch_id_resolved, exp_id, inert, cheap_sims, production_n_sims
             )
 
+    if compare_engine:
+        return execute_compare_stage1(
+            data_dir,
+            exp_id,
+            loaded,
+            models=models,
+            batch_id=batch_id_resolved,
+            production_n_sims=production_n_sims,
+            screen_metric=declared,
+            screen_candidates=screen_candidates_for(changed),
+        )
     return execute_stage1(
         data_dir,
         exp_id,
@@ -906,6 +967,106 @@ def execute_stage1(
     )
 
 
+def execute_compare_stage1(
+    data_dir: Path,
+    exp_id: str,
+    spec: EvalSpec,
+    *,
+    models: Mapping[str, ModelSpec],
+    batch_id: str,
+    production_n_sims: int | None,
+    screen_metric: ScreenMetric | None = None,
+    screen_candidates: Sequence[ScreenMetric] | None = None,
+) -> ExpRunResult:
+    """Run (or resume) stage 1 through the compare engine (B2a).
+
+    For EvalSpecs with a non-layered arm. ``exp_compare.run_compare_stage1``
+    backtests every arm on the stage-1 window (first season) under the
+    promote-eval CRN seed (the control's ``seed``) and scores the decision
+    pool into ``prediction``-stage arm metrics; the screen is then the same
+    as on the layered path. A resume reuses ``results/arm_metrics.parquet``
+    (and the stored screen) without refitting. ``arm_models`` holds each
+    arm's registered ``ModelSpec``, so stage 2 plays exactly those models.
+
+    Args:
+        data_dir: Local data root.
+        exp_id: Submitted experiment id.
+        spec: The EvalSpec.
+        models: Loaded ModelSpecs.
+        batch_id: Batch id recorded on the result.
+        production_n_sims: Frozen production fidelity (reported only).
+        screen_metric: Declared ``prediction`` screen metric, if any.
+        screen_candidates: Default candidates (``screen_candidates_for``).
+
+    Returns:
+        Measure tables, the screened metric and ``screen_stop_reason``.
+
+    Raises:
+        ValueError: An arm scored no rows, or the declared screen metric has
+            no values.
+    """
+    labels = compare_arm_labels(spec.control, spec.treatment, spec.arms)
+    arm_models = {label: models[name] for label, name in labels.items()}
+    results_root = experiment_dir(data_dir, exp_id) / "results"
+    resumed = (results_root / "arm_metrics.parquet").is_file()
+    if resumed:
+        arm_metrics = require_dataframe(
+            ArmMetricsSchema.validate(
+                pl.read_parquet(results_root / "arm_metrics.parquet")
+            )
+        )
+        by_gw = _read_by_gw(results_root)
+        logger.info("exp run %s resume: compare stage 1 already on disk", exp_id)
+    else:
+        window = eval_window_label(spec)
+        parsed = parse_component_window(window)
+        staged = run_compare_stage1(
+            data_dir,
+            labels=labels,
+            season=parsed.seasons[0],
+            from_gw=parsed.from_gw,
+            to_gw=parsed.to_gw,
+            window=window,
+            seasons_back=spec.window.seasons_back,
+            eval_seed=int(models[spec.control].seed),
+            output_dir=experiment_dir(data_dir, exp_id) / "stage1_compare",
+        )
+        arm_metrics = staged.arm_metrics
+        by_gw = staged.arm_metrics_by_gw
+    if (results_root / "screen.parquet").is_file():
+        screen = require_dataframe(
+            TwoStageScreenSchema.validate(
+                pl.read_parquet(results_root / "screen.parquet")
+            )
+        )
+    else:
+        screen = _screen_from_metrics(
+            arm_metrics, by_gw, screen_metric, screen_candidates
+        )
+    _write_stage1_results(data_dir, exp_id, arm_metrics, screen, by_gw)
+    return ExpRunResult(
+        batch_id=batch_id,
+        experiment_id=exp_id,
+        arm_metrics=arm_metrics,
+        screen=screen,
+        skipped_arms=tuple(labels) if resumed else (),
+        cache=CacheStats(),
+        stage1_n_sims=None,
+        production_n_sims=production_n_sims,
+        resumed=resumed,
+        arm_models=arm_models,
+        screen_metric=_screened_label(arm_metrics, screen_metric, screen_candidates),
+        screen_stop_reason=screen_stop_reason(
+            arm_metrics,
+            by_gw,
+            component=COMPARE_ENGINE,
+            changed=None,
+            screen_metric=screen_metric,
+            candidates=screen_candidates,
+        ),
+    )
+
+
 def decide_and_summarise(
     data_dir: Path,
     result: ExpRunResult,
@@ -1162,6 +1323,7 @@ __all__ = [
     "changed_slots",
     "decide_and_summarise",
     "eval_window_label",
+    "execute_compare_stage1",
     "run_experiment",
     "screen_candidates_for",
     "screen_stop_reason",
