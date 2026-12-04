@@ -205,6 +205,64 @@ def test_main_fixtures_only_skips_e0(
     assert len(list((tmp_path / "raw").rglob("fixtures.csv"))) >= 1
 
 
+@pytest.mark.parametrize(
+    ("season", "ok"),
+    [
+        ("2024-25", True),
+        ("1999-00", True),
+        ("2024-26", False),
+        ("2024/25", False),
+        ("24-25", False),
+        ("", False),
+    ],
+)
+def test_valid_season(season: str, ok: bool) -> None:
+    assert fetch.valid_season(season) is ok
+
+
+def test_main_rejects_bad_season(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        fetch.main(["--out", str(tmp_path), "--season", "2024-26"])
+
+
+def test_main_backfill_season_lands_under_todays_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A past-season dispatch writes under the real capture day, write-once."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="Div,HomeTeam\nE0,Arsenal\n")
+
+    real_client = httpx.Client
+
+    def fake_client(*args: object, **kwargs: object) -> httpx.Client:
+        kwargs = dict(kwargs)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(fetch.httpx, "Client", fake_client)
+    raw = tmp_path / "raw"
+    argv = [
+        "--out",
+        str(raw),
+        "--status-dir",
+        str(tmp_path / "s"),
+        "--season",
+        "2024-25",
+        "--captured-at",
+        "2026-12-05",
+    ]
+    assert fetch.main(argv) == 0
+    dest = raw / "football_data" / "season=2024-25" / "captured_at=2026-12-05"
+    assert (dest / "E0.csv").is_file()
+    assert seen == [fetch.e0_url("2024-25")]
+    # Re-dispatch the same day: existing capture kept, no second download.
+    assert fetch.main(argv) == 0
+    assert seen == [fetch.e0_url("2024-25")]
+
+
 def test_main_no_e0_requires_fixtures(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         fetch.main(["--out", str(tmp_path), "--no-e0"])

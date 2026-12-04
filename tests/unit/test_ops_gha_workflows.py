@@ -276,3 +276,17 @@ def test_capture_status_pushed_only_after_successful_upload() -> None:
         assert names.index("Upload to R2") < names.index("Push capture status"), name
         status = next(s for s in steps if s.get("name") == "Push capture status")
         assert status.get("if") == "steps.upload.outputs.uploaded == 'true'", name
+
+
+def test_football_data_dispatch_backfills_a_season_under_todays_stamp() -> None:
+    """Past-season E0 backfill goes through the script, never a historical stamp."""
+    doc = _load("football_data.yml")
+    inputs = _on(doc)["workflow_dispatch"]["inputs"]
+    assert inputs["season"]["type"] == "string"
+    assert inputs["season"]["default"] == ""
+    step = next(s for s in doc["jobs"]["capture"]["steps"] if s.get("id") == "capture")
+    assert step["env"]["SEASON_INPUT"] == "${{ inputs.season }}"
+    run = step["run"]
+    assert 'CAPTURED_AT="$(date -u +%Y-%m-%d)"' in run
+    assert '--season "$SEASON_INPUT"' in run
+    assert "${{" not in run  # inputs reach the shell via env only

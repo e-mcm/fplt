@@ -14,7 +14,7 @@
 
 | Layer | Cadence | Path |
 |---|---|---|
-| GHA `.github/workflows/football_data.yml` | 1st of month 06:00 UTC + `workflow_dispatch` | `snapshots` → `raw/football_data/season=…/captured_at=YYYY-MM-DD/E0.csv` |
+| GHA `.github/workflows/football_data.yml` | 1st of month 06:00 UTC + `workflow_dispatch` (optional `season`, e.g. `gh workflow run football_data.yml -f season=2024-25` to backfill; lands under today's `captured_at`) | `snapshots` → `raw/football_data/season=…/captured_at=YYYY-MM-DD/E0.csv` |
 | Local `make fetch-football-data` | On demand | Legacy `season=…/E0.csv`, or `CAPTURED_AT=YYYY-MM-DD` for a refresh |
 | Local / ops restage | on demand / ops-tick | Stages when a new `E0.csv` appears under raw |
 

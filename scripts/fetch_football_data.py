@@ -51,6 +51,7 @@ _USER_AGENT = (
     "+https://github.com/e-mcm/fplt)"
 )
 _CAPTURED_AT = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SEASON = re.compile(r"^(\d{4})-(\d{2})$")
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,15 @@ def season_label(moment: datetime) -> str:
     """FPL season containing ``moment``. A season starts in July."""
     year = moment.year if moment.month >= 7 else moment.year - 1
     return f"{year}-{(year + 1) % 100:02d}"
+
+
+def valid_season(season: str) -> bool:
+    """True for an FPL season label ``YYYY-YY`` whose years are consecutive."""
+    match = _SEASON.match(season)
+    if match is None:
+        return False
+    start, end = int(match.group(1)), int(match.group(2))
+    return (start + 1) % 100 == end
 
 
 def e0_url(season: str) -> str:
@@ -151,7 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--season",
         action="append",
-        help="FPL season label, e.g. 2024-25 (repeatable). Default: current.",
+        help=(
+            "FPL season label, e.g. 2024-25 (repeatable). Default: current. "
+            "A past season is a backfill: it lands under today's --captured-at, "
+            "never a historical stamp."
+        ),
     )
     parser.add_argument(
         "--captured-at",
@@ -192,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     seasons: list[str] = (
         list(args.season) if args.season else [season_label(datetime.now(tz=UTC))]
     )
+    bad = [season for season in seasons if not valid_season(season)]
+    if bad:
+        parser.error(f"--season must be YYYY-YY (consecutive years), got {bad}")
     health = _capture_health()
     threshold = args.unavailable_threshold
     moment = datetime.now(tz=UTC)
