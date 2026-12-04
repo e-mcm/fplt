@@ -1,6 +1,6 @@
-"""Stage football-data.co.uk E0 odds into ``match_odds``.
+"""Stage football-data.co.uk odds into ``match_odds``.
 
-Two ``odds_kind`` values are written from the same E0 CSV:
+Two ``odds_kind`` values are written from the same E0 CSV (played matches):
 
 - ``closing_proxy`` — closing averages (``AvgCH`` / ``AvgCD`` / ``AvgCA``, plus
   O/U when present), falling back to opening averages when close is absent.
@@ -11,6 +11,15 @@ Two ``odds_kind`` values are written from the same E0 CSV:
   ``available_at`` is a **conservative** football-data collection estimate
   (see ``estimated_prematch_available_at``). Closing columns are never
   relabelled as prematch.
+
+A third kind comes from ``fixtures.csv`` (upcoming matches, all leagues;
+only ``Div == E0`` is staged), captured several times a day:
+
+- ``prematch_captured`` — the same non-closing columns as
+  ``prematch_scheduled``, with ``available_at`` = the capture's
+  ``captured_at`` (never earlier: we only know the line once we saw it). This
+  is what makes odds visible for the **upcoming** gameweek; E0 lists a match
+  only after it is played.
 
 Deadline coverage: any fixture whose FPL deadline falls before the estimated
 collection time must drop out of prematch boards — use
@@ -42,6 +51,9 @@ _TEAM_MAP = (
 _LOG = logging.getLogger(__name__)
 _CLOSING_KIND = "closing_proxy"
 _PREMATCH_KIND = "prematch_scheduled"
+_CAPTURED_KIND = "prematch_captured"
+_FIXTURES_DIV = "E0"
+_CAPTURE_STAMP = "%Y-%m-%dT%H-%M-%SZ"
 _SOURCE = "football_data"
 _DEFAULT_KICKOFF = time(15, 0)
 # Conservative "afternoon" stamp for football-data's published collection window.
@@ -595,10 +607,11 @@ def ingest_football_data(
         until: Optional capture bound for curate's full rebuild. A dated
             capture is staged when its UTC day starts on or before ``until``
             (the folder carries no time of day). Legacy undated files are
-            always staged.
+            always staged. A ``fixtures.csv`` capture is staged when its full
+            ``captured_at`` stamp is on or before ``until``.
 
     Returns:
-        Number of E0 CSV files consumed.
+        Number of E0 and ``fixtures.csv`` files consumed.
     """
     bound = None if until is None else until.astimezone(UTC).date()
     count = 0
@@ -608,7 +621,119 @@ def ingest_football_data(
             continue
         stage_match_odds(store, path, season, team_keys, join_fixtures=join_fixtures)
         count += 1
+    for path, season, captured in iter_raw_fixtures(raw_root):
+        if seasons is not None and season not in seasons:
+            continue
+        if until is not None and captured > until:
+            continue
+        frame = parse_fixtures_csv(path, season, team_keys, captured)
+        if join_fixtures and not frame.is_empty():
+            frame = attach_fixture_ids(frame, store.read("fixtures"))
+        if not frame.is_empty():
+            store.write("match_odds", frame)
+        count += 1
     return count
+
+
+def fixtures_raw_path(raw_root: Path, season: str, captured_at: str) -> Path:
+    """Write-once path for one ``fixtures.csv`` capture under ``raw/football_data``.
+
+    Args:
+        raw_root: ``$FPLT_DATA_DIR/raw``.
+        season: FPL season label of the capture moment.
+        captured_at: Full UTC stamp ``YYYY-MM-DDTHH-MM-SSZ``.
+
+    Returns:
+        ``season=…/fixtures/captured_at=…/fixtures.csv`` (may not exist yet).
+    """
+    return (
+        raw_root
+        / "football_data"
+        / f"season={season}"
+        / "fixtures"
+        / f"captured_at={captured_at}"
+        / "fixtures.csv"
+    )
+
+
+def iter_raw_fixtures(raw_root: Path) -> list[tuple[Path, str, datetime]]:
+    """List ``fixtures.csv`` captures ``(path, season, captured_at)``, oldest first."""
+    base = raw_root / "football_data"
+    if not base.exists():
+        return []
+    found: list[tuple[Path, str, datetime]] = []
+    for path in base.glob("season=*/fixtures/captured_at=*/fixtures.csv"):
+        season = path.parents[2].name.removeprefix("season=")
+        stamp = path.parent.name.removeprefix("captured_at=")
+        captured = datetime.strptime(stamp, _CAPTURE_STAMP).replace(tzinfo=UTC)
+        found.append((path, season, captured))
+    found.sort(key=lambda item: (item[2], item[0].as_posix()))
+    return found
+
+
+def parse_fixtures_csv(
+    path: Path, season: str, team_keys: dict[str, int], captured_at: datetime
+) -> pl.DataFrame:
+    """Parse one ``fixtures.csv`` capture into ``MatchOddsSchema`` rows.
+
+    Keeps ``Div == E0`` matches that kick off after ``captured_at`` and carry
+    non-closing 1X2 odds. Each row is ``odds_kind=prematch_captured`` with
+    ``available_at = captured_at``.
+
+    Args:
+        path: Local ``fixtures.csv``.
+        season: FPL season label (from the capture path).
+        team_keys: football-data team name → ``team_key``.
+        captured_at: Aware UTC capture time.
+
+    Returns:
+        Typed odds frame (possibly empty).
+
+    Raises:
+        KeyError: An E0 side has no entry in ``team_keys``.
+    """
+    frame = pl.read_csv(path, infer_schema_length=10_000, encoding="utf8-lossy")
+    # football-data writes a UTF-8 BOM before ``Div``.
+    frame = frame.rename({c: c.lstrip("\ufeff").strip() for c in frame.columns})
+    empty = pl.DataFrame(schema=POLARS_SCHEMAS["match_odds"])
+    if "Div" not in frame.columns:
+        return empty
+    rows: list[dict[str, Any]] = []
+    for row in frame.filter(pl.col("Div") == _FIXTURES_DIV).iter_rows(named=True):
+        home_name = str(row.get("HomeTeam") or "").strip()
+        away_name = str(row.get("AwayTeam") or "").strip()
+        for name in (home_name, away_name):
+            if name not in team_keys:
+                raise KeyError(f"football-data team {name!r} has no team_key")
+        time_raw = row.get("Time")
+        kickoff = parse_kickoff(
+            str(row.get("Date") or ""), None if time_raw is None else str(time_raw)
+        )
+        odds = _odds_triple(
+            row, _PREMATCH_HOME_COLS, _PREMATCH_DRAW_COLS, _PREMATCH_AWAY_COLS
+        )
+        if odds is None or kickoff <= captured_at:
+            continue
+        rows.append(
+            {
+                "season": season,
+                "fixture_id": None,
+                "team_h_key": team_keys[home_name],
+                "team_a_key": team_keys[away_name],
+                "kickoff_time": kickoff,
+                "home_odds": odds[0],
+                "draw_odds": odds[1],
+                "away_odds": odds[2],
+                "over_25_odds": _first_odds(row, _PREMATCH_OVER_COLS),
+                "under_25_odds": _first_odds(row, _PREMATCH_UNDER_COLS),
+                "odds_kind": _CAPTURED_KIND,
+                "available_at": captured_at,
+                "source": _SOURCE,
+            }
+        )
+    if not rows:
+        return empty
+    return pl.DataFrame(rows, schema=POLARS_SCHEMAS["match_odds"])
 
 
 def _parse_date(date_text: str) -> date:

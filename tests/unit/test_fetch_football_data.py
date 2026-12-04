@@ -150,3 +150,61 @@ def test_main_unavailable_http_counts(
         )
         == 1
     )
+
+
+def test_fetch_fixtures_writes_stamped_capture_once(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    root = tmp_path / "raw"
+    moment = datetime(2026, 12, 4, 18, 20, 5, tzinfo=UTC)
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(200, text="Div,Date\nE0,06/12/2026\n")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    first = fetch.fetch_fixtures(client, root, moment)
+    again = fetch.fetch_fixtures(client, root, moment)
+    assert first.wrote is True
+    assert again.wrote is False
+    assert calls == [fetch.FIXTURES_URL]
+    assert first.path == (
+        root
+        / "football_data"
+        / "season=2026-27"
+        / "fixtures"
+        / "captured_at=2026-12-04T18-20-05Z"
+        / "fixtures.csv"
+    )
+
+
+def test_main_fixtures_only_skips_e0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="Div\nE0\n")
+
+    real_client = httpx.Client
+
+    def fake_client(*args: object, **kwargs: object) -> httpx.Client:
+        kwargs = dict(kwargs)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(fetch.httpx, "Client", fake_client)
+    base = ["--out", str(tmp_path / "raw"), "--status-dir", str(tmp_path / "s")]
+    assert fetch.main([*base, "--fixtures", "--no-e0"]) == 0
+    assert seen == [fetch.FIXTURES_URL]
+    other = ["--out", str(tmp_path / "raw2"), "--status-dir", str(tmp_path / "s")]
+    assert fetch.main([*other, "--season", "2024-25", "--fixtures"]) == 0
+    assert seen[1:] == [fetch.e0_url("2024-25"), fetch.FIXTURES_URL]
+    assert len(list((tmp_path / "raw").rglob("fixtures.csv"))) >= 1
+
+
+def test_main_no_e0_requires_fixtures(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        fetch.main(["--out", str(tmp_path), "--no-e0"])
