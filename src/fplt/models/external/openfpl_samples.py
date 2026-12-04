@@ -6,6 +6,7 @@ from typing import Any
 
 import polars as pl
 
+from fplt.data.appearances import unique_appearances as collapse_appearances
 from fplt.data.pit import PITView
 from fplt.models.external.openfpl_columns import OPENFPL_FEATURE_NAMES
 
@@ -61,7 +62,7 @@ def assert_openfpl_features(features: dict[str, float]) -> None:
 
 
 def build_openfpl_features(
-    view: PITView, request: pl.DataFrame
+    view: PITView, request: pl.DataFrame, *, unique_appearances: bool = False
 ) -> list[dict[str, float]]:
     """Build one OpenFPL feature dict per ``request`` row.
 
@@ -75,6 +76,10 @@ def build_openfpl_features(
         view: Point-in-time tables at one deadline.
         request: Player-fixture rows with at least ``season``, ``gw``,
             ``player_key``, ``fixture_id``.
+        unique_appearances: Collapse ``player_fixture_stats`` snapshot copies
+            to one row per appearance before the rolling means (``openfpl_v2``,
+            #609). False keeps v1, where a recaptured live season's windows are
+            mostly copies of the latest match.
 
     Returns:
         Feature maps in the same order as ``request`` rows. Each map's
@@ -83,7 +88,7 @@ def build_openfpl_features(
     if request.is_empty():
         return []
     context = _request_context(view, request)
-    player_fpl = _player_fpl_history(view)
+    player_fpl = _player_fpl_history(view, unique=unique_appearances)
     player_ust = _player_understat_history(view)
     team_fpl = _team_fpl_history(view)
     team_ust = _team_understat_history(view)
@@ -161,8 +166,10 @@ def _request_context(view: PITView, request: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _player_fpl_history(view: PITView) -> pl.DataFrame:
+def _player_fpl_history(view: PITView, *, unique: bool = False) -> pl.DataFrame:
     stats = view.table("player_fixture_stats").collect()
+    if unique and not stats.is_empty():
+        stats = collapse_appearances(stats).drop("first_seen_at")
     fixtures = view.latest("fixtures", by=["season", "fixture_id"]).collect()
     if stats.is_empty() or fixtures.is_empty():
         return pl.DataFrame(

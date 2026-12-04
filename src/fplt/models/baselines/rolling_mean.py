@@ -6,6 +6,7 @@ from pathlib import Path
 
 import polars as pl
 
+from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITView
 from fplt.models.predictions import prediction_frame
 from fplt.models.spec import ModelSpec, register_model, write_identity
@@ -19,6 +20,11 @@ class RollingMeanPredictor:
 
     Players with no visible appearances get zero. ``p_60`` and ``p_haul`` are
     the share of that window with at least 60 minutes and at least 10 points.
+
+    ``unique_appearances: true`` (``rolling_mean_v2``) collapses snapshot
+    copies to one row per appearance and orders by first-seen time. The
+    default keeps v1's raw-row window, which in a recaptured live season is
+    mostly copies of the latest match (#609).
     """
 
     def __init__(self, spec: ModelSpec) -> None:
@@ -32,7 +38,12 @@ class RollingMeanPredictor:
         if stats.is_empty():
             self._summary = _empty_summary()
             return
-        ranked = stats.sort("available_at", descending=True)
+        if bool(self.spec.params.get("unique_appearances", False)):
+            ranked = unique_appearances(stats).sort(
+                ["first_seen_at", "season", "gw", "fixture_id"], descending=True
+            )
+        else:
+            ranked = stats.sort("available_at", descending=True)
         recent = ranked.group_by("player_key").head(window)
         self._summary = recent.group_by("player_key").agg(
             pl.col("total_points").mean().alias("xpts"),

@@ -1,0 +1,10 @@
+# #609: rolling_mean_v1 counted snapshot copies as appearances, so in a
+# recaptured live season the window was mostly the latest match repeated.
+# v2 collapses copies to one row per appearance (first-seen order).
+name: rolling_mean_v2
+kind: rolling_mean
+params:
+  window: 5
+  unique_appearances: true
+refit: every_gw
+seed: 0

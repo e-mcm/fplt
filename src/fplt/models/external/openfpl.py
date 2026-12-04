@@ -62,7 +62,11 @@ class OpenFPLPredictor:
         if joined["openfpl_player_id"].null_count():
             raise ValueError("a player-fixture has no OpenFPL player id")
         request = joined.with_row_index("row_id")
-        features = build_openfpl_features(view, request)
+        features = build_openfpl_features(
+            view,
+            request,
+            unique_appearances=bool(self.spec.params.get("unique_appearances", False)),
+        )
         response = _invoke(self.spec, _payload(request, features))
         scored = _attach(request, response)
         return prediction_frame(
