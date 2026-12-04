@@ -21,6 +21,7 @@ import polars as pl
 
 from fplt.automation.input_coverage import check_build_inputs
 from fplt.automation.notify import notify
+from fplt.automation.runbook import CURATE_PARITY
 from fplt.data.api_football import (
     default_id_maps_path as api_football_id_maps_path,
 )
@@ -882,7 +883,7 @@ def _run_full(
                     secret_value(cfg.ntfy_url),
                     "fplt curate parity",
                     msg,
-                    runbook_anchor="data-curate",
+                    runbook_anchor=CURATE_PARITY,
                 )
             raise CurateParityError(msg)
 

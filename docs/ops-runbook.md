@@ -86,7 +86,7 @@ Soft skip of missing R2 credentials is allowed **only off `main`** (PR / feature
 Heartbeat table and secrets: [Heartbeats and failure alerts](#heartbeats-and-failure-alerts-ops-03).
 Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 
-### Source unavailable {#source-unavailable}
+### Source unavailable
 
 | | |
 |---|---|
@@ -158,7 +158,7 @@ Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audi
 The #609 recapture bug showed as about 96 captures a day on every check.
 Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so its copies and `event_live` rate checks only count captures that changed something; a recapture loop shows in the bootstrap-table checks instead.
 
-### Curate parity and restage {#data-curate}
+### Curate parity and restage
 
 | | |
 |---|---|
