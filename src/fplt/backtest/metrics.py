@@ -130,6 +130,53 @@ def calibration_tables(ledger: pl.DataFrame, *, n_deciles: int = 10) -> pl.DataF
     return pl.DataFrame(rows)
 
 
+def top_decile_calibration_gap(
+    calibration: pl.DataFrame,
+    *,
+    model_id: str,
+    event: str = "haul",
+    horizon: int = 1,
+) -> float | None:
+    """Absolute calibration gap of ``event`` in the top xPts decile.
+
+    Reads ``calibration_tables`` rows with ``slice_kind == "xpts_decile"`` and
+    the highest numeric ``slice_value`` (decile 10 by default). Seasons are
+    pooled with ``n`` weights before taking ``|mean_p - mean_y|``, so a
+    multi-season compare gives one number. Lower is better. The top decile is
+    where captaincy and haul-driven choices live, so this is the haul slice
+    the A3 experiments read.
+
+    Args:
+        calibration: Output of ``calibration_tables`` (may span seasons).
+        model_id: Model to read.
+        event: Event name (default ``haul``).
+        horizon: Horizon to read (default 1).
+
+    Returns:
+        The pooled absolute gap, or ``None`` when no decile rows exist.
+    """
+    needed = {"model_id", "horizon", "event", "slice_kind", "slice_value", "n"}
+    if calibration.is_empty() or not needed <= set(calibration.columns):
+        return None
+    rows = calibration.filter(
+        (pl.col("model_id") == model_id)
+        & (pl.col("horizon") == horizon)
+        & (pl.col("event") == event)
+        & (pl.col("slice_kind") == "xpts_decile")
+        & pl.col("slice_value").str.contains(r"^\d+$")
+    )
+    if rows.is_empty():
+        return None
+    rows = rows.with_columns(pl.col("slice_value").cast(pl.Int64).alias("_d"))
+    top = rows.filter(pl.col("_d") == pl.col("_d").max())
+    weight = float(top["n"].sum())
+    if weight <= 0:
+        return None
+    mean_p = float((top["mean_p"] * top["n"]).sum()) / weight
+    mean_y = float((top["mean_y"] * top["n"]).sum()) / weight
+    return abs(mean_p - mean_y)
+
+
 def format_calibration_markdown(calibration: pl.DataFrame, *, limit: int = 40) -> str:
     """Render a short markdown table of calibration rows for reports."""
     if calibration.is_empty():

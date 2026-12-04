@@ -74,7 +74,7 @@ What makes these cheap and clean:
 - **Interaction caveat.** Some components read others: involvement normalises within the team, lineup multipliers (model-03) read minutes. The cache key must include upstream component hashes where there is a dependency, so the graph is explicit, not assumed.
 - **Measurement:**
   - at the component stage: the channel scorecard from eval-01 (Brier, RPS, calibration), both on the model's own minutes and on the minutes actually played;
-  - downstream: player-fixture RMSE and haul Brier, then season points and attainable share on the decision board.
+  - downstream: player-fixture RMSE and haul Brier / log loss, top-decile haul calibration (`haul_top_decile_gap`) and the captain-regret proxy (`captain_regret`; paired intervals when an EvalSpec names them in `keep_if.prediction_any`, e.g. `match_conditioned_other_ab`, developed on 2024-25), then season points and attainable share on the decision board.
 
   Short-circuit rule: if the component-level gate fails clearly, skip the season stage.
 

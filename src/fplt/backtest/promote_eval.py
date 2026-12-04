@@ -58,6 +58,8 @@ from fplt.backtest.equivalence import (
     sync_frozen,
 )
 from fplt.backtest.intervals import (
+    HAUL_INTERVAL_METRICS,
+    MetricName,
     equivalence_drop_from_intervals,
     interval_to_dict,
     intervals_for_pair,
@@ -66,7 +68,10 @@ from fplt.backtest.intervals import (
     per_gw_wins_from_losses,
 )
 from fplt.backtest.ledger import read_predictions
-from fplt.backtest.metrics import format_calibration_markdown
+from fplt.backtest.metrics import (
+    format_calibration_markdown,
+    top_decile_calibration_gap,
+)
 from fplt.backtest.produce_ledger import (
     StaleLedgerCacheError,
     repo_root,
@@ -1266,6 +1271,7 @@ def _execute_promote_eval_body(
             plan.treatment,
             data_dir=data_dir,
             position_specific=_lever_is_position_specific(spec),
+            haul_metrics=haul_interval_metrics(spec),
         )
         folds = _folds_from_compare(compare_result, data_dir)
         summary = compare_result.summary
@@ -1749,7 +1755,14 @@ def render_recommendation(
         lines.append("- prediction: not run")
     else:
         # RMSE is the mean-seeking headline; MAE stays for continuity with old A/Bs.
-        for key in ("rmse", "mae", "spearman", "top10_precision"):
+        for key in (
+            "rmse",
+            "mae",
+            "spearman",
+            "top10_precision",
+            "haul_top_decile_gap",
+            "captain_regret",
+        ):
             if key in deltas:
                 label = "headline" if key == "rmse" else "secondary"
                 lines.append(
@@ -3383,6 +3396,7 @@ def _prediction_deltas(
     *,
     data_dir: Path,
     position_specific: bool = False,
+    haul_metrics: tuple[MetricName, ...] = (),
 ) -> dict[str, Any]:
     summary = compare.summary
     if summary.is_empty() or "model_name" not in summary.columns:
@@ -3435,6 +3449,12 @@ def _prediction_deltas(
     if control_id is None or treatment_id is None:
         deltas["per_gw_wins"] = {"control": 0, "treatment": 0, "ties": 0}
         return deltas
+    calibration = _calibration_frame(compare)
+    c_gap = top_decile_calibration_gap(calibration, model_id=control_id)
+    t_gap = top_decile_calibration_gap(calibration, model_id=treatment_id)
+    if c_gap is not None and t_gap is not None:
+        # Absolute P(haul) gap in the top xPts decile; lower is better.
+        deltas["haul_top_decile_gap"] = c_gap - t_gap
 
     try:
         ledger = read_predictions(data_dir)
@@ -3462,7 +3482,7 @@ def _prediction_deltas(
         scored,
         control_id=control_id,
         treatment_id=treatment_id,
-        metrics=("rmse", "mae", "spearman"),
+        metrics=("rmse", "mae", "spearman", *haul_metrics),
         positions=positions,
     )
     deltas["intervals"] = [interval_to_dict(item) for item in paired]
@@ -3475,6 +3495,9 @@ def _prediction_deltas(
     control_mae = per_gw_losses(scored, model_id=control_id, metric="mae")
     treatment_mae = per_gw_losses(scored, model_id=treatment_id, metric="mae")
     deltas["per_gw_wins_mae"] = per_gw_wins_from_losses(control_mae, treatment_mae)
+    regret = _mean_loss_delta(scored, control_id, treatment_id, "captain_regret")
+    if regret is not None:
+        deltas["captain_regret"] = regret
 
     # SPA / MCS only when several arms share the window (dose / multi-arm).
     spa_mcs = _spa_mcs_from_ledger(
@@ -3484,6 +3507,36 @@ def _prediction_deltas(
         deltas["spa"] = spa_mcs["spa"]
         deltas["mcs"] = spa_mcs["mcs"]
     return deltas
+
+
+def haul_interval_metrics(spec: EvalSpec) -> tuple[MetricName, ...]:
+    """Haul / captaincy metrics ``spec`` names in ``keep_if.prediction_any``.
+
+    Those get paired per-GW HAC / bootstrap intervals next to RMSE / MAE /
+    Spearman. Other specs keep the cheaper three-metric interval set.
+
+    Args:
+        spec: Loaded EvalSpec.
+
+    Returns:
+        The named subset of ``HAUL_INTERVAL_METRICS``, in that order.
+    """
+    named = set(spec.gates.keep_if.prediction_any)
+    return tuple(metric for metric in HAUL_INTERVAL_METRICS if metric in named)
+
+
+def _mean_loss_delta(
+    scored: pl.DataFrame, control_id: str, treatment_id: str, metric: MetricName
+) -> float | None:
+    """Mean per-GW ``control - treatment`` loss on paired GWs (better > 0)."""
+    control = per_gw_losses(scored, model_id=control_id, metric=metric)
+    treatment = per_gw_losses(scored, model_id=treatment_id, metric=metric)
+    paired = control.join(
+        treatment, on=["target_season", "target_gw"], how="inner", suffix="_t"
+    )
+    if paired.is_empty():
+        return None
+    return float((paired["loss"] - paired["loss_t"]).to_numpy().mean())
 
 
 def _spa_mcs_from_ledger(
