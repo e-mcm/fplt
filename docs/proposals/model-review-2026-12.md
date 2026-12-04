@@ -1,0 +1,232 @@
+# Model and research-framework review (2026-12-04)
+
+Status: one-off review, proposal. It produces two lists:
+- **A.** Model weaknesses, each with the experiment that would test a fix.
+- **B.** Framework changes that make hypotheses cheaper to state, run and decide.
+
+Nothing here flips production. Each item becomes its own issue, EvalSpec or PR under [`eval-protocol.md`](../eval-protocol.md).
+
+## Evidence base
+
+1. **Fresh backtest.** 2025-26 GW1–38 walk-forward, H=1, three models: `dc_layered_v4_native` (PRODUCTION), `lgbm_direct_v2` and `rolling_mean_v2`. The data was the local mirror, which lacks the same six tables production lacks (see A0), so the layered arm is close to production as actually run.
+   ```bash
+   uv run fplt compare --season 2025-26 --test-from-gw 1 --test-to-gw 38 --modes walk_forward --steps 1 --models dc_layered_v4_native lgbm_direct_v2 rolling_mean_v2
+   ```
+   The paired and decile numbers below come from `Store.ledger()` over the same runs, using all scored player–fixtures (n = 29,444). Pool metrics use the decision-relevant pool (n = 12,696).
+2. **Recorded results.** `configs/evals/results/registry.yaml`, archived promote write-ups, and config comments.
+3. **Production curate logs** (`curate.yml`, 2026-12-04).
+4. **A read-through of the research loop** (`src/fplt/loop/`, experiment workflows) and the eval entry points.
+
+Caveat: this is one season and one horizon. Treat the numbers as where to look, not as keep/drop calls.
+
+### Headline numbers (2025-26, H=1, decision pool)
+
+| Model | RMSE | MAE | Spearman | Top-10 precision |
+|---|---|---|---|---|
+| `dc_layered_v4_native` (production) | 2.738 | 1.796 | 0.537 | 0.100 |
+| `lgbm_direct_v2` | **2.681** | **1.788** | **0.588** | **0.126** |
+| `rolling_mean_v2` | 2.913 | 1.946 | 0.526 | 0.074 |
+
+- **Per position:** LightGBM beats production on RMSE and Spearman in every position: DEF 2.977 vs 3.033, MID 2.527 vs 2.581, FWD 2.761 vs 2.835, GK 2.571 vs 2.616.
+- **Paired, all scored rows:** squared error is worse for production in **35 of 38 GWs**. The mean per-GW MSE gap is **0.196 (SE 0.022)**.
+- **Scale:** the RMSE gap is about 50 times the effect sizes recent promote-evals have been judging (around 1e-3 RMSE).
+- **Blending:** the two models' errors correlate at 0.966. A 0.25 production / 0.75 LightGBM blend barely beats LightGBM alone (RMSE 1.9465 vs 1.9469, all rows).
+
+## A. Model weaknesses and experiments
+
+Order is by expected impact on the points the optimiser sees.
+
+### A0. Production does not run the model that was evaluated (fix first)
+
+- **Missing tables.** Every production curate build logs `lacks 6 table(s) required by production lines: competition_fixtures, match_odds, player_injuries, predicted_lineups, understat_player_matches, understat_team_matches`. This is a warning only (`automation/curate.py` `missing_required_tables`). In the same log, curate reports `raw source=football_data objects=1 captured_at_matches=0` and 0 objects for understat and api_football.
+- **The confirmed clean-sheet prior is inert.** The one confirmed score-slot keep, `market_cs_strength: 0.5` (FDB-262/267), falls back to pure Dixon–Coles live because `match_odds` is absent. Rest and congestion features use league fixtures only.
+- **Decisions that conflict with their own records:**
+  - **Native MC:** production is `dc_layered_v4_native`, citing "FDB-293 native keep", but the registry records FDB-292 as **drop** (FWD signed ΔxPts CI excludes 0). There is no FDB-293 write-up in the repo.
+  - **Minutes P1–P6 package (FDB-257):** it is in production, but its keep run had coverage 0.000, so it was never measured.
+  - **Defcon `rate` (FDB-211):** it failed confirmation on disjoint windows (FDB-255) and stays in production under the no-silent-un-flip rule.
+
+**Fix (no experiment needed):**
+- Ingest the side sources in curate.
+- Make "production line input missing" fail the job, or mark the line degraded and alert.
+- Re-run the CS-prior player-RMSE board as deployed.
+- Write up FDB-293 or reverse it.
+- Run the P1–P6 measurement on a window that has snapshot coverage.
+- Framework counterpart: B1.
+
+### A1. The layered stack loses to a direct GBM at point prediction
+
+- **Bias.** Production under-predicts regular starters. By production xPts decile, mean predicted vs actual (all rows):
+
+  | Decile | 6 | 7 | 8 | 9 (top) |
+  |---|---|---|---|---|
+  | Production xPts | 1.19 | 1.82 | 2.54 | 3.56 |
+  | Actual | 1.40 | 2.14 | 2.91 | 3.57 |
+  | LightGBM | 1.28 | 2.05 | 2.71 | 3.57 |
+
+- **By position**, production vs actual mean points per fixture:
+  - DEF 1.06 vs 1.23, about 14% low.
+  - MID 1.11 vs 1.17.
+  - FWD 1.20 vs 1.28.
+  - GK 0.80 vs 0.75.
+- **Earlier evidence:** LightGBM already won the 2024-25 GW1–20 bakeoff (RMSE 1.982 vs 2.006, Spearman 0.690 vs 0.670). The equal-weight combine (FDB-217) was dropped on mixed season points, not on prediction.
+
+**Experiments:**
+- **A1a. Mean-calibrated simulation** (new `dc_layered` param or kind). Keep the Dixon–Coles + minutes simulation for the distribution (needed for `p_*`, scenarios and captaincy), but rescale each player's simulated points so the mean matches a direct GBM's xPts.
+  - EvalSpec: control `dc_layered_v4`, treatment is the fork.
+  - Windows: development 2024-25, confirmation 2025-26 holdout.
+  - Metrics: RMSE / Spearman, plus decision-board season points.
+- **A1b. Stacked residual model** (new top-level kind). A GBM whose features are the layered outputs (`xpts`, `p_60`, team λ, `p_cs`) plus `lgbm_direct` features, with target actual points.
+  - Same windows as A1a.
+  - Bakeoff it against `lgbm_direct_v2` and production.
+- **A1c. Benchmark board, run first and continuously.** Run the same three-model board on 2024-25 and on 2026-27 GW1–13, plus `archive:ep_next` on snapshot GWs. This confirms the gap is not 2025-26-specific before any build work.
+
+### A2. Minutes under-predict appearances for mid-tier players
+
+- **P(played) is too low.** It is under-predicted for every outfield position: DEF 0.672 vs 0.720, MID 0.626 vs 0.685, FWD 0.639 vs 0.707.
+- **The gap is worst in the middle deciles:** decile 4 is 0.557 vs 0.656, decile 5 is 0.633 vs 0.754, decile 6 is 0.728 vs 0.824.
+- **P(60+) is slightly too high** at the top: decile 9 is 0.838 vs 0.785.
+- **Cameos are common.** 32% of appearances are under 60 minutes.
+- **Reading:** the model has too few substitute cameos and slightly too many full games for nailed players. Every missed cameo is a missed appearance point. This probably explains much of A1's mid-decile bias.
+- **Candidate causes:** substitute-minute histograms shrunk too hard, availability gating (`doubtful_chance` 0.5), or hard-XI demotion pushing would-be cameos to 0 instead of to the bench.
+- **The opposite error live (2026-27 GW13 T-90m).** The `ep_next` divergence report (#624) shows we predict 2–3 points for defenders that FPL has at `ep_next` 0 or -1 (Dunk, Boscagli, Yoro). Palmer is 6.53 for us vs 2.00 from FPL. This suggests live availability news (`player_injuries` / `predicted_lineups`, which are missing per A0, or late status changes) is not reaching the minutes model. Check each flagged player against the PIT `player_status` at T-90m before blaming the model.
+
+**Experiments:**
+- **A2a. Localise.** Run `fplt minutes-measure` on 2025-26 split by regime (`availability` / `rotation` / `early_sub`) and position. Measurement only.
+- **A2b. Isotonic recalibration of P(played) and P(≥60).** Fit on prior seasons, applied after the logits (already in the `fplt-experiments.md` catalogue).
+  - Component-swap EvalSpec.
+  - Metrics: Brier on played / 60, then RMSE.
+- **A2c. Explicit bench-appearance model.** Model P(sub appearance | not start) from history and team context, instead of the shrunk histogram tail.
+  - Ablate `hard_starters` alongside it, since it may push cameos to 0.
+
+### A3. Haul and variance are badly under-stated
+
+- **P(haul) is under-predicted about 2.5×:**
+  - Overall, predicted 1.3% vs realised 3.5%.
+  - Top decile, 5.6% vs 8.9%.
+  - GK, 0.4% vs 2.9%.
+- **Mean xPts is unaffected, but these feed the optimiser:** `p_haul`, `xpts_sd`, captaincy and scenario SAA.
+- **Causes:**
+  - Other points (bonus, saves) are independent of the simulated scoreline.
+  - Players' scoring rates are fixed point estimates, with no rate uncertainty per simulation.
+  - `sample_other` adds only Poisson noise around the mean.
+
+**Experiments:**
+- **A3a.** Run `match_conditioned_other_ab` (already plumbed, FDB-266). Move its window off the holdout to 2024-25.
+  - Metrics: haul Brier / log, top-decile haul calibration, captain-regret proxy.
+- **A3b. Rate uncertainty.** Draw each player's goal and assist weight per simulation from a Gamma posterior whose shape comes from effective minutes. New involvement param, so a new kind.
+  - Same metrics as A3a, and RMSE must not get worse.
+
+### A4. Penalties double-counted (#612)
+
+- **Symptom:** top-decile goal probability is over-predicted (0.158 vs 0.135), while FWD and MID overall are under-predicted (0.127 vs 0.153, 0.058 vs 0.068). Goals are too concentrated on the top players.
+- **Experiment:** the dose EvalSpecs `penalty_bonus_0_ab` / `penalty_bonus_01_ab` now develop on 2024-25 (#621). Re-run them.
+- **Read alongside the dose results:** the top-decile goal calibration, and `use_penalty_event` (`penalty_event_involvement_ab`). The latter is not supported by native MC yet.
+
+### A5. Score model: keep the programme, but deprioritise
+
+- Dixon–Coles is goals-only and PL-only. ξ gives roughly one season of memory, and promoted teams start at league average.
+- The odds-prior variants were contradictory across docs (RPS 0.196 vs 0.366 quoted for the same comparison) and dropped on the prematch clock.
+- **Experiments:** the step-4 long-window ξ / two-timescale sweeps, the xG-blended target, and promoted-team priors, as already listed in `score-model-programme.md`.
+- **Priority:** below A1–A3, because recorded score-slot effects on player RMSE are around 1e-3 while A1–A2 are around 5e-2.
+- **Settle the market-vs-DC numbers first.** Do it on one clock with one scorer, so the "market beats DC" claim is either true or retired.
+
+### A6. Defender points under-predicted
+
+- DEF mean is 1.06 predicted vs 1.23 actual. This season adds defensive contributions, and the defcon `rate` model failed confirmation (A0).
+- **Experiment:** run `fplt other-measure` sliced to DEF to split appearance, CS, defcon and bonus residuals. Then re-run `defcon_rate_ab` on 2024-25 vs 2025-26 with the confirm protocol, including the `mean` arm.
+
+## B. Framework changes for easier hypothesising and testing
+
+### B1. Prove the evaluated model is the deployed model
+
+- **Input-presence gate.** Required-table presence becomes a hard gate for production lines (A0). Run manifests record per-table input coverage.
+- **Inert-lever abort.** Before any statistics, an experiment compares control vs treatment predictions on the window. If they are identical, or the lever's input coverage is 0, it stops with `inert`. Examples this would have caught: W8 `penalties_order` arms were identical, and the FDB-257 minutes package had coverage 0. Today these surface as `inconclusive` or `drop` after a full run.
+- **Weekly production replay.** Re-predict the last checked GW from the live build and diff it against the official run, so drift between evaluation and production shows up within a week.
+
+### B2. One experiment path, one register
+
+- **Three overlapping A/B paths:**
+  - promote-eval: keep / tune / drop, recorded in `results/registry.yaml`.
+  - `fplt exp run`: keep / revert / inconclusive, recorded in `experiments/register.yaml`, which is empty.
+  - `exp component` / proposals.
+- **Two multi-arm rankers:** bakeoff and EvalSpec `arms:`.
+- **Docs contradict the registry,** for example on covariates and history-prior verdicts, and on native MC.
+
+**Change:**
+- Make `fplt exp run` the only runner. Stage 1 uses promote-eval's compare as its engine; stage 2 runs decisions plus the holdout.
+- Merge the two registers into one source of truth.
+- Generate the docs' results tables from that register.
+- Make stage 2 use the reference board, and replace `DEFAULT_DECISION` (season-points superiority) for EvalSpecs with each spec's pre-registered gate.
+
+### B3. Make a hypothesis one file
+
+- **Today's cost:**
+  - Testing an existing param takes about 4 files per arm (fork YAML, lock line, EvalSpec, design note).
+  - Adding a param to a typed component needs a **new kind**, about 10–11 files, because `spec_hash` fills in every typed default.
+  - Specs allow only one level of `extends`.
+- **Change:**
+  - Experiment arms become patches on a base spec, which the proposal patch engine already supports. They need no ModelSpec file and no lock entry.
+  - A ModelSpec plus lock entry is minted only on promotion.
+  - Change `spec_hash` to hash only params that differ from their default, plus a per-kind param-schema version. Then a new param that defaults to off no longer drifts released hashes or forces a new kind.
+
+### B4. Close the research loop
+
+The loop is about 80% built. The manual links:
+- **Context pack:** nothing writes it after post-GW.
+- **Proposer:** a prompt only; no workflow runs an agent.
+- **Gating knobs:** `auto_run` and `max_proposals` are defined but never read.
+- **Kick-off:** dispatch is manual, and `/run-experiment` was never built.
+- **Register sync:** manual.
+
+**Change:**
+- post-GW writes the context pack.
+- A scheduled proposer job, an agent in GHA or a cloud session, opens proposal PRs, capped by `max_proposals`.
+- `experiment-validate` gates them, including the B1 inert check and B5 power.
+- Merging a proposal auto-dispatches it within the GHA budget.
+- The verdict syncs to the register automatically.
+- A keep opens a challenger PR for human approval.
+- Humans approve proposals and keeps; everything else runs unattended.
+
+### B5. Statistical design that can say yes
+
+- **No automatic decisions.** Auto-verdicts are always `inconclusive`, because there is no numeric `keep_if` (FDB-73). So every lever needs a hand-written call.
+- **Too little power for the effects tested.** Most levers move RMSE by about 1e-3, inside the noise of one season. The real 0.057 gap above is 9 SE with plain per-GW pairing.
+
+**Change:**
+- Pre-registered numeric gates per EvalSpec.
+- Preflight reports a power estimate: "this window detects ΔRMSE ≥ x at 80%", computed from the paired per-GW variance of a recent control run.
+- Prefer component targets with more power (Brier on played / 60, goal-involvement log loss, haul log loss) for component levers.
+- Use the long vaastav history (2016-17+) for levers that don't need snapshot fields.
+
+### B6. Faster runs
+
+- **Stale caches:**
+  - `experiment.yml` starts cold, with no cache restore.
+  - The component cache key includes the repo `code_sha`, so any commit invalidates every cached fit.
+- **Wasted work:**
+  - Stage 2 refits every arm instead of reusing stage-1 fits.
+  - `fplt data pull` runs before validation.
+
+**Change:**
+- Key the cache on a per-component code fingerprint (module source hash plus params).
+- Restore and save the cache in GHA.
+- Reuse stage-1 fits in stage 2.
+- Validate before pulling.
+
+### B7. Standing model-health board
+
+**Change:** publish a weekly and nightly board, so a regression such as "production 2% worse than LightGBM" stays visible instead of waiting for someone to look:
+- Production vs best challenger (`lgbm_direct_v2`), plus `ep_next` on snapshot GWs.
+- Calibration by xPts decile and position for xPts, played, 60+, goal, CS and haul.
+- The paired per-GW gap with its SE.
+
+Partly covered by `post_gw` forecast scores and the #622 / ep_next divergence work. This adds the challenger and calibration panels, plus an alert when the paired gap exceeds 3 SE for 4 weeks.
+
+## Suggested order
+
+1. A0 / B1 (deployed = evaluated).
+2. A1c (confirm the LightGBM gap on more seasons).
+3. A2a (localise the minutes bias).
+4. A4 re-runs (cheap; the specs are fixed).
+5. A1a, A2b and A3a as the first EvalSpecs.
+6. In parallel, B3 then B4. They are what make steps 2–5 cheap to repeat.
