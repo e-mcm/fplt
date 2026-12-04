@@ -65,6 +65,7 @@ from fplt.backtest.equivalence import (
     resolve_git_sha,
     sync_frozen,
 )
+from fplt.backtest.eval_gate import EvalGateSpec, decide_gate, gate_series
 from fplt.backtest.inert import (
     InertCheck,
     InertSettings,
@@ -412,6 +413,16 @@ class EvalSpec(BaseModel):
     gates: GatesSpec = Field(default_factory=GatesSpec)
     report: ReportSpec = Field(default_factory=ReportSpec)
     equivalence: EquivalenceSpec = Field(default_factory=EquivalenceSpec)
+    gate: EvalGateSpec | None = Field(
+        default=None,
+        description=(
+            "Optional pre-registered numeric gate (FDB-73): primary metric, "
+            "min_effect, alpha and guardrails. promote-eval then decides keep / "
+            "drop / inconclusive itself. Unset: the auto-verdict stays "
+            "inconclusive and the call is written by hand. Left out of the "
+            "dump when unset, so existing eval_spec_hash values do not change."
+        ),
+    )
     screen_metric: str | None = Field(
         default=None,
         description=(
@@ -432,13 +443,26 @@ class EvalSpec(BaseModel):
         return f"{stage}/{metric}"
 
     @model_serializer(mode="wrap")
-    def _omit_unset_screen_metric(
+    def _omit_unset_optional_fields(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        if self.screen_metric is None:
-            data.pop("screen_metric", None)
+        for key in ("gate", "screen_metric"):
+            if getattr(self, key) is None:
+                data.pop(key, None)
         return data
+
+    @model_validator(mode="after")
+    def _gate_needs_prediction(self) -> EvalSpec:
+        if self.gate is None:
+            return self
+        if is_equivalence_kind(self.kind):
+            raise ValueError(
+                f"kind {self.kind!r} decides by equivalence; remove the gate block"
+            )
+        if not self.suites.prediction:
+            raise ValueError("gate (suite prediction) needs suites.prediction: true")
+        return self
 
     @field_validator("question")
     @classmethod
@@ -1403,6 +1427,7 @@ def _execute_promote_eval_body(
             data_dir=data_dir,
             position_specific=_lever_is_position_specific(spec),
             haul_metrics=haul_interval_metrics(spec),
+            gate=spec.gate,
         )
         folds = _folds_from_compare(compare_result, data_dir)
         summary = compare_result.summary
@@ -1411,7 +1436,7 @@ def _execute_promote_eval_body(
             json.dumps(
                 {
                     "eval_name": spec.name,
-                    "verdict": "inconclusive",
+                    "verdict": gate_verdict(spec, preflight, deltas),
                     "summary": summary.to_dicts(),
                     "deltas": deltas,
                     "component_deltas": component_deltas,
@@ -1434,9 +1459,7 @@ def _execute_promote_eval_body(
             component_deltas=component_deltas,
         )
 
-    verdict = "inconclusive"
-    if preflight.force_inconclusive:
-        verdict = "inconclusive"
+    verdict = gate_verdict(spec, preflight, deltas)
     recommendation = render_recommendation(
         spec,
         plan,
@@ -1468,7 +1491,7 @@ def _execute_promote_eval_body(
     return PromoteEvalResult(
         eval_name=spec.name,
         verdict=verdict,
-        exit_code=0,
+        exit_code=1 if verdict == "drop" else 0,
         output_dir=out,
         plan=plan,
         preflight=preflight,
@@ -2203,7 +2226,11 @@ def _verdict_paragraph(
             "Leak: a predicted-fixture feature has available_at after the "
             "deadline. The lever is not deadline-safe."
         )
-    if verdict == "drop" and preflight.coverage is not None:
+    if (
+        verdict == "drop"
+        and preflight.coverage is not None
+        and not preflight.coverage.passed
+    ):
         cov = preflight.coverage
         return (
             f"Coverage {cov.rate:.3f} is below min_coverage={cov.min_coverage} "
@@ -2220,6 +2247,8 @@ def _verdict_paragraph(
             "Coverage was below the gate with allow_low_coverage; tables are "
             "shown but the call stays inconclusive."
         )
+    if spec.gate is not None:
+        return _gate_paragraph(spec.gate, verdict, (deltas or {}).get("gate"))
     if is_equivalence_kind(spec.kind):
         if verdict == "keep":
             n = equivalence_diff.n_rows if equivalence_diff is not None else 0
@@ -2249,6 +2278,54 @@ def _verdict_paragraph(
         f"§2 (confirmation window + SPA budget). Headline point metric is "
         f"{HEADLINE_METRIC} on the decision-relevant pool."
     )
+
+
+def _gate_paragraph(gate: EvalGateSpec, verdict: Verdict, applied: Any) -> str:
+    """Recommendation text for an EvalSpec with a pre-registered ``gate:``."""
+    head = (
+        f"Pre-registered gate: {gate.metric} (min_effect {gate.min_effect:g}, "
+        f"alpha {gate.alpha:g}"
+    )
+    if gate.guardrails:
+        guards = ", ".join(
+            f"{g.metric} max_worsening {g.max_worsening:g}" for g in gate.guardrails
+        )
+        head += f"; guardrails {guards}"
+    head += ")."
+    if not isinstance(applied, dict):
+        return (
+            f"{head} It could not be applied: no paired per-GW series for the arms "
+            "(prediction ledger rows missing). The call stays inconclusive."
+        )
+    return (
+        f"{head} Auto-verdict **{verdict}** on {applied['n_gw']} paired GWs: "
+        f"{applied['reason']}. Confirm on a fresh window before a production flip "
+        "(docs/eval-protocol.md §2)."
+    )
+
+
+def gate_verdict(spec: EvalSpec, preflight: PreflightResult, deltas: Any) -> Verdict:
+    """Return the promote-eval verdict implied by ``spec.gate``.
+
+    No gate, a gate that could not be applied, or ``force_inconclusive``
+    (dirty tree, ``allow_low_coverage``) give ``inconclusive``.
+
+    Args:
+        spec: Loaded EvalSpec.
+        preflight: Preflight outcome.
+        deltas: ``_prediction_deltas`` output (``gate`` entry when applied).
+
+    Returns:
+        ``keep`` / ``drop`` / ``inconclusive``.
+    """
+    if spec.gate is None or preflight.force_inconclusive:
+        return "inconclusive"
+    if not isinstance(deltas, dict):
+        return "inconclusive"
+    applied = cast(dict[str, Any], deltas).get("gate")
+    if not isinstance(applied, dict):
+        return "inconclusive"
+    return cast(Verdict, cast(dict[str, Any], applied)["verdict"])
 
 
 def _coverage_is_drop(spec: EvalSpec, preflight: PreflightResult) -> bool:
@@ -3705,6 +3782,7 @@ def _prediction_deltas(
     data_dir: Path,
     position_specific: bool = False,
     haul_metrics: tuple[MetricName, ...] = (),
+    gate: EvalGateSpec | None = None,
 ) -> dict[str, Any]:
     summary = compare.summary
     if summary.is_empty() or "model_name" not in summary.columns:
@@ -3796,6 +3874,20 @@ def _prediction_deltas(
     deltas["intervals"] = [interval_to_dict(item) for item in paired]
     # Equivalence-only signal; improvement runners ignore this for the call.
     deltas["equivalence_interval_drop"] = equivalence_drop_from_intervals(paired)
+    if gate is not None:
+        series = gate_series(
+            scored,
+            control_id=control_id,
+            treatment_id=treatment_id,
+            metrics=gate.metrics(),
+        )
+        decision = decide_gate(
+            gate,
+            series[gate.metric],
+            {g.metric: series[g.metric] for g in gate.guardrails},
+            min_gws=load_loop_config().stage1_min_gws,
+        )
+        deltas["gate"] = decision.to_dict()
 
     control_rmse = per_gw_losses(scored, model_id=control_id, metric="rmse")
     treatment_rmse = per_gw_losses(scored, model_id=treatment_id, metric="rmse")
@@ -4711,6 +4803,7 @@ __all__ = [
     "effective_param",
     "execute_promote_eval",
     "format_plan",
+    "gate_verdict",
     "git_is_dirty",
     "is_effectively_on",
     "is_equivalence_kind",

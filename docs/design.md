@@ -597,6 +597,15 @@ Control is the off state and treatment is the on state. Production stays whichev
 
 **Inert-lever abort (B1).** Before any statistics, promote-eval and `fplt exp run` (EvalSpec path, before stage 1) stop with verdict `inert` when the lever cannot change a prediction: the EvalSpec's declared coverage metric has numerator 0 (unless `allow_low_coverage`), or control and treatment predictions are identical within tolerance. `fplt.backtest.inert` holds the pure helpers (`sample_gws`, `inert_from_coverage`, `inert_from_frames`, reusing `equivalence.compare_prediction_frames`) and the pre-check (`run_inert_precheck`: one walk-forward `produce_ledger` call per sampled GW and arm under the promote-eval CRN seed; frames come from the ledger cache and are never appended to the shared ledger, so they cannot double-count GWs in the later compare). Promote-eval runs the pre-check before the suites and checks the compare's own walk-forward runs on the full window before `_prediction_deltas`. `fplt exp run` checks coverage (`promote_eval.measure_eval_coverage`) and the pre-check on the stage-1 window for fresh submits, writes `verdict.json` (`overall: inert`, `stopped_at: inert`) and `summary.md`, and a resume returns the stored inert verdict without stage 1. Defaults: `configs/loop.yaml` `inert_xpts_abs` / `inert_prob_abs` / `inert_precheck_gws`; per-spec override `gates.inert` (omitted from the EvalSpec dump when unset, so existing `eval_spec_hash` values do not move). The idea register gains terminal status `inert` and the promote-results registry accepts `verdict: inert`. Protocol: [`eval-protocol.md`](eval-protocol.md) §2.5.
 
+**Pre-registered numeric gate (FDB-73).** `EvalSpec.gate` (`fplt.backtest.eval_gate.EvalGateSpec`) holds:
+
+- the primary metric, one of `GATE_METRICS`: `rmse` / `mae` / `spearman` / `top10_precision` / `brier_*` / `log_*` for played, 60, goal, assist, CS and haul;
+- `min_effect` and `alpha`;
+- an optional `min_gws`;
+- non-inferiority `guardrails`.
+
+When set, `_prediction_deltas` builds oriented paired per-GW series with `gate_series` (`intervals.per_gw_losses`, decision pool) and `decide_gate` applies the rule. `keep` needs both CIs above 0, a mean ≥ `min_effect` and every guardrail passing. `drop` follows when both CIs lie below `min_effect` or a guardrail clearly fails. Anything else is `inconclusive`. `gate_verdict` turns that into the promote-eval verdict; `force_inconclusive` overrides it, and `drop` exits 1. `intervals.MetricName` gains the per-GW event Brier / log losses, using the `summarise` definitions. An unset gate is omitted from the EvalSpec dump, so `eval_spec_hash` does not change. Structural preflight rejects a gate the window cannot decide, and the schema rejects a gate on equivalence kinds or without `suites.prediction`. Protocol: [`eval-protocol.md`](eval-protocol.md) §2.7.
+
 ### 7.5 Benchmarks
 
 Internal: `rolling_mean` baseline, `fpl_ep_next` (from snapshots; only for snapshot-backed GWs), direct LightGBM, each layered variant.
