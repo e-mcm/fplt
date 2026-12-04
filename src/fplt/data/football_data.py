@@ -563,6 +563,18 @@ def stage_match_odds(
     return store.write("match_odds", frame)
 
 
+def capture_day(path: Path) -> date | None:
+    """UTC day of an E0 capture's ``captured_at=YYYY-MM-DD`` folder.
+
+    Returns:
+        The day, or ``None`` for a legacy ``season=…/E0.csv`` (no stamp).
+    """
+    name = path.parent.name
+    if not name.startswith("captured_at="):
+        return None
+    return datetime.strptime(name.removeprefix("captured_at="), "%Y-%m-%d").date()
+
+
 def ingest_football_data(
     store: DataStore,
     raw_root: Path,
@@ -570,6 +582,7 @@ def ingest_football_data(
     *,
     seasons: list[str] | None = None,
     join_fixtures: bool = True,
+    until: datetime | None = None,
 ) -> int:
     """Stage all raw E0 CSVs under ``raw_root/football_data``.
 
@@ -579,12 +592,20 @@ def ingest_football_data(
         team_keys: Name → ``team_key`` map.
         seasons: Optional season filter.
         join_fixtures: When true, attach ``fixture_id`` from staged fixtures.
+        until: Optional capture bound for curate's full rebuild. A dated
+            capture is staged when its UTC day starts on or before ``until``
+            (the folder carries no time of day). Legacy undated files are
+            always staged.
 
     Returns:
         Number of E0 CSV files consumed.
     """
+    bound = None if until is None else until.astimezone(UTC).date()
     count = 0
     for path, season in iter_raw_e0(raw_root, seasons):
+        day = capture_day(path)
+        if bound is not None and day is not None and day > bound:
+            continue
         stage_match_odds(store, path, season, team_keys, join_fixtures=join_fixtures)
         count += 1
     return count

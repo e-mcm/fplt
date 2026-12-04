@@ -145,6 +145,14 @@ the capture. Clear or accept quarantine only after understanding the gate.
 Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audit.yaml`.
 The #609 recapture bug showed as about 96 captures a day on every check.
 
+### Curate parity and restage {#data-curate}
+
+| | |
+|---|---|
+| **Means** | The weekly `curate-full.yml` rebuild produced different table shas from the build `status/curated/latest.json` names (ntfy `fplt curate parity`, one line per differing table). Separately, after a `STAGING_VERSION` bump the first incremental `curate.yml` run logs `staging_version=N, code has M; full restage` and copies all of `raw/` (as long as a weekly full run); the weekly run skips parity once for the same reason. |
+| **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
+| **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
+
 ### ops-07: Season rollover
 
 | | |
