@@ -18,6 +18,7 @@ from fplt.loop.context import (
     format_context_md,
     run_loop_context,
     write_context,
+    write_post_gw_context,
 )
 from fplt.models.pipeline_spec import PipelineSpec, live_pipeline_defaults
 from fplt.schemas.loop_brief import LoopBrief
@@ -427,3 +428,89 @@ def test_run_loop_context_skips_corrupt_manifest_and_accepts_manifests(
     (run_dir(tmp_path, run_id) / "context.md").unlink()
     again = run_loop_context(tmp_path, season=_SEASON, gw=10, pipeline=_pipeline())
     assert again.run_id == run_id
+
+
+def _open_writer(data_dir: Path, run_id: str) -> RunWriter:
+    return RunWriter(
+        data_dir,
+        kind="official",
+        mode="live",
+        run_type="eval",
+        spec_hash="s" * 64,
+        spec_label="m",
+        model_id="m",
+        as_of=[AsOfDeadline(season=_SEASON, gw=10, deadline_utc=_TS)],
+        horizon=1,
+        purpose="post_gw",
+        auto_build_id=False,
+        run_id=run_id,
+    )
+
+
+def test_write_post_gw_context_matches_cli_pack(tmp_path: Path) -> None:
+    """B4: post-GW writes the same pack ``fplt loop context`` would."""
+    register = _register(tmp_path)
+    brief = LoopBrief(season=_SEASON, gw=10, gaps=[])
+    with _open_writer(tmp_path, "20261129T120000Z_ctx001") as writer:
+        ctx = write_post_gw_context(
+            writer,
+            tmp_path,
+            season=_SEASON,
+            gw=10,
+            pipeline=_pipeline(),
+            forecast_score_agg=_agg(),
+            line_comparison=_lines(),
+            biggest_misses=_misses(),
+            brief=brief,
+            config=LoopConfig(),
+            register_path=register,
+            now=_NOW,
+        )
+        run_id = writer.run_id
+    assert ctx is not None
+    assert ctx.run_id == run_id
+    root = run_dir(tmp_path, run_id)
+    expected = build_context(
+        season=_SEASON,
+        gw=10,
+        config=LoopConfig(),
+        run_id=run_id,
+        pipeline=_pipeline(),
+        forecast_score_agg=_agg(),
+        line_comparison=_lines(),
+        biggest_misses=_misses(),
+        brief=brief,
+        register_path=register,
+        budget_path=tmp_path / "status" / "experiments" / "budget.json",
+        now=_NOW,
+    )
+    assert json.loads((root / "context.json").read_text()) == expected.model_dump(
+        mode="json"
+    )
+    assert (root / "context.md").read_text() == format_context_md(expected)
+    assert (root / "_SUCCESS").is_file()
+
+
+def test_write_post_gw_context_failure_is_non_fatal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A write failure logs a WARNING; the post-GW run still succeeds."""
+    with _open_writer(tmp_path, "20261129T120000Z_ctx002") as writer:
+        writer.write_text("context.json", "{}")  # the pack's write now collides
+        ctx = write_post_gw_context(
+            writer,
+            tmp_path,
+            season=_SEASON,
+            gw=10,
+            pipeline=_pipeline(),
+            forecast_score_agg=None,
+            line_comparison=None,
+            biggest_misses=None,
+            brief=None,
+            config=LoopConfig(),
+            now=_NOW,
+        )
+        run_id = writer.run_id
+    assert ctx is None
+    assert "context pack skipped" in caplog.text
+    assert (run_dir(tmp_path, run_id) / "_SUCCESS").is_file()

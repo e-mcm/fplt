@@ -190,8 +190,10 @@ def submit_batch(
     fresh = 0
     reused = 0
 
+    from fplt.backtest.promote_eval import eval_spec_models
+
     for spec in specs:
-        arms_plan = _ab_arm_plans(spec, model_specs)
+        arms_plan = _ab_arm_plans(spec, eval_spec_models(spec, specs=model_specs))
         windows = eval_spec_windows(spec)
         deadlines = _window_deadlines(
             spec.window.seasons, spec.window.from_gw, spec.window.to_gw

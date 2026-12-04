@@ -1,0 +1,355 @@
+"""Pre-registered numeric gates for EvalSpecs (FDB-73 / model review B5).
+
+Until now promote-eval's auto-verdict for improvement levers was always
+``inconclusive``: ``gates.keep_if`` only names metrics, so every lever needed a
+hand-written call. An optional ``gate:`` block on the EvalSpec pre-registers the
+rule instead, and the runner applies it to the paired per-GW series:
+
+* **Primary.** One metric (``rmse`` by default) with a minimum effect of
+  interest ``min_effect`` (metric units, positive = treatment better) and a
+  two-sided ``alpha``. ``d_t = control_loss_t - treatment_loss_t`` per target
+  GW (higher-is-better metrics are negated by ``per_gw_losses`` first), so a
+  positive mean always favours the treatment.
+* **Guardrails.** Other metrics that must not worsen by more than
+  ``max_worsening`` (non-inferiority on the same paired series).
+
+Decision (same HAC + stationary-bootstrap interval as the descriptive table;
+both intervals must agree, as in ``fplt.backtest.decision_engine``):
+
+* ``keep``: the interval lies entirely above 0, the mean is at least
+  ``min_effect``, and every guardrail passes non-inferiority.
+* ``drop``: the interval lies entirely below ``min_effect`` (the effect is
+  confidently smaller than pre-registered as worth having), or a guardrail
+  fails clearly (its interval lies entirely below ``-max_worsening``).
+* ``inconclusive``: anything else, including fewer than ``min_gws`` paired GWs.
+
+Specs without ``gate:`` keep the old behaviour (auto ``inconclusive``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, cast
+
+import polars as pl
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from fplt.backtest.decision_engine import evaluate_paired_series
+from fplt.backtest.intervals import (
+    MetricName,
+    interval_below_threshold,
+    interval_clears_threshold,
+    interval_to_dict,
+    loss_differential,
+    paired_interval,
+    per_gw_losses,
+)
+
+GateVerdict = Literal["keep", "drop", "inconclusive"]
+GateSuite = Literal["prediction"]
+Direction = Literal["lower", "higher"]
+
+# Metrics with a per-target-GW series in ``intervals.per_gw_losses`` and the
+# direction that is better. Event scores read the ledger's ``p_*`` columns
+# against realised outcomes, so component levers can gate on the target they
+# move (played / 60+ / goal / assist / CS / haul) with far more power than
+# player RMSE (model review B5).
+GATE_METRICS: dict[str, Direction] = {
+    "rmse": "lower",
+    "mae": "lower",
+    "spearman": "higher",
+    "top10_precision": "higher",
+    "brier_played": "lower",
+    "brier_60": "lower",
+    "brier_goal": "lower",
+    "brier_assist": "lower",
+    "brier_cs": "lower",
+    "brier_haul": "lower",
+    "log_played": "lower",
+    "log_60": "lower",
+    "log_goal": "lower",
+    "log_assist": "lower",
+    "log_cs": "lower",
+    "log_haul": "lower",
+}
+
+
+def _check_metric(metric: str, direction: Direction | None) -> None:
+    known = GATE_METRICS.get(metric)
+    if known is None:
+        raise ValueError(
+            f"gate metric {metric!r} has no per-GW series; choose one of "
+            f"{sorted(GATE_METRICS)}"
+        )
+    if direction is not None and direction != known:
+        raise ValueError(
+            f"gate metric {metric!r} is {known}-is-better; direction "
+            f"{direction!r} contradicts it"
+        )
+
+
+class GateGuardrail(BaseModel):
+    """A metric that must not worsen by more than ``max_worsening``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    metric: str
+    max_worsening: float = Field(gt=0.0)
+    direction: Direction | None = None
+
+    @model_validator(mode="after")
+    def _known(self) -> GateGuardrail:
+        _check_metric(self.metric, self.direction)
+        return self
+
+
+class EvalGateSpec(BaseModel):
+    """Pre-registered numeric decision rule on an EvalSpec (``gate:``)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    metric: str = "rmse"
+    suite: GateSuite = "prediction"
+    direction: Direction | None = Field(
+        default=None,
+        description="Optional; must match the metric's known direction.",
+    )
+    min_effect: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Minimum effect of interest in metric units (positive = better).",
+    )
+    alpha: float = Field(default=0.05, gt=0.0, lt=0.5)
+    min_gws: int | None = Field(
+        default=None,
+        ge=2,
+        description="Paired GWs required to decide; default loop.stage1_min_gws.",
+    )
+    guardrails: list[GateGuardrail] = Field(default_factory=list[GateGuardrail])
+
+    @model_validator(mode="after")
+    def _known(self) -> EvalGateSpec:
+        _check_metric(self.metric, self.direction)
+        names = [g.metric for g in self.guardrails]
+        if self.metric in names:
+            raise ValueError(f"gate metric {self.metric!r} cannot also be a guardrail")
+        if len(set(names)) != len(names):
+            raise ValueError("gate guardrail metrics must be unique")
+        return self
+
+    def metrics(self) -> tuple[str, ...]:
+        """Return the primary metric followed by guardrail metrics."""
+        return (self.metric, *(g.metric for g in self.guardrails))
+
+
+@dataclass(frozen=True)
+class GuardrailOutcome:
+    """Non-inferiority readout for one guardrail."""
+
+    metric: str
+    max_worsening: float
+    status: Literal["pass", "fail", "inconclusive"]
+    detail: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class GateDecision:
+    """Auto-verdict from a pre-registered gate."""
+
+    verdict: GateVerdict
+    reason: str
+    metric: str
+    min_effect: float
+    alpha: float
+    n_gw: int
+    mean: float | None
+    primary: dict[str, Any] = field(default_factory=dict[str, Any])
+    guardrails: tuple[GuardrailOutcome, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable form for ``summary.json``."""
+        return {
+            "verdict": self.verdict,
+            "reason": self.reason,
+            "metric": self.metric,
+            "min_effect": self.min_effect,
+            "alpha": self.alpha,
+            "n_gw": self.n_gw,
+            "mean": self.mean,
+            "primary": self.primary,
+            "guardrails": [
+                {
+                    "metric": g.metric,
+                    "max_worsening": g.max_worsening,
+                    "status": g.status,
+                    "detail": g.detail,
+                }
+                for g in self.guardrails
+            ],
+        }
+
+
+def gate_series(
+    scored: pl.DataFrame,
+    *,
+    control_id: str,
+    treatment_id: str,
+    metrics: Sequence[str],
+) -> dict[str, list[float]]:
+    """Return oriented paired per-GW ``d_t`` (positive = treatment better).
+
+    ``per_gw_losses`` negates higher-is-better metrics, so ``control -
+    treatment`` favours the treatment for every metric.
+
+    Args:
+        scored: Scored ledger rows of both arms (``LedgerSchema`` columns).
+        control_id: Control ``model_id``.
+        treatment_id: Treatment ``model_id``.
+        metrics: Gate metric names (``GATE_METRICS`` keys).
+
+    Returns:
+        Metric -> paired series on the GWs both arms scored.
+    """
+    out: dict[str, list[float]] = {}
+    for metric in metrics:
+        name = cast(MetricName, metric)
+        control = per_gw_losses(scored, model_id=control_id, metric=name)
+        treatment = per_gw_losses(scored, model_id=treatment_id, metric=name)
+        out[metric] = loss_differential(control, treatment).tolist()
+    return out
+
+
+def decide_gate(
+    gate: EvalGateSpec,
+    primary: Sequence[float],
+    guardrails: Mapping[str, Sequence[float]],
+    *,
+    min_gws: int,
+    bootstrap_reps: int = 500,
+    bootstrap_seed: int = 0,
+) -> GateDecision:
+    """Apply ``gate`` to oriented paired per-GW series.
+
+    Args:
+        gate: Pre-registered gate.
+        primary: ``d_t`` for ``gate.metric`` (positive = treatment better).
+        guardrails: Guardrail metric → oriented ``d_t``.
+        min_gws: Paired GWs needed (``gate.min_gws`` wins when set).
+        bootstrap_reps: Stationary-bootstrap replications.
+        bootstrap_seed: Bootstrap seed.
+
+    Returns:
+        ``GateDecision`` with the verdict and the numbers behind it.
+    """
+    need = gate.min_gws if gate.min_gws is not None else min_gws
+    series = [float(x) for x in primary]
+    if len(series) < need:
+        return GateDecision(
+            verdict="inconclusive",
+            reason=f"{len(series)} paired GW(s) < {need} required by the gate",
+            metric=gate.metric,
+            min_effect=gate.min_effect,
+            alpha=gate.alpha,
+            n_gw=len(series),
+            mean=None,
+        )
+    interval = paired_interval(
+        series,
+        metric=gate.metric,
+        bootstrap_reps=bootstrap_reps,
+        bootstrap_seed=bootstrap_seed,
+        alpha=gate.alpha,
+    )
+    bounds = (
+        interval.hac_ci_low,
+        interval.hac_ci_high,
+        interval.bootstrap_ci_low,
+        interval.bootstrap_ci_high,
+    )
+    outcomes = tuple(
+        _guardrail(g.metric, g.max_worsening, guardrails.get(g.metric, ()), gate)
+        for g in gate.guardrails
+    )
+    superior = interval_clears_threshold(*bounds, threshold=0.0)
+    futile = interval_below_threshold(*bounds, threshold=gate.min_effect)
+    mean = interval.mean
+    failed = [g.metric for g in outcomes if g.status == "fail"]
+    unsure = [g.metric for g in outcomes if g.status == "inconclusive"]
+    if failed:
+        verdict: GateVerdict = "drop"
+        reason = f"guardrail(s) {failed} worsened beyond max_worsening"
+    elif futile:
+        verdict = "drop"
+        reason = (
+            f"{gate.metric} interval lies below min_effect {gate.min_effect:g} "
+            f"(mean {mean:+.5g})"
+        )
+    elif superior and mean >= gate.min_effect and not unsure:
+        verdict = "keep"
+        reason = (
+            f"{gate.metric} interval clears 0 and mean {mean:+.5g} >= min_effect "
+            f"{gate.min_effect:g}; guardrails pass"
+        )
+    else:
+        verdict = "inconclusive"
+        bits: list[str] = []
+        if not superior:
+            bits.append(f"{gate.metric} interval includes 0")
+        elif mean < gate.min_effect:
+            bits.append(f"mean {mean:+.5g} < min_effect {gate.min_effect:g}")
+        if unsure:
+            bits.append(f"guardrail(s) {unsure} unresolved")
+        reason = "; ".join(bits)
+    return GateDecision(
+        verdict=verdict,
+        reason=reason,
+        metric=gate.metric,
+        min_effect=gate.min_effect,
+        alpha=gate.alpha,
+        n_gw=interval.n_gw,
+        mean=mean,
+        primary=interval_to_dict(interval),
+        guardrails=outcomes,
+    )
+
+
+def _guardrail(
+    metric: str,
+    max_worsening: float,
+    series: Sequence[float],
+    gate: EvalGateSpec,
+) -> GuardrailOutcome:
+    values = [float(x) for x in series]
+    if len(values) < 2:
+        return GuardrailOutcome(
+            metric=metric,
+            max_worsening=max_worsening,
+            status="inconclusive",
+            detail={"n_gw": len(values), "reason": "no paired series"},
+        )
+    test = evaluate_paired_series(
+        values,
+        decision_type="non_inferiority",
+        metric=metric,
+        alpha=gate.alpha,
+        margin=max_worsening,
+    )
+    status: Literal["pass", "fail", "inconclusive"] = "inconclusive"
+    if test.verdict == "pass":
+        status = "pass"
+    elif test.clear_failure:
+        status = "fail"
+    return GuardrailOutcome(metric, max_worsening, status, test.detail)
+
+
+__all__ = [
+    "GATE_METRICS",
+    "EvalGateSpec",
+    "GateDecision",
+    "GateGuardrail",
+    "GateVerdict",
+    "GuardrailOutcome",
+    "decide_gate",
+    "gate_series",
+]

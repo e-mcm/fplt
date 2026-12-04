@@ -12,6 +12,8 @@ same specs:
   ``decide_experiment`` applies at stage 2).
 * Minimum paired GWs, via ``eval_window_label`` (the stage-1 window) and
   ``LoopConfig.stage1_min_gws`` (below it stage 1 does not test an arm).
+* A pre-registered ``gate:`` whose window has fewer GWs than the gate needs
+  (``gate.min_gws``, default ``stage1_min_gws``) to decide.
 
 Equivalence kinds (``environment`` / ``refactor``) never reach the decision
 engine, so only the GW bounds apply to them.
@@ -91,7 +93,24 @@ def structural_eval_failures(
             f"window: stage-1 window {stage1.label()} has {have} GW(s) but stage 1 "
             f"needs >= {need} paired GWs (loop.stage1_min_gws) to test an arm"
         )
+    failures.extend(_gate_failures(spec, need))
     return failures
+
+
+def _gate_failures(spec: EvalSpec, stage1_min_gws: int) -> list[str]:
+    """A pre-registered gate the window can never decide (too few GWs)."""
+    gate = spec.gate
+    if gate is None:
+        return []
+    window = spec.window
+    have = len(window.seasons) * (window.to_gw - window.from_gw + 1)
+    need = gate.min_gws if gate.min_gws is not None else stage1_min_gws
+    if have >= need:
+        return []
+    return [
+        f"gate: window has {have} GW(s) but the gate needs >= {need} paired GWs "
+        "to decide (gate.min_gws / loop.stage1_min_gws)"
+    ]
 
 
 def holdout_warnings(spec: EvalSpec, *, holdout_season: str | None = None) -> list[str]:

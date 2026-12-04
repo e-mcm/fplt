@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import Request
@@ -215,6 +216,10 @@ def test_writes_once_and_skips_on_re_tick(tmp_path: Path) -> None:
     assert (run_path / "summary.md").is_file()
     assert (run_path / "brief.json").is_file()
     assert (run_path / "brief.md").is_file()
+    # B4: the proposer's context pack is written beside the brief.
+    context = json.loads((run_path / "context.json").read_text(encoding="utf-8"))
+    assert context["run_id"] == first.run_id
+    assert (run_path / "context.md").is_file()
     assert (run_path / "_SUCCESS").is_file()
     summary = (run_path / "summary.md").read_text(encoding="utf-8")
     assert "## Season to date" in summary

@@ -19,16 +19,24 @@ import pytest
 
 from fplt.automation import curate as curate_mod
 from fplt.automation.curate import (
+    SIDE_INGEST_STATUS_RELATIVE,
     _side_ingest,
     capture_dirs_after,
     capture_stamp,
+    check_side_ingest,
     prior_staging_version,
     run_curate,
     staged_understat_matches,
     understat_match_dirs_missing,
     write_curated_latest,
 )
-from fplt.data.football_data import capture_day, e0_raw_path, ingest_football_data
+from fplt.data.football_data import (
+    UnknownTeamError,
+    capture_day,
+    e0_raw_path,
+    fixtures_raw_path,
+    ingest_football_data,
+)
 from fplt.data.raw import ingest_raw
 from fplt.data.remote import Remote, RemoteObject
 from fplt.data.store import DataStore
@@ -220,7 +228,7 @@ def test_incremental_pulls_unstaged_understat_matches(
     monkeypatch.setattr(curate_mod, "pull_build", lambda *a, **k: 0)
     monkeypatch.setattr(curate_mod, "pull_quarantine", lambda *a, **k: False)
     monkeypatch.setattr(curate_mod, "push_curated_latest", lambda *a, **k: None)
-    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: ())
     remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
     result = run_curate(
         tmp_path, data_remote=remote, push_remote=remote, notify_parity=False
@@ -279,6 +287,128 @@ def test_side_ingest_stages_football_data_match_odds(
     assert other.read("match_odds").is_empty()
 
 
+def _write_unmapped_capture(raw: Path) -> Path:
+    """Copy the E0 fixture with Ipswich renamed to an unmapped club."""
+    dest = e0_raw_path(raw, "2026-27", captured_at="2026-12-02")
+    dest.parent.mkdir(parents=True)
+    dest.write_text(
+        _FD_CSV.read_text(encoding="utf-8").replace("Ipswich", "Coventry"),
+        encoding="utf-8",
+    )
+    return dest
+
+
+def test_ingest_football_data_skips_unmapped_file_when_collecting(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    good = e0_raw_path(raw, "2024-25", captured_at="2024-09-01")
+    good.parent.mkdir(parents=True)
+    shutil.copyfile(_FD_CSV, good)
+    bad = _write_unmapped_capture(raw)
+    store = DataStore(tmp_path / "data")
+    with pytest.raises(UnknownTeamError) as excinfo:
+        ingest_football_data(store, raw, _FD_TEAMS, join_fixtures=False)
+    assert excinfo.value.team == "Coventry"
+    assert isinstance(excinfo.value, KeyError)  # old callers still catch it
+    skipped: list[tuple[Path, str]] = []
+    other = DataStore(tmp_path / "other")
+    staged = ingest_football_data(
+        other, raw, _FD_TEAMS, join_fixtures=False, skipped=skipped
+    )
+    assert staged == 1
+    assert skipped == [(bad, "Coventry")]
+    assert set(other.read("match_odds")["season"].unique()) == {"2024-25"}
+
+
+def test_ingest_football_data_skips_unmapped_fixtures_csv(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    dest = fixtures_raw_path(raw, "2026-27", "2026-12-02T09-00-00Z")
+    dest.parent.mkdir(parents=True)
+    dest.write_text(
+        "Div,Date,Time,HomeTeam,AwayTeam,AvgH,AvgD,AvgA\n"
+        "E0,05/12/2026,15:00,Arsenal,Hull,1.5,4.0,6.0\n",
+        encoding="utf-8",
+    )
+    store = DataStore(tmp_path / "data")
+    with pytest.raises(UnknownTeamError):
+        ingest_football_data(store, raw, _FD_TEAMS, join_fixtures=False)
+    skipped: list[tuple[Path, str]] = []
+    assert (
+        ingest_football_data(
+            store, raw, _FD_TEAMS, join_fixtures=False, skipped=skipped
+        )
+        == 0
+    )
+    assert skipped == [(dest, "Hull")]
+
+
+def test_side_ingest_degrades_odds_on_unmapped_team(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: an unmapped football-data team raised and crashed curate."""
+    raw = tmp_path / "raw"
+    good = e0_raw_path(raw, "2024-25", captured_at="2024-09-01")
+    good.parent.mkdir(parents=True)
+    shutil.copyfile(_FD_CSV, good)
+    _write_unmapped_capture(raw)
+    monkeypatch.setattr(curate_mod, "load_team_names", lambda _p: _FD_TEAMS)
+    store = DataStore(tmp_path)
+    with caplog.at_level("ERROR", logger="fplt.automation.curate"):
+        degraded = _side_ingest(store, raw)
+    assert degraded == (
+        "football_data: unmapped team 'Coventry' in "
+        "football_data/season=2026-27/captured_at=2026-12-02/E0.csv",
+    )
+    assert "match_odds degraded" in caplog.text
+    # The good capture still staged.
+    assert store.read("match_odds").height == 6
+
+
+def test_check_side_ingest_alerts_once_per_new_set(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    def post(request: object) -> object:
+        sent.append(request.data.decode("utf-8"))  # type: ignore[attr-defined]
+        return object()
+
+    lines = ["football_data: unmapped team 'Coventry' in x/E0.csv"]
+    url = "https://ntfy.invalid/topic"
+    assert check_side_ingest(tmp_path, lines, ntfy_url=url, post=post) is True
+    assert len(sent) == 1
+    assert "Coventry" in sent[0]
+    assert "curate-side-ingest-degraded" in sent[0]
+    state = json.loads((tmp_path / SIDE_INGEST_STATUS_RELATIVE).read_text())
+    assert state == {"degraded": lines}
+    # Same set again: no second alert.
+    assert check_side_ingest(tmp_path, lines, ntfy_url=url, post=post) is False
+    assert len(sent) == 1
+    # A clean run clears the state without alerting; a repeat re-alerts.
+    assert check_side_ingest(tmp_path, [], ntfy_url=url, post=post) is False
+    assert json.loads((tmp_path / SIDE_INGEST_STATUS_RELATIVE).read_text()) == {
+        "degraded": []
+    }
+    assert check_side_ingest(tmp_path, lines, ntfy_url=url, post=post) is True
+    assert len(sent) == 2
+
+
+def test_check_side_ingest_pushes_state_to_data_bucket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        curate_mod,
+        "push_replace",
+        lambda remote, path, key: pushed.append((remote.kind, key)),
+    )
+    data = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
+    lab = Remote(target=str(tmp_path / "lab"), kind="lab", env={})
+    check_side_ingest(tmp_path / "a", ["x"], ntfy_url=None, remote=lab)
+    assert pushed == []
+    assert check_side_ingest(tmp_path / "b", ["x"], ntfy_url=None, remote=data) is False
+    assert pushed == [("data", SIDE_INGEST_STATUS_RELATIVE)]
+
+
 # --- staging version restage ----------------------------------------------
 
 
@@ -317,7 +447,7 @@ def test_incremental_restages_when_staging_version_changed(
     monkeypatch.setattr(curate_mod, "pull_build", lambda *a, **k: 0)
     monkeypatch.setattr(curate_mod, "pull_quarantine", lambda *a, **k: False)
     monkeypatch.setattr(curate_mod, "push_curated_latest", lambda *a, **k: None)
-    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: ())
     monkeypatch.setattr(curate_mod, "_list_live_raw", fake_list)
     pushed: list[str] = []
     monkeypatch.setattr(
@@ -353,7 +483,7 @@ def test_full_skips_parity_when_staging_version_changed(
     monkeypatch.setattr(curate_mod, "fetch_raw", lambda *a, **k: [])
     monkeypatch.setattr(curate_mod, "pull_quarantine", lambda *a, **k: False)
     monkeypatch.setattr(curate_mod, "push_curated_latest", lambda *a, **k: None)
-    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr(curate_mod, "_side_ingest", lambda *a, **k: ())
     notified: list[str] = []
     monkeypatch.setattr(curate_mod, "notify", lambda *a, **k: notified.append("x"))
     result = run_curate(

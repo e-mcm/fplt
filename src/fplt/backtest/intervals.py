@@ -29,7 +29,29 @@ MetricName = Literal[
     "log_haul",
     "captain_regret",
     "brier_60",
+    "brier_played",
+    "log_played",
+    "log_60",
+    "brier_goal",
+    "log_goal",
+    "brier_assist",
+    "log_assist",
+    "brier_cs",
+    "log_cs",
 ]
+
+# Binary events scored per GW as Brier / log loss: event -> (probability column,
+# realised-outcome column, outcome threshold). Same definitions as
+# ``metrics.summarise`` (played = minutes > 0, 60 = minutes >= 60, goal /
+# assist / cs = count >= 1, haul = points >= 10).
+_EVENT_OUTCOMES: dict[str, tuple[str, str, int]] = {
+    "played": ("p_played", "actual_minutes", 1),
+    "60": ("p_60", "actual_minutes", 60),
+    "goal": ("p_goal", "actual_goals", 1),
+    "assist": ("p_assist", "actual_assists", 1),
+    "cs": ("p_cs", "actual_cs", 1),
+    "haul": ("p_haul", "actual_pts", 10),
+}
 
 # Paired per-GW haul / captaincy metrics an EvalSpec may opt into via
 # ``gates.keep_if.prediction_any`` (A3 haul / variance experiments).
@@ -691,31 +713,28 @@ def _gw_loss(group: pl.DataFrame, metric: MetricName) -> float | None:
             group.sort("actual_pts", descending=True).head(k)["player_key"].to_list()
         )
         return -(len(pred_top & actual_top) / k)
-    if metric == "brier_haul":
-        haul = group.filter(pl.col("p_haul").is_not_null())
-        if haul.is_empty():
-            return None
-        residual = haul["p_haul"] - (haul["actual_pts"] >= 10).cast(pl.Float64)
-        return _mean_num(residual.cast(pl.Float64).pow(2))
-    if metric == "log_haul":
-        haul = group.filter(pl.col("p_haul").is_not_null())
-        if haul.is_empty():
-            return None
-        raw = haul["p_haul"].to_numpy().astype(np.float64)
-        p = np.clip(raw, _LOG_EPS, 1.0 - _LOG_EPS)
-        y = (haul["actual_pts"] >= 10).cast(pl.Float64).to_numpy()
-        return float(-np.mean(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)))
     if metric == "captain_regret":
         return _captain_regret(group)
-    if metric == "brier_60":
-        played = group.filter(
-            pl.col("p_60").is_not_null() & pl.col("actual_minutes").is_not_null()
-        )
-        if played.is_empty():
-            return None
-        residual = played["p_60"] - (played["actual_minutes"] >= 60).cast(pl.Float64)
-        return _mean_num(residual.cast(pl.Float64).pow(2))
+    kind, _, event = metric.partition("_")
+    if kind in {"brier", "log"} and event in _EVENT_OUTCOMES:
+        return _event_loss(group, kind, event)
     raise ValueError(f"unknown metric {metric!r}")
+
+
+def _event_loss(group: pl.DataFrame, kind: str, event: str) -> float | None:
+    """Brier or log loss of one binary event over a GW's scored rows."""
+    p_col, y_col, threshold = _EVENT_OUTCOMES[event]
+    if p_col not in group.columns or y_col not in group.columns:
+        return None
+    rows = group.filter(pl.col(p_col).is_not_null() & pl.col(y_col).is_not_null())
+    if rows.is_empty():
+        return None
+    y = (rows[y_col] >= threshold).cast(pl.Float64)
+    if kind == "brier":
+        return _mean_num((rows[p_col].cast(pl.Float64) - y).pow(2))
+    p = np.clip(rows[p_col].to_numpy().astype(np.float64), _LOG_EPS, 1.0 - _LOG_EPS)
+    y_np = y.to_numpy()
+    return float(-np.mean(y_np * np.log(p) + (1.0 - y_np) * np.log(1.0 - p)))
 
 
 def _captain_regret(group: pl.DataFrame) -> float:

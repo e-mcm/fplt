@@ -72,10 +72,12 @@ A lever that changes only the score component (Dixon–Coles decay, two-timescal
 
 | Layer | Behaviour |
 |---|---|
-| **`fplt promote-eval` auto-verdict** | Improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG), or stop **`inert`** before any statistics when the arms cannot differ (§2.5). Equivalence keeps §3.2 identity / interval rules. |
+| **`fplt promote-eval` auto-verdict** | Improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG), or stop **`inert`** before any statistics when the arms cannot differ (§2.5). An EvalSpec with a pre-registered **`gate:`** block is decided **`keep` / `drop` / `inconclusive`** by that gate (§2.7). Equivalence keeps §3.2 identity / interval rules. |
 | **Written call** in the promote doc / Project store | May be **`keep` / `tune` / `drop`** under this interim rule. The runner does not apply `keep_if`. |
 
 This closes the “inconclusive-only forever” vs “we already flipped production” contradiction without inventing numeric ε in the runner.
+
+A gate auto-`keep` is a development-window result. Production flips still need §2.2 step 2, confirmation on a non-overlapping window. Re-running the same gated spec on the confirmation window is the intended way to get it.
 
 ### 2.2 Written `keep` (improvement levers)
 
@@ -102,6 +104,7 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
 | Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md). Live default stays. |
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
+| Native MC → production `dc_layered_v4_native` | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
 
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
 
@@ -125,9 +128,32 @@ Most levers move player RMSE by about 1e-3, inside one season's noise, so a run 
 - **Control only** (no earlier treatment run): an upper bound, using √2 · sd of the control's per-GW RMSE. Paired arms share each GW's noise, so the real figure is usually far smaller.
 - **None**: no earlier backtest run of the control on the window. Nothing is fitted to produce one.
 
-`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. A warning when a pre-registered `min_effect` is below x (`power.min_effect_warning`) follows with the numeric `gate:` block.
+`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. With a `gate:` block (§2.7) the estimate is in the gate's metric at the gate's `alpha`, and a positive `min_effect` below x adds a preflight warning (`power.min_effect_warning`; printed by `--dry-run`): the run will most likely end inconclusive.
 
 ---
+
+### 2.7 Pre-registered numeric gate (`gate:`)
+
+An EvalSpec may declare its decision rule before it runs (FDB-73). Specs without `gate:` behave as before (auto `inconclusive`).
+
+```yaml
+gate:
+  metric: log_goal          # rmse (default), mae, spearman, top10_precision,
+                            # brier_/log_ + played | 60 | goal | assist | cs | haul
+  min_effect: 0.0005        # metric units, positive = treatment better
+  alpha: 0.05               # two-sided, both HAC and bootstrap CIs
+  min_gws: 30               # optional; default loop.stage1_min_gws
+  guardrails:
+    - {metric: rmse, max_worsening: 0.002}
+```
+
+The gate uses the paired per-target-GW series `d_t = control − treatment`, on the same decision pool and HAC + stationary-bootstrap intervals as the descriptive table. Higher-is-better metrics are negated first, so positive always favours the treatment.
+
+- **`keep`**: both intervals lie above 0, the mean is ≥ `min_effect`, and every guardrail passes non-inferiority (its interval lies above `−max_worsening`).
+- **`drop`**: both intervals lie below `min_effect`, so the effect is confidently smaller than the one worth having. A guardrail that clearly fails (its interval lies below `−max_worsening`) is also `drop`. Promote-eval exits 1.
+- **`inconclusive`**: anything else. That includes fewer than `min_gws` paired GWs, an unresolved guardrail, a dirty tree with `--allow-dirty`, or `allow_low_coverage`.
+
+Component levers should gate on the target they move, such as `log_goal` for an involvement lever or `brier_60` for minutes. A target metric has far more power than player RMSE (model review B5). Pydantic validates the block: the metric must have a per-GW series, the direction must match it, and guardrails must be unique and must not repeat the primary metric. A gate also needs `suites.prediction` and is not allowed on equivalence kinds. Structural preflight rejects a window with fewer GWs than the gate needs. The decision is written to `summary.json` (`deltas.gate`) and to `recommendation.md`.
 
 ## 3. SPA / MCS budget
 
@@ -236,3 +262,5 @@ Canonical detail: [`feature-eval-pipeline.md`](feature-eval-pipeline.md) §4.2 a
 ## 9. ModelSpec versioning (FDB-226 done)
 
 Production `dc_layered_v2` was edited in place when defcon-rate flipped (`4d715b5`). **FDB-226** froze mean-wire `dc_layered_v2` (pre-flip `model_id`) and moved production to `dc_layered_v3`. **FDB-267** moved production to `dc_layered_v4` (`market_cs_strength=0.5`) without editing `dc_layered_v3` in place. Do not edit a released production ModelSpec in place again — bump the versioned YAML and retarget ops / forks. Boards label `name (model_id)` so a stable name alone cannot hide a hash change.
+
+**Patched arms (B3c).** To test one param change, write the treatment (or a dose arm) as `{base: dc_layered_v4, patch: {components.involvement.params.penalty_bonus: 0.0}}` in the EvalSpec instead of forking a ModelSpec and adding a lock line. `fplt exp run` materialises the arm in memory under a deterministic `<base>__p<hash>` name. Only a keep mints a file: `fplt spec mint <eval> --name <new>` writes the ModelSpec YAML and lock entry. Run it in the promotion PR, which is still human-approved.

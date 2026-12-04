@@ -11,6 +11,8 @@
 
 ## Call
 
+> **Note (2026-12-04):** scoreline 1X2 RPS / log-loss and CS Brier on this page were scored before #602, when every match was scored as an away win against null outcomes. They are void (bug signature: RPS ≈ 0.33–0.37, log-loss ≈ 1.2–1.3, CS Brier ≈ p_CS² ≈ 0.05–0.09). Player RMSE / MAE are unaffected. See [model-review-2026-12.md](../proposals/model-review-2026-12.md) A5.
+
 **Tune — do not promote strength 1.0; do not flip `PRODUCTION_MODELS`.**
 
 Player RMSE improves on both the primary and confirmation windows, but scoreline **RPS is slightly worse than vanilla DC on both**. Plan gate “RPS/logloss not worse vs vanilla DC” fails at this dose. Runner stays **inconclusive** (FDB-73 thresholds unset). Championship MAE 1.0640 vs 1.0645 remains **not** a keep.

@@ -156,7 +156,7 @@ the capture. Clear or accept quarantine only after understanding the gate.
 
 Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audit.yaml`.
 The #609 recapture bug showed as about 96 captures a day on every check.
-Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so its copies and `event_live` rate checks only count captures that changed something; a recapture loop shows in the bootstrap-table checks instead.
+Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so the `player_fixture_stats` copies and `event_live` rate checks count raw captures from curate's bucket listing (`status/data_audit/raw_event_live.parquet`, written by the same job). A local run without that file prints `using staged stamps` and only sees captures that changed something.
 
 ### Curate parity and restage
 
@@ -165,6 +165,14 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 | **Means** | The weekly `curate-full.yml` rebuild produced different table shas from the build `status/curated/latest.json` names (ntfy `fplt curate parity`, one line per differing table). Separately, after a `STAGING_VERSION` bump the first incremental `curate.yml` run logs `staging_version=N, code has M; full restage` and copies all of `raw/` (as long as a weekly full run); the weekly run skips parity once for the same reason. |
 | **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
 | **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
+
+### Curate side ingest degraded
+
+| | |
+|---|---|
+| **Means** | Curate skipped a side-source file it could not stage (today: a football_data `E0.csv` / `fixtures.csv` naming a team missing from `configs/football_data/team_names.yaml`). The other tables still built and the pointer moved; only `match_odds` from that file is missing. One ntfy per new set of skipped files (`fplt curate side ingest degraded`); `status/curated/side_ingest.json` holds the lines. |
+| **Urgency** | **Warning.** Live runs read the rest of the build; the market clean-sheet prior falls back for fixtures without odds. |
+| **Fix** | Add the spelling → FPL team `code` under `teams` in `configs/football_data/team_names.yaml` ([`configs/football_data/README.md`](../configs/football_data/README.md)), merge, and let the next curate restage. |
 
 ### Production inputs missing
 

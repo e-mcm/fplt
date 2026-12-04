@@ -42,6 +42,7 @@ Order is by expected impact on the points the optimiser sees.
 - **The confirmed clean-sheet prior is inert.** The one confirmed score-slot keep, `market_cs_strength: 0.5` (FDB-262/267), falls back to pure Dixon–Coles live because `match_odds` is absent. Rest and congestion features use league fixtures only.
 - **Decisions that conflict with their own records:**
   - **Native MC:** production is `dc_layered_v4_native`, citing "FDB-293 native keep", but the registry records FDB-292 as **drop** (FWD signed ΔxPts CI excludes 0). There is no FDB-293 write-up in the repo.
+    - *Written up 2026-12-04:* [`archive/native-mc-promote.md`](../archive/native-mc-promote.md), plus registry entry `dc_layered_v4_native_production` (provisional `keep`). The strict gate failed on FWD signed bias +7.8e-4 xPts (p = 0.027 unadjusted over five position tests; about 4% of the 0.02 \|ΔxPts\| tolerance). No L7 timing record survives. Production is unchanged, pending human re-approval or revert.
   - **Minutes P1–P6 package (FDB-257):** it is in production, but its keep run had coverage 0.000, so it was never measured.
   - **Defcon `rate` (FDB-211):** it failed confirmation on disjoint windows (FDB-255) and stays in production under the no-silent-un-flip rule.
 
@@ -130,10 +131,50 @@ Order is by expected impact on the points the optimiser sees.
 - **Priority:** below A1–A3, because recorded score-slot effects on player RMSE are around 1e-3 while A1–A2 are around 5e-2.
 - **Settle the market-vs-DC numbers first.** Do it on one clock with one scorer, so the "market beats DC" claim is either true or retired.
 
+**Findings (2026-12-04):**
+
+- **Neither quote is a valid comparison.** Before #602 (2026-12-01), `eval-components` and the promote-eval components suite joined realised scores onto `record_scorelines`' null `actual_home` / `actual_away` placeholders. Every 1X2 metric was therefore scored as if the match were an away win, and CS Brier against a CS that never happened (`component_eval.py` at the #529 squash, lines 288–292; fix and regression test `test_scoreline_metrics_use_realised_scores` in #602). History before #529 is squashed. That the 2026-11-23 boards ran with the bug is inferred from the signature in their recorded levels (below), not from their commits.
+  - Under that bug, 1X2 RPS becomes `(p_H² + (p_H + p_D)²) / 2`, log-loss becomes `−log p_A` and CS Brier becomes `p_CS²`. On 2026-27 GW1–12 the de-vigged market scores **0.342 / 1.233** this way, against **0.212 / 1.035** under the correct scorer. The components-board numbers recorded before #602 all sit in that bugged range: DC 0.334 / 1.235, raw closing 1X2 0.366, odds-Poisson 0.363, the prematch board's 0.334–0.358, and the history-prior board's 0.32–0.34. The CS Brier values of 0.05–0.09 are `p_CS²`. Correctly scored, CS Brier is about 0.20.
+  - **0.366** (raw closing 1X2, `feature-eval-pipeline.md`) is a bugged number. **0.196 / LL 0.967** (W7, `archive/promo-evals-consolidated.md`) looks like a correctly scored market. But it was set against a bugged DC (0.334 / 1.235), so "market beats DC" compared two scorers. The note "ignore void RPS 0.196" in `archive/devig-1x2-prior-promote.md` had it backwards: 0.196 is the plausible market number, and the board it was replaced by is the void one.
+- **One clock, one scorer (post-#602 `run_component_eval`).** Window: 2026-27 GW1–12, the FPL-deadline clock, with `prematch_scheduled` odds admitted only when `available_at ≤ deadline_time`. That leaves 113 of the 120 played fixtures (`check_prematch_deadline_coverage`: 113 / 130 incl. unplayed GW13). Deltas are paired per fixture.
+
+  | Arm | 1X2 RPS ↓ | 1X2 log-loss ↓ |
+  |---|---:|---:|
+  | `dixon_coles_v2` | 0.2137 | 1.0493 |
+  | raw de-vig 1X2 (`odds_1x2`, `use_closing_proxy: false`) | 0.2126 | 1.0486 |
+  | market − DC (SE) | −0.0010 (0.0081) | −0.0007 (0.0254) |
+
+  The market and DC are **indistinguishable** at the deadline on this sample, and n = 113 has no power to separate them. "Market beats DC" is **retired** as a recorded result. It is an open question, not evidence. Closing odds score slightly better on all 120 fixtures (RPS 0.211 against DC 0.216), but that clock is post-deadline (an oracle). With the correct scorer, `dixon_coles_cs_v1` CS Brier vs `dixon_coles_v2` is home −0.0010 (SE 0.0017) and away −0.0031 (SE 0.0016) over n = 120. That is the right sign, but small.
+- **Consequences.** Prematch-1x2 (FDB-216/219) was dropped, and the history prior (FDB-213) held at `tune`, on scoreline RPS / log-loss, so both calls rest on bugged metrics. Their player-RMSE readouts are unaffected (points ledger). The CS-only keep (FDB-262/267) cited CS Brier as supporting evidence, and that evidence is void. Its RMSE headline stands. The archive docs carry a dated note pointing here; the numbers were left as recorded.
+- **Data gaps.** The mirror has no `match_odds`, and R2 `fplt-data/raw/football_data/` holds only `season=2026-27/captured_at=2026-12-02/E0.csv`. A powered rerun (2024-25 / 2025-26, n = 380 each) needs those seasons' E0 CSVs captured to raw. football-data.co.uk is blocked from agent sandboxes, so capture has to run in GHA `football_data.yml`. Then rerun `fplt eval-components --season <s> --from-gw 1 --to-gw 38 --score-models dixon_coles_v2 dixon_coles_cs_v1 odds_1x2_v1 --skip-sims`, plus a prematch `odds_1x2` arm. No YAML exists for that arm yet: the table above passed an inline `ModelSpec` (`odds_1x2_v1` with `use_closing_proxy: false`) through `run_component_eval(extra_score_specs=...)`. Staging the 2026-27 CSV also failed until `Coventry` / `Hull` were mapped in `configs/football_data/team_names.yaml` (#650).
+
 ### A6. Defender points under-predicted
 
 - DEF mean is 1.06 predicted vs 1.23 actual. This season adds defensive contributions, and the defcon `rate` model failed confirmation (A0).
 - **Experiment:** run `fplt other-measure` sliced to DEF to split appearance, CS, defcon and bonus residuals. Then re-run `defcon_rate_ab` on 2024-25 vs 2025-26 with the confirm protocol, including the `mean` arm.
+
+**Findings (2026-12-04):**
+
+- **The DEF gap is defcon.** Production (`dc_layered_v4_native`), 2025-26 walk-forward H=1, all scored DEF rows: xPts 1.062 vs actual 1.231, a gap of 0.169. The other components are calibrated (predicted / actual): `p_played` 0.396 / 0.405, `p_60` 0.310 / 0.310, `p_cs` 0.082 / 0.084, goal 0.012 / 0.013, assist 0.022 / 0.023. Realised defcon points per DEF row are 0.169, the whole gap. MID: gap 0.061, realised defcon 0.088.
+- **The defcon prediction is low, worst for the best defcon defenders.** `other-measure`, GW1–10: DEF predicted other-points 0.060 vs actual 0.170. Top-quartile defcon DEFs: 0.37 predicted vs 1.25 actual defcon points per 60+ game.
+- **Cold start, verified in code.** `OtherPlayer._fit_defcon_rates` skips every season whose rules award no DC (`src/fplt/models/components/other/player.py:223`, `if not rules.defensive_contributions: continue`). `configs/scoring/2024-25.yaml:31` has `defensive_contributions: []`, so only 2025-26+ rows feed the rate. The older rows carry nothing anyway: staged CBIT, tackles and recoveries are 0 for every 2021-22 to 2024-25 row in the mirror, because the vaastav adapter maps missing columns to 0 (`src/fplt/data/vaastav.py:610–615`, `_as_int` default 0). In a 2025-26 backtest the rate is therefore fitted only on GW1..k−1 of the same season. At GW1 there is no award rule at all, so the DC channel is exactly 0 (`player.py:234`, `257–259`). This does **not** apply live in 2026-27, where 2025-26 history is in the window, so the 2025-26 backtest overstates the live gap.
+- **A larger cause than the cold start: the minutes representative.** `_with_rate_defcon` turns a bucket into minutes with `defcon_bucket_minutes`, defaulting to **75** for `60+` (`defcon_rate.py:21–25`; `other_player_defcon_rate_v1.yaml` keeps the default). 2025-26 DEF appearances of 60+ minutes average **87.5** minutes (MID 83.2, FWD 81.1). The `1-59` representative of 45 compares with an actual 21.9. With a threshold of 10 actions, the Poisson tail is steep in λ. An oracle check gives full-season in-sample per-90 rates to 2025-26 DEFs with ≥ 10 games of 60+ minutes (123 players):
+
+  | Slice | Realised P(award \| 60+) | Poisson, oracle rate, 75 min | Poisson, oracle rate, actual min |
+  |---|---:|---:|---:|
+  | All DEF (n = 123) | 0.264 | 0.144 | 0.247 |
+  | Top quartile by award rate (n = 31) | 0.540 | 0.320 | 0.503 |
+  | MID, threshold 12 (n = 137) | 0.171 | 0.095 | 0.155 |
+
+  Even with a perfect rate, 75 minutes halves P(award). Actual minutes recover most of it. The remainder fits over-dispersion (DEF action var / mean ≈ 1.4 per 60+ game vs 1 for Poisson).
+- **The planned 2024-25 window cannot test defcon.** 2024-25 awards no DC, so `defcon_rate_ab` arms are identical there for the DC channel. Run defcon A/Bs on 2025-26 (disjoint GW halves) and 2026-27.
+
+**Follow-up experiments (in order):**
+
+1. **Bucket minutes (cheap, one lever):** an `other_player` fork with `defcon_bucket_minutes: {"0": 0, "1-59": 22, "60+": 87}` (2025-26 DEF means; or per position), evaluated against `dc_layered_v4` on 2025-26 GW1–19 / GW20–38 with the DEF and MID `other-measure` slices. Better: drive λ from the minutes component's expected minutes within the bucket rather than a constant.
+2. **Measure the non-cold-start regime:** the same DEF `other-measure` and `defcon_rate_ab` (with the `mean` arm) on 2026-27 GW1–13. The mirror has 2026-27 CBIT, and the 2025-26 history is in the window.
+3. **Prior for the first DC season:** a position-level (or player-level, carried by `player_key`) prior rate when the train window has no DC season, e.g. 2025-26 position rates fixed in config for 2025-26-only backtests. Or reconstruct pre-2025-26 CBIT / tackles from an external per-match source with PIT `available_at` (not in staged data today; FPL / vaastav never published them).
+4. **Dispersion:** if 1–3 leave a top-quartile gap, swap Poisson for a negative binomial with a per-position dispersion.
 
 ## B. Framework changes for easier hypothesising and testing
 

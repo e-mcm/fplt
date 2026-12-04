@@ -58,6 +58,7 @@ from fplt.data.overall_rank import OverallRankSnapshot, load_latest_overall_rank
 from fplt.data.raw import iter_snapshots, read_json
 from fplt.data.store import DataStore
 from fplt.loop.brief import build_brief, write_brief
+from fplt.loop.context import write_post_gw_context
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import spec_hash
 from fplt.optimise.attainable import component_regret
@@ -561,6 +562,18 @@ def run_post_gw(
             line_comparison=line_cmp,
         )
         write_brief(writer.path, brief, writer=writer)
+        # B4: the proposer's context pack, beside the brief. Non-fatal.
+        write_post_gw_context(
+            writer,
+            data_dir,
+            season=key.season,
+            gw=key.gw,
+            pipeline=prod.pipeline,
+            forecast_score_agg=forecast_agg,
+            line_comparison=line_cmp,
+            biggest_misses=misses,
+            brief=brief,
+        )
         run_id = writer.run_id
     if push:
         maybe_push_run(data_dir, run_id, settings=cfg)

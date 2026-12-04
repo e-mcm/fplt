@@ -65,6 +65,7 @@ from fplt.backtest.equivalence import (
     resolve_git_sha,
     sync_frozen,
 )
+from fplt.backtest.eval_gate import EvalGateSpec, decide_gate, gate_series
 from fplt.backtest.inert import (
     InertCheck,
     InertSettings,
@@ -90,7 +91,12 @@ from fplt.backtest.metrics import (
     format_calibration_markdown,
     top_decile_calibration_gap,
 )
-from fplt.backtest.power import PowerEstimate, format_power, window_power_estimate
+from fplt.backtest.power import (
+    PowerEstimate,
+    format_power,
+    min_effect_warning,
+    window_power_estimate,
+)
 from fplt.backtest.produce_ledger import (
     StaleLedgerCacheError,
     repo_root,
@@ -106,6 +112,7 @@ from fplt.models.spec import (
     registered_components,
     registered_kinds,
 )
+from fplt.models.spec_patch import SpecPatch, SpecPatchError, materialise_patch
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.realised import DEFAULT_MAX_MEAN_PPG
 from fplt.scoring.rules import Rules
@@ -399,13 +406,30 @@ class EvalSpec(BaseModel):
     )
     change: ChangeSpec
     control: str
-    treatment: str
+    treatment: str = Field(
+        description=(
+            "Treatment ModelSpec name. In YAML it may instead be a patched arm "
+            "``{base: <spec name>, patch: {...}}`` (B3c): no ModelSpec file or "
+            "lock entry; the loader replaces it with the deterministic patched "
+            "name and records the patch under ``patched_arms``."
+        ),
+    )
     arms: list[str] = Field(
         default_factory=list,
         description=(
             "Optional extra ModelSpec names for a dose / multi-arm readout. "
             "Control and treatment stay the promote pair; arms share the "
-            "compare window so SPA/MCS can run. Descriptive — not a keep."
+            "compare window so SPA/MCS can run. Descriptive — not a keep. "
+            "Entries may be patched arms like ``treatment``."
+        ),
+    )
+    patched_arms: dict[str, SpecPatch] = Field(
+        default_factory=dict[str, SpecPatch],
+        description=(
+            "Patched arm name → ``{base, patch}``. Filled by the loader from "
+            "inline ``treatment`` / ``arms`` patches; materialised in memory "
+            "by ``eval_spec_models``. Minted to a ModelSpec file only on "
+            "promotion (``fplt spec mint``)."
         ),
     )
     window: WindowSpec = Field(default_factory=WindowSpec)
@@ -413,6 +437,16 @@ class EvalSpec(BaseModel):
     gates: GatesSpec = Field(default_factory=GatesSpec)
     report: ReportSpec = Field(default_factory=ReportSpec)
     equivalence: EquivalenceSpec = Field(default_factory=EquivalenceSpec)
+    gate: EvalGateSpec | None = Field(
+        default=None,
+        description=(
+            "Optional pre-registered numeric gate (FDB-73): primary metric, "
+            "min_effect, alpha and guardrails. promote-eval then decides keep / "
+            "drop / inconclusive itself. Unset: the auto-verdict stays "
+            "inconclusive and the call is written by hand. Left out of the "
+            "dump when unset, so existing eval_spec_hash values do not change."
+        ),
+    )
     screen_metric: str | None = Field(
         default=None,
         description=(
@@ -433,13 +467,54 @@ class EvalSpec(BaseModel):
         return f"{stage}/{metric}"
 
     @model_serializer(mode="wrap")
-    def _omit_unset_screen_metric(
+    def _omit_unset_optional_fields(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        if self.screen_metric is None:
-            data.pop("screen_metric", None)
+        for key in ("gate", "screen_metric"):
+            if getattr(self, key) is None:
+                data.pop(key, None)
         return data
+
+    @model_validator(mode="after")
+    def _gate_needs_prediction(self) -> EvalSpec:
+        if self.gate is None:
+            return self
+        if is_equivalence_kind(self.kind):
+            raise ValueError(
+                f"kind {self.kind!r} decides by equivalence; remove the gate block"
+            )
+        if not self.suites.prediction:
+            raise ValueError("gate (suite prediction) needs suites.prediction: true")
+        return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _inline_patched_arms(cls, data: Any) -> Any:
+        """Replace inline ``{base, patch}`` arms by their deterministic names."""
+        if not isinstance(data, dict):
+            return data
+        raw = dict(cast(dict[str, Any], data))
+        patched_obj: object = raw.get("patched_arms") or {}
+        if not isinstance(patched_obj, dict):
+            return raw  # field validation reports the bad type
+        patched: dict[str, Any] = dict(cast(dict[str, Any], patched_obj))
+
+        def _name(ref: Any) -> Any:
+            if not isinstance(ref, dict):
+                return ref
+            arm = SpecPatch.model_validate(ref)
+            patched[arm.name] = arm.model_dump(mode="json")
+            return arm.name
+
+        if "treatment" in raw:
+            raw["treatment"] = _name(raw["treatment"])
+        arms_obj: object = raw.get("arms")
+        if isinstance(arms_obj, list):
+            raw["arms"] = [_name(ref) for ref in cast(list[Any], arms_obj)]
+        if patched:
+            raw["patched_arms"] = patched
+        return raw
 
     @field_validator("question")
     @classmethod
@@ -448,6 +523,22 @@ class EvalSpec(BaseModel):
         if not cleaned:
             raise ValueError("question must be non-blank")
         return cleaned
+
+    @model_validator(mode="after")
+    def _patched_arms_consistent(self) -> EvalSpec:
+        """Patched names must match their patch and be used by an arm."""
+        used = {self.treatment, *self.arms}
+        for name, arm in self.patched_arms.items():
+            if name != arm.name:
+                raise ValueError(
+                    f"patched_arms key {name!r} does not match its patch "
+                    f"(expected {arm.name!r})"
+                )
+            if name not in used:
+                raise ValueError(f"patched arm {name!r} is not treatment or an arm")
+        if self.control in self.patched_arms:
+            raise ValueError("control must be a registered ModelSpec, not a patch")
+        return self
 
     @model_validator(mode="after")
     def _kind_lever_align(self) -> EvalSpec:
@@ -552,6 +643,35 @@ def decisions_claim_failures(
                 "suites.decisions: true, or reword to a forecast metric"
             )
     return failures
+
+
+def eval_spec_models(
+    spec: EvalSpec,
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+    models_dir: Path | None = None,
+) -> dict[str, ModelSpec]:
+    """Return registered ModelSpecs plus the EvalSpec's patched arms (B3c).
+
+    Patched arms are materialised in memory under their deterministic names,
+    so name lookups (submit, stage 1, stage 2, preflight) treat them like
+    registered specs without a YAML file or lock entry.
+
+    Args:
+        spec: EvalSpec whose ``patched_arms`` to add.
+        specs: Pre-loaded registry; defaults to ``load_model_specs(models_dir)``.
+        models_dir: Registry folder override.
+
+    Returns:
+        A new mapping: the registry plus every materialised patched arm.
+
+    Raises:
+        SpecPatchError: A patched arm cannot be materialised.
+    """
+    loaded = dict(specs if specs is not None else load_model_specs(models_dir))
+    for name, arm in spec.patched_arms.items():
+        loaded[name] = materialise_patch(arm, loaded)
+    return loaded
 
 
 def compare_arm_names(spec: EvalSpec) -> list[str]:
@@ -747,7 +867,16 @@ def plan_promote_eval(
     if start > end:
         raise ValueError(f"from_gw {start} > to_gw {end}")
 
-    model_names = set(load_model_specs(models_dir))
+    try:
+        model_names = set(eval_spec_models(spec, models_dir=models_dir))
+    except SpecPatchError as exc:
+        warnings.append(str(exc))
+        model_names = set(load_model_specs(models_dir))
+    if spec.patched_arms:
+        warnings.append(
+            "patched arms run through `fplt exp run` only; promote-eval needs "
+            "registered specs (`fplt spec mint`)"
+        )
     for arm in compare_arm_names(spec):
         if arm not in model_names:
             warnings.append(f"ModelSpec {arm!r} not found under configs/models")
@@ -962,7 +1091,16 @@ def preflight_promote_eval(
     failures.extend(_structural_failures(spec, plan))
     warnings.extend(_structural_warnings(spec))
 
-    specs = load_model_specs(models_dir)
+    if spec.patched_arms:
+        failures.append(
+            "patched arms run through `fplt exp run` only; promote-eval "
+            "compare subprocesses see registered specs (mint with `fplt spec mint`)"
+        )
+    try:
+        specs = eval_spec_models(spec, models_dir=models_dir)
+    except SpecPatchError as exc:
+        failures.append(str(exc))
+        specs = load_model_specs(models_dir)
     control = specs.get(spec.control)
     treatment = specs.get(spec.treatment)
     if control is None:
@@ -1041,6 +1179,10 @@ def preflight_promote_eval(
                 leak = True
                 failures.append(leak_msg)
 
+    power = None if failures else _window_power(spec, plan, data_dir)
+    gate_warning = _gate_power_warning(spec, power)
+    if gate_warning is not None:
+        warnings.append(gate_warning)
     return PreflightResult(
         ok=not failures and not leak,
         failures=failures,
@@ -1060,21 +1202,25 @@ def preflight_promote_eval(
         treatment_ref=treatment_ref,
         control_ref_sha=control_ref_sha,
         treatment_ref_sha=treatment_ref_sha,
-        power=None if failures else _window_power(spec, plan, data_dir),
+        power=power,
     )
 
 
 def _window_power(
     spec: EvalSpec, plan: PromoteEvalPlan, data_dir: Path
 ) -> PowerEstimate | None:
-    """Detectable ΔRMSE for the plan's window from earlier runs (B5).
+    """Detectable effect for the plan's window from earlier runs (B5).
 
+    ΔRMSE at ``loop.power_alpha`` by default; a pre-registered ``gate`` sets
+    the metric and alpha so the estimate is in the gate's units.
     Equivalence kinds (control == treatment) have no effect to detect. An
     unreadable catalog or ledger logs a WARNING and returns ``None``.
     """
     if is_equivalence_kind(spec.kind):
         return None
     loop = load_loop_config()
+    metric = cast(MetricName, spec.gate.metric) if spec.gate else "rmse"
+    alpha = spec.gate.alpha if spec.gate else loop.power_alpha
     try:
         estimate = window_power_estimate(
             data_dir,
@@ -1083,8 +1229,9 @@ def _window_power(
             seasons=plan.seasons,
             from_gw=plan.from_gw,
             to_gw=plan.to_gw,
-            alpha=loop.power_alpha,
+            alpha=alpha,
             power=loop.power_target,
+            metric=metric,
         )
     except (OSError, ValueError) as exc:
         logger.warning(
@@ -1094,6 +1241,13 @@ def _window_power(
     if estimate is not None:
         logger.info("promote-eval %s: %s", spec.name, estimate.describe())
     return estimate
+
+
+def _gate_power_warning(spec: EvalSpec, power: PowerEstimate | None) -> str | None:
+    """Warn when the gate's positive ``min_effect`` is below what the window detects."""
+    if spec.gate is None or power is None or spec.gate.min_effect <= 0:
+        return None
+    return min_effect_warning(power, spec.gate.min_effect)
 
 
 def execute_promote_eval(
@@ -1147,6 +1301,9 @@ def execute_promote_eval(
         structural = _structural_failures(spec, plan)
         holdout = _structural_warnings(spec)
         power = _window_power(spec, plan, data_dir)
+        gate_warning = _gate_power_warning(spec, power)
+        if gate_warning is not None:
+            holdout.append(gate_warning)
         text = (
             format_plan(plan)
             + format_structural_failures(structural)
@@ -1440,6 +1597,7 @@ def _execute_promote_eval_body(
             data_dir=data_dir,
             position_specific=_lever_is_position_specific(spec),
             haul_metrics=haul_interval_metrics(spec),
+            gate=spec.gate,
         )
         folds = _folds_from_compare(compare_result, data_dir)
         summary = compare_result.summary
@@ -1448,7 +1606,7 @@ def _execute_promote_eval_body(
             json.dumps(
                 {
                     "eval_name": spec.name,
-                    "verdict": "inconclusive",
+                    "verdict": gate_verdict(spec, preflight, deltas),
                     "summary": summary.to_dicts(),
                     "deltas": deltas,
                     "component_deltas": component_deltas,
@@ -1474,9 +1632,7 @@ def _execute_promote_eval_body(
             component_deltas=component_deltas,
         )
 
-    verdict = "inconclusive"
-    if preflight.force_inconclusive:
-        verdict = "inconclusive"
+    verdict = gate_verdict(spec, preflight, deltas)
     recommendation = render_recommendation(
         spec,
         plan,
@@ -1508,7 +1664,7 @@ def _execute_promote_eval_body(
     return PromoteEvalResult(
         eval_name=spec.name,
         verdict=verdict,
-        exit_code=0,
+        exit_code=1 if verdict == "drop" else 0,
         output_dir=out,
         plan=plan,
         preflight=preflight,
@@ -2243,7 +2399,11 @@ def _verdict_paragraph(
             "Leak: a predicted-fixture feature has available_at after the "
             "deadline. The lever is not deadline-safe."
         )
-    if verdict == "drop" and preflight.coverage is not None:
+    if (
+        verdict == "drop"
+        and preflight.coverage is not None
+        and not preflight.coverage.passed
+    ):
         cov = preflight.coverage
         return (
             f"Coverage {cov.rate:.3f} is below min_coverage={cov.min_coverage} "
@@ -2260,6 +2420,8 @@ def _verdict_paragraph(
             "Coverage was below the gate with allow_low_coverage; tables are "
             "shown but the call stays inconclusive."
         )
+    if spec.gate is not None:
+        return _gate_paragraph(spec.gate, verdict, (deltas or {}).get("gate"))
     if is_equivalence_kind(spec.kind):
         if verdict == "keep":
             n = equivalence_diff.n_rows if equivalence_diff is not None else 0
@@ -2289,6 +2451,54 @@ def _verdict_paragraph(
         f"§2 (confirmation window + SPA budget). Headline point metric is "
         f"{HEADLINE_METRIC} on the decision-relevant pool."
     )
+
+
+def _gate_paragraph(gate: EvalGateSpec, verdict: Verdict, applied: Any) -> str:
+    """Recommendation text for an EvalSpec with a pre-registered ``gate:``."""
+    head = (
+        f"Pre-registered gate: {gate.metric} (min_effect {gate.min_effect:g}, "
+        f"alpha {gate.alpha:g}"
+    )
+    if gate.guardrails:
+        guards = ", ".join(
+            f"{g.metric} max_worsening {g.max_worsening:g}" for g in gate.guardrails
+        )
+        head += f"; guardrails {guards}"
+    head += ")."
+    if not isinstance(applied, dict):
+        return (
+            f"{head} It could not be applied: no paired per-GW series for the arms "
+            "(prediction ledger rows missing). The call stays inconclusive."
+        )
+    return (
+        f"{head} Auto-verdict **{verdict}** on {applied['n_gw']} paired GWs: "
+        f"{applied['reason']}. Confirm on a fresh window before a production flip "
+        "(docs/eval-protocol.md §2)."
+    )
+
+
+def gate_verdict(spec: EvalSpec, preflight: PreflightResult, deltas: Any) -> Verdict:
+    """Return the promote-eval verdict implied by ``spec.gate``.
+
+    No gate, a gate that could not be applied, or ``force_inconclusive``
+    (dirty tree, ``allow_low_coverage``) give ``inconclusive``.
+
+    Args:
+        spec: Loaded EvalSpec.
+        preflight: Preflight outcome.
+        deltas: ``_prediction_deltas`` output (``gate`` entry when applied).
+
+    Returns:
+        ``keep`` / ``drop`` / ``inconclusive``.
+    """
+    if spec.gate is None or preflight.force_inconclusive:
+        return "inconclusive"
+    if not isinstance(deltas, dict):
+        return "inconclusive"
+    applied = cast(dict[str, Any], deltas).get("gate")
+    if not isinstance(applied, dict):
+        return "inconclusive"
+    return cast(Verdict, cast(dict[str, Any], applied)["verdict"])
 
 
 def _coverage_is_drop(spec: EvalSpec, preflight: PreflightResult) -> bool:
@@ -3745,6 +3955,7 @@ def _prediction_deltas(
     data_dir: Path,
     position_specific: bool = False,
     haul_metrics: tuple[MetricName, ...] = (),
+    gate: EvalGateSpec | None = None,
 ) -> dict[str, Any]:
     summary = compare.summary
     if summary.is_empty() or "model_name" not in summary.columns:
@@ -3836,6 +4047,20 @@ def _prediction_deltas(
     deltas["intervals"] = [interval_to_dict(item) for item in paired]
     # Equivalence-only signal; improvement runners ignore this for the call.
     deltas["equivalence_interval_drop"] = equivalence_drop_from_intervals(paired)
+    if gate is not None:
+        series = gate_series(
+            scored,
+            control_id=control_id,
+            treatment_id=treatment_id,
+            metrics=gate.metrics(),
+        )
+        decision = decide_gate(
+            gate,
+            series[gate.metric],
+            {g.metric: series[g.metric] for g in gate.guardrails},
+            min_gws=load_loop_config().stage1_min_gws,
+        )
+        deltas["gate"] = decision.to_dict()
 
     control_rmse = per_gw_losses(scored, model_id=control_id, metric="rmse")
     treatment_rmse = per_gw_losses(scored, model_id=treatment_id, metric="rmse")
@@ -4749,10 +4974,12 @@ __all__ = [
     "SuitesSpec",
     "WindowSpec",
     "compare_arm_names",
+    "eval_spec_models",
     "default_evals_dir",
     "effective_param",
     "execute_promote_eval",
     "format_plan",
+    "gate_verdict",
     "git_is_dirty",
     "is_effectively_on",
     "is_equivalence_kind",

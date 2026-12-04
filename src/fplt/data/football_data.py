@@ -75,6 +75,19 @@ _PREMATCH_OVER_COLS = ("Avg>2.5", "B365>2.5")
 _PREMATCH_UNDER_COLS = ("Avg<2.5", "B365<2.5")
 
 
+class UnknownTeamError(KeyError):
+    """A football-data team spelling has no ``team_key`` in the name map.
+
+    Subclasses ``KeyError`` so existing callers keep working; curate catches it
+    to skip one capture file instead of failing the whole build.
+    """
+
+    def __init__(self, team: str) -> None:
+        """Record ``team`` and the message naming it."""
+        super().__init__(f"football-data team {team!r} has no team_key")
+        self.team = team
+
+
 class PrematchCoverageError(ValueError):
     """Prematch deadline coverage failed for the requested board fixtures."""
 
@@ -294,7 +307,7 @@ def parse_e0_csv(path: Path, season: str, team_keys: dict[str, int]) -> pl.DataF
         Typed odds frame ready for ``DataStore.write("match_odds", ...)``.
 
     Raises:
-        KeyError: A side has no entry in ``team_keys``.
+        UnknownTeamError: A side has no entry in ``team_keys``.
     """
     frame = pl.read_csv(path, infer_schema_length=10_000)
     if frame.is_empty():
@@ -306,9 +319,9 @@ def parse_e0_csv(path: Path, season: str, team_keys: dict[str, int]) -> pl.DataF
         if not home_name or not away_name:
             continue
         if home_name not in team_keys:
-            raise KeyError(f"football-data team {home_name!r} has no team_key")
+            raise UnknownTeamError(home_name)
         if away_name not in team_keys:
-            raise KeyError(f"football-data team {away_name!r} has no team_key")
+            raise UnknownTeamError(away_name)
         date_text = str(row.get("Date") or "").strip()
         time_raw = row.get("Time")
         time_text = None if time_raw is None else str(time_raw)
@@ -595,6 +608,7 @@ def ingest_football_data(
     seasons: list[str] | None = None,
     join_fixtures: bool = True,
     until: datetime | None = None,
+    skipped: list[tuple[Path, str]] | None = None,
 ) -> int:
     """Stage all raw E0 CSVs under ``raw_root/football_data``.
 
@@ -609,9 +623,16 @@ def ingest_football_data(
             (the folder carries no time of day). Legacy undated files are
             always staged. A ``fixtures.csv`` capture is staged when its full
             ``captured_at`` stamp is on or before ``until``.
+        skipped: When given, a file naming an unmapped team is skipped and
+            ``(path, team)`` appended here instead of raising, so one bad
+            capture does not block the others (curate degrades the odds step).
 
     Returns:
-        Number of E0 and ``fixtures.csv`` files consumed.
+        Number of E0 and ``fixtures.csv`` files consumed (skipped excluded).
+
+    Raises:
+        UnknownTeamError: A file names an unmapped team and ``skipped`` is
+            ``None``.
     """
     bound = None if until is None else until.astimezone(UTC).date()
     count = 0
@@ -619,14 +640,32 @@ def ingest_football_data(
         day = capture_day(path)
         if bound is not None and day is not None and day > bound:
             continue
-        stage_match_odds(store, path, season, team_keys, join_fixtures=join_fixtures)
+        try:
+            stage_match_odds(
+                store,
+                path,
+                season,
+                team_keys,
+                join_fixtures=join_fixtures,
+            )
+        except UnknownTeamError as exc:
+            if skipped is None:
+                raise
+            skipped.append((path, exc.team))
+            continue
         count += 1
     for path, season, captured in iter_raw_fixtures(raw_root):
         if seasons is not None and season not in seasons:
             continue
         if until is not None and captured > until:
             continue
-        frame = parse_fixtures_csv(path, season, team_keys, captured)
+        try:
+            frame = parse_fixtures_csv(path, season, team_keys, captured)
+        except UnknownTeamError as exc:
+            if skipped is None:
+                raise
+            skipped.append((path, exc.team))
+            continue
         if join_fixtures and not frame.is_empty():
             frame = attach_fixture_ids(frame, store.read("fixtures"))
         if not frame.is_empty():
@@ -690,7 +729,7 @@ def parse_fixtures_csv(
         Typed odds frame (possibly empty).
 
     Raises:
-        KeyError: An E0 side has no entry in ``team_keys``.
+        UnknownTeamError: A side has no entry in ``team_keys``.
     """
     frame = pl.read_csv(path, infer_schema_length=10_000, encoding="utf8-lossy")
     # football-data writes a UTF-8 BOM before ``Div``.
@@ -704,7 +743,7 @@ def parse_fixtures_csv(
         away_name = str(row.get("AwayTeam") or "").strip()
         for name in (home_name, away_name):
             if name not in team_keys:
-                raise KeyError(f"football-data team {name!r} has no team_key")
+                raise UnknownTeamError(name)
         time_raw = row.get("Time")
         kickoff = parse_kickoff(
             str(row.get("Date") or ""), None if time_raw is None else str(time_raw)
