@@ -174,6 +174,8 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 | **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
 | **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml`; `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
+Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
+
 ### ops-07: Season rollover
 
 | | |
