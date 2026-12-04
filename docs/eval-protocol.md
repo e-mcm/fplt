@@ -123,6 +123,8 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
 | Native MC → production `dc_layered_v4_native` | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
 
+**CS Brier in the CS-only row.** The CS Brier deltas quoted in [`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md) predate the #602 components-scorer fix, which scored every match as an away win (CS Brier became `p_CS²`). Treat them as void. The keep stands on its pre-registered player RMSE gate (confirm HAC CI [0.00056, 0.00387]), which the bug did not touch. Re-score CS Brier with the fixed scorer before citing it again.
+
 Do **not** silently un-flip provisional rows. New levers must follow §1–§2; revisit provisional rows when sealed / confirmation capacity exists.
 
 ### 2.5 Inert levers (abort before statistics)

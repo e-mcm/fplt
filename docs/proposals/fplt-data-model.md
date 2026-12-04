@@ -2,6 +2,7 @@
 
 **Status:** proposal · **Repo:** `e-mcm/fplt` · **Date:** 2026-11-24
 **Supersedes:** §1 / §1.1 of [`archive/proposals/r2-data-bucket-plan.md`](../archive/proposals/r2-data-bucket-plan.md) (bucket layout), and the 90-day scratch expiry there.
+**Note (2026-12-04):** `configs/evals/results/registry.yaml` named below was merged into the one experiment register `configs/experiments/register.yaml` (#671, [`design.md`](../design.md) "One register"). Read the registry references here as that file.
 
 ## 0. Requirements
 

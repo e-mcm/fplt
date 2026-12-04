@@ -1,10 +1,47 @@
 # Model and research-framework review (2026-12-04)
 
-Status: one-off review, proposal. It produces two lists:
+Status: one-off review; A and B were built or measured on 2026-12-04 (see [Status](#status-end-of-2026-12-04)). It produces two lists:
 - **A.** Model weaknesses, each with the experiment that would test a fix.
 - **B.** Framework changes that make hypotheses cheaper to state, run and decide.
 
 Nothing here flips production. Each item becomes its own issue, EvalSpec or PR under [`eval-protocol.md`](../eval-protocol.md).
+
+## Status (end of 2026-12-04)
+
+Everything in A and B was built or measured on 2026-12-04. Production is unchanged: no item flipped `configs/ops/production.yaml`. Promotion stays a human call. Every holdout verdict below is **inconclusive** because one 38-GW decision series detects only about ±5 season points (HAC 95% CI half-width); the per-player metrics are where the evidence is. Generated register view: [`results.md`](../results.md).
+
+### Model items (A)
+
+| Item | What was done | Result (development window 2024-25 unless stated) |
+|---|---|---|
+| A0 | Side sources ingested; a missing required table marks the line degraded and alerts once (#660, #657, #647 `missing_inputs` tag); `match_odds` keyed on `available_at`, `fixtures.csv` captured every 3 h (#651); E0 backfill for 2024-25 / 2025-26 (#664). FDB-293 written up as a provisional keep (#653). | Data gaps closed except Understat (blocked from GHA) and API-Football (needs the `API_FOOTBALL_KEY` secret). Native MC stays a provisional keep pending a human call. |
+| A1a | `dc_layered_anchored` (#630), `anchored_mean_ab`. | RMSE² 4.500 → 4.336, Spearman 0.618 → 0.655, but mean log score 1.49 → 2.95: points better, distribution broken. Holdout inconclusive. |
+| A1b | `stacked_gbm_v1`, `stacked_residual_ab` (compare-engine stage 1). | RMSE production 2.659, stacked 2.626, `lgbm_direct_v2` 2.603. Stacking production outputs adds nothing over LightGBM alone. Holdout inconclusive. |
+| A1c | Three-model board on 2024-25. | The gap replicates: production 2.659 vs LightGBM 2.603, worse in 37/38 GWs (per-GW MSE gap 0.488, SE 0.069). OpenFPL (degraded, no Understat) 2.747 / 2.780 on 2024-25 / 2025-26, with a +0.7–0.8 mean over-prediction that points at the adapter's availability inputs. |
+| A2a | `minutes-measure`. | Needs snapshot rows; 2025-26 has none. Replaced by the A2b/A2c component metrics. |
+| A2b | Isotonic minutes, `minutes_isotonic_ab`. | Brier on 60+ passed the screen, but log_60 0.338 → 0.381 and MZ slope 0.976 → 0.861. **Drop as built.** This case motivated the minutes log_60 guardrail (#667). |
+| A2c | Bench-appearance minutes, `minutes_bench_ab`. | The strongest lever: Brier played 0.132 → 0.122, log_played 0.426 → 0.389, RMSE² 4.500 → 4.455, RPS 0.750 → 0.739. Keeping `hard_starters` is better than dropping it. Holdout inconclusive; **keep candidate**. |
+| A3a | `match_conditioned_other_ab` on 2024-25. | log_haul 0.160 → 0.134, mean log score 1.48 → 1.37, PIT coverage 80% 0.787 → 0.812; RMSE² 4.500 → 4.510. Distribution better, points slightly worse. Holdout inconclusive. |
+| A3b | Per-sim Gamma rate uncertainty (#643), `rate_uncertainty_ab`. | Every metric slightly better (log_goal 0.1218 → 0.1209, PIT 80% 0.787 → 0.798), none significant: stage 1 revert. |
+| A4 | Penalty dose specs re-run after the screen fix (#640). | Bonus 0 best on every goal metric (log_goal 0.1209 → 0.1198, MZ slope 0.977 → 0.995). Holdout inconclusive. Recommendation: adopt `penalty_bonus: 0.0` as a new spec version. |
+| A5 | Market vs DC on one clock (#655). | Both quoted numbers were void (pre-#602 scorer). On one clock: indistinguishable (RPS 0.2126 vs 0.2137, n = 113). |
+| A6 | DEF decomposition (#654), `defcon_minutes_source: empirical` (#662), confirm-protocol defcon specs with an RMSE gate (#668, #673). | The DEF gap is defcon; the 75-minute representative halves P(award). Defcon A/Bs running on 2025-26 GW1–19 / GW20–38. |
+
+**Next arms suggested by these results:** bench minutes plus match-conditioned other (each fixes a different part of the distribution); anchoring the mean with a per-player shift that keeps the simulated shape (A1a without the density damage); fix the OpenFPL adapter's availability inputs before using it as a benchmark.
+
+### Framework items (B)
+
+| Item | Delivered |
+|---|---|
+| B1 | Inert-lever abort before stage 1 (`inert` verdict); missing-input degrade + alert; post-GW retro-predict of the challenger (#649). |
+| B2 | `fplt exp run` stage 1 on the compare engine for any registered kind (#659); stage 2 decides with the EvalSpec gate, minutes log_60 guardrail (#667); confirm protocol (#668); all-insufficient stage 1 ends inconclusive (#663); one register (#671); generated results page (#674). |
+| B3 | Non-default-only `spec_hash`; EvalSpec patch arms `{base, patch}`; `fplt spec mint` (#644). |
+| B4 | Context pack (#661), proposal validation incl. inert/power/`max_proposals` (#665), auto-run on merge with `auto_run` off by default (#666), register sync (#669), challenger PR on keep (#670), weekly proposer that skips without `ANTHROPIC_API_KEY` (#672). |
+| B5 | EvalSpec `gate:` with auto-verdict (#656); power estimate in preflight (#648). |
+| B6 | Per-component code fingerprint cache keys, GHA cache, stage-1 fit reuse in stage 2 (#639). |
+| B7 | `fplt model-health` with alert-once (#646, #649). |
+
+**Open follow-ups:** cache keyed on per-deadline table content instead of `build_id`; register `store_doc` links for `dynamic_covariate_ratings` and `dc_layered_v4_native` name write-ups that never existed (the second should point at `archive/native-mc-promote.md`); point the archive verdict tables at `results.md`; mint winning proposal (pipeline-patch) arms; proposer de-duplication beyond the branch check.
 
 ## Evidence base
 
