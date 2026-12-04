@@ -178,6 +178,19 @@ def test_empirical_minutes_read_non_dc_seasons(tmp_path: Path) -> None:
     assert _cell(frame, 1, "60+")["defensive_contribution"] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("name", ["defcon_rate_ab", "defcon_bucket_minutes_ab"])
+def test_defcon_specs_pre_register_an_rmse_gate(name: str) -> None:
+    """Both defcon specs auto-decide on player RMSE with default effect/alpha."""
+    from fplt.backtest.promote_eval import load_eval_spec
+
+    gate = load_eval_spec(name).gate
+    assert gate is not None
+    assert (gate.metric, gate.suite) == ("rmse", "prediction")
+    assert (gate.min_effect, gate.alpha) == (0.0, 0.05)
+    assert gate.min_gws is None
+    assert gate.guardrails == []
+
+
 def test_defcon_bucket_minutes_ab_is_one_param_family() -> None:
     from fplt.backtest.promote_eval import _check_one_lever, load_eval_spec
 
