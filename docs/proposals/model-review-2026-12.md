@@ -130,6 +130,23 @@ Order is by expected impact on the points the optimiser sees.
 - **Priority:** below A1–A3, because recorded score-slot effects on player RMSE are around 1e-3 while A1–A2 are around 5e-2.
 - **Settle the market-vs-DC numbers first.** Do it on one clock with one scorer, so the "market beats DC" claim is either true or retired.
 
+**Findings (2026-12-04):**
+
+- **Neither quote is a valid comparison.** Before #602 (2026-12-01), `eval-components` and the promote-eval components suite joined realised scores onto `record_scorelines`' null `actual_home` / `actual_away` placeholders. Every 1X2 metric was therefore scored as if the match were an away win, and CS Brier against a CS that never happened (`component_eval.py` at the #529 squash, lines 288–292; fix and regression test `test_scoreline_metrics_use_realised_scores` in #602). History before #529 is squashed. That the 2026-11-23 boards ran with the bug is inferred from the signature in their recorded levels (below), not from their commits.
+  - Under that bug, 1X2 RPS becomes `(p_H² + (p_H + p_D)²) / 2`, log-loss becomes `−log p_A` and CS Brier becomes `p_CS²`. On 2026-27 GW1–12 the de-vigged market scores **0.342 / 1.233** this way, against **0.212 / 1.035** under the correct scorer. The components-board numbers recorded before #602 all sit in that bugged range: DC 0.334 / 1.235, raw closing 1X2 0.366, odds-Poisson 0.363, the prematch board's 0.334–0.358, and the history-prior board's 0.32–0.34. The CS Brier values of 0.05–0.09 are `p_CS²`. Correctly scored, CS Brier is about 0.20.
+  - **0.366** (raw closing 1X2, `feature-eval-pipeline.md`) is a bugged number. **0.196 / LL 0.967** (W7, `archive/promo-evals-consolidated.md`) looks like a correctly scored market. But it was set against a bugged DC (0.334 / 1.235), so "market beats DC" compared two scorers. The note "ignore void RPS 0.196" in `archive/devig-1x2-prior-promote.md` had it backwards: 0.196 is the plausible market number, and the board it was replaced by is the void one.
+- **One clock, one scorer (post-#602 `run_component_eval`).** Window: 2026-27 GW1–12, the FPL-deadline clock, with `prematch_scheduled` odds admitted only when `available_at ≤ deadline_time`. That leaves 113 of the 120 played fixtures (`check_prematch_deadline_coverage`: 113 / 130 incl. unplayed GW13). Deltas are paired per fixture.
+
+  | Arm | 1X2 RPS ↓ | 1X2 log-loss ↓ |
+  |---|---:|---:|
+  | `dixon_coles_v2` | 0.2137 | 1.0493 |
+  | raw de-vig 1X2 (`odds_1x2`, `use_closing_proxy: false`) | 0.2126 | 1.0486 |
+  | market − DC (SE) | −0.0010 (0.0081) | −0.0007 (0.0254) |
+
+  The market and DC are **indistinguishable** at the deadline on this sample, and n = 113 has no power to separate them. "Market beats DC" is **retired** as a recorded result. It is an open question, not evidence. Closing odds score slightly better on all 120 fixtures (RPS 0.211 against DC 0.216), but that clock is post-deadline (an oracle). With the correct scorer, `dixon_coles_cs_v1` CS Brier vs `dixon_coles_v2` is home −0.0010 (SE 0.0017) and away −0.0031 (SE 0.0016) over n = 120. That is the right sign, but small.
+- **Consequences.** Prematch-1x2 (FDB-216/219) was dropped, and the history prior (FDB-213) held at `tune`, on scoreline RPS / log-loss, so both calls rest on bugged metrics. Their player-RMSE readouts are unaffected (points ledger). The CS-only keep (FDB-262/267) cited CS Brier as supporting evidence, and that evidence is void. Its RMSE headline stands. The archive docs carry a dated note pointing here; the numbers were left as recorded.
+- **Data gaps.** The mirror has no `match_odds`, and R2 `fplt-data/raw/football_data/` holds only `season=2026-27/captured_at=2026-12-02/E0.csv`. A powered rerun (2024-25 / 2025-26, n = 380 each) needs those seasons' E0 CSVs captured to raw. football-data.co.uk is blocked from agent sandboxes, so capture has to run in GHA `football_data.yml`. Then rerun `fplt eval-components --season <s> --from-gw 1 --to-gw 38 --score-models dixon_coles_v2 dixon_coles_cs_v1 odds_1x2_v1 --skip-sims`, plus a prematch `odds_1x2` arm. No YAML exists for that arm yet: the table above passed an inline `ModelSpec` (`odds_1x2_v1` with `use_closing_proxy: false`) through `run_component_eval(extra_score_specs=...)`. Staging the 2026-27 CSV also failed until `Coventry` / `Hull` were mapped in `configs/football_data/team_names.yaml` (#650).
+
 ### A6. Defender points under-predicted
 
 - DEF mean is 1.06 predicted vs 1.23 actual. This season adds defensive contributions, and the defcon `rate` model failed confirmation (A0).
