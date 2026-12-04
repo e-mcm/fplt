@@ -16,7 +16,9 @@ from fplt.backtest.component_experiment import (
     _score_measures,
     measure_to_arm_metrics,
 )
+from fplt.backtest.eval_gate import GATE_METRICS, EvalGateSpec
 from fplt.backtest.exp_run import (
+    GATE_SCREEN_METRICS,
     PLAYER_RMSE_SCREEN,
     SLOT_SCREEN_CANDIDATES,
     TOP_LEVEL,
@@ -25,8 +27,10 @@ from fplt.backtest.exp_run import (
     _screened_label,
     apply_screen_guardrails,
     changed_slots,
+    gate_screen_metric,
     run_experiment,
     screen_candidates_for,
+    screen_candidates_with_gate,
     screen_guardrails_for,
     screen_stop_reason,
     stage1_scores_from_arm_metrics,
@@ -679,3 +683,77 @@ def test_apply_screen_guardrails_passthrough_cases() -> None:
     assert apply_screen_guardrails(stopped, by_gw, guards, max_worsening=0.001).equals(
         stopped
     )
+
+
+# --- gate implies the stage-1 screen ----------------------------------------
+
+_OTHER = SLOT_SCREEN_CANDIDATES["other"]
+
+
+def test_gate_screen_metric_maps_gate_losses_to_stage1_losses() -> None:
+    assert gate_screen_metric(None) is None
+    assert gate_screen_metric(EvalGateSpec()) == ("prediction", "mse_mean")
+    assert gate_screen_metric(EvalGateSpec(metric="brier_60")) == (
+        "prediction",
+        "brier_ge60",
+    )
+    assert gate_screen_metric(EvalGateSpec(metric="log_cs")) == ("prediction", "log_cs")
+    assert gate_screen_metric(EvalGateSpec(metric="mae")) == ("prediction", "mae")
+    # no stage-1 loss: keep the slot default
+    for metric in ("spearman", "top10_precision"):
+        assert gate_screen_metric(EvalGateSpec(metric=metric)) is None
+
+
+def test_every_lower_is_better_gate_has_a_screen() -> None:
+    losses = {m for m, d in GATE_METRICS.items() if d == "lower"}
+    assert set(GATE_SCREEN_METRICS) == losses
+
+
+def test_screen_candidates_with_gate_leads_with_the_gate_screen() -> None:
+    assert screen_candidates_with_gate(_OTHER, None) == _OTHER
+    assert (
+        screen_candidates_with_gate(_OTHER, EvalGateSpec(metric="spearman")) == _OTHER
+    )
+    assert screen_candidates_with_gate(_OTHER, EvalGateSpec()) == (
+        ("prediction", "mse_mean"),
+        ("prediction", "log_haul"),
+    )
+    led = screen_candidates_with_gate(_MINUTES, EvalGateSpec())
+    assert led[0] == ("prediction", "mse_mean")
+    assert sorted(led) == sorted(_MINUTES)
+    # the minutes log_60 guardrail survives a gate-led screen
+    assert screen_guardrails_for(led) == (("components", "log_60"),)
+
+
+def test_rmse_gate_screens_on_mse_not_the_other_slot_log_haul() -> None:
+    """Regression (defcon_rate_ab): gate rmse, screen fell back to log_haul.
+
+    Treatment worse on log_haul but better on player squared error: the slot
+    default reverts it at stage 1; the gate-led screen tests what the gate asks.
+    """
+    mse_c = [4.4 + w for w in _wobble(_N_GW, 0.2, 5)]
+    mse_t = [v - 0.02 + w for v, w in zip(mse_c, _wobble(_N_GW, 0.002, 6), strict=True)]
+    haul_c = [0.10 + w for w in _wobble(_N_GW, 0.01, 7)]
+    haul_t = [
+        v + 0.005 + w for v, w in zip(haul_c, _wobble(_N_GW, 0.0005, 8), strict=True)
+    ]
+    metrics = _arm_metrics(
+        {
+            ("prediction", "log_haul"): {"control": 0.100, "treatment": 0.105},
+            ("prediction", "mse_mean"): {"control": 4.40, "treatment": 4.38},
+        }
+    )
+    by_gw = _by_gw(
+        {
+            ("prediction", "log_haul"): {"control": haul_c, "treatment": haul_t},
+            ("prediction", "mse_mean"): {"control": mse_c, "treatment": mse_t},
+        }
+    )
+    default = _screen_from_metrics(metrics, by_gw, None, _OTHER)
+    assert default.filter(pl.col("stage2_selected")).is_empty()
+    gated = _screen_from_metrics(
+        metrics, by_gw, None, screen_candidates_with_gate(_OTHER, EvalGateSpec())
+    )
+    row = gated.filter(pl.col("arm") == "treatment").row(0, named=True)
+    assert row["stage2_selected"] is True
+    assert row["stage1_effect"] == pytest.approx(0.02, abs=2e-3)

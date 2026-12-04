@@ -32,7 +32,7 @@ from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
 )
-from fplt.backtest.eval_gate import guardrail_outcome
+from fplt.backtest.eval_gate import EvalGateSpec, guardrail_outcome
 from fplt.backtest.exp_compare import (
     COMPARE_ENGINE,
     COMPARE_STAGE,
@@ -216,23 +216,94 @@ def screen_candidates_for(slots: Collection[str]) -> tuple[ScreenMetric, ...]:
     return PLAYER_RMSE_SCREEN
 
 
+# Gate metric (``eval_gate.GATE_METRICS``) to the stage-1 ``prediction``
+# loss that measures the same thing. Higher-is-better gates (spearman,
+# top10_precision) have no stage-1 loss and keep the slot default screen.
+# ``mae`` exists only on the compare engine; elsewhere the candidates after it
+# take over, as for any candidate without values.
+GATE_SCREEN_METRICS: Mapping[str, str] = {
+    "rmse": "mse_mean",
+    "brier_60": "brier_ge60",
+    **{
+        name: name
+        for name in (
+            "mae",
+            "brier_played",
+            "brier_goal",
+            "brier_assist",
+            "brier_cs",
+            "brier_haul",
+            "log_played",
+            "log_60",
+            "log_goal",
+            "log_assist",
+            "log_cs",
+            "log_haul",
+        )
+    },
+}
+
+
+def gate_screen_metric(gate: EvalGateSpec | None) -> ScreenMetric | None:
+    """Return the stage-1 screen a pre-registered ``gate:`` implies.
+
+    ``defcon_rate_ab`` gated on RMSE but declared no ``screen_metric``, so
+    stage 1 screened on the ``other`` slot default (``log_haul``) and reverted
+    before the RMSE gate was ever applied. A gate states the question, so the
+    screen should measure the same thing.
+
+    Args:
+        gate: The EvalSpec's ``gate:`` block, or ``None``.
+
+    Returns:
+        ``("prediction", <loss>)`` for a gate metric with a stage-1 loss
+        (``GATE_SCREEN_METRICS``); ``None`` without a gate or for a metric
+        with none.
+    """
+    if gate is None:
+        return None
+    metric = GATE_SCREEN_METRICS.get(gate.metric)
+    return None if metric is None else (COMPARE_STAGE, metric)
+
+
+def screen_candidates_with_gate(
+    candidates: Sequence[ScreenMetric], gate: EvalGateSpec | None
+) -> tuple[ScreenMetric, ...]:
+    """Put the gate's implied screen (``gate_screen_metric``) first.
+
+    Args:
+        candidates: Slot default candidates (``screen_candidates_for``).
+        gate: The EvalSpec's ``gate:`` block, or ``None``.
+
+    Returns:
+        ``candidates`` unchanged without a usable gate; otherwise the gate's
+        screen followed by the remaining candidates, so the slot guardrails
+        (``screen_guardrails_for``) still apply.
+    """
+    first = gate_screen_metric(gate)
+    if first is None:
+        return tuple(candidates)
+    return (first, *(c for c in candidates if c != first))
+
+
 def screen_guardrails_for(
     candidates: Sequence[ScreenMetric] | None,
 ) -> tuple[ScreenMetric, ...]:
-    """Return the guardrails of the slot default screen ``candidates`` is.
+    """Return the guardrails of the slot default screen within ``candidates``.
 
     Args:
-        candidates: Default screen candidates (``screen_candidates_for``), or
-            ``None``.
+        candidates: Default screen candidates (``screen_candidates_for``,
+            possibly led by a gate's screen), or ``None``.
 
     Returns:
         ``SLOT_SCREEN_GUARDRAILS`` of the slot whose ``SLOT_SCREEN_CANDIDATES``
-        equal ``candidates``; empty otherwise.
+        are all in ``candidates``; empty otherwise.
     """
     if candidates is None:
         return ()
+    present = set(candidates)
     for slot, guards in SLOT_SCREEN_GUARDRAILS.items():
-        if tuple(candidates) == SLOT_SCREEN_CANDIDATES[slot]:
+        if set(SLOT_SCREEN_CANDIDATES[slot]) <= present:
             return guards
     return ()
 
@@ -712,7 +783,9 @@ def run_experiment(
             batch_id=batch_id_resolved,
             production_n_sims=production_n_sims,
             screen_metric=declared,
-            screen_candidates=screen_candidates_for(changed),
+            screen_candidates=screen_candidates_with_gate(
+                screen_candidates_for(changed), loaded.gate
+            ),
         )
     return execute_stage1(
         data_dir,
@@ -733,7 +806,9 @@ def run_experiment(
         submitted_by=submitted_by,
         host=host,
         screen_metric=declared,
-        screen_candidates=screen_candidates_for(changed),
+        screen_candidates=screen_candidates_with_gate(
+            screen_candidates_for(changed), loaded.gate
+        ),
         changed=frozenset(changed),
     )
 
@@ -1425,7 +1500,10 @@ __all__ = [
     "eval_window_label",
     "execute_compare_stage1",
     "run_experiment",
+    "GATE_SCREEN_METRICS",
+    "gate_screen_metric",
     "screen_candidates_for",
+    "screen_candidates_with_gate",
     "screen_guardrails_for",
     "screen_stop_reason",
     "stage1_component_slot",
