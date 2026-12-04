@@ -156,7 +156,7 @@ the capture. Clear or accept quarantine only after understanding the gate.
 
 Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audit.yaml`.
 The #609 recapture bug showed as about 96 captures a day on every check.
-Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so its copies and `event_live` rate checks only count captures that changed something; a recapture loop shows in the bootstrap-table checks instead.
+Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose values did not change, so the `player_fixture_stats` copies and `event_live` rate checks count raw captures from curate's bucket listing (`status/data_audit/raw_event_live.parquet`, written by the same job). A local run without that file prints `using staged stamps` and only sees captures that changed something.
 
 ### Curate parity and restage
 

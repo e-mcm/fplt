@@ -48,7 +48,22 @@ def test_committed_registry_loads_and_links_audits() -> None:
     assert price.path == "decision_policy"
 
     provisional_ids = {e.id for e in provisional_entries(registry)}
-    assert provisional_ids == {"defcon_rate", "price_within_horizon"}
+    assert provisional_ids == {
+        "defcon_rate",
+        "price_within_horizon",
+        "dc_layered_v4_native_production",
+    }
+
+    # FDB-292 board stays drop; FDB-293 production keep is provisional on it.
+    board = entry_by_id(registry, "dc_layered_v4_native")
+    assert board.verdict == "drop"
+    native = entry_by_id(registry, "dc_layered_v4_native_production")
+    assert native.task == "FDB-293"
+    assert native.verdict == "keep"
+    assert "FDB-292" in (native.provisional_reason or "")
+    assert native.windows[0].audit == board.windows[0].audit
+    assert native.store_doc == "archive/native-mc-promote.md"
+    assert Path("docs", native.store_doc).is_file()
 
     prematch = entry_by_id(registry, "prematch_1x2_prior")
     assert prematch.verdict == "drop"

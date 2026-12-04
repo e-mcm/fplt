@@ -38,3 +38,22 @@ class DataAuditSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["check", "table", "season", "available_at"]  # noqa: RUF012
+
+
+class RawEventLiveStampSchema(pa.DataFrameModel):
+    """One raw ``event/{gw}/live`` capture listed in the data bucket.
+
+    Since D2 staging collapses unchanged ``player_fixture_stats`` copies, so
+    staged stamps no longer show a recapture loop; the raw listing does.
+    ``available_at`` is the capture's ``captured_at`` (UTC). Producer:
+    ``fplt.data.audit.raw_event_live_stamps`` over curate's live raw listing.
+    """
+
+    season: str
+    gw: int
+    available_at: datetime
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["season", "gw", "available_at"]  # noqa: RUF012
