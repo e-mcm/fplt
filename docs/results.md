@@ -1,0 +1,58 @@
+# Experiment results
+
+This page lists every experiment outcome on record. It is generated from the
+one experiment register, `configs/experiments/register.yaml` (model review
+B2c), which is the single source of truth. When another doc disagrees with
+these tables, the register wins.
+
+- **Written calls** are human promote calls (`written:` on a record): verdict
+  keep / tune / drop / inconclusive / inert / blocked / aborted, with the
+  windows and committed audits behind them. Governance resolves
+  `promote-eval-run: <id>` to this verdict. A provisional call is a keep
+  that a later check undermined; production follows it until an explicit
+  flip PR.
+- **Runner lifecycle** rows are ideas run by `fplt exp run`, with the machine
+  status (proposed → queued → running → keep / revert / inconclusive / inert /
+  rejected) that `fplt loop ideas sync` writes.
+
+Do not edit between the markers. Change the register, then run
+`uv run python scripts/render_results.py`. `tests/unit/test_results_doc.py`
+fails when this page is stale.
+
+<!-- BEGIN GENERATED: scripts/render_results.py (do not edit) -->
+
+### Written calls
+
+17 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 6 keep, 1 tune.
+
+| Experiment | Date | Task | Verdict | EvalSpec / path | Control → treatment | Windows | Doc |
+|---|---|---|---|---|---|---|---|
+| `defcon_rate` | 2026-11-23 | FDB-211 | **keep** (provisional) | [`defcon_rate_ab`](../configs/evals/defcon_rate_ab.yaml) | `dc_layered_defcon_mean_v1` → `dc_layered_v3` | primary: 2025-26 GW1–38<br>confirm: 2025-26 GW20–38<br>development: 2025-26 GW1–19<br>protocol_confirm: 2025-26 GW20–38 | [archive/defcon-rate-confirm.md](archive/defcon-rate-confirm.md) |
+| `price_within_horizon` | 2026-11-23 | FDB-218 | **keep** (provisional) | decision_policy | `flat_within_horizon` → `mean_gw_delta` | primary: 2025-26 GW1–38<br>confirm: 2024-25 GW1–38 | [archive/price-within-horizon-promote.md](archive/price-within-horizon-promote.md) |
+| `prematch_1x2_prior` | 2026-11-23 | FDB-216 | **drop** | [`prematch_1x2_prior_ab`](../configs/evals/prematch_1x2_prior_ab.yaml) | `dc_layered_v2` → `dc_layered_1x2_prematch_v1` | primary: 2024-25 GW1–38<br>confirm: 2025-26 GW1–38 | [archive/prematch-1x2-prior-promote.md](archive/prematch-1x2-prior-promote.md) |
+| `history_market_prior` | 2026-11-23 | FDB-213 | **tune** | [`history_market_prior_ab`](../configs/evals/history_market_prior_ab.yaml) | `dc_layered_v2` → `dc_layered_history_v1` | primary: 2024-25 GW1–20<br>confirm: 2024-25 GW21–38 | [archive/history-market-prior-promote.md](archive/history-market-prior-promote.md) |
+| `forecast_combine_equal` | 2026-11-23 | FDB-217 | **drop** | [`forecast_combine_equal_ab`](../configs/evals/forecast_combine_equal_ab.yaml) | `dc_layered_v2` → `forecast_combine_equal_v1` | confirm: 2025-26 GW1–20 | [archive/forecast-combine-promote.md](archive/forecast-combine-promote.md) |
+| `fpl_availability_gate` | 2026-11-23 | FDB-208 | **inconclusive** | [`fpl_availability_gate_ab`](../configs/evals/fpl_availability_gate_ab.yaml) | `dc_layered_noavail_v1` → `dc_layered_v2` | primary: 2026-27 GW1–10 | [archive/availability-overlays-promote.md](archive/availability-overlays-promote.md) |
+| `availability_injury_overlay` | 2026-11-23 | FDB-208 | **blocked** | [`minutes_injury_overlay_ab`](../configs/evals/minutes_injury_overlay_ab.yaml) | `dc_layered_v2` → `dc_layered_injuries_v1` | — | [archive/availability-overlays-promote.md](archive/availability-overlays-promote.md) |
+| `availability_predicted_xi` | 2026-11-23 | FDB-208 | **blocked** | [`predicted_xi_ab`](../configs/evals/predicted_xi_ab.yaml) | `dc_layered_v2` → `dc_layered_predicted_xi_v1` | — | [archive/availability-overlays-promote.md](archive/availability-overlays-promote.md) |
+| `devig_1x2_prior` | 2026-11-23 | FDB-207 | **drop** | modelspec | `dc_layered_v2` | — | [archive/devig-1x2-prior-promote.md](archive/devig-1x2-prior-promote.md) |
+| `lineup_reopt` | 2026-11-23 | FDB-209 | **keep** | decision_policy | `lineup_reopt_false` → `lineup_reopt_true` | primary: 2025-26 GW1–38<br>confirm: 2024-25 GW1–38 | [archive/lineup-reopt-promote.md](archive/lineup-reopt-promote.md) |
+| `prune_n_equivalence` | 2026-11-23 | FDB-212 | **keep** | decision_policy | `full_pool_reference` → `DEFAULT_TARGET_POOL_130` | combined: 2024-25, 2025-26 | [archive/prune-n-equivalence-promote.md](archive/prune-n-equivalence-promote.md) |
+| `price_dynamics_sell_on` | 2026-11-23 | FDB-205 | **aborted** | decision_policy | — | — | [archive/price-dynamics-sell-on-promote.md](archive/price-dynamics-sell-on-promote.md) |
+| `force_play_horizon` | 2026-11-23 | FDB-129 | **drop** | decision_policy | `H3_force_on` → `H8_force_off` | primary: 2025-26 GW1–38<br>confirm: 2024-25 GW1–38 | [archive/force-play-eval-promote.md](archive/force-play-eval-promote.md) |
+| `cs_only_player_rmse` | 2026-11-23 | FDB-262 | **keep** | [`cs_only_player_rmse_ab`](../configs/evals/cs_only_player_rmse_ab.yaml) | `dc_layered_v3` → `dc_layered_cs_v1` | development: 2024-25 GW1–20<br>confirm: 2024-25 GW21–38 | [archive/cs-only-player-rmse-promote.md](archive/cs-only-player-rmse-promote.md) |
+| `dynamic_covariate_ratings` | 2026-11-23 | FDB-289 | **drop** | [`dynamic_covariate_ratings_ab`](../configs/evals/dynamic_covariate_ratings_ab.yaml) | `dc_layered_v4` → `dc_layered_covariate_v1` | development: 2024-25 GW1–20<br>confirm: 2024-25 GW21–38 | `dynamic-covariate-ratings-promote.md` (missing) |
+| `dc_layered_v4_native` | 2026-11-23 | FDB-292 | **drop** | [`dc_layered_v4_native_ab`](../configs/evals/dc_layered_v4_native_ab.yaml) | `dc_layered_v4` → `dc_layered_v4_native` | primary: 2025-26 GW10–17 | `native-mc-l6-equivalence.md` (missing) |
+| `dc_layered_v4_native_production` | 2026-12-04 | FDB-293 | **keep** (provisional) | [`dc_layered_v4_native_ab`](../configs/evals/dc_layered_v4_native_ab.yaml) | `dc_layered_v4` → `dc_layered_v4_native` | primary: 2025-26 GW10–17 | [archive/native-mc-promote.md](archive/native-mc-promote.md) |
+
+### Provisional calls
+
+- `defcon_rate`: FDB-255 protocol reconfirm failed interim keep (RMSE worse on disjoint 2025-26 GW1–19 development and GW20–38 confirmation). Production dc_layered_v3 stays rate until an explicit flip PR — no silent un-flip.
+- `price_within_horizon`: Until FDB-73 / eval protocol sets an interim keep rule and independent confirmation windows
+- `dc_layered_v4_native_production`: Written keep overrides a failed strict L6 gate (FDB-292 FWD signed ΔxPts +7.8e-4, HAC CI [+8.9e-5, +1.47e-3]; unadjusted p=0.027 over five position tests). Production runs dc_layered_v4_native since FDB-293 with no surviving write-up; retained pending human re-approval — no silent un-flip (eval-protocol §2.4).
+
+### Runner lifecycle (idea rows)
+
+No idea rows yet.
+
+<!-- END GENERATED -->
