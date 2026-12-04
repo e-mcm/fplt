@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -13,36 +12,7 @@ from fplt.data.store import DataStore
 from fplt.models.baselines.rolling_mean import RollingMeanPredictor
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.types import GWKey
-from tests.builders import build_league
-
-_T = datetime(2023, 8, 1, tzinfo=UTC)
-
-
-def recaptured_history(store: DataStore) -> DataStore:
-    """Player 300: six 2023-24 appearances worth 1..6 points, then recaptured.
-
-    Each appearance is first seen a day after its GW. Every appearance is
-    copied again at ``_T + 60d``, and the GW6 match five more times later.
-    """
-    rows = [(gw, gw, _T + timedelta(days=7 * gw + 1)) for gw in range(1, 7)]
-    rows += [(gw, gw, _T + timedelta(days=60)) for gw in range(1, 7)]
-    rows += [(6, 6, _T + timedelta(days=61, minutes=15 * i)) for i in range(5)]
-    store.write(
-        "player_fixture_stats",
-        pl.DataFrame(
-            {
-                "season": ["2023-24"] * len(rows),
-                "gw": [r[0] for r in rows],
-                "player_key": [300] * len(rows),
-                "fixture_id": [500 + r[0] for r in rows],
-                "minutes": [90] * len(rows),
-                "total_points": [r[1] for r in rows],
-                "available_at": [r[2] for r in rows],
-                "source": ["fpl_api"] * len(rows),
-            }
-        ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
-    )
-    return store
+from tests.builders import add_recaptured_history, build_league
 
 
 def _summary(store: DataStore, spec: ModelSpec) -> dict[str, float]:
@@ -53,7 +23,7 @@ def _summary(store: DataStore, spec: ModelSpec) -> dict[str, float]:
 
 
 def test_v1_window_is_mostly_copies_and_v2_counts_appearances(tmp_path: Path) -> None:
-    store = recaptured_history(build_league(DataStore(tmp_path)))
+    store = add_recaptured_history(build_league(DataStore(tmp_path)))
     specs = load_model_specs()
     v1 = _summary(store, specs["rolling_mean_v1"])
     v2 = _summary(store, specs["rolling_mean_v2"])

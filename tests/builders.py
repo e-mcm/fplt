@@ -311,3 +311,37 @@ def _round_robin(teams: list[int]) -> list[list[tuple[int, int]]]:
         rounds.append(list(zip(ring[:half], reversed(ring[half:]), strict=True)))
         ring = [ring[0], ring[-1], *ring[1:-1]]
     return rounds
+
+
+def add_recaptured_history(
+    root: DataStore, *, player_key: int = 300, season: str = "2023-24"
+) -> DataStore:
+    """Six appearances worth 1..6 points, then recaptured like live FPL (#609).
+
+    Appearance ``gw`` (fixture ``500 + gw``) is first seen a day after its GW.
+    Every appearance is copied again at one later stamp (a full-season
+    recapture), and the GW6 match five more times after that. Rolling readers
+    that skip ``fplt.data.appearances.unique_appearances`` see mostly GW6.
+    """
+    start = datetime(2023, 8, 1, tzinfo=UTC)
+    rows = [(gw, start + timedelta(days=7 * gw + 1)) for gw in range(1, 7)]
+    rows += [(gw, start + timedelta(days=60)) for gw in range(1, 7)]
+    rows += [(6, start + timedelta(days=61, minutes=15 * i)) for i in range(5)]
+    root.write(
+        "player_fixture_stats",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(rows),
+                    "gw": [gw for gw, _ in rows],
+                    "player_key": [player_key] * len(rows),
+                    "fixture_id": [500 + gw for gw, _ in rows],
+                    "minutes": [90] * len(rows),
+                    "total_points": [gw for gw, _ in rows],
+                    "available_at": [at for _, at in rows],
+                    "source": ["fpl_api"] * len(rows),
+                }
+            )
+        ),
+    )
+    return root
