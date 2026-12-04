@@ -1,0 +1,23 @@
+# Production input gate (A0 / B1). After every curated build, curate checks the
+# tables production decision lines read (union of required_tables over the
+# decision-line specs in configs/ops/production.yaml) against the build.
+#
+# A required table with fewer rows than its floor is "missing". Missing inputs
+# are never silent: status/curated/input_coverage.json records per-table rows,
+# the build counts as degraded, and one ntfy fires when the missing set
+# changes (not on every 15-minute run). Official runs also record
+# missing_inputs on their run manifest.
+#
+# on_missing:
+#   degraded - publish the build anyway and alert (default: API keys and side
+#              sources can legitimately be absent for a while).
+#   fail     - also fail the curate job after publishing (hard gate).
+on_missing: degraded
+
+# Rows a required table needs to count as present.
+default_min_rows: 1
+# Per-table floors that override default_min_rows, e.g. `match_odds: 100`.
+min_rows: {}
+
+# Tables to require even when no production spec reads them.
+extra_required: []

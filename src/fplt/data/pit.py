@@ -8,10 +8,11 @@ content-addressed curated build via ``PITView.from_build`` /
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 import polars as pl
 
@@ -96,6 +97,44 @@ class PITView:
             _source=window,
             build_id=self.build_id,
         )
+
+    def rewind(self, as_of: GWKey, cutoff: datetime) -> PITView:
+        """The same source (and season window) seen at an earlier deadline.
+
+        Used by components that need genuinely out-of-sample predictions on
+        past deadlines (e.g. ``isotonic_minutes`` fits its calibration maps on
+        prior-season refits). A rewound view can only hide more rows, never
+        reveal any, so it cannot leak past ``self.cutoff``.
+
+        Args:
+            as_of: Gameweek key for the earlier deadline.
+            cutoff: The earlier PIT cutoff.
+
+        Returns:
+            A ``PITView`` with ``cutoff`` and ``as_of`` replaced.
+
+        Raises:
+            ValueError: ``cutoff`` is after this view's cutoff.
+        """
+        if cutoff > self.cutoff:
+            raise ValueError(
+                f"cannot rewind forward: {cutoff.isoformat()} is after "
+                f"{self.cutoff.isoformat()}"
+            )
+        return PITView(
+            as_of=as_of, cutoff=cutoff, _source=self._source, build_id=self.build_id
+        )
+
+    @property
+    def cache_identity(self) -> Hashable:
+        """Opaque, hashable identity of the backing source (and season window).
+
+        Two views over the same store and season window compare equal, so an
+        in-process cache of results that do not depend on the cutoff can be
+        shared across deadlines. The returned object keeps the source alive
+        while a cache holds it. Never read tables through it.
+        """
+        return (self.build_id, cast(Hashable, self._source))
 
     def table(self, name: str) -> pl.LazyFrame:
         """Rows of ``name`` with ``available_at`` at or before the cutoff."""

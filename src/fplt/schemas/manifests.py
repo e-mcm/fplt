@@ -120,6 +120,71 @@ class BuildTableEntry(BaseModel):
     schema_hash: str = Field(min_length=1)
 
 
+class TableCoverage(BaseModel):
+    """Rows of one required input table in a curated build (A0 / B1)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    rows: int = Field(ge=0)
+    min_rows: int = Field(ge=1)
+
+    @property
+    def ok(self) -> bool:
+        """True when the build holds at least ``min_rows`` rows."""
+        return self.rows >= self.min_rows
+
+
+class InputCoverage(BaseModel):
+    """Coverage of the tables production decision lines read (A0 / B1).
+
+    ``tables`` has one entry per required table (absent tables have
+    ``rows=0``). ``missing`` lists those below ``min_rows``; ``degraded`` is
+    true when any is missing. Both are derived from ``tables`` and checked on
+    load, so a manifest cannot claim a healthy build with a missing input.
+    Build with ``InputCoverage.from_tables``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tables: dict[str, TableCoverage]
+    missing: list[str] = Field(default_factory=list)
+    degraded: bool = False
+
+    @classmethod
+    def from_tables(cls, tables: dict[str, TableCoverage]) -> InputCoverage:
+        """Derive ``missing`` / ``degraded`` from per-table coverage."""
+        missing = sorted(name for name, entry in tables.items() if not entry.ok)
+        return cls(tables=tables, missing=missing, degraded=bool(missing))
+
+    @model_validator(mode="after")
+    def _derived_fields_match(self) -> InputCoverage:
+        expected = sorted(n for n, entry in self.tables.items() if not entry.ok)
+        if self.missing != expected or self.degraded != bool(expected):
+            raise ValueError(
+                f"missing/degraded must match tables: expected missing={expected}"
+            )
+        return self
+
+
+class InputCoverageStatus(BaseModel):
+    """Production input coverage of the latest curated build (A0 / B1).
+
+    Path: ``status/curated/input_coverage.json`` (rewritable, next to the
+    latest pointer). It is a sidecar, not a ``BuildManifest`` /
+    ``CuratedLatestPointer`` field, because ops on the ``prod`` tag parse
+    those with ``extra="forbid"``: a new field written by curate (``main``)
+    would break live ops until the next release. It is also curate's
+    alert-once state: ntfy fires only when ``coverage.missing`` changes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    build_id: str = Field(min_length=1)
+    checked_at: datetime
+    on_missing: Literal["degraded", "fail"]
+    coverage: InputCoverage
+
+
 class BuildManifest(BaseModel):
     """Content-addressed curated build: table digests plus raw provenance.
 
