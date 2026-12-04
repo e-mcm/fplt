@@ -105,6 +105,99 @@ def test_rate_mode_zeros_pre_2025(tmp_path: Path) -> None:
     assert _cell(frame, 1, "60+")["defensive_contribution"] == pytest.approx(0.0)
 
 
+def test_fixed_minutes_source_is_the_released_default(tmp_path: Path) -> None:
+    """``defcon_minutes_source: fixed`` reproduces v1 (60+ = 75 min) exactly."""
+    store = _store(
+        tmp_path,
+        [
+            _row(1, "DEF", 1, gw=1, minutes=90, defensive_contribution=10),
+            _row(1, "DEF", 1, gw=2, minutes=80, defensive_contribution=8),
+        ],
+    )
+    default = _predict(store, defcon_mode="rate")
+    fixed = _predict(store, defcon_mode="rate", defcon_minutes_source="fixed")
+    assert default.equals(fixed)
+    rate = 18.0 / (170.0 / 90.0)
+    expected = expected_defcon_points(
+        rate_per_90=rate, minutes=75.0, threshold=10, points=2
+    )
+    assert _cell(fixed, 1, "60+")["defensive_contribution"] == pytest.approx(expected)
+
+
+def test_empirical_minutes_use_position_bucket_mean(tmp_path: Path) -> None:
+    """60+ λ uses the DEF 60+ mean (85 min); an empty 1-59 cell falls back."""
+    store = _store(
+        tmp_path,
+        [
+            _row(1, "DEF", 1, gw=1, minutes=90, defensive_contribution=10),
+            _row(1, "DEF", 1, gw=2, minutes=80, defensive_contribution=8),
+            # A MID 1-59 appearance must not leak into the DEF cells.
+            _row(2, "MID", 1, gw=2, minutes=30, defensive_contribution=0),
+        ],
+    )
+    fallback = {"0": 0.0, "1-59": 50.0, "60+": 75.0}
+    frame = _predict(
+        store,
+        defcon_mode="rate",
+        defcon_minutes_source="empirical",
+        defcon_bucket_minutes=fallback,
+    )
+    rate = 18.0 / (170.0 / 90.0)
+    full = expected_defcon_points(
+        rate_per_90=rate, minutes=85.0, threshold=10, points=2
+    )
+    sub = expected_defcon_points(rate_per_90=rate, minutes=50.0, threshold=10, points=2)
+    assert _cell(frame, 1, "60+")["defensive_contribution"] == pytest.approx(full)
+    assert _cell(frame, 1, "1-59")["defensive_contribution"] == pytest.approx(sub)
+    assert _cell(frame, 1, "0")["defensive_contribution"] == pytest.approx(0.0)
+    fixed = _predict(store, defcon_mode="rate")
+    assert (
+        _cell(frame, 1, "60+")["defensive_contribution"]
+        > _cell(fixed, 1, "60+")["defensive_contribution"]
+    )
+
+
+def test_empirical_minutes_read_non_dc_seasons(tmp_path: Path) -> None:
+    """Minutes come from every season on the view; rates from DC seasons only."""
+    _store(
+        tmp_path,
+        [_row(1, "DEF", 1, gw=1, minutes=70, defensive_contribution=0)],
+        season="2024-25",
+    )
+    store = _store(
+        tmp_path,
+        [_row(1, "DEF", 1, gw=1, minutes=90, defensive_contribution=10)],
+    )
+    frame = _predict(
+        store, season=_SEASON, defcon_mode="rate", defcon_minutes_source="empirical"
+    )
+    # Rate 10 / 90 from 2025-26 only; 60+ minutes = mean(70, 90) = 80.
+    expected = expected_defcon_points(
+        rate_per_90=10.0, minutes=80.0, threshold=10, points=2
+    )
+    assert _cell(frame, 1, "60+")["defensive_contribution"] == pytest.approx(expected)
+
+
+def test_defcon_bucket_minutes_ab_is_one_param_family() -> None:
+    from fplt.backtest.promote_eval import _check_one_lever, load_eval_spec
+
+    specs = load_model_specs()
+    spec = load_eval_spec("defcon_bucket_minutes_ab")
+    control = specs[spec.control]
+    treatment = specs[spec.treatment]
+    assert spec.control == "dc_layered_v4_native"
+    assert spec.screen_metric == "prediction/mse_mean"
+    assert spec.window.seasons == ["2025-26"]
+    assert (spec.window.from_gw, spec.window.to_gw) == (1, 19)
+    other = treatment.components["other"]
+    assert other.name == "other_player_defcon_rate_v2"
+    assert other.params["defcon_minutes_source"] == "empirical"
+    assert treatment.params == control.params  # same native MC backend
+    assert "defcon_minutes_source" not in control.components["other"].params
+    assert specs["other_player_defcon_rate_v2"].params == other.params
+    assert _check_one_lever(spec, control, treatment) == []
+
+
 def test_higher_rate_raises_p_award() -> None:
     low = p_award(rate_per_90=5.0, minutes=90.0, threshold=10)
     high = p_award(rate_per_90=15.0, minutes=90.0, threshold=10)

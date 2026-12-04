@@ -370,6 +370,10 @@ class OtherPlayerParams(BaseModel):
     use_defensive_contribution: bool = True
     defcon_mode: Literal["mean", "rate"] = "mean"
     defcon_bucket_minutes: dict[str, float] | None = None
+    # ``empirical``: per position × bucket mean minutes of the PIT training
+    # appearances drive the rate model's λ; ``defcon_bucket_minutes`` (or the
+    # 0 / 45 / 75 defaults) is the fallback for an empty cell (model review A6).
+    defcon_minutes_source: Literal["fixed", "empirical"] = "fixed"
 
 
 class OtherMatchConditionedParams(OtherPlayerParams):
