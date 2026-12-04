@@ -41,6 +41,9 @@ from fplt.utils.process import run_command
 
 logger = logging.getLogger(__name__)
 
+# Manifest tag naming required inputs absent from the run's build (B1).
+MISSING_INPUTS_TAG = "missing_inputs"
+
 _SUCCESS = "_SUCCESS"
 _MANIFEST = "manifest.json"
 _RUN_ID_RE_PREFIX = "r_"
@@ -596,6 +599,54 @@ def _seed_from_spec(spec: ModelSpec) -> dict[str, int]:
         return {"base": 0}
 
 
+def missing_build_inputs(
+    data_dir: Path, spec: ModelSpec, build_id: str | None
+) -> list[str]:
+    """Return ``required_tables(spec)`` absent from a curated build, sorted.
+
+    A run still goes ahead when inputs are missing (features see empty
+    tables and degrade); this only makes the gap visible on its manifest.
+
+    Args:
+        data_dir: Local data root.
+        spec: Model the run uses.
+        build_id: Build the run reads; ``None`` means ``latest_build_id``.
+
+    Returns:
+        Missing table names; empty when no build (or its manifest) is local.
+    """
+    from fplt.store.builds import latest_build_id, load_build_manifest
+    from fplt.store.fingerprint import required_tables
+
+    resolved = build_id if build_id is not None else latest_build_id(data_dir)
+    if resolved is None:
+        return []
+    try:
+        manifest = load_build_manifest(data_dir, resolved)
+    except FileNotFoundError:
+        return []
+    return sorted(required_tables(spec) - set(manifest.tables))
+
+
+def _with_missing_inputs(
+    data_dir: Path,
+    spec: ModelSpec,
+    build_id: str | None,
+    tags: dict[str, str] | None,
+) -> dict[str, str]:
+    """Return ``tags`` plus ``missing_inputs`` when the build lacks inputs."""
+    out = dict(tags or {})
+    missing = missing_build_inputs(data_dir, spec, build_id)
+    if missing:
+        logger.warning(
+            "spec %s: required inputs missing from build: %s",
+            spec.name,
+            ", ".join(missing),
+        )
+        out[MISSING_INPUTS_TAG] = ",".join(missing)
+    return out
+
+
 def write_predict_run(
     data_dir: Path,
     *,
@@ -639,7 +690,8 @@ def write_predict_run(
         prod_tag: Moving ops tag label when known.
 
     Returns:
-        The succeeded ``RunManifest``.
+        The succeeded ``RunManifest``; its ``missing_inputs`` tag lists
+        required tables absent from the build (``missing_build_inputs``).
     """
     digest = spec_hash(spec)
     write_resolved_spec(data_dir, spec)
@@ -663,6 +715,7 @@ def write_predict_run(
         fp=fp,
         prod_tag=prod_tag,
         auto_build_id=build_id is None,
+        tags=_with_missing_inputs(data_dir, spec, build_id, None),
     ) as writer:
         writer.write_parquet("predictions/player_fixture.parquet", frame)
         _write_component_tables(writer, components_for_run_id)
@@ -779,7 +832,8 @@ def write_plan_run(
             (readers use ``fplt.store.plan_runs``, not ``plans/``).
 
     Returns:
-        The succeeded ``RunManifest``.
+        The succeeded ``RunManifest``; its ``missing_inputs`` tag lists
+        required tables absent from the build (``missing_build_inputs``).
     """
     digest = spec_hash(spec)
     write_resolved_spec(data_dir, spec)
@@ -807,7 +861,7 @@ def write_plan_run(
         fp=fp,
         prod_tag=prod_tag,
         auto_build_id=build_id is None,
-        tags=tags,
+        tags=_with_missing_inputs(data_dir, spec, build_id, tags),
     ) as writer:
         writer.write_parquet("plans/plan.parquet", frame)
         if report_md is not None:
