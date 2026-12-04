@@ -9,7 +9,9 @@ from typing import Any
 
 from fplt.loop.config import load_loop_config
 from fplt.loop.validate import (
+    ValidationIssue,
     iter_proposal_specs,
+    proposal_cap_issues,
     validate_proposal_path,
 )
 from fplt.settings import get_settings
@@ -93,6 +95,10 @@ def run_exp_validate_cli(args: argparse.Namespace) -> None:
             return
 
     failed = 0
+    # B4: loop.max_proposals per gameweek, counted over each spec's folder.
+    caps: dict[Path, list[ValidationIssue]] = {}
+    for folder in sorted({path.parent for path in specs}):
+        caps.update(proposal_cap_issues(iter_proposal_specs(folder), config))
     for spec_path in specs:
         try:
             result = validate_proposal_path(
@@ -114,11 +120,14 @@ def run_exp_validate_cli(args: argparse.Namespace) -> None:
             print(f"{spec_path}: ERROR {exc}", file=sys.stderr)
             failed += 1
             continue
-        if result.ok:
+        for note in result.notes:
+            print(f"{spec_path}: {note}")
+        issues = [*result.issues, *caps.get(spec_path, [])]
+        if not issues:
             print(f"{spec_path}: ok ({len(result.pipeline_hashes)} treatment hash(es))")
             continue
         failed += 1
-        for issue in result.issues:
+        for issue in issues:
             print(f"{spec_path}: {issue.rule}: {issue.message}", file=sys.stderr)
     if failed:
         raise SystemExit(1)
