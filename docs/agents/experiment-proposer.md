@@ -28,7 +28,8 @@ PR. Do not change library code, scoring rules, production lines, or data.
 
 ## Hard rules
 
-- Propose at most `max_proposals` experiments for this GW.
+- Propose at most `max_proposals` experiments for this GW. `fplt exp validate` fails every proposal of the GW when there are more.
+- Never propose an arm equal to the base (validate fails it as `inert`), and state `expected_effect.rough_size` on the primary metric: when that metric has a per-GW series, validate fails an effect the window cannot detect (`power`).
 - Every proposal is a **PipelineSpec patch**: scalar override, component swap,
   or sweep grid. Ideas that need new code become a normal issue/PR first; only
   propose once that code is on `main`.

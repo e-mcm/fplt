@@ -78,7 +78,10 @@ Sources, all already built:
   - the gates are present;
   - the holdout season isn't in the screening window;
   - the cost is within budget;
-  - it isn't a duplicate.
+  - it isn't a duplicate;
+  - no arm resolves to the base pipeline (`inert`, model review B1);
+  - the expected effect is detectable on the primary window when earlier runs exist (`power`, B5);
+  - the GW has at most `max_proposals` proposals (B4).
 
 ## 4. Kick-off
 
