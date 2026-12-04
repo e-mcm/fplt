@@ -1002,18 +1002,18 @@ class FitCacheAddress:
     """Component-cache address fields shared by stage 1 and stage 2 (B6c).
 
     Taken from the experiment manifest, so stage 2 looks fits up under the
-    exact keys stage 1 wrote for the same component spec and deadline.
+    exact keys stage 1 wrote for the same component spec and deadline. Code
+    identity is the per-component code fingerprint (B6a), computed from the
+    slot kind, so it is not part of the address.
     """
 
-    code_sha: str
     lockfile_hash: str
     build_id: str
 
     @classmethod
     def from_manifest(cls, manifest: ExperimentManifest) -> FitCacheAddress:
-        """Address stage 1 used: manifest code / lockfile, ``build_id`` or local."""
+        """Address stage 1 used: manifest lockfile, ``build_id`` or local."""
         return cls(
-            code_sha=manifest.code_sha,
             lockfile_hash=manifest.lockfile_hash,
             build_id=manifest.build_id or "local",
         )
@@ -1057,7 +1057,6 @@ class CachedFitPredictor:
             spec=self.spec,
             view=view,
             as_of=view.as_of,
-            code_sha=self._address.code_sha,
             lockfile_hash=self._address.lockfile_hash,
             build_id=self._address.build_id,
             cache=self.cache,
