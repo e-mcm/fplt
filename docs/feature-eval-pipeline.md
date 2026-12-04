@@ -482,7 +482,7 @@ A model change that wants the close on the fixtures being predicted sets `use_cl
 
 ## 8. Preflight: fail vs warn
 
-Exit `2` on fail, before any fit. Exit `1` later only for a coverage `drop` or a decisions mean-PPG gate. Exit `0` for `inconclusive`, `tune`, and `keep`.
+Exit `2` on fail, before any fit. Exit `1` later only for a coverage `drop`, an `inert` stop ([`eval-protocol.md`](eval-protocol.md) §2.5), or a decisions mean-PPG gate. Exit `0` for `inconclusive`, `tune`, and `keep`.
 
 **Fail**
 
@@ -619,14 +619,14 @@ Player metrics stay on per-GW win counts, mean xPts versus mean actual, and posi
 9. Component deltas, when that suite ran.
 10. `decisions: not run` when the suite is off. This is a complete promo for data and config.
 11. Equivalence only: predictions compared, count beyond tolerance, max absolute diff, top 10 offenders.
-12. Call (`keep` / `tune` / `drop` / `inconclusive`) and one paragraph. Improvement P2 may only emit `drop` (coverage or a leak) or `inconclusive`. Equivalence uses §3.2.
+12. Call (`keep` / `tune` / `drop` / `inconclusive` / `inert`) and one paragraph. Improvement P2 may only emit `drop` (coverage or a leak), `inert` (arms cannot differ) or `inconclusive`. Equivalence uses §3.2.
 
 ---
 
 ## 10. Keep / drop until FDB-73
 
 1. Preflight fail → exit 2. No recommendation file required.
-2. Coverage under `min_coverage` → `drop`, unless `allow_low_coverage` (then `inconclusive`).
+2. Coverage exactly 0, or control and treatment predictions identical (sampled-GW pre-check, then the full window) → `inert` before any statistics ([`eval-protocol.md`](eval-protocol.md) §2.5). Coverage under `min_coverage` → `drop`, unless `allow_low_coverage` (then `inconclusive`; coverage 0 is then not `inert`).
 3. Otherwise P2 writes **`inconclusive`** and the delta table. It does not apply `keep_if`.
 4. **Written** `keep` / `tune` / `drop` for improvement levers follows the interim rule in [`eval-protocol.md`](eval-protocol.md) §2 (non-overlapping confirmation window, SPA/MCS budget, RMSE headline). Auto-verdict stays `inconclusive` until numeric `keep_if` lands. Defcon-rate and within-horizon price keeps are **provisional** under that protocol.
 5. Decisions mean-PPG above `max_mean_ppg` → `drop`, and only when that suite ran.

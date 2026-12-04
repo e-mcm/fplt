@@ -13,7 +13,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `ops/data_audit.yaml` | Curated-store audit thresholds: copies per key, capture rate, `available_at` (#609) | `fplt.data.audit.load_data_audit_config` |
 | `ops/drift_monitor.yaml` | Live vs backtest drift thresholds (ops-09; alert only) | `fplt.automation.drift.load_drift_monitor_config` |
 | `output_sanity.yaml` | Hard bounds on realised-points outputs (player–GW actuals, team GW totals) | `fplt.optimise.sanity.OutputBounds.load` |
-| `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
+| `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) and inert-lever abort defaults (`inert_*`) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
 | `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |
 | `experiments/proposals/` | Config-only proposal specs (`_template.yaml` + per-GW YAMLs) | proposer prompt `docs/agents/experiment-proposer.md` |
 | `boards/reference.yaml` | Frozen live-comparable board flags + deterministic HiGHS | `fplt.optimise.reference_board.load_reference_board` |
