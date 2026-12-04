@@ -98,17 +98,18 @@ class PITView:
             build_id=self.build_id,
         )
 
-    def rewind(self, as_of: GWKey, cutoff: datetime) -> PITView:
+    def rewind(self, as_of: GWKey, cutoff: datetime | None = None) -> PITView:
         """The same source (and season window) seen at an earlier deadline.
 
         Used by components that need genuinely out-of-sample predictions on
         past deadlines (e.g. ``isotonic_minutes`` fits its calibration maps on
-        prior-season refits). A rewound view can only hide more rows, never
-        reveal any, so it cannot leak past ``self.cutoff``.
+        prior-season refits; ``stacked_gbm`` trains on out-of-sample layered
+        forecasts). A rewound view can only hide more rows, never reveal any,
+        so it cannot leak past ``self.cutoff``.
 
         Args:
             as_of: Gameweek key for the earlier deadline.
-            cutoff: The earlier PIT cutoff.
+            cutoff: The earlier PIT cutoff. Defaults to ``as_of``'s deadline.
 
         Returns:
             A ``PITView`` with ``cutoff`` and ``as_of`` replaced.
@@ -116,6 +117,8 @@ class PITView:
         Raises:
             ValueError: ``cutoff`` is after this view's cutoff.
         """
+        if cutoff is None:
+            cutoff = self._source.deadline(as_of)
         if cutoff > self.cutoff:
             raise ValueError(
                 f"cannot rewind forward: {cutoff.isoformat()} is after "
