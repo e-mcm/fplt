@@ -97,6 +97,36 @@ class PITView:
             build_id=self.build_id,
         )
 
+    def rewind(self, as_of: GWKey) -> PITView:
+        """The same source (and season window) at an earlier deadline.
+
+        Nested walk-forward fits (e.g. ``stacked_gbm`` training on
+        out-of-sample layered forecasts) use this to see exactly what was
+        visible at a past deadline. A view can only move back in time, so it
+        never reveals rows hidden from ``self``.
+
+        Args:
+            as_of: Gameweek whose deadline becomes the new cutoff.
+
+        Returns:
+            A view with ``cutoff = deadline(as_of)``.
+
+        Raises:
+            ValueError: ``as_of``'s deadline is after this view's cutoff.
+        """
+        cutoff = self._source.deadline(as_of)
+        if cutoff > self.cutoff:
+            raise ValueError(
+                f"cannot rewind to {as_of}: its deadline {cutoff.isoformat()} is "
+                f"after this view's cutoff {self.cutoff.isoformat()}"
+            )
+        return PITView(
+            as_of=as_of,
+            cutoff=cutoff,
+            _source=self._source,
+            build_id=self.build_id,
+        )
+
     def table(self, name: str) -> pl.LazyFrame:
         """Rows of ``name`` with ``available_at`` at or before the cutoff."""
         frame = self._source.table(name)

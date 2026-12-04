@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from fplt.data.pit import PITData
 from fplt.data.raw import ingest_raw
@@ -126,3 +127,20 @@ def test_append_aligns_columns_before_concat(tmp_path: Path) -> None:
     store.write("teams", flipped)
     saved = store.read("teams").sort("team_key")
     assert saved["team_key"].to_list() == [1, 2]
+
+
+def test_rewind_moves_the_cutoff_back_and_keeps_the_season_window(
+    tmp_path: Path,
+) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    later = pit.view(GWKey("2024-25", 2)).within_seasons({"2024-25"})
+    earlier = later.rewind(GWKey("2024-25", 1))
+    assert earlier.as_of == GWKey("2024-25", 1)
+    assert earlier.cutoff == pit.deadline(GWKey("2024-25", 1))
+    assert earlier.table("player_fixture_stats").collect().is_empty()
+    assert later.table("player_fixture_stats").collect().height == 2
+    windowed = pit.view(GWKey("2024-25", 2)).within_seasons({"2023-24"})
+    assert windowed.rewind(GWKey("2024-25", 1)).table("players").collect().is_empty()
+    with pytest.raises(ValueError, match="cannot rewind"):
+        pit.view(GWKey("2024-25", 1)).rewind(GWKey("2024-25", 2))
