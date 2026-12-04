@@ -652,7 +652,7 @@ def test_bootstrap_full_when_no_pointer(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     derived: list[DataStore] = []
     monkeypatch.setattr("fplt.automation.curate._stage_derived", derived.append)
     result = run_curate(
@@ -725,7 +725,7 @@ def test_incremental_with_new_captures(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     derived: list[DataStore] = []
     monkeypatch.setattr("fplt.automation.curate._stage_derived", derived.append)
 
@@ -805,7 +805,7 @@ def test_full_with_data_remote_and_parity_ok(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
 
     result = run_curate(
         tmp_path,
@@ -853,7 +853,7 @@ def test_full_parity_notifies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(
         "fplt.automation.curate.secret_value", lambda v: "https://ntfy.test/x"
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
 
     with pytest.raises(CurateParityError):
         run_curate(
@@ -902,7 +902,7 @@ def test_full_skips_parity_when_prior_build_missing(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
 
     result = run_curate(
         tmp_path,
@@ -1037,7 +1037,7 @@ def test_full_uses_previous_cutoff_when_raw_epoch(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     monkeypatch.setattr("fplt.automation.curate.raw_cutoff", lambda _d: _epoch)
 
     result = run_curate(
@@ -1223,7 +1223,7 @@ def test_incremental_curate_logs_phases_in_order(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
 
     caplog.set_level(logging.INFO)
     result = run_curate(
@@ -1275,7 +1275,7 @@ def test_full_curate_logs_phases(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     caplog.set_level(logging.INFO)
     run_curate(tmp_path, data_remote=None, notify_parity=False, code_sha="boot")
     starts = [
@@ -1347,7 +1347,7 @@ def test_full_curate_summary_counts_missing_tables(
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     monkeypatch.setattr(
         "fplt.automation.ops_data.tables_for_slate",
         lambda _ops: {"player_status", "not_built_table"},
@@ -1607,7 +1607,7 @@ def test_full_rebuild_ignores_captures_newer_than_pointer(
     )
     monkeypatch.setattr("fplt.automation.curate.fetch_raw", lambda *a, **k: [])
     monkeypatch.setattr("fplt.automation.curate.pull_quarantine", lambda *a, **k: False)
-    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: None)
+    monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     monkeypatch.setattr(
         "fplt.automation.curate.push_curated_latest", lambda *a, **k: None
     )
