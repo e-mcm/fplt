@@ -21,6 +21,7 @@ import polars as pl
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     CacheStats,
+    FitCacheAddress,
     parse_component_window,
     resolve_arm_models,
     run_component_experiment,
@@ -759,12 +760,22 @@ def decide_and_summarise(
             selection=selection,
             holdout=holdout,
             horizon=manifest.horizon,
+            fit_cache=FitCacheAddress.from_manifest(manifest),
         )
         chosen = producer
     if chosen is None:
         chosen = PerUnitDecisionScorer(data_dir, exp_id)
     outcome = decide_experiment(data_dir, exp_id, result.screen, chosen, loop=loop)
     if producer is not None:
+        hits = sum(producer.cache_stats.hits.values())
+        misses = sum(producer.cache_stats.misses.values())
+        logger.info(
+            "exp run %s stage 2: component cache hits=%d misses=%d "
+            "(stage-1 fits reused)",
+            exp_id,
+            hits,
+            misses,
+        )
         rows = producer.per_unit_rows()
         if not rows.is_empty() and not (results / "per_unit.parquet").is_file():
             write_experiment_results(data_dir, exp_id, per_unit=rows)

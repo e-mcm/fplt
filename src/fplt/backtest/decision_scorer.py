@@ -17,7 +17,12 @@ from pathlib import Path
 
 import polars as pl
 
-from fplt.backtest.component_experiment import CONTROL_ARM
+from fplt.backtest.component_experiment import (
+    CONTROL_ARM,
+    CacheStats,
+    FitCacheAddress,
+    cached_fit_predictor,
+)
 from fplt.backtest.decision_series import (
     per_unit_decision_rows,
     simulate_arm_gw_nets,
@@ -87,6 +92,10 @@ class DecisionSeriesProducer:
         selection: Windows scored for selection (``window == "primary"``).
         holdout: Holdout window, scored only by ``holdout_series``.
         horizon: Planner look-ahead.
+        fit_cache: Component-cache address stage 1 wrote under (B6c). When
+            set, layered arms inject cached component fits for deadlines
+            stage 1 already fitted instead of refitting; ``None`` fits fresh.
+        cache_stats: Hit / miss counts for those lookups.
     """
 
     data_dir: Path
@@ -96,6 +105,8 @@ class DecisionSeriesProducer:
     selection: Sequence[DecisionWindow]
     holdout: DecisionWindow | None
     horizon: int
+    fit_cache: FitCacheAddress | None = None
+    cache_stats: CacheStats = field(default_factory=CacheStats)
     _nets: dict[tuple[str, DecisionWindow], pl.DataFrame] = field(
         default_factory=dict[tuple[str, DecisionWindow], pl.DataFrame], repr=False
     )
@@ -147,6 +158,16 @@ class DecisionSeriesProducer:
     ) -> pl.DataFrame:
         key = (label, win)
         if key not in self._nets:
+            model = (
+                cached_fit_predictor(
+                    spec,
+                    data_dir=self.data_dir,
+                    address=self.fit_cache,
+                    cache=self.cache_stats,
+                )
+                if self.fit_cache is not None
+                else None
+            )
             self._nets[key] = simulate_arm_gw_nets(
                 self.data_dir,
                 spec,
@@ -155,6 +176,7 @@ class DecisionSeriesProducer:
                 win.to_gw,
                 self.horizon,
                 eval_seed=self._eval_seed(win.season),
+                model=model,
             )
         return self._nets[key]
 
