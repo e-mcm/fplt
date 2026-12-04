@@ -142,6 +142,8 @@ decision:
   exclude_from_winner: [oracle]
 ```
 
+Arms that are not layered (`stacked_gbm`, `forecast_combine`, `lgbm_direct`, baselines ...) have no component cache. `fplt exp run` screens them at stage 1 through promote-eval's compare engine: a walk-forward backtest per arm, scored on paired per-GW prediction losses (`prediction/mse_mean` by default). `stacked_residual_ab` (row 10) and `lgbm_probs_combine_ab` run in `experiment.yml` this way. `dc_layered_anchored` (row 9) is a `CompositePredictor` subclass and keeps the layered screen (model review B2a; design §7.4).
+
 Other kinds are the same shape. A snapshot comparison is `mode: snapshot`, one deadline, `measures: [{stage: prediction}]`, `decision: {type: none}`. A refactor is an `env` patch with `decision: {type: equivalence, margin: …}`. A horizon study is a `planner.horizon` grid measured at `season`.
 
 ## 7. What changes in the data model
