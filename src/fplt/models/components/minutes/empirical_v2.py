@@ -19,11 +19,12 @@ injury/XI overlays off — enable via ``dc_layered_injuries_v1`` /
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import cast
+from typing import ClassVar, cast
 
 import numpy as np
 import polars as pl
 
+from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITView
 from fplt.models.component_params import (
     EmpiricalMinutesV2Params,
@@ -134,11 +135,7 @@ class EmpiricalMinutesV2:
         """Estimate rates, histograms, and context logits from ``view``."""
         self._fitted = True
         self._position = positions(view)
-        stats = (
-            view.latest("player_fixture_stats", ["season", "player_key", "fixture_id"])
-            .collect()
-            .sort(["season", "gw", "fixture_id", "available_at"])
-        )
+        stats = self._appearances(view)
         self._player_rate = {}
         self._player_features = {}
         self._player_start = {}
@@ -179,7 +176,9 @@ class EmpiricalMinutesV2:
             self._position_sub[position] = normalise(
                 sub_counts.get(position), SUB_FALLBACK
             )
-        training = _training_rows(view, tagged, self._windows)
+        training = _training_rows(
+            view, tagged, self._windows, order_by=self._training_order
+        )
         if training.height > 0:
             start_x = np.column_stack(
                 [
@@ -339,6 +338,18 @@ class EmpiricalMinutesV2:
             pmf[index] += p_sub[index] * sub_hist[index]
         return MinutesDist(keys, MINUTE_BINS, pmf)
 
+    #: Column that orders a player's appearances for the logistic training
+    #: rows. v2 uses ``available_at``; v3 uses ``first_seen_at`` (#609).
+    _training_order: ClassVar[str] = "available_at"
+
+    def _appearances(self, view: PITView) -> pl.DataFrame:
+        """Latest stats row per appearance, in season / GW / fixture order."""
+        return (
+            view.latest("player_fixture_stats", ["season", "player_key", "fixture_id"])
+            .collect()
+            .sort(["season", "gw", "fixture_id", "available_at"])
+        )
+
     def _remember_player(self, player: int, group: pl.DataFrame) -> None:
         minutes = group["minutes"].to_numpy()
         starts = group["starts"].to_numpy()
@@ -415,7 +426,11 @@ def _accumulate_position(
 
 
 def _training_rows(
-    view: PITView, stats: pl.DataFrame, windows: tuple[int, ...]
+    view: PITView,
+    stats: pl.DataFrame,
+    windows: tuple[int, ...],
+    *,
+    order_by: str = "available_at",
 ) -> pl.DataFrame:
     """Shifted rolling features joined to fixture context for logistic fit.
 
@@ -434,7 +449,7 @@ def _training_rows(
     )
     if stats.is_empty():
         return empty
-    ordered = stats.sort(["player_key", "available_at"])
+    ordered = stats.sort(["player_key", order_by])
     if "is_absence" not in ordered.columns:
         ordered = ordered.with_columns(pl.lit(False).alias("is_absence"))
     # Null starts/minutes on absences so rolling means ignore them.
@@ -942,3 +957,33 @@ def _fit_logit(
 
 
 register_component("empirical_minutes_v2")(EmpiricalMinutesV2)
+
+
+class EmpiricalMinutesV3(EmpiricalMinutesV2):
+    """``empirical_minutes_v2`` with logistic training rows in match order.
+
+    v2 orders each player's appearances by ``available_at`` before the
+    shifted rolling features of the start / 60+ logistic fits. Live captures
+    restage every played fixture (#609), so in a recaptured season all of a
+    player's rows share the latest capture stamp and the order is arbitrary.
+    v3 orders by ``first_seen_at`` (``fplt.data.appearances``), which equals
+    ``available_at`` wherever a season was staged once, so v2 and v3 differ
+    only on recaptured live seasons. Per-player rates, histograms and
+    prediction-time shares already used season / GW / fixture order.
+    """
+
+    _training_order: ClassVar[str] = "first_seen_at"
+
+    def _appearances(self, view: PITView) -> pl.DataFrame:
+        """One row per appearance with ``first_seen_at``, in GW order."""
+        stats = view.table("player_fixture_stats").collect()
+        if stats.is_empty():
+            return stats.with_columns(
+                pl.lit(None, dtype=stats.schema["available_at"]).alias("first_seen_at")
+            )
+        return unique_appearances(stats).sort(
+            ["season", "gw", "fixture_id", "available_at"]
+        )
+
+
+register_component("empirical_minutes_v3")(EmpiricalMinutesV3)
