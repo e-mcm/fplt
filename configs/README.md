@@ -10,6 +10,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `chips/<season>.yaml` | Chip grants / windows | `fplt.scoring.chips` |
 | `ops/production.yaml` | Live unattended models + plan horizon + `pipeline:` (B11 PipelineSpec) | `fplt.automation.production.load_production_ops` / `load_production_pipeline` |
 | `ops/data_gates.yaml` | Capture sanity-gate thresholds (ops-06 / A10) | `fplt.data.gates.load_data_gates_config` |
+| `ops/data_audit.yaml` | Curated-store audit thresholds: copies per key, capture rate, `available_at` (#609) | `fplt.data.audit.load_data_audit_config` |
 | `ops/drift_monitor.yaml` | Live vs backtest drift thresholds (ops-09; alert only) | `fplt.automation.drift.load_drift_monitor_config` |
 | `loop.yaml` | Weekly experiment-loop caps (brief top-N, max proposals, budget, auto_run, promotion / holdout) | `fplt.loop.config.load_loop_config` / `fplt loop brief` |
 | `experiments/register.yaml` | Idea register (status machine + pipeline_hashes for duplicate checks) | `fplt.loop.ideas` / `fplt loop ideas list\|check` (#443) |
