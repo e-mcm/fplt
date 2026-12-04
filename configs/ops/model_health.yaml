@@ -21,6 +21,14 @@ challengers:
   - ep_next_v1
   - "archive:ep_next"
 
+# ModelSpec names that post-GW retro-predicts (horizon 1) for each newly
+# checked GW, so the board has a challenger to compare against. These are
+# `benchmark` runs (ledger run_kind `backtest`): PIT views at that GW's
+# deadline, never official lines and never planned. Live challengers that
+# already run as shadow_predict lines (ep_next_v1) are not listed here.
+post_gw_predict:
+  - lgbm_direct_v2
+
 # Ledger run kinds to read, in preference order. Per model and target GW the
 # board keeps only the most-preferred kind present, so live rows are never
 # mixed with backtest rows for the same GW. Duplicate rows of the kept kind

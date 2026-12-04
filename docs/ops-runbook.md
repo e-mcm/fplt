@@ -203,7 +203,7 @@ name plus a linked promote-eval `run_id`.
 | **Urgency** | **Warning.** A standing regression, not an outage. Look before the next `prod` move. |
 | **Fix** | `uv run fplt model-health --season <s>`, then read `status/model_health/season=<s>/summary.md` (per-GW gap, calibration by position). Act through a promote-eval / experiment, never by editing `configs/ops/production.yaml` directly. |
 
-Settings: `configs/ops/model_health.yaml`. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
+Settings: `configs/ops/model_health.yaml`. `ops-tick` runs the board after each new post_gw run, first retro-predicting `post_gw_predict` challengers (`benchmark` runs) for the checked GW. A failure there is logged as `ops_tick: model health failed (non-fatal)` and never blocks the tick. The board reads the scored ledger. A challenger with no paired rows is listed as missing: it has no live or backtest predictions for that season. Use `--from-gw` / `--to-gw` to look at a window, and `--output-dir` to write reports somewhere else.
 
 ### ops-10: Status
 

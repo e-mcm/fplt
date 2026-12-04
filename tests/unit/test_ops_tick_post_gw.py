@@ -192,6 +192,11 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         "fplt.automation.post_gw.maybe_push_run",
         lambda *a, **k: None,
     )
+    health_calls: list[list[GWKey]] = []
+    monkeypatch.setattr(
+        "fplt.automation.ops_tick._post_gw_model_health",
+        lambda _root, keys, **_k: health_calls.append(list(keys)),
+    )
     # Force non-idle via pending post_gw even when fingerprint decisions empty.
     settings = Settings(data_dir=root)
 
@@ -202,6 +207,8 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         notify=False,
     )
     assert first.post_gw_runs == [GWKey(_SEASON, 1)]
+    # B7: the model-health step runs once for the newly written post_gw GW.
+    assert health_calls == [[GWKey(_SEASON, 1)]]
 
     second = run_ops_tick(
         root,
@@ -210,6 +217,7 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         notify=False,
     )
     assert second.post_gw_runs == []
+    assert health_calls == [[GWKey(_SEASON, 1)]]
 
 
 def test_ops_tick_post_gw_failure_is_non_fatal(
@@ -284,3 +292,97 @@ def test_ops_tick_result_defaults_empty_post_gw() -> None:
         horizon=3,
     )
     assert result.post_gw_runs == []
+
+
+def test_ops_tick_model_health_failure_is_non_fatal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "data"
+    root.mkdir()
+    deadline = datetime.now(UTC) + timedelta(days=3)
+    DataStore(root).write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [_SEASON, _SEASON],
+                "gw": [1, 2],
+                "deadline_time": [_TS, deadline],
+                "finished": [True, False],
+                "data_checked": [True, False],
+                "available_at": [_TS, _TS],
+                "source": ["fpl_api", "fpl_api"],
+            }
+        ),
+    )
+    build = _build()
+    patches: dict[str, Any] = {
+        "load_ops_build_context": lambda *a, **k: _ctx(build),
+        "pull_required_tables": lambda *a, **k: [],
+        "decisions_for_slate": lambda *a, **k: [],
+        "tables_for_slate": lambda *a, **k: {"gameweeks"},
+        "load_production_ops": lambda: _ops(),
+        "check_token": lambda **k: _auth_ok(),
+        "enforce_training_history": lambda *a, **k: None,
+        "catch_up": lambda *a, **k: [],
+        "pre_deadline": lambda *a, **k: None,
+        "pending_checked": lambda *a, **k: [],
+        "publish_ops_status": lambda *a, **k: None,
+        "run_pending_post_gw": lambda *a, **k: [
+            type("R", (), {"key": GWKey(_SEASON, 1), "skipped": False})()
+        ],
+        "_post_gw_model_health": lambda *a, **k: (_ for _ in ()).throw(
+            RuntimeError("lgbm boom")
+        ),
+    }
+    for name, value in patches.items():
+        monkeypatch.setattr(f"fplt.automation.ops_tick.{name}", value)
+    result = run_ops_tick(
+        root,
+        now=deadline - timedelta(days=2),
+        settings=Settings(data_dir=root),
+        notify=False,
+    )
+    assert result.post_gw_runs == [GWKey(_SEASON, 1)]
+
+
+def test_post_gw_model_health_pulls_challenger_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation import ops_tick
+    from fplt.automation.model_health import ModelHealthConfig
+
+    pulled: list[set[str]] = []
+    boarded: list[list[GWKey]] = []
+    cfgs = iter(
+        [
+            ModelHealthConfig(
+                challengers=("x",),
+                run_kinds=("live",),
+                post_gw_predict=("rolling_mean_v1",),
+            ),
+            ModelHealthConfig(challengers=("x",), run_kinds=("live",)),
+        ]
+    )
+    monkeypatch.setattr(ops_tick, "load_model_health_config", lambda: next(cfgs))
+    monkeypatch.setattr(
+        ops_tick,
+        "pull_required_tables",
+        lambda _root, _build, tables, **_k: pulled.append(set(tables)),
+    )
+    monkeypatch.setattr(
+        ops_tick,
+        "post_gw_model_health",
+        lambda _root, keys, **_k: boarded.append(list(keys)),
+    )
+    keys = [GWKey(_SEASON, 1)]
+    for _ in range(2):
+        ops_tick._post_gw_model_health(
+            tmp_path,
+            keys,
+            build_id="b",
+            settings=Settings(data_dir=tmp_path),
+            notify=False,
+        )
+    assert len(pulled) == 1
+    assert "player_fixture_stats" in pulled[0]
+    assert boarded == [keys, keys]

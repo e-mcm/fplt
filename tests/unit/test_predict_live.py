@@ -150,3 +150,24 @@ def test_fit_or_load_predictor_fit_fp_reuse_and_mismatch(tmp_path: Path) -> None
     (dest / "fit_fp.txt").write_text("wrong\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="fit_fp mismatch"):
         fit_or_load_predictor(tmp_path, spec, key, view, fit_fp=fit_fp)
+
+
+def test_run_predict_benchmark_kind_and_ledger_run_kind(tmp_path: Path) -> None:
+    """B7 post-GW challengers: benchmark manifest, backtest-labelled rows."""
+    import json
+
+    build_league(DataStore(tmp_path))
+    path = run_predict(
+        tmp_path,
+        "rolling_mean_v1",
+        1,
+        season=_SEASON,
+        gw=2,
+        kind="benchmark",
+        ledger_run_kind="backtest",
+        purpose="model_health challenger",
+    )
+    assert pl.read_parquet(path)["run_kind"].unique().to_list() == ["backtest"]
+    manifest = json.loads((path.parents[1] / "manifest.json").read_text())
+    assert manifest["kind"] == "benchmark"
+    assert manifest["purpose"] == "model_health challenger"
