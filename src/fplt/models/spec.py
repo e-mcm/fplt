@@ -131,8 +131,9 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
     """Load every YAML model spec from ``directory``.
 
     Files may set ``extends: <parent_name>`` with an ``overrides`` mapping.
-    The loader deep-merges the override dict onto a copy of the parent raw
-    YAML (one parent only; no chains), then validates with ``ModelSpec``.
+    The loader resolves the parent first (which may itself extend another
+    spec, so chains of any depth work), then deep-merges the override dict
+    onto a copy of the resolved parent and validates with ``ModelSpec``.
     ``extends`` / ``overrides`` are loader keys, not ``ModelSpec`` fields.
 
     Args:
@@ -144,8 +145,8 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
     Raises:
         FileNotFoundError: ``directory`` does not exist.
         ValueError: A file is empty, not a mapping, repeats a name, has a
-            missing ``extends`` target, extends a fork (chain deeper than
-            one), or mixes ``extends`` with unexpected top-level keys.
+            missing ``extends`` target, sits on an ``extends`` cycle, or
+            mixes ``extends`` with unexpected top-level keys.
     """
     folder = directory if directory is not None else _default_specs_dir()
     if not folder.is_dir():
@@ -169,8 +170,9 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
         raw_by_path.append((path, raw))
 
     loaded: dict[str, ModelSpec] = {}
+    sources = {str(raw["name"]): path.name for path, raw in raw_by_path}
     for path, raw in raw_by_path:
-        resolved = _resolve_extends(raw, raw_by_name, path.name)
+        resolved = _resolve_extends(raw, raw_by_name, path.name, sources=sources)
         spec = ModelSpec.model_validate(resolved)
         loaded[spec.name] = spec
     return _expand_forecast_combine_members(loaded)
@@ -280,20 +282,29 @@ def _resolve_extends(
     raw: dict[str, Any],
     raw_by_name: dict[str, dict[str, Any]],
     source: str,
+    *,
+    sources: dict[str, str] | None = None,
+    _stack: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Resolve one-level ``extends`` / ``overrides`` into a ModelSpec dict.
+    """Resolve an ``extends`` / ``overrides`` chain into a ModelSpec dict.
+
+    The parent is resolved recursively before this file's overrides are
+    merged, so ``leaf -> mid -> base`` applies ``mid`` then ``leaf`` on top of
+    ``base``. A name seen twice on the walk is a cycle.
 
     Args:
         raw: YAML mapping for one file.
         raw_by_name: All raw specs in the directory, keyed by ``name``.
         source: Filename used in error messages.
+        sources: ``name → filename`` for parent error messages.
+        _stack: Names already on the current walk (cycle detection).
 
     Returns:
         A mapping suitable for ``ModelSpec.model_validate``.
 
     Raises:
-        ValueError: Missing parent, chain deeper than one, ``overrides``
-            without ``extends``, or unexpected top-level keys on a fork.
+        ValueError: Missing parent, ``extends`` cycle, ``overrides`` without
+            ``extends``, or unexpected top-level keys on a fork.
     """
     if "extends" not in raw:
         if "overrides" in raw:
@@ -308,20 +319,24 @@ def _resolve_extends(
             f" unexpected keys: {keys}"
         )
 
+    name = str(raw["name"])
+    stack = (*_stack, name)
     parent_name = raw["extends"]
     if not isinstance(parent_name, str) or not parent_name:
         raise ValueError(f"{source}: extends must be a non-empty parent name")
+    if parent_name in stack:
+        chain = " -> ".join((*stack, parent_name))
+        raise ValueError(f"{source}: extends cycle ({chain})")
     try:
-        parent = raw_by_name[parent_name]
+        parent_raw = raw_by_name[parent_name]
     except KeyError:
         raise ValueError(
             f"{source}: extends target {parent_name!r} not found"
         ) from None
-    if "extends" in parent:
-        raise ValueError(
-            f"{source}: extends chain deeper than one"
-            f" ({raw['name']!r} -> {parent_name!r})"
-        )
+    parent_source = (sources or {}).get(parent_name, f"{parent_name}.yaml")
+    parent = _resolve_extends(
+        parent_raw, raw_by_name, parent_source, sources=sources, _stack=stack
+    )
 
     overrides_raw = raw.get("overrides")
     if overrides_raw is None:
@@ -333,7 +348,7 @@ def _resolve_extends(
     merged = deep_merge(parent, overrides)
     merged.pop("extends", None)
     merged.pop("overrides", None)
-    merged["name"] = raw["name"]
+    merged["name"] = name
     return merged
 
 
