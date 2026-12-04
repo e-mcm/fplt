@@ -103,15 +103,20 @@ class ExpRunResult:
 
 def eval_window_label(spec: EvalSpec) -> str:
     """Map an EvalSpec window to a ``season`` / ``season:gw-gw`` string."""
-    seasons = list(spec.window.seasons)
-    if not seasons:
+    if not spec.window.seasons:
         raise ValueError(f"EvalSpec {spec.name!r} has empty window.seasons")
+    return window_label(spec.window.seasons, spec.window.from_gw, spec.window.to_gw)
+
+
+def window_label(seasons: Sequence[str], from_gw: int, to_gw: int) -> str:
+    """Return the stage-1 window string for ``seasons`` / ``from_gw``–``to_gw``.
+
+    Stage 1 screens the first season only; ``seasons`` must be non-empty.
+    """
     season = seasons[0]
-    from_gw = int(spec.window.from_gw)
-    to_gw = int(spec.window.to_gw)
-    if from_gw == 1 and to_gw == 38 and len(seasons) == 1:
+    if int(from_gw) == 1 and int(to_gw) == 38 and len(seasons) == 1:
         return season
-    return f"{season}:{from_gw}-{to_gw}"
+    return f"{season}:{int(from_gw)}-{int(to_gw)}"
 
 
 def stage1_component_slot(spec: EvalSpec) -> str:
@@ -729,4 +734,5 @@ __all__ = [
     "stage1_component_slot",
     "stage1_scores_from_arm_metrics",
     "treatment_patches_from_eval",
+    "window_label",
 ]

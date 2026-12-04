@@ -68,6 +68,19 @@ _DEADLINE_GW1 = datetime(2025, 8, 15, 17, tzinfo=UTC)
 _KICKOFF_GW1 = datetime(2025, 8, 16, 14, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _no_structural_window_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip experiment-window checks; ``test_eval_structure.py`` covers them.
+
+    These tests exercise coverage / orientation / execute on synthetic
+    2025-26 stores and one-GW windows, which the structural holdout and
+    paired-GW rules would reject before the code under test runs.
+    """
+    monkeypatch.setattr(
+        "fplt.backtest.promote_eval._structural_failures", lambda spec, plan: []
+    )
+
+
 def _write_eval(folder: Path, name: str, payload: dict[str, object]) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{name}.yaml"

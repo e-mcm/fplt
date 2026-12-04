@@ -81,6 +81,8 @@ from fplt.backtest.produce_ledger import StaleLedgerCacheError
 from fplt.backtest.promote_eval import (
     execute_promote_eval,
     format_plan,
+    format_structural_failures,
+    format_structural_warnings,
     load_eval_spec,
     plan_promote_eval,
     plan_to_json,
@@ -3920,10 +3922,29 @@ def _promote_eval(args: argparse.Namespace) -> None:
                 seasons=list(args.seasons) if args.seasons else None,
                 skip_decisions=bool(args.skip_decisions),
             )
+            from fplt.backtest.eval_structure import (
+                holdout_warnings,
+                structural_eval_failures,
+            )
+
+            failures = structural_eval_failures(spec, plan, check_holdout=False)
+            warns = holdout_warnings(spec)
             if args.json:
                 print(plan_to_json(plan), end="")
             else:
-                print(format_plan(plan))
+                print(
+                    format_plan(plan)
+                    + format_structural_failures(failures)
+                    + format_structural_warnings(warns)
+                )
+            for item in warns:
+                print(f"warning: {item}", file=sys.stderr)
+            if failures:
+                print(
+                    "structural preflight failed: " + "; ".join(failures),
+                    file=sys.stderr,
+                )
+                raise SystemExit(2)
             return
         result = execute_promote_eval(
             spec,

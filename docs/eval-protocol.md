@@ -39,6 +39,8 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Anti-pattern (do not repeat):** primary GW1–38 + “confirmation” GW20–38 on the same season. That confirmation is nested, not independent.
 
+**Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward.
+
 ### 1.2 Score-slot levers (decided 2026-12-01)
 
 A lever that changes only the score component (Dixon–Coles decay, two-timescale, priors, state-space…) needs only fixture results, which go back far beyond the FPL-snapshot era. One season (~380 matches) is too few to separate close team-strength models, so score-slot levers use a long development window instead of the §1.1 map. Rationale and evidence: [`proposals/score-model-programme.md`](proposals/score-model-programme.md) §3.

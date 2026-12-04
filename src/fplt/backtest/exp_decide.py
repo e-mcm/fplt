@@ -38,7 +38,11 @@ from fplt.backtest.two_stage_screening import (
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
-from fplt.schemas.manifests import ExperimentManifest, ExperimentVerdict
+from fplt.schemas.manifests import (
+    ExperimentManifest,
+    ExperimentVerdict,
+    ExperimentWindow,
+)
 from fplt.store.experiments import (
     experiment_dir,
     frozen_gates,
@@ -161,7 +165,7 @@ def decide_experiment(
     cfg = loop if loop is not None else load_loop_config()
     manifest = load_experiment_manifest(data_dir, experiment_id)
     decision, source = _decision_for(manifest)
-    season = _holdout_season(manifest)
+    season = holdout_season_for(manifest.windows)
     ctx = _Ctx(data_dir, experiment_id, manifest, source, season, computed_at, cfg)
     survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
     if not survivors:
@@ -203,10 +207,9 @@ def decide_experiment(
 
     if decision.short_circuit and any(o.status == "fail_clear" for o in pre.stages):
         return fin("revert", "stage2", "short-circuit: clear failure on selection")
-    screened = {s for w in manifest.windows if w.role != "holdout" for s in w.seasons}
-    if season in screened:
-        reason = f"holdout {season} overlaps the screening window"
-        return fin("inconclusive", "stage2", reason)
+    overlap = holdout_overlap_reason(manifest.windows, season)
+    if overlap is not None:
+        return fin("inconclusive", "stage2", overlap)
     if decision.primary is None or decision.primary.window != "holdout":
         label = _LABELS.get(pre.overall, "inconclusive")
         return fin(label, "stage2", "selection-window verdict")
@@ -296,11 +299,30 @@ def _decision_for(manifest: ExperimentManifest) -> tuple[DecisionSpec, str]:
         return DEFAULT_DECISION, "default"
 
 
-def _holdout_season(manifest: ExperimentManifest) -> str:
-    for window in manifest.windows:
+def holdout_season_for(windows: Sequence[ExperimentWindow]) -> str:
+    """Return the holdout season: the manifest's holdout window, else standing.
+
+    EvalSpec manifests carry no holdout window, so they get
+    ``standing_holdout_season()``.
+    """
+    for window in windows:
         if window.role == "holdout":
             return window.seasons[-1]
     return standing_holdout_season()
+
+
+def holdout_overlap_reason(
+    windows: Sequence[ExperimentWindow], season: str
+) -> str | None:
+    """Return why ``season`` cannot serve as holdout, or ``None`` when it can.
+
+    The holdout must not be a season any screening (non-holdout) window
+    scores; otherwise stage 2 stops ``inconclusive`` with this reason.
+    """
+    screened = {s for w in windows if w.role != "holdout" for s in w.seasons}
+    if season in screened:
+        return f"holdout {season} overlaps the screening window"
+    return None
 
 
 def _test(series: Sequence[float]) -> TestResult:
@@ -343,6 +365,8 @@ __all__ = [
     "ExpDecision",
     "PerUnitDecisionScorer",
     "decide_experiment",
+    "holdout_overlap_reason",
+    "holdout_season_for",
     "holdout_touch_count",
     "record_holdout_touch",
 ]

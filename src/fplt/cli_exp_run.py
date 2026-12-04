@@ -97,14 +97,24 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
                 n_sims_override=args.n_sims,
             )
         else:
+            from fplt.backtest.eval_structure import structural_eval_failures
+            from fplt.store.experiment_submit import load_eval_ref
+
+            evals_dir = Path(args.evals_dir) if args.evals_dir is not None else None
+            spec = load_eval_ref(str(args.spec), evals_dir=evals_dir)
+            failures = structural_eval_failures(spec)
+            if failures:
+                raise ValueError(
+                    f"EvalSpec {spec.name!r} fails structural preflight "
+                    "(no fit run): " + "; ".join(failures)
+                )
             result = run_experiment(
                 data_dir,
-                str(args.spec),
+                spec,
                 batch_label=str(args.batch),
                 stage1_n_sims=args.stage1_n_sims,
                 build_id=args.build_id,
                 n_sims_override=args.n_sims,
-                evals_dir=Path(args.evals_dir) if args.evals_dir is not None else None,
             )
         decision = None if args.stage1_only else decide_and_summarise(data_dir, result)
     except (FileNotFoundError, KeyError, ValueError) as exc:
