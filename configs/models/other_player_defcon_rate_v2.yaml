@@ -1,0 +1,15 @@
+# other_player Poisson P(DC award) with empirical bucket minutes (model review
+# A6 follow-up). Same as other_player_defcon_rate_v1 except λ uses the mean
+# minutes of each position × bucket on the PIT training view (2025-26 DEF 60+
+# appearances average ~87.5 min vs the fixed 75). Empty cells fall back to the
+# fixed 0 / 45 / 75. Do not edit v1 in place.
+name: other_player_defcon_rate_v2
+kind: other_player
+params:
+  window: 10
+  shrinkage: 5
+  bps_bonus_weight: 0.5
+  defcon_mode: rate
+  defcon_minutes_source: empirical
+refit: every_gw
+seed: 0

@@ -1,0 +1,12 @@
+# Model review A6 #1: production dc_layered_v4_native with the defcon rate
+# model's λ driven by empirical (PIT) mean minutes per position × bucket
+# instead of the fixed 60+ = 75 / 1-59 = 45 representatives. One lever
+# (components.other.params.defcon_minutes_source). Not production.
+name: dc_layered_defcon_minutes_v1
+extends: dc_layered_v4_native
+overrides:
+  components:
+    other:
+      name: other_player_defcon_rate_v2
+      params:
+        defcon_minutes_source: empirical

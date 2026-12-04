@@ -16,6 +16,7 @@ from fplt.models.component_params import (
     PARAMS_BY_KIND,
     InvolvementXgV2Params,
     param_schema_version,
+    params_for_hash,
     resolve_component_params,
 )
 from fplt.models.spec import ModelSpec, load_model_specs
@@ -180,12 +181,21 @@ def test_write_predict_run_persists_specs_store(tmp_path: Path) -> None:
 
 
 def _v1_payload(spec: ModelSpec) -> dict[str, Any]:
-    """Hash scheme v1, frozen here: every typed default filled, name dropped."""
+    """Hash scheme v1, frozen here: every typed default filled, name dropped.
+
+    "Every typed default" means the fields a kind had when v2 landed (its
+    ``HASH_BASELINE_FIELDS``); params added since did not exist under v1.
+    """
     dump: dict[str, Any] = spec.model_dump(mode="json")
     dump.pop("name", None)
     kind = str(dump["kind"])
     if kind in PARAMS_BY_KIND:
-        dump["params"] = resolve_component_params(kind, dict(dump["params"]))
+        resolved = resolve_component_params(kind, dict(dump["params"]))
+        if kind in HASH_BASELINE_FIELDS:
+            resolved = {
+                k: v for k, v in resolved.items() if k in HASH_BASELINE_FIELDS[kind]
+            }
+        dump["params"] = resolved
     dump["components"] = {
         slot: _v1_payload(ModelSpec.model_validate(child))
         for slot, child in dict(dump["components"]).items()
@@ -202,10 +212,17 @@ def _predates_v2(spec: ModelSpec) -> bool:
 
     A typed kind registered after v2 has no ``HASH_BASELINE_FIELDS`` entry
     and hashes only its non-default params (design §5.2), so v1 and v2
-    differ for specs that use one; their lock entries are v2-only.
+    differ for specs that use one; their lock entries are v2-only. Likewise
+    a spec that sets a param added to a kind after v2 to a non-default value.
     """
     kind = spec.kind
     if kind in PARAMS_BY_KIND and kind not in HASH_BASELINE_FIELDS:
+        return False
+    if (
+        kind in HASH_BASELINE_FIELDS
+        and not set(params_for_hash(kind, dict(spec.params)))
+        <= HASH_BASELINE_FIELDS[kind]
+    ):
         return False
     return all(_predates_v2(child) for child in spec.components.values())
 
@@ -239,6 +256,19 @@ def test_post_v2_kinds_hash_only_non_default_params() -> None:
     payload = resolved_spec_payload(spec)
     assert payload["params"] == {}
     assert spec_hash(spec) != _v1_hash(spec)
+
+
+def test_post_v2_param_set_off_default_is_v2_only() -> None:
+    """``defcon_minutes_source`` came after v2: only specs that set it move."""
+    specs = load_model_specs()
+    assert _predates_v2(specs["other_player_defcon_rate_v1"])
+    for name in ("other_player_defcon_rate_v2", "dc_layered_defcon_minutes_v1"):
+        assert not _predates_v2(specs[name]), name
+        assert spec_hash(specs[name]) != _v1_hash(specs[name]), name
+    payload = resolved_spec_payload(specs["other_player_defcon_rate_v2"])
+    assert payload["params"]["defcon_minutes_source"] == "empirical"
+    plain = resolved_spec_payload(specs["other_player_defcon_rate_v1"])
+    assert "defcon_minutes_source" not in plain["params"]
 
 
 class _InvolvementWithNewParam(InvolvementXgV2Params):

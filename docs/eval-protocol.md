@@ -41,7 +41,7 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward. Check a spec without data with `fplt exp run <spec> --validate-only`; the `experiment` workflow runs it before `fplt data pull`.
 
-**Stage-1 screen metric (`fplt exp run`).** The default follows the slot the treatment changes (diff of control vs treatment component specs): score → `components/rps`; minutes → `components/brier_60`; involvement → `prediction/log_goal`; other → `prediction/log_haul`; a top-level change or several slots → `prediction/mse_mean` (player RMSE). An EvalSpec can name it as `screen_metric: <stage>/<metric>` (e.g. `prediction/log_goal` on the penalty specs). A screen metric that is identical for control and every treatment arm, or a component metric of a slot the treatment does not change, ends the run `inconclusive` at stage 1, never `revert` (design §7.4).
+**Stage-1 screen metric (`fplt exp run`).** The default follows the slot the treatment changes (diff of control vs treatment component specs): score → `components/rps`; minutes → `components/brier_60`; involvement → `prediction/log_goal`; other → `prediction/log_haul`; a top-level change or several slots → `prediction/mse_mean` (player RMSE). An EvalSpec can name it as `screen_metric: <stage>/<metric>` (e.g. `prediction/log_goal` on the penalty specs). **Any registered kind (B2a):** when an arm is not a layered `CompositePredictor` (`stacked_gbm`, `forecast_combine`, `lgbm_direct`, baselines ...), stage 1 runs promote-eval's compare engine instead: a walk-forward `compare_models` run per arm on the stage-1 window under the promote-eval CRN seed, scored on the decision pool with the paired per-GW losses of `intervals.per_gw_losses` (`prediction/mse_mean` by default; a declared `screen_metric` must be a `prediction/*` loss such as `prediction/mae` or `prediction/log_haul`). Each arm runs at its own `n_sims` (no reduced stage-1 count). `fplt exp run <spec> --validate-only` prints `slot=compare` for these specs. A screen metric that is identical for control and every treatment arm, or a component metric of a slot the treatment does not change, ends the run `inconclusive` at stage 1, never `revert` (design §7.4).
 
 ### 1.2 Score-slot levers (decided 2026-12-01)
 
@@ -72,10 +72,12 @@ A lever that changes only the score component (Dixon–Coles decay, two-timescal
 
 | Layer | Behaviour |
 |---|---|
-| **`fplt promote-eval` auto-verdict** | Improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG), or stop **`inert`** before any statistics when the arms cannot differ (§2.5). Equivalence keeps §3.2 identity / interval rules. |
+| **`fplt promote-eval` auto-verdict** | Improvement levers stay **`inconclusive`** (or **`drop`** on coverage / leak / mean-PPG), or stop **`inert`** before any statistics when the arms cannot differ (§2.5). An EvalSpec with a pre-registered **`gate:`** block is decided **`keep` / `drop` / `inconclusive`** by that gate (§2.7). Equivalence keeps §3.2 identity / interval rules. |
 | **Written call** in the promote doc / Project store | May be **`keep` / `tune` / `drop`** under this interim rule. The runner does not apply `keep_if`. |
 
 This closes the “inconclusive-only forever” vs “we already flipped production” contradiction without inventing numeric ε in the runner.
+
+A gate auto-`keep` is a development-window result. Production flips still need §2.2 step 2, confirmation on a non-overlapping window. Re-running the same gated spec on the confirmation window is the intended way to get it.
 
 ### 2.2 Written `keep` (improvement levers)
 
@@ -126,9 +128,32 @@ Most levers move player RMSE by about 1e-3, inside one season's noise, so a run 
 - **Control only** (no earlier treatment run): an upper bound, using √2 · sd of the control's per-GW RMSE. Paired arms share each GW's noise, so the real figure is usually far smaller.
 - **None**: no earlier backtest run of the control on the window. Nothing is fitted to produce one.
 
-`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. A warning when a pre-registered `min_effect` is below x (`power.min_effect_warning`) follows with the numeric `gate:` block.
+`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. With a `gate:` block (§2.7) the estimate is in the gate's metric at the gate's `alpha`, and a positive `min_effect` below x adds a preflight warning (`power.min_effect_warning`; printed by `--dry-run`): the run will most likely end inconclusive.
 
 ---
+
+### 2.7 Pre-registered numeric gate (`gate:`)
+
+An EvalSpec may declare its decision rule before it runs (FDB-73). Specs without `gate:` behave as before (auto `inconclusive`).
+
+```yaml
+gate:
+  metric: log_goal          # rmse (default), mae, spearman, top10_precision,
+                            # brier_/log_ + played | 60 | goal | assist | cs | haul
+  min_effect: 0.0005        # metric units, positive = treatment better
+  alpha: 0.05               # two-sided, both HAC and bootstrap CIs
+  min_gws: 30               # optional; default loop.stage1_min_gws
+  guardrails:
+    - {metric: rmse, max_worsening: 0.002}
+```
+
+The gate uses the paired per-target-GW series `d_t = control − treatment`, on the same decision pool and HAC + stationary-bootstrap intervals as the descriptive table. Higher-is-better metrics are negated first, so positive always favours the treatment.
+
+- **`keep`**: both intervals lie above 0, the mean is ≥ `min_effect`, and every guardrail passes non-inferiority (its interval lies above `−max_worsening`).
+- **`drop`**: both intervals lie below `min_effect`, so the effect is confidently smaller than the one worth having. A guardrail that clearly fails (its interval lies below `−max_worsening`) is also `drop`. Promote-eval exits 1.
+- **`inconclusive`**: anything else. That includes fewer than `min_gws` paired GWs, an unresolved guardrail, a dirty tree with `--allow-dirty`, or `allow_low_coverage`.
+
+Component levers should gate on the target they move, such as `log_goal` for an involvement lever or `brier_60` for minutes. A target metric has far more power than player RMSE (model review B5). Pydantic validates the block: the metric must have a per-GW series, the direction must match it, and guardrails must be unique and must not repeat the primary metric. A gate also needs `suites.prediction` and is not allowed on equivalence kinds. Structural preflight rejects a window with fewer GWs than the gate needs. The decision is written to `summary.json` (`deltas.gate`) and to `recommendation.md`.
 
 ## 3. SPA / MCS budget
 

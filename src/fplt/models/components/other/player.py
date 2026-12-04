@@ -55,7 +55,13 @@ class OtherPlayerPriors:
     ``use_defensive_contribution`` (default true) scores staged defensive
     action counts when the season rules award them; false zeros that channel.
     ``defcon_mode`` is ``mean`` (shrunk realised awards) or ``rate``
-    (Poisson P(award) from actions-per-90).
+    (Poisson P(award) from actions-per-90). Under ``rate``,
+    ``defcon_minutes_source`` picks the minutes behind λ for each bucket:
+    ``fixed`` uses ``defcon_bucket_minutes`` (default 0 / 45 / 75);
+    ``empirical`` uses the mean minutes of that position's appearances in the
+    bucket on the training view (any season, DC-awarding or not), falling back
+    to the fixed value for an empty cell. Model review A6: 2025-26 DEF 60+
+    appearances average ~87.5 minutes, so a 75-minute λ halves P(award).
     """
 
     def __init__(self, spec: ModelSpec) -> None:
@@ -67,6 +73,8 @@ class OtherPlayerPriors:
         self._use_defensive = params.use_defensive_contribution
         self._defcon_mode = params.defcon_mode
         self._bucket_minutes = parse_bucket_minutes(params.defcon_bucket_minutes)
+        self._minutes_source = params.defcon_minutes_source
+        self._defcon_minutes: dict[_PosKey, float] = {}
         self._fitted = False
         self._prior: dict[_PosKey, _Points] = {}
         self._player: dict[_Key, _Points] = {}
@@ -84,6 +92,7 @@ class OtherPlayerPriors:
         self._defcon_pos_rate = {}
         self._defcon_player_rate = {}
         self._defcon_rule_by_pos = {}
+        self._defcon_minutes = {}
         history = _scored_history(view, use_defensive=self._use_defensive)
         if history.is_empty():
             return
@@ -215,18 +224,23 @@ class OtherPlayerPriors:
         rules_cache: dict[str, Rules] = {}
         rate_samples: list[tuple[str, float, float]] = []
         player_samples: list[tuple[int, str, float, float]] = []
+        minutes_cells: dict[_PosKey, list[float]] = {}
         for row in history.iter_rows(named=True):
-            season = str(row["season"])
-            if season not in rules_cache:
-                rules_cache[season] = Rules.for_season(season)
-            rules = rules_cache[season]
-            if not rules.defensive_contributions:
-                continue
             position = str(row["position"])
             if position not in _POSITIONS:
                 continue
             minutes = int(row["minutes"])
             if minutes <= 0:
+                continue
+            # Minutes are valid in every season, so this cell never cold-starts.
+            cell = minutes_cells.setdefault((position, _bucket(minutes)), [0.0, 0.0])
+            cell[0] += minutes
+            cell[1] += 1.0
+            season = str(row["season"])
+            if season not in rules_cache:
+                rules_cache[season] = Rules.for_season(season)
+            rules = rules_cache[season]
+            if not rules.defensive_contributions:
                 continue
             rule = award_rule(rules, position)
             if rule is None:
@@ -236,6 +250,10 @@ class OtherPlayerPriors:
             nineties = minutes / 90.0
             rate_samples.append((position, actions, nineties))
             player_samples.append((int(row["player_key"]), position, actions, nineties))
+        if self._minutes_source == "empirical":
+            self._defcon_minutes = {
+                key: total / count for key, (total, count) in minutes_cells.items()
+            }
         self._defcon_pos_rate = fit_position_rates(rate_samples)
         self._defcon_player_rate = fit_player_rates(
             player_samples,
@@ -261,7 +279,9 @@ class OtherPlayerPriors:
         rate = self._defcon_player_rate.get(
             player_key, self._defcon_pos_rate.get(position, 0.0)
         )
-        minutes = self._bucket_minutes.get(bucket, 0.0)
+        minutes = self._defcon_minutes.get(
+            (position, bucket), self._bucket_minutes.get(bucket, 0.0)
+        )
         expected = expected_defcon_points(
             rate_per_90=rate,
             minutes=minutes,
