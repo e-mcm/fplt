@@ -97,9 +97,12 @@ class EmpiricalMinutesV2:
     lineup roles mix into P(start) before soft-squad projection.
     """
 
+    #: Params model; subclasses with extra params (``bench_minutes``) widen it.
+    _params_model: ClassVar[type[EmpiricalMinutesV2Params]] = EmpiricalMinutesV2Params
+
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
-        params = parse_component_params(EmpiricalMinutesV2Params, spec.params)
+        params = parse_component_params(self._params_model, spec.params)
         parsed = _parse_windows(params.windows)
         self._windows = tuple(sorted(set(parsed)))
         self._shrinkage = params.shrinkage
@@ -153,6 +156,7 @@ class EmpiricalMinutesV2:
                 view, stats, min_count=self._chance_cal_min_count
             )
         tagged = annotate_absences(view, stats)
+        self._fit_bench(view, tagged)
         start_counts: dict[str, np.ndarray] = {}
         sub_counts: dict[str, np.ndarray] = {}
         seen: dict[str, int] = {}
@@ -289,7 +293,14 @@ class EmpiricalMinutesV2:
                 from_suspension=bool(features.get("from_suspension", 0.0)),
             )
             p_start[index] = blended * ramp * gate
-            p_sub[index] = base_sub * gate * (1.0 - blended)
+            p_sub[index] = self._sub_probability(
+                player,
+                position,
+                base_sub=base_sub,
+                blended=blended,
+                start=blended * ramp,
+                gate=gate,
+            )
             # P2: scale P(≥60|start) for flagged players using snapshot maps.
             if cal is None or tags is None:
                 p_long[index] = raw_long
@@ -325,6 +336,7 @@ class EmpiricalMinutesV2:
             p_start = _soft_project_starters(
                 context, p_start, self._target_starters, self._soft_strength
             )
+        p_sub = self._project_subs(context, p_start, p_sub)
         pmf = np.zeros((keys.height, WIDTH), dtype=np.float64)
         for index in range(keys.height):
             played = p_start[index] + p_sub[index]
@@ -337,6 +349,36 @@ class EmpiricalMinutesV2:
             pmf[index] += p_start[index] * start
             pmf[index] += p_sub[index] * sub_hist[index]
         return MinutesDist(keys, MINUTE_BINS, pmf)
+
+    def _fit_bench(self, view: PITView, tagged: pl.DataFrame) -> None:
+        """Fit a bench-appearance model after absences are tagged (v2: none)."""
+        del view, tagged
+
+    def _sub_probability(
+        self,
+        player: int,
+        position: str,
+        *,
+        base_sub: float,
+        blended: float,
+        start: float,
+        gate: float,
+    ) -> float:
+        """Return P(sub appearance) for one player-fixture.
+
+        v2 multiplies the share of *all* available games a player came off
+        the bench by ``1 − P(start)``, which discounts cameos twice. Released
+        specs keep it; ``bench_minutes`` (A2c) overrides this hook.
+        """
+        del player, position, start
+        return base_sub * gate * (1.0 - blended)
+
+    def _project_subs(
+        self, context: pl.DataFrame, p_start: np.ndarray, p_sub: np.ndarray
+    ) -> np.ndarray:
+        """Adjust P(sub) with team context after soft-squad (v2: unchanged)."""
+        del context, p_start
+        return p_sub
 
     #: Column that orders a player's appearances for the logistic training
     #: rows. v2 uses ``available_at``; v3 uses ``first_seen_at`` (#609).

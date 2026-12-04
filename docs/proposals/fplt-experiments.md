@@ -83,7 +83,7 @@ What makes these cheap and clean:
 | # | Kind | Intervene at | Measure at | Decision | Example |
 |---|---|---|---|---|---|
 | 1 | Parameter change / sweep | component or model | component → season | superiority on holdout | `xg_blend ∈ {0.3…0.9}`; Optuna trials are arms |
-| 2 | Component swap | component | component → season | superiority | `empirical_minutes_v2` vs a gated v3 |
+| 2 | Component swap | component | component → season | superiority | `empirical_minutes_v2` vs a gated v3; explicit P(sub \| not start) (`bench_minutes`, EvalSpec `minutes_bench_ab`: dev 2024-25, with a `hard_starters` ablation 2×2) |
 | 3 | Feature ablation / add | features | component → season | superiority | drop congestion features; feature v2 vs v1 |
 | 4 | Data source value | data | component → season | superiority | add deadline odds; add fplcache history; injuries overlay |
 | 5 | Data timing / freshness | data (checkpoint) | prediction → plan | superiority | predictions from T−24h vs T−90m data |
