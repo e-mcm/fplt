@@ -1313,3 +1313,107 @@ def test_load_layered_fit_success(tmp_path, monkeypatch) -> None:
         tmp_path, "rm", "2024-25", 1, fit_if_missing=True
     )
     assert parts is not None
+
+
+def test_player_depth_normalises_over_full_fixture_squads(tmp_path) -> None:
+    """Regression: depth predicted components over the asked players only.
+
+    Team-share involvement (and soft-squad minutes) then treated the asked
+    player as the whole team, so ``goal_weight`` / ``assist_weight`` were
+    always 1.0. Components must see every player in the asked fixtures.
+    """
+    import numpy as np
+
+    from fplt.data.pit import PITData
+    from fplt.data.store import DataStore
+    from fplt.models.distributions import (
+        MAX_GOALS,
+        MINUTE_BINS,
+        MinutesDist,
+        ScorelineDist,
+    )
+    from fplt.optimise.explain import LayeredExplainParts, build_player_depth
+    from fplt.types import GWKey
+    from tests.builders import build_league
+
+    store = build_league(DataStore(tmp_path))
+    mate = (
+        store.read("players")
+        .filter(pl.col("player_key") == 200)
+        .with_columns(
+            pl.lit(201).cast(pl.Int64).alias("player_key"),
+            pl.lit(9201).cast(pl.Int64).alias("element_id"),
+            pl.lit("Mate").alias("web_name"),
+        )
+    )
+    store.write("players", mate)
+    view = PITData(store).view(GWKey("2024-25", 2))
+    goals = MAX_GOALS + 1
+    seen: dict[str, set[int]] = {}
+
+    class _Score:
+        def predict(self, _view, fixtures):
+            ids = fixtures["fixture_id"].to_numpy()
+            grid = np.zeros((len(ids), goals + 1, goals + 1))
+            grid[:, 2, 1] = 1.0
+            return ScorelineDist(ids, grid)
+
+    class _Minutes:
+        def predict(self, _view, asked):
+            seen["minutes"] = set(asked["player_key"].to_list())
+            pmf = np.zeros((asked.height, len(MINUTE_BINS)))
+            pmf[:, list(MINUTE_BINS).index(90)] = 1.0
+            return MinutesDist(
+                asked.select("player_key", "fixture_id"), MINUTE_BINS, pmf
+            )
+
+    rates = {100: 1.0, 200: 3.0, 201: 1.0}
+    teams = {100: 3, 200: 7, 201: 7}
+
+    class _Involvement:
+        def predict(self, _view, asked):
+            seen["involvement"] = set(asked["player_key"].to_list())
+            frame = asked.select("player_key", "fixture_id").with_columns(
+                pl.col("player_key").replace_strict(rates).alias("rate"),
+                pl.col("player_key").replace_strict(teams).alias("team"),
+            )
+            share = pl.col("rate") / pl.col("rate").sum().over("fixture_id", "team")
+            return frame.select(
+                "player_key",
+                "fixture_id",
+                share.alias("goal_weight"),
+                share.alias("assist_weight"),
+            )
+
+    parts = LayeredExplainParts(
+        score=_Score(), minutes=_Minutes(), involvement=_Involvement()
+    )
+    preds = pl.DataFrame(
+        {
+            "player_key": [200],
+            "position": ["FWD"],
+            "target_gw": [2],
+            "xpts": [4.0],
+            "p_played": [1.0],
+            "p_60": [1.0],
+            "p_goal": [0.3],
+            "p_assist": [0.1],
+            "p_cs": [0.2],
+            "p_haul": [0.1],
+        }
+    )
+    depth = build_player_depth(
+        view,
+        player_key=200,
+        target_gw=2,
+        predictions=preds,
+        rules=Rules.for_season("2024-25"),
+        parts=parts,
+    )
+    assert seen["involvement"] == {100, 200, 201}
+    assert seen["minutes"] == {100, 200, 201}
+    assert depth.depth["player_key"].to_list() == [200]
+    row = depth.depth.row(0, named=True)
+    assert float(row["goal_weight"]) == pytest.approx(0.75)
+    assert float(row["assist_weight"]) == pytest.approx(0.75)
+    assert float(row["xmins"]) == pytest.approx(90.0)
