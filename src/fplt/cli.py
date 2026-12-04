@@ -1870,6 +1870,38 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Skip R2 status/quarantine pull/push around --check",
     )
+    data_audit = data_sub.add_parser(
+        "audit",
+        parents=[log_flags],
+        help=(
+            "Audit the staged store: copies per key, capture rate, "
+            "available_at sanity (#609); exit 1 on fail"
+        ),
+    )
+    data_audit.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    data_audit.add_argument(
+        "--out",
+        type=Path,
+        help="Report directory (default: <data-dir>/status/data_audit)",
+    )
+    data_audit.add_argument(
+        "--now",
+        help="Audit time as an ISO datetime with offset (default: now, UTC)",
+    )
+    data_audit.add_argument(
+        "--config",
+        type=Path,
+        help="Thresholds YAML (default: configs/ops/data_audit.yaml)",
+    )
+    data_audit.add_argument(
+        "--notify",
+        action="store_true",
+        help="POST ntfy when a check fails (uses FPLT_NTFY_URL)",
+    )
     exp = sub.add_parser(
         "exp",
         parents=[log_flags],
@@ -2647,6 +2679,9 @@ def _data(args: argparse.Namespace) -> None:
     if command == "gates":
         _data_gates(args)
         return
+    if command == "audit":
+        _data_audit(args)
+        return
     raise SystemExit(_not_implemented(f"data {command}"))
 
 
@@ -2852,6 +2887,53 @@ def _data_gates(args: argparse.Namespace) -> None:
     for action in failed:
         names = ", ".join(f.name for f in action.report.failures)
         print(f"  quarantined {action.capture_path}: {names}")
+
+
+def _data_audit(args: argparse.Namespace) -> None:
+    import os
+    from datetime import datetime
+
+    from fplt.data.audit import (
+        load_data_audit_config,
+        run_audit,
+        staged_tables,
+        worst_status,
+    )
+    from fplt.data.audit_report import (
+        audit_report_dir,
+        format_audit_summary,
+        github_annotations,
+        notify_audit_failure,
+        write_audit_report,
+    )
+    from fplt.data.store import DataStore
+    from fplt.settings import secret_value
+
+    settings = get_settings()
+    data_dir = Path(args.data_dir) if args.data_dir is not None else settings.data_dir
+    store = DataStore(data_dir)
+    if not staged_tables(store):
+        # Curate runs with no new raw leave staged/ empty on a fresh runner.
+        print(f"data audit: no staged tables under {data_dir}; skipped")
+        return
+    try:
+        config = load_data_audit_config(args.config)
+        now = datetime.fromisoformat(args.now) if args.now else None
+        report = run_audit(store, now=now, config=config)
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    out_dir = Path(args.out) if args.out is not None else audit_report_dir(data_dir)
+    path = write_audit_report(report, out_dir)
+    print(format_audit_summary(report), end="")
+    print(f"report: {path}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for command in github_annotations(report):
+            print(command)
+    if args.notify:
+        notify_audit_failure(report, secret_value(settings.ntfy_url))
+    if worst_status(report) == "fail":
+        raise SystemExit(1)
 
 
 def _catalog(args: argparse.Namespace) -> None:
