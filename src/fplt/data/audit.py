@@ -11,6 +11,8 @@ feature code. Thresholds: ``configs/ops/data_audit.yaml``. Report rows:
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +23,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from fplt.data.store import DataStore
-from fplt.schemas.data_audit import DataAuditSchema
+from fplt.schemas.data_audit import DataAuditSchema, RawEventLiveStampSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.staged import TABLE_KEYS
 from fplt.utils.frames import require_dataframe
@@ -36,6 +38,17 @@ CHECK_LIVE_GWS = "event_live_gws_per_day"
 CHECK_NULLS = "available_at_nulls"
 CHECK_FUTURE = "available_at_future"
 CHECK_UTC = "available_at_utc"
+#: Local copy of curate's raw ``event_live`` listing (derived, rewritten).
+RAW_EVENT_LIVE_RELATIVE = Path("status") / "data_audit" / "raw_event_live.parquet"
+_RAW_LIVE_RE = re.compile(
+    r"fpl_api/season=([^/]+)/event_live/gw=([0-9]+)/"
+    r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)(?:/|$)"
+)
+_RAW_LIVE_SCHEMA: dict[str, pl.DataType] = {
+    "season": pl.Utf8(),
+    "gw": pl.Int64(),
+    "available_at": pl.Datetime(time_zone="UTC"),
+}
 _REPORT_SCHEMA: dict[str, pl.DataType] = {
     "check": pl.Utf8(),
     "table": pl.Utf8(),
@@ -157,6 +170,46 @@ def load_data_audit_config(path: Path | None = None) -> DataAuditConfig:
     return DataAuditConfig.model_validate(cast(dict[str, Any], loaded))
 
 
+def raw_event_live_stamps(paths: Iterable[str]) -> pl.DataFrame:
+    """Distinct ``event_live`` captures in a raw listing (``RawEventLiveStampSchema``).
+
+    Args:
+        paths: Object paths relative to ``raw/`` (curate's live listing); other
+            sources and malformed paths are ignored.
+
+    Returns:
+        One row per ``(season, gw, captured_at)``, sorted.
+    """
+    rows: set[tuple[str, int, datetime]] = set()
+    for path in paths:
+        match = _RAW_LIVE_RE.search(path)
+        if match is None:
+            continue
+        season, gw, stamp = match.groups()
+        at = datetime.strptime(stamp, "%Y-%m-%dT%H-%M-%SZ").replace(tzinfo=UTC)
+        rows.add((season, int(gw), at))
+    frame = pl.DataFrame(sorted(rows), schema=_RAW_LIVE_SCHEMA, orient="row")
+    checked = require_dataframe(RawEventLiveStampSchema.validate(frame))
+    return checked.with_columns(pl.col("available_at").dt.replace_time_zone("UTC"))
+
+
+def write_raw_event_live(data_dir: Path, stamps: pl.DataFrame) -> Path:
+    """Write ``stamps`` (``RawEventLiveStampSchema``) for ``fplt data audit``."""
+    RawEventLiveStampSchema.validate(stamps)
+    path = data_dir / RAW_EVENT_LIVE_RELATIVE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamps.write_parquet(path)
+    return path
+
+
+def load_raw_event_live(data_dir: Path) -> pl.DataFrame | None:
+    """Raw ``event_live`` stamps curate listed, or ``None`` when not written."""
+    path = data_dir / RAW_EVENT_LIVE_RELATIVE
+    if not path.is_file():
+        return None
+    return pl.read_parquet(path)
+
+
 def staged_tables(store: DataStore) -> list[str]:
     """Staged tables that exist on disk, in ``TABLE_KEYS`` order."""
     return [name for name in TABLE_KEYS if store.path(name).exists()]
@@ -172,19 +225,40 @@ def _stamp(moment: datetime) -> str:
 
 
 def check_copies(
-    store: DataStore, config: DataAuditConfig, now: datetime
+    store: DataStore,
+    config: DataAuditConfig,
+    now: datetime,
+    raw_live: pl.DataFrame | None = None,
 ) -> list[AuditFinding]:
     """Rows ÷ distinct logical key per table and season over the recent window.
 
     The logical key is the table's ``TABLE_KEYS`` without ``available_at``.
     Only rows with ``available_at`` in ``(start, now]`` count, so duplicates
     from before ``ignore_before`` (or older than the window) never fire.
+
+    Staging collapses unchanged ``player_fixture_stats`` copies (D2), so with
+    ``raw_live`` (``RawEventLiveStampSchema``) that table's metric is the most
+    raw ``event_live`` captures of one GW in the window instead: each capture
+    used to stage one copy of every row, so it is the pre-D2 copy count.
     """
     start = config.window_start(now, timedelta(hours=config.copies_window_hours))
     findings: list[AuditFinding] = []
     for table in staged_tables(store):
         keys = [column for column in TABLE_KEYS[table] if column != "available_at"]
         threshold = config.copies.get(table, config.copies_default)
+        if raw_live is not None and table == "player_fixture_stats":
+            findings.extend(
+                _season_max(
+                    _raw_window(raw_live, start, now)
+                    .group_by("season", "gw")
+                    .agg(n=pl.col("available_at").n_unique(), day=pl.col("day").max()),
+                    check=CHECK_COPIES,
+                    table=table,
+                    threshold=threshold,
+                    start=start,
+                )
+            )
+            continue
         counts = (
             store.table(table)
             .filter(_in_window(start, now))
@@ -206,6 +280,14 @@ def check_copies(
                 )
             )
     return findings
+
+
+def _raw_window(raw_live: pl.DataFrame, start: datetime, now: datetime) -> pl.DataFrame:
+    return (
+        raw_live.filter(_in_window(start, now))
+        .select("season", "gw", "available_at")
+        .with_columns(day=pl.col("available_at").dt.date())
+    )
 
 
 def _fpl_api_stamps(
@@ -253,19 +335,28 @@ def _season_max(
 
 
 def check_capture_rates(
-    store: DataStore, config: DataAuditConfig, now: datetime
+    store: DataStore,
+    config: DataAuditConfig,
+    now: datetime,
+    raw_live: pl.DataFrame | None = None,
 ) -> list[AuditFinding]:
     """Raw capture cadence from distinct fpl_api ``available_at`` stamps per day.
 
     Staged rows keep ``available_at = captured_at``, so distinct stamps in
-    ``gameweeks`` count bootstrap captures and distinct stamps per ``gw`` in
-    ``player_fixture_stats`` count ``event/{gw}/live`` captures. The staged
-    tables are used because the curate runner's local ``raw/`` only holds the
-    captures that one incremental build pulled.
+    ``gameweeks`` count bootstrap captures. ``event/{gw}/live`` captures come
+    from ``raw_live`` (curate's bucket listing, ``RawEventLiveStampSchema``)
+    when given: staging collapses unchanged ``player_fixture_stats`` copies
+    (D2), so staged stamps only show captures that changed a value. Without it
+    the staged stamps are the fallback (the curate runner's local ``raw/``
+    only holds the captures one incremental build pulled).
     """
     start = config.window_start(now, timedelta(days=config.capture_window_days))
     boot = _fpl_api_stamps(store, "gameweeks", start, now)
-    live = _fpl_api_stamps(store, "player_fixture_stats", start, now)
+    live = (
+        _fpl_api_stamps(store, "player_fixture_stats", start, now)
+        if raw_live is None
+        else _raw_window(raw_live, start, now)
+    )
     n_stamps = pl.col("available_at").n_unique().alias("n")
     return [
         *_season_max(
@@ -373,6 +464,7 @@ def run_audit(
     *,
     now: datetime | None = None,
     config: DataAuditConfig | None = None,
+    raw_live: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     """Run every audit check and return a ``DataAuditSchema`` report.
 
@@ -381,6 +473,9 @@ def run_audit(
             latest build).
         now: Audit time that windows end at (default: current UTC time).
         config: Thresholds (default: ``configs/ops/data_audit.yaml``).
+        raw_live: Raw ``event_live`` capture stamps
+            (``RawEventLiveStampSchema``, from ``load_raw_event_live``); the
+            ``player_fixture_stats`` checks count these instead of staged rows.
 
     Returns:
         One ``DataAuditSchema`` row per check result.
@@ -394,8 +489,8 @@ def run_audit(
     moment = moment.astimezone(UTC)
     cfg = load_data_audit_config() if config is None else config
     findings = [
-        *check_copies(store, cfg, moment),
-        *check_capture_rates(store, cfg, moment),
+        *check_copies(store, cfg, moment, raw_live),
+        *check_capture_rates(store, cfg, moment, raw_live),
         *check_available_at(store, cfg, moment),
     ]
     return audit_frame(findings, moment)

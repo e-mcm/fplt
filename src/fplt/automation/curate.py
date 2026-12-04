@@ -31,6 +31,7 @@ from fplt.data.api_football import (
 from fplt.data.api_football import (
     load_id_maps as load_api_football_id_maps,
 )
+from fplt.data.audit import raw_event_live_stamps, write_raw_event_live
 from fplt.data.football_data import (
     default_team_map_path as football_data_team_map_path,
 )
@@ -709,6 +710,8 @@ def _run_incremental(
             with timed_phase("remote/lsjson", log=True, record=False):
                 objects = _list_live_raw(data_remote)
                 logger.info("curate: listed %d live raw objects", len(objects))
+            # For ``fplt data audit``: staged stamps hide collapsed copies (D2).
+            write_raw_event_live(root, raw_event_live_stamps(o.path for o in objects))
             new_dirs = sorted(
                 {
                     *capture_dirs_after(objects, previous.raw_cutoff),

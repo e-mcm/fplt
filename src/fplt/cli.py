@@ -2964,6 +2964,7 @@ def _data_audit(args: argparse.Namespace) -> None:
 
     from fplt.data.audit import (
         load_data_audit_config,
+        load_raw_event_live,
         run_audit,
         staged_tables,
         worst_status,
@@ -2988,7 +2989,10 @@ def _data_audit(args: argparse.Namespace) -> None:
     try:
         config = load_data_audit_config(args.config)
         now = datetime.fromisoformat(args.now) if args.now else None
-        report = run_audit(store, now=now, config=config)
+        raw_live = load_raw_event_live(data_dir)
+        if raw_live is None:
+            print("data audit: no raw event_live listing; using staged stamps")
+        report = run_audit(store, now=now, config=config, raw_live=raw_live)
     except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from exc

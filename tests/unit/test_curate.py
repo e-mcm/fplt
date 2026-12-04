@@ -742,6 +742,12 @@ def test_incremental_with_new_captures(
     assert result.manifest is not None
     assert result.pointer_updated is True
     assert len(result.new_capture_dirs) == 2
+    # The listing's event_live captures are kept for ``fplt data audit``.
+    from fplt.data.audit import load_raw_event_live
+
+    listed = load_raw_event_live(tmp_path)
+    assert listed is not None
+    assert listed.rows() == [("2024-25", 1, datetime(2024, 8, 12, 12, 0, tzinfo=UTC))]
 
 
 def test_incremental_pulls_remote_pointer_when_local_missing(
