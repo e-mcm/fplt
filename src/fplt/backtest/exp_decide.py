@@ -135,6 +135,23 @@ def record_holdout_touch(data_dir: Path, season: str, experiment_id: str) -> int
     return holdout_touch_count(data_dir, season)
 
 
+def all_arms_untested(screen: pl.DataFrame) -> bool:
+    """Return whether stage 1 tested no treatment arm (all too short).
+
+    True when the screen has at least one non-control row and every one of
+    them stopped with ``stage1_insufficient_gws``. Such a stage 1 is no
+    evidence against the lever, so the verdict is ``inconclusive``, never
+    ``revert``.
+
+    Args:
+        screen: ``TwoStageScreenSchema`` rows.
+    """
+    treated = screen.filter(pl.col("stop_reason") != "control")
+    if treated.is_empty():
+        return False
+    return bool((treated["stop_reason"] == "stage1_insufficient_gws").all())
+
+
 def decide_experiment(
     data_dir: Path,
     experiment_id: str,
@@ -175,6 +192,13 @@ def decide_experiment(
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
     survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
     if not survivors:
+        if all_arms_untested(screen):
+            reason = (
+                f"every treatment arm has fewer than loop.stage1_min_gws "
+                f"({cfg.stage1_min_gws}) paired GWs (stage1_insufficient_gws): "
+                "stage 1 could not test the lever"
+            )
+            return _finish(ctx, "inconclusive", "stage1", reason)
         return _finish(ctx, "revert", "stage1", "no stage-1 survivors")
     series = scorer.selection_series(survivors)
     if not series:
@@ -370,6 +394,7 @@ __all__ = [
     "DecisionScorer",
     "ExpDecision",
     "PerUnitDecisionScorer",
+    "all_arms_untested",
     "decide_experiment",
     "holdout_overlap_reason",
     "holdout_season_for",
