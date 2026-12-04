@@ -127,6 +127,8 @@ All panels use the existing renderer registry and measure-table shapes. There's 
 
 On a `keep` verdict, an **Approve as challenger** button opens a PR that sets the challenger shadow line (#391's slot) in `configs/ops/production.yaml` to the winning `PipelineSpec`, citing the experiment id. CI's governance check verifies the verdict. Promotion to **primary** stays a separate owner PR after N live weeks (`loop.promotion_min_weeks`, default 6) of non-negative paired difference vs the primary, with chips and ex-chips (#392).
 
+*Built (B4 step 5), narrower than above:* the automatic PR only mints the kept patched arm (`fplt spec mint`: the ModelSpec file plus one lock line). It does not edit `configs/ops/production.yaml`, because promotion stays human-approved; the PR body carries the challenger line and the `promote-eval-run:` marker for the human to add.
+
 ## 9. Guardrails
 
 - **Multiple testing:** BH across arms within an experiment (stage 1), and the register counts attempts per `gap_id`. The brief shows the count, so repeated fishing on one gap is visible.
