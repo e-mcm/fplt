@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from fplt.backtest.decision_engine import standing_holdout_season
-from fplt.backtest.eval_structure import structural_eval_failures
+from fplt.backtest.eval_structure import holdout_warnings, structural_eval_failures
 from fplt.backtest.exp_decide import holdout_overlap_reason, holdout_season_for
 from fplt.backtest.exp_run import window_label
 from fplt.backtest.promote_eval import (
@@ -203,15 +203,41 @@ def test_format_structural_failures() -> None:
 
 
 def test_dry_run_reports_failures_with_nonzero_exit(tmp_path: Path) -> None:
-    spec = _spec(seasons=["2025-26"], to_gw=19)
+    spec = _spec(seasons=["2024-25"], from_gw=11, to_gw=12)
     result = execute_promote_eval(
         spec, data_dir=tmp_path, dry_run=True, output_dir=tmp_path / "out"
     )
     assert result.exit_code == 2
     assert not result.preflight.ok
-    assert "overlaps" in result.preflight.failures[0]
+    assert "paired GWs" in result.preflight.failures[0]
     assert "structural preflight FAILED" in result.recommendation
     assert (tmp_path / "out" / "plan.json").is_file()
+
+
+def test_dry_run_holdout_overlap_only_warns(tmp_path: Path) -> None:
+    """promote-eval never plays the holdout (eval-protocol §1.1 row stays)."""
+    spec = _spec(seasons=["2025-26"], to_gw=19)
+    result = execute_promote_eval(
+        spec, data_dir=tmp_path, dry_run=True, output_dir=tmp_path / "out"
+    )
+    assert result.exit_code == 0
+    assert result.preflight.ok
+    assert result.preflight.failures == []
+    assert "would stop inconclusive" in result.preflight.warnings[0]
+    assert "structural preflight warnings" in result.recommendation
+    assert "FAILED" not in result.recommendation
+
+
+def test_holdout_warnings() -> None:
+    assert holdout_warnings(_spec()) == []
+    (warning,) = holdout_warnings(_spec(seasons=["2025-26"], to_gw=19))
+    assert "holdout 2025-26 overlaps the screening window" in warning
+    assert (
+        structural_eval_failures(
+            _spec(seasons=["2025-26"], to_gw=19), check_holdout=False
+        )
+        == []
+    )
 
 
 def test_dry_run_passing_spec_exits_zero(tmp_path: Path) -> None:
@@ -225,12 +251,14 @@ def test_dry_run_passing_spec_exits_zero(tmp_path: Path) -> None:
 
 
 def test_preflight_includes_structural_failures(tmp_path: Path) -> None:
-    spec = _spec(seasons=["2025-26"], to_gw=19)
+    spec = _spec(seasons=["2025-26"], from_gw=11, to_gw=12)
     plan = plan_promote_eval(spec, dry_run=False)
     with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
         result = preflight_promote_eval(spec, plan, data_dir=tmp_path)
     assert not result.ok
-    assert any("overlaps the screening window" in f for f in result.failures)
+    assert any("paired GWs" in f for f in result.failures)
+    assert not any("overlaps" in f for f in result.failures)
+    assert any("overlaps the screening window" in w for w in result.warnings)
 
 
 def test_cli_dry_run_exits_two_on_structural_failure(
@@ -248,14 +276,25 @@ def test_cli_dry_run_exits_two_on_structural_failure(
 
 
 def test_cli_dry_run_json_still_fails(capsys: pytest.CaptureFixture[str]) -> None:
-    spec = _spec(seasons=["2025-26"], to_gw=19)
+    spec = _spec(seasons=["2024-25"], from_gw=11, to_gw=12)
     with patch("fplt.cli.load_eval_spec", return_value=spec):
         with pytest.raises(SystemExit) as exc:
             main(["promote-eval", "--eval", "struct_demo", "--dry-run", "--json"])
     assert exc.value.code == 2
     captured = capsys.readouterr()
     assert '"eval_name": "struct_demo"' in captured.out
-    assert "overlaps" in captured.err
+    assert "paired GWs" in captured.err
+
+
+def test_cli_dry_run_holdout_overlap_warns_and_exits_zero(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    spec = _spec(seasons=["2025-26"], to_gw=19)
+    with patch("fplt.cli.load_eval_spec", return_value=spec):
+        main(["promote-eval", "--eval", "struct_demo", "--dry-run"])
+    captured = capsys.readouterr()
+    assert "structural preflight warnings" in captured.out
+    assert "warning: window: holdout 2025-26 overlaps" in captured.err
 
 
 def test_cli_dry_run_passing_spec_exits_zero(

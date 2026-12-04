@@ -39,7 +39,7 @@ Live-only fields (defcon awards, snapshot `penalties_order`) set `window.seasons
 
 **Anti-pattern (do not repeat):** primary GW1–38 + “confirmation” GW20–38 on the same season. That confirmation is nested, not independent.
 
-**Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). EvalSpec structural preflight (`promote-eval` preflight and `--dry-run`, `fplt exp run`; design §7.4) rejects a window that includes the standing holdout season, or a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs. Until the holdout rolls forward, an EvalSpec cannot use the `2025-26` development row above; develop on `2024-25` instead.
+**Holdout guard.** `2025-26` is also the standing holdout (`standing_holdout_season`). `fplt exp run` (the `experiment` workflow) rejects an EvalSpec whose window includes the standing holdout season, because its stage 2 would stop inconclusive; promote-eval (preflight and `--dry-run`) only warns, since it never plays the holdout and the `2025-26` row above stays valid there. Every path rejects a stage-1 window shorter than `loop.stage1_min_gws` (8) GWs and GWs outside 1..38 (design §7.4). For an EvalSpec meant for `fplt exp run`, develop on `2024-25` until the holdout rolls forward.
 
 ### 1.2 Score-slot levers (decided 2026-12-01)
 

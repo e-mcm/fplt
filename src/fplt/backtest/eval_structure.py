@@ -15,6 +15,11 @@ same specs:
 
 Equivalence kinds (``environment`` / ``refactor``) never reach the decision
 engine, so only the GW bounds apply to them.
+
+Holdout overlap only breaks ``fplt exp run`` (stage 2). promote-eval never
+plays the holdout and ``docs/eval-protocol.md`` §1.1 still lists 2025-26
+GW1–19 as a development row, so promote-eval passes ``check_holdout=False``
+and reports the overlap as a warning (``holdout_warnings``).
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ def structural_eval_failures(
     *,
     holdout_season: str | None = None,
     min_paired_gws: int | None = None,
+    check_holdout: bool = True,
 ) -> list[str]:
     """Return why ``spec`` cannot produce an experiment verdict (empty = ok).
 
@@ -51,6 +57,8 @@ def structural_eval_failures(
             (standing holdout, as EvalSpec manifests carry no holdout window).
         min_paired_gws: Stage-1 minimum override; default
             ``configs/loop.yaml`` ``stage1_min_gws``.
+        check_holdout: Include the holdout-overlap failure (``fplt exp run``).
+            promote-eval passes ``False`` and uses ``holdout_warnings``.
 
     Returns:
         Human-readable failure strings, in check order.
@@ -68,14 +76,8 @@ def structural_eval_failures(
     if spec_bounds or is_equivalence_kind(spec.kind):
         return failures
 
-    windows = eval_spec_windows(spec)
-    holdout = holdout_season or holdout_season_for(windows)
-    overlap = holdout_overlap_reason(windows, holdout)
-    if overlap is not None:
-        failures.append(
-            f"window: {overlap} (window.seasons={list(window.seasons)}); "
-            f"stage 2 would stop inconclusive. Move development off {holdout}."
-        )
+    if check_holdout:
+        failures.extend(holdout_warnings(spec, holdout_season=holdout_season))
 
     need = (
         min_paired_gws
@@ -92,6 +94,33 @@ def structural_eval_failures(
     return failures
 
 
+def holdout_warnings(spec: EvalSpec, *, holdout_season: str | None = None) -> list[str]:
+    """Return the holdout-overlap message for ``spec`` (empty when clear).
+
+    A failure for ``fplt exp run`` (stage 2 would stop inconclusive); only a
+    warning for promote-eval, which never plays the holdout.
+
+    Args:
+        spec: Loaded EvalSpec.
+        holdout_season: Holdout override; default the manifest rule.
+
+    Returns:
+        Zero or one human-readable message.
+    """
+    if is_equivalence_kind(spec.kind):
+        return []
+    windows = eval_spec_windows(spec)
+    holdout = holdout_season or holdout_season_for(windows)
+    overlap = holdout_overlap_reason(windows, holdout)
+    if overlap is None:
+        return []
+    return [
+        f"window: {overlap} (window.seasons={list(spec.window.seasons)}); "
+        f"fplt exp run stage 2 would stop inconclusive. Move development off "
+        f"{holdout}."
+    ]
+
+
 def _bounds_failures(
     label: str, seasons: Sequence[str], from_gw: int, to_gw: int
 ) -> list[str]:
@@ -106,4 +135,4 @@ def _bounds_failures(
     return []
 
 
-__all__ = ["structural_eval_failures"]
+__all__ = ["holdout_warnings", "structural_eval_failures"]
