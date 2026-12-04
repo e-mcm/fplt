@@ -81,7 +81,7 @@ Barnes +1.17, Szoboszlai +0.92, Bruno +0.91).
    Enzo (Man City, Haaland), Watkins (Villa, McGinn). Enzo gains +0.63 xPts from
    it, Strand Larsen +0.47, Evanilson +0.37, Eze +0.36. Fix: use the miss
    fallback only when the snapshot has no order data for the player's team
-   (that is, vaastav).
+   (that is, vaastav). Tracked in e-mcm/fplt#612.
 
 The bonus is a flat +0.30 per 90 on the goal *rate*, not +0.3 xG per match. It
 only changes the taker's share of his team's simulated goals, so its effect in
@@ -90,7 +90,7 @@ xPts scales with team strength and his teammates' rates: +1.88 for Palmer,
 
 ## Other defects found on the way
 
-- **`explain --player` depth was wrong for layered models (fixed in this PR).**
+- **`explain --player` depth was wrong for layered models (fix: e-mcm/fplt#610).**
   `fplt.optimise.explain._player_depth_rows` re-runs `parts.involvement.predict`
   and `parts.minutes.predict` on the **asked players only**. Team-share
   normalisation then divides the player's rate by itself: `goal_w` and
@@ -130,7 +130,7 @@ explain output cost extra time.
 
 ## Recommended helpers (follow-up issues)
 
-1. **Done in this PR.** Fix `explain --player` depth: predict involvement and
+1. **Done in e-mcm/fplt#610.** Fix `explain --player` depth: predict involvement and
    minutes over the full fixture squad, then filter (regression test included).
 2. Add an involvement trace to `explain --player`: fpl/xG/blend/penalty/set-piece
    rate pieces, `goal_weight`, and the expected on-pitch share (weight ÷ predicted
@@ -140,21 +140,23 @@ explain output cost extra time.
 4. Counterfactual CLI: `fplt predict --model M --set
    components.involvement.params.penalty_bonus=0 --no-write`, printing a delta
    board versus the base spec for chosen players or teams.
-5. **Done in this PR (staged tables).** `fplt sql` registers `<table>` (latest
+5. **Done in e-mcm/fplt#611 (staged tables).** `fplt sql` registers `<table>` (latest
    row per entity key) and `<table>_history` for every staged table, with
    `--as-of SEASON:GW` / `--at ISO` cutoffs; the Python equivalent is
    `fplt.store.snapshot_views.latest_rows`. Still open: run component tables
    (`involvement`, `scoreline`, `other`) as views. Storage-side dedupe
-   (change-only snapshots) is a separate proposal issue.
+   (change-only snapshots) is proposed in e-mcm/fplt#609.
 6. Warn (once per fit) when `market_cs_strength > 0` and `match_odds` is absent;
    alert when a GW past all kickoffs still has null fixture scores.
 
-Modelling follow-up (EvalSpec, no production flip): penalty handling. Candidates
+Modelling follow-up (EvalSpec, no production flip; e-mcm/fplt#612): penalty handling. Candidates
 are `penalty_bonus` dose (0 / 0.1 / 0.3) on 2026-27 live snapshots, and
 `use_penalty_event` with non-penalty xG. Native MC needs `p_penalty` support
 first.
 
 ## Repeating Step 0 with the new views
+
+Needs e-mcm/fplt#611.
 
 ```bash
 uv run fplt sql --as-of 2026-27:13 -c "
