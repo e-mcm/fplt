@@ -4,6 +4,9 @@ on:
   schedule:
     # Monthly: growing E0 CSV for the current season (write-once captured_at=day).
     - cron: "0 6 1 * *"
+    # Every 3 h: fixtures.csv (upcoming matches, pre-match odds) so match_odds
+    # covers the next gameweek before its deadline.
+    - cron: "20 */3 * * *"
   workflow_dispatch:
     inputs:
       simulate_failure:
@@ -67,14 +70,20 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           DATA_BUCKET: ${{ vars.DATA_BUCKET }}
 
-      - name: Capture football-data E0 CSV
+      - name: Capture football-data CSVs
         id: capture
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
           CAPTURED_AT="$(date -u +%Y-%m-%d)"
+          EXTRA=()
+          # The 3-hourly cron captures fixtures.csv only; monthly / dispatch add E0.
+          if [ "$SCHEDULE" = "20 */3 * * *" ]; then EXTRA=(--no-e0); fi
           python scripts/fetch_football_data.py \
             --out "$RUNNER_TEMP/raw" \
             --captured-at "$CAPTURED_AT" \
+            --fixtures "${EXTRA[@]}" \
             --status-dir "$RUNNER_TEMP/status"
           echo "CAPTURED_AT=$CAPTURED_AT" >> "$GITHUB_ENV"
 

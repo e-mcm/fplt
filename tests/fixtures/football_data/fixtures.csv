@@ -1,0 +1,5 @@
+﻿Div,Date,Time,HomeTeam,AwayTeam,Referee,B365H,B365D,B365A,AvgH,AvgD,AvgA,Avg>2.5,Avg<2.5
+E0,06/12/2026,15:00,Arsenal,Tottenham,,1.50,4.30,6.50,1.55,4.20,6.00,1.70,2.20
+E0,06/12/2026,17:30,Man United,Fulham,,,,,,,,,
+E1,06/12/2026,15:00,Leeds,Sunderland,,2.00,3.40,3.80,2.05,3.30,3.70,1.90,1.95
+E0,01/12/2026,20:00,Liverpool,Ipswich,,1.20,7.00,13.00,1.22,6.80,12.50,1.40,3.00

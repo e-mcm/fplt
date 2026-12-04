@@ -1,8 +1,11 @@
-"""Download football-data.co.uk E0 CSVs write-once into raw storage.
+"""Download football-data.co.uk CSVs write-once into raw storage.
 
 This file imports only the standard library and httpx so it can run in a
 minimal job. Existing paths are never overwritten. Pass ``--captured-at`` for
-monthly refresh captures under ``season=…/captured_at=…/E0.csv``.
+monthly refresh captures under ``season=…/captured_at=…/E0.csv``. Pass
+``--fixtures`` to also capture ``fixtures.csv`` (upcoming matches with
+pre-match odds) under ``season=…/fixtures/captured_at=<UTC stamp>/``, and
+``--no-e0`` to capture only that.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ def _capture_health() -> ModuleType:
 
 
 API_ROOT = "https://www.football-data.co.uk/mmz4281"
+FIXTURES_URL = "https://www.football-data.co.uk/fixtures.csv"
 _USER_AGENT = (
     "Mozilla/5.0 (compatible; fplt-football-data-fetch/1.0; "
     "+https://github.com/e-mcm/fplt)"
@@ -83,6 +87,18 @@ def e0_raw_path(raw_root: Path, season: str, *, captured_at: str | None = None) 
     return base / f"captured_at={captured_at}" / "E0.csv"
 
 
+def fixtures_raw_path(raw_root: Path, season: str, captured_at: str) -> Path:
+    """Write-once path for one ``fixtures.csv`` capture (full UTC stamp)."""
+    return (
+        raw_root
+        / "football_data"
+        / f"season={season}"
+        / "fixtures"
+        / f"captured_at={captured_at}"
+        / "fixtures.csv"
+    )
+
+
 def write_once(path: Path, body: str) -> bool:
     """Write UTF-8 text if ``path`` does not exist. Return whether it wrote."""
     if path.exists():
@@ -109,8 +125,22 @@ def fetch_season(
     return CaptureResult(season=season, path=path, wrote=wrote)
 
 
+def fetch_fixtures(client: httpx.Client, root: Path, moment: datetime) -> CaptureResult:
+    """Download ``fixtures.csv`` stamped with ``moment`` (UTC) write-once."""
+    season = season_label(moment)
+    stamp = moment.astimezone(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
+    path = fixtures_raw_path(root, season, stamp)
+    if path.exists():
+        return CaptureResult(season=season, path=path, wrote=False)
+    response = client.get(FIXTURES_URL)
+    response.raise_for_status()
+    return CaptureResult(
+        season=season, path=path, wrote=write_once(path, response.text)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry: fetch one or more E0 season CSVs write-once."""
+    """CLI entry: fetch E0 season CSVs and/or ``fixtures.csv`` write-once."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--out",
@@ -143,7 +173,19 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Consecutive unavailable runs before exit non-zero (default: config).",
     )
+    parser.add_argument(
+        "--fixtures",
+        action="store_true",
+        help="Also capture fixtures.csv (upcoming matches, pre-match odds).",
+    )
+    parser.add_argument(
+        "--no-e0",
+        action="store_true",
+        help="Skip the E0 season CSVs (needs --fixtures).",
+    )
     args = parser.parse_args(argv)
+    if args.no_e0 and not args.fixtures:
+        parser.error("--no-e0 needs --fixtures")
     captured_at: str | None = args.captured_at
     if captured_at is not None and _CAPTURED_AT.match(captured_at) is None:
         parser.error("--captured-at must be YYYY-MM-DD")
@@ -160,8 +202,15 @@ def main(argv: list[str] | None = None) -> int:
         follow_redirects=True,
     ) as client:
         try:
-            for season in seasons:
-                result = fetch_season(client, args.out, season, captured_at=captured_at)
+            results: list[CaptureResult] = []
+            if not args.no_e0:
+                for season in seasons:
+                    results.append(
+                        fetch_season(client, args.out, season, captured_at=captured_at)
+                    )
+            if args.fixtures:
+                results.append(fetch_fixtures(client, args.out, moment))
+            for result in results:
                 state = "wrote" if result.wrote else "exists"
                 print(f"{state} {result.path}", file=sys.stderr)
         except httpx.HTTPError as exc:

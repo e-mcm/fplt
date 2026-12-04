@@ -31,6 +31,9 @@ _GOLDEN: dict[int, str] = {
     # 3: unchanged player_fixture_stats copies collapse at write (D2); the
     # single-capture fixture output is unchanged, only the version moves.
     3: "21b644b9ef0c54ef3fa5b14a881a6c2af7c5f1fb71ee31f6f607460683c8eb0b",
+    # 4: football_data fixtures.csv odds (prematch_captured) and available_at in
+    # the match_odds key; fixture output unchanged, only the version moves.
+    4: "d6f0b6d935d2a3acdf2d4c8abbe966cb1b94135f2a0c10edeb4336e361fee669",
 }
 
 
