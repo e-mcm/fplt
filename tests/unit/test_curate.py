@@ -1325,10 +1325,11 @@ def test_source_counts_show_unmatched_sources(
         objects, ["fpl_api/season=2024-25/captured_at=2024-08-12T12-00-00Z"]
     )
     assert counts["fpl_api"] == (1, 1, 1)
-    assert counts["football_data"] == (1, 0, 0)
+    # Date-only football_data stamps match since A0 (they never did before).
+    assert counts["football_data"] == (1, 1, 0)
     assert counts["understat"] == (1, 0, 0)
     assert counts["touchline"] == (0, 0, 0)
-    assert "raw source=football_data objects=1 captured_at_matches=0 pulled_dirs=0" in (
+    assert "raw source=football_data objects=1 captured_at_matches=1 pulled_dirs=0" in (
         caplog.text
     )
 
