@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
@@ -34,7 +34,15 @@ from typing import Any, Literal, cast
 
 import polars as pl
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from fplt.backtest.compare import CompareResult, compare_models
 from fplt.backtest.component_eval import ComponentEvalResult, run_component_eval
@@ -57,6 +65,16 @@ from fplt.backtest.equivalence import (
     resolve_git_sha,
     sync_frozen,
 )
+from fplt.backtest.inert import (
+    InertCheck,
+    InertSettings,
+    InertSpec,
+    inert_from_coverage,
+    inert_from_frames,
+    resolve_inert_settings,
+    run_inert_precheck,
+    sample_gws,
+)
 from fplt.backtest.intervals import (
     equivalence_drop_from_intervals,
     interval_to_dict,
@@ -74,6 +92,7 @@ from fplt.backtest.produce_ledger import (
     uv_lock_sha256,
 )
 from fplt.data.store import DataStore
+from fplt.loop.config import load_loop_config
 from fplt.models.spec import (
     ModelSpec,
     git_sha,
@@ -122,7 +141,7 @@ CoverageMetric = Literal[
     "forecast_combine_member_join",
 ]
 CoverageRead = Literal["strict_pit", "closing_proxy_labelled", "prematch_scheduled"]
-Verdict = Literal["keep", "tune", "drop", "inconclusive"]
+Verdict = Literal["keep", "tune", "drop", "inconclusive", "inert"]
 ClaimKind = Literal["forecasts", "squad_points"]
 
 # Prose that asserts a season / squad points outcome without ``claim: squad_points``.
@@ -300,6 +319,23 @@ class GatesSpec(BaseModel):
     coverage: CoverageSpec = Field(default_factory=CoverageSpec)
     keep_if: KeepIfSpec = Field(default_factory=KeepIfSpec)
     drop_if: DropIfSpec = Field(default_factory=DropIfSpec)
+    inert: InertSpec | None = Field(
+        default=None,
+        description=(
+            "Override the inert-lever abort (tolerances, pre-check GWs, or "
+            "enabled: false). Unset uses configs/loop.yaml."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_inert(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Drop ``inert: null`` so specs without it keep their frozen hashes."""
+        data = cast(dict[str, Any], handler(self))
+        if self.inert is None:
+            data.pop("inert", None)
+        return data
 
 
 class ReportSpec(BaseModel):
@@ -535,6 +571,7 @@ class PreflightResult:
     treatment_ref: str | None = None
     control_ref_sha: str | None = None
     treatment_ref_sha: str | None = None
+    inert: InertCheck | None = None
 
 
 @dataclass
@@ -1139,6 +1176,19 @@ def _execute_promote_eval_body(
             recommendation=recommendation,
         )
 
+    inert_settings = resolve_inert_settings(spec.gates.inert, load_loop_config())
+    coverage_inert = _coverage_inert(spec, preflight, inert_settings)
+    if coverage_inert is not None:
+        return _inert_result(
+            spec,
+            plan,
+            replace(preflight, inert=coverage_inert),
+            data_dir=data_dir,
+            output_dir=out,
+            allow_dirty=allow_dirty,
+            argv=argv,
+        )
+
     if coverage_drop:
         verdict = "drop"
         recommendation = render_recommendation(
@@ -1196,6 +1246,20 @@ def _execute_promote_eval_body(
     component_deltas: dict[str, Any] | None = None
     run_prediction = plan.suites.prediction and tier != "S0"
     run_components = plan.suites.components and tier != "S0"
+    if run_prediction or run_components:
+        precheck = _inert_precheck(
+            spec, plan, preflight, inert_settings, data_dir, models_dir=models_dir
+        )
+        if precheck is not None and precheck.inert:
+            return _inert_result(
+                spec,
+                plan,
+                replace(preflight, inert=precheck),
+                data_dir=data_dir,
+                output_dir=out,
+                allow_dirty=allow_dirty,
+                argv=argv,
+            )
     if run_components:
         components_result, per_match, component_deltas = _run_components(
             spec,
@@ -1259,6 +1323,20 @@ def _execute_promote_eval_body(
                 plan=plan,
                 preflight=stale_preflight,
                 recommendation=recommendation,
+            )
+        full_window = _inert_full_window(compare_result, plan, inert_settings, data_dir)
+        if full_window is not None and full_window.inert:
+            return _inert_result(
+                spec,
+                plan,
+                replace(preflight, inert=full_window),
+                data_dir=data_dir,
+                output_dir=out,
+                allow_dirty=allow_dirty,
+                argv=argv,
+                compare=compare_result,
+                wall_clock=wall_clock,
+                peak_rss=peak_rss,
             )
         deltas = _prediction_deltas(
             compare_result,
@@ -1340,6 +1418,147 @@ def _execute_promote_eval_body(
         summary=summary,
         components=components_result,
         per_match=per_match,
+    )
+
+
+def _coverage_inert(
+    spec: EvalSpec, preflight: PreflightResult, settings: InertSettings
+) -> InertCheck | None:
+    """Return an ``inert`` check when the declared input coverage is 0.
+
+    ``allow_low_coverage`` opts out (the coverage formula may undercount);
+    the prediction-identity checks still apply.
+    """
+    cov = preflight.coverage
+    if not settings.enabled or cov is None or spec.gates.allow_low_coverage:
+        return None
+    return inert_from_coverage(cov.metric, cov.numerator, cov.denominator)
+
+
+def _inert_arm_specs(
+    plan: PromoteEvalPlan, preflight: PreflightResult, models_dir: Path | None = None
+) -> tuple[ModelSpec, dict[str, ModelSpec]] | None:
+    """Control spec plus treatment / dose-arm specs for the inert checks."""
+    control = preflight.control_spec
+    treatment = preflight.treatment_spec
+    if control is None or treatment is None:
+        return None
+    arms: dict[str, ModelSpec] = {plan.treatment: treatment}
+    if plan.arms:
+        specs = load_model_specs(models_dir)
+        for name in plan.arms:
+            if name not in specs:
+                return None
+            arms[name] = specs[name]
+    return control, arms
+
+
+def _inert_precheck(
+    spec: EvalSpec,
+    plan: PromoteEvalPlan,
+    preflight: PreflightResult,
+    settings: InertSettings,
+    data_dir: Path,
+    *,
+    models_dir: Path | None = None,
+) -> InertCheck | None:
+    """Predict a few sampled GWs per arm and check identity (``None`` = skipped)."""
+    if not settings.enabled or settings.precheck_gws <= 0:
+        return None
+    resolved = _inert_arm_specs(plan, preflight, models_dir)
+    if resolved is None:
+        return None
+    control, arms = resolved
+    gws = sample_gws(plan.from_gw, plan.to_gw, settings.precheck_gws)
+    check = run_inert_precheck(
+        data_dir,
+        control,
+        arms,
+        season=plan.seasons[0],
+        gws=gws,
+        seasons_back=plan.seasons_back,
+        eval_seed=int(control.seed),
+        tolerance=settings.tolerance,
+    )
+    logger.info("promote-eval %s inert pre-check: %s", spec.name, check.reason)
+    return check
+
+
+def _inert_full_window(
+    compare: CompareResult,
+    plan: PromoteEvalPlan,
+    settings: InertSettings,
+    data_dir: Path,
+) -> InertCheck | None:
+    """Check identity on the compare's own runs before any statistics.
+
+    Reads each arm's run from the ledger view (``runs=[run_id]``), preferring
+    walk-forward. Multi-season windows check the first season's runs.
+    """
+    if not settings.enabled:
+        return None
+    runs = list(getattr(compare, "runs", []) or [])
+    modes = [r.mode for r in runs]
+    mode = "walk_forward" if "walk_forward" in modes else (modes[0] if modes else None)
+    by_name = {r.model_name: r.run_id for r in runs if r.mode == mode}
+    names = [plan.control, plan.treatment, *plan.arms]
+    if any(by_name.get(name) is None for name in names):
+        return None
+    from fplt.store import Store
+
+    store = Store(data_dir)
+    frames = {name: store.ledger(runs=[str(by_name[name])]) for name in names}
+    control = frames.pop(plan.control)
+    return inert_from_frames(control, frames, settings.tolerance, source="full_window")
+
+
+def _inert_result(
+    spec: EvalSpec,
+    plan: PromoteEvalPlan,
+    preflight: PreflightResult,
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    allow_dirty: bool,
+    argv: list[str] | None,
+    compare: CompareResult | None = None,
+    wall_clock: dict[str, float] | None = None,
+    peak_rss: dict[str, int] | None = None,
+) -> PromoteEvalResult:
+    """Write the ``inert`` report and stop before any statistics (exit 1)."""
+    verdict: Verdict = "inert"
+    recommendation = render_recommendation(
+        spec,
+        plan,
+        preflight,
+        verdict=verdict,
+        allow_dirty=allow_dirty,
+        compare=compare,
+        deltas=None,
+    )
+    _write_recommendation(output_dir, recommendation)
+    _write_audit(
+        output_dir,
+        spec,
+        plan,
+        preflight,
+        data_dir=data_dir,
+        argv=argv,
+        wall_clock=wall_clock or {},
+        peak_rss=peak_rss or {},
+        folds=[],
+        verdict=verdict,
+    )
+    _write_summary_json(output_dir, spec, plan, preflight, verdict=verdict, deltas=None)
+    return PromoteEvalResult(
+        eval_name=spec.name,
+        verdict=verdict,
+        exit_code=1,
+        output_dir=output_dir,
+        plan=plan,
+        preflight=preflight,
+        recommendation=recommendation,
+        compare=compare,
     )
 
 
@@ -1906,6 +2125,13 @@ def _verdict_paragraph(
     equivalence_diff: EquivalenceDiff | None = None,
     deltas: dict[str, Any] | None = None,
 ) -> str:
+    if verdict == "inert":
+        detail = preflight.inert.reason if preflight.inert is not None else ""
+        return (
+            f"Inert lever: {detail}. Stopped before any statistics; the arms "
+            "cannot differ on this window. Fix the lever's input (coverage, "
+            "flag wiring, window) before re-running."
+        )
     if verdict == "drop" and preflight.leak:
         return (
             "Leak: a predicted-fixture feature has available_at after the "
@@ -2319,6 +2545,35 @@ def _check_tables(spec: EvalSpec, store: DataStore) -> list[str]:
             # the consumer listed it as required for the lever.
             failures.append(f"table {name!r} is empty")
     return failures
+
+
+def measure_eval_coverage(
+    spec: EvalSpec,
+    *,
+    data_dir: Path,
+    treatment: ModelSpec,
+    models_dir: Path | None = None,
+) -> CoverageResult | None:
+    """Measure ``gates.coverage`` on ``spec.window`` (``None`` without a metric).
+
+    The same formula preflight uses, without the git / lever / leak checks, so
+    ``fplt exp run`` can apply the inert-lever coverage rule before stage 1.
+
+    Args:
+        spec: Loaded EvalSpec.
+        data_dir: Staged data root.
+        treatment: Treatment ModelSpec (odds coverage reads its params).
+        models_dir: Optional models override.
+
+    Returns:
+        Coverage result, or ``None`` when the spec declares no metric.
+
+    Raises:
+        ValueError: The coverage formula rejects the spec / window.
+    """
+    plan = plan_promote_eval(spec, dry_run=True, models_dir=models_dir)
+    coverage, _, _ = _measure_coverage(spec, plan, DataStore(data_dir), treatment)
+    return coverage
 
 
 def _measure_coverage(
@@ -3658,6 +3913,7 @@ def _write_summary_json(
         "component_deltas": component_deltas,
         "failures": preflight.failures,
         "warnings": preflight.warnings,
+        "inert": None if preflight.inert is None else preflight.inert.to_dict(),
     }
     (out / "summary.json").write_text(
         json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8"
@@ -3742,6 +3998,7 @@ def _write_audit(
             "modes": plan.modes,
         },
         "force_inconclusive": preflight.force_inconclusive,
+        "inert": None if preflight.inert is None else preflight.inert.to_dict(),
     }
     try:
         from fplt.models.simulation_native import native_provenance
@@ -4354,6 +4611,7 @@ __all__ = [
     "is_n_sims_lever",
     "is_scoreline_lever",
     "load_eval_spec",
+    "measure_eval_coverage",
     "plan_promote_eval",
     "plan_to_json",
     "preflight_promote_eval",
