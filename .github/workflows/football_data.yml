@@ -9,6 +9,12 @@ on:
     - cron: "20 */3 * * *"
   workflow_dispatch:
     inputs:
+      season:
+        description: >-
+          E0 season to capture, e.g. 2024-25 (blank = current). A past season
+          is a backfill under today's captured_at (write-once).
+        type: string
+        default: ""
       simulate_failure:
         description: Force a failure to test the ntfy alert (ops-03 / A7)
         type: boolean
@@ -74,12 +80,16 @@ jobs:
         id: capture
         env:
           SCHEDULE: ${{ github.event.schedule }}
+          SEASON_INPUT: ${{ inputs.season }}
         run: |
           set -euo pipefail
+          # Always the real capture day, also for a past-season backfill.
           CAPTURED_AT="$(date -u +%Y-%m-%d)"
           EXTRA=()
           # The 3-hourly cron captures fixtures.csv only; monthly / dispatch add E0.
           if [ "$SCHEDULE" = "20 */3 * * *" ]; then EXTRA=(--no-e0); fi
+          # Dispatch backfill: the script validates the label (YYYY-YY).
+          if [ -n "${SEASON_INPUT:-}" ]; then EXTRA+=(--season "$SEASON_INPUT"); fi
           python scripts/fetch_football_data.py \
             --out "$RUNNER_TEMP/raw" \
             --captured-at "$CAPTURED_AT" \
