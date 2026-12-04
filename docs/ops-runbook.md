@@ -134,6 +134,17 @@ normal auto plan also point here / [`#recommendation`](#recommendation).
 Thresholds: `configs/ops/data_gates.yaml`. Raw stays write-once; do not delete
 the capture. Clear or accept quarantine only after understanding the gate.
 
+### Data audit
+
+| | |
+|---|---|
+| **Means** | `fplt data audit` (after every curate build) found a `fail` check in the staged store: too many copies per logical key, too many bootstrap / `event_live` captures per day, or a null / future / non-UTC `available_at`. The curate job fails; the build and pointer were already published. |
+| **Urgency** | **Warning.** Readers that do not collapse copies give wrong numbers (#615 to #618); fix the capture or staging cause within a day. `warn` rows only annotate the run. |
+| **Fix** | `uv run fplt data audit --data-dir <mirror> --out <scratch>` (`--now <iso-utc>` replays a past moment) |
+
+Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audit.yaml`.
+The #609 recapture bug showed as about 96 captures a day on every check.
+
 ### ops-07: Season rollover
 
 | | |

@@ -26,6 +26,7 @@ OPS_11_SECRET_ROTATION = "docs/ops-runbook.md#ops-11-secret-rotation"
 OPS_12_HISTORY_GUARD = "docs/ops-runbook.md#ops-12-history-guard"
 OPS_13_PERF_REGRESSION = "docs/ops-runbook.md#ops-13-performance-regression"
 RECOMMENDATION = "docs/ops-runbook.md#recommendation"
+DATA_AUDIT = "docs/ops-runbook.md#data-audit"
 
 # Every ops-01..ops-13 alert anchor (heartbeat shares ops-03's pair).
 ALERT_ANCHORS: tuple[str, ...] = (
