@@ -8,20 +8,22 @@ all of ``raw/`` and fails (ntfy) when table shas diverge from the pointer.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import shutil
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.request import Request
 
 import polars as pl
 
 from fplt.automation.input_coverage import check_build_inputs
 from fplt.automation.notify import notify
-from fplt.automation.runbook import CURATE_PARITY
+from fplt.automation.runbook import CURATE_PARITY, CURATE_SIDE_INGEST
 from fplt.data.api_football import (
     default_id_maps_path as api_football_id_maps_path,
 )
@@ -67,6 +69,8 @@ from fplt.utils.timing import (
 logger = logging.getLogger(__name__)
 
 CURATED_LATEST_RELATIVE = "status/curated/latest.json"
+#: Alert-once state for degraded side-ingest steps (pulled with the pointer).
+SIDE_INGEST_STATUS_RELATIVE = "status/curated/side_ingest.json"
 _REMOTE_POINTER_KEY = "status/curated/latest.json"
 #: ``captured_at=`` folder stamp: a full UTC ``YYYY-MM-DDTHH-MM-SSZ`` (fpl_api,
 #: understat dates/teams, api_football) or a bare ``YYYY-MM-DD`` day
@@ -97,6 +101,8 @@ class CurateResult:
         skipped_no_new: True when incremental exited because nothing was new.
         parity_ok: For full rebuilds, whether table shas matched the pointer
             (``None`` when no prior pointer to compare).
+        degraded: One line per side-ingest file that was skipped (e.g. a
+            football_data capture naming an unmapped team); empty when clean.
     """
 
     manifest: BuildManifest | None
@@ -106,6 +112,7 @@ class CurateResult:
     new_capture_dirs: tuple[str, ...]
     skipped_no_new: bool
     parity_ok: bool | None
+    degraded: tuple[str, ...] = ()
 
 
 def curated_latest_path(data_dir: Path) -> Path:
@@ -485,13 +492,19 @@ def _log_source_counts(
 
 def _side_ingest(
     store: DataStore, raw_root: Path, *, until: datetime | None = None
-) -> None:
+) -> tuple[str, ...]:
     """Stage vaastav / understat / api-football / football-data from local raw.
 
     ``until`` bounds the vaastav capture choice and the football_data
     ``captured_at`` day (a day counts when it starts on or before ``until``).
     understat / api-football ingest has no capture bound. football_data runs
     last so its ``fixture_id`` join sees fixtures staged by vaastav and fpl_api.
+
+    A football_data file naming an unmapped team is skipped, not fatal: the
+    odds step degrades and every other table still builds.
+
+    Returns:
+        One line per skipped football_data file (empty when clean).
     """
     import_available(store, store.root, until=until)
     player_keys, team_keys = load_id_maps(default_id_maps_path())
@@ -499,7 +512,72 @@ def _side_ingest(
     af_players, af_teams = load_api_football_id_maps(api_football_id_maps_path())
     ingest_api_football(store, raw_root, af_players, af_teams)
     fd_teams = load_team_names(football_data_team_map_path())
-    ingest_football_data(store, raw_root, fd_teams, until=until)
+    skipped: list[tuple[Path, str]] = []
+    ingest_football_data(store, raw_root, fd_teams, until=until, skipped=skipped)
+    degraded = tuple(
+        f"football_data: unmapped team {team!r} in "
+        f"{path.relative_to(raw_root).as_posix()}"
+        for path, team in skipped
+    )
+    if degraded:
+        logger.error(
+            "curate: skipped %d football_data file(s); match_odds degraded: %s",
+            len(degraded),
+            "; ".join(degraded),
+        )
+    return degraded
+
+
+def check_side_ingest(
+    data_dir: Path,
+    degraded: Sequence[str],
+    *,
+    ntfy_url: str | None,
+    remote: Remote | None = None,
+    post: Callable[[Request], object] | None = None,
+) -> bool:
+    """Alert once per new set of degraded side-ingest files.
+
+    ``status/curated/side_ingest.json`` (pulled with the pointer) is the
+    alert-once state, so a skipped capture alerts once, not on every
+    15-minute curate run. A clean run clears the state.
+
+    Args:
+        data_dir: Local data root.
+        degraded: ``CurateResult.degraded`` lines from this run.
+        ntfy_url: ntfy topic (``None`` sends nothing).
+        remote: Data-bucket remote to push the state file to.
+        post: HTTP fake for tests.
+
+    Returns:
+        True when an alert was sent.
+    """
+    path = data_dir / SIDE_INGEST_STATUS_RELATIVE
+    current = sorted(degraded)
+    previous: list[str] = []
+    if path.is_file():
+        previous = list(
+            json.loads(path.read_text(encoding="utf-8")).get("degraded", [])
+        )
+    if current == previous:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"degraded": current}, indent=2) + "\n", "utf-8")
+    if remote is not None and remote.kind == "data":
+        push_replace(remote, path, SIDE_INGEST_STATUS_RELATIVE)
+    if not current:
+        return False
+    message = "\n".join(
+        [f"curate skipped {len(current)} side-ingest file(s); other tables built:"]
+        + [f"- {line}" for line in current]
+    )
+    return notify(
+        ntfy_url,
+        "fplt curate side ingest degraded",
+        message,
+        post=post,
+        runbook_anchor=CURATE_SIDE_INGEST,
+    )
 
 
 def _stage_derived(store: DataStore) -> None:
@@ -653,6 +731,13 @@ def run_curate(
                     ntfy_url=secret_value(cfg.ntfy_url) if notify_parity else None,
                     remote=push_remote if push_remote is not None else bucket,
                 )
+            if not result.skipped_no_new:
+                check_side_ingest(
+                    root,
+                    result.degraded,
+                    ntfy_url=secret_value(cfg.ntfy_url) if notify_parity else None,
+                    remote=push_remote if push_remote is not None else bucket,
+                )
             missing = len(coverage.coverage.missing) if coverage is not None else 0
             meta["missing_tables"] = missing
             logger.info(
@@ -767,7 +852,7 @@ def _run_incremental(
             snapshots=snaps,
             event_live_after=previous.raw_cutoff,
         )
-        _side_ingest(store, raw_root)
+        degraded = _side_ingest(store, raw_root)
         _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
@@ -795,6 +880,7 @@ def _run_incremental(
         new_capture_dirs=tuple(new_dirs),
         skipped_no_new=False,
         parity_ok=None,
+        degraded=degraded,
     )
 
 
@@ -852,7 +938,7 @@ def _run_full(
         else:
             snaps = [s for s in iter_snapshots(raw_root) if s.captured_at <= until]
             ingest_raw(store, raw_root, snapshots=snaps, event_live_until=until)
-        _side_ingest(store, raw_root, until=until)
+        degraded = _side_ingest(store, raw_root, until=until)
         _stage_derived(store)
     _log_tables("ingest", staged_inventory(root))
 
@@ -906,4 +992,5 @@ def _run_full(
         new_capture_dirs=(),
         skipped_no_new=False,
         parity_ok=parity_ok,
+        degraded=degraded,
     )

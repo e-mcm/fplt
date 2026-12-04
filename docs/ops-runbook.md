@@ -166,6 +166,14 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 | **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
 | **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
 
+### Curate side ingest degraded
+
+| | |
+|---|---|
+| **Means** | Curate skipped a side-source file it could not stage (today: a football_data `E0.csv` / `fixtures.csv` naming a team missing from `configs/football_data/team_names.yaml`). The other tables still built and the pointer moved; only `match_odds` from that file is missing. One ntfy per new set of skipped files (`fplt curate side ingest degraded`); `status/curated/side_ingest.json` holds the lines. |
+| **Urgency** | **Warning.** Live runs read the rest of the build; the market clean-sheet prior falls back for fixtures without odds. |
+| **Fix** | Add the spelling → FPL team `code` under `teams` in `configs/football_data/team_names.yaml` ([`configs/football_data/README.md`](../configs/football_data/README.md)), merge, and let the next curate restage. |
+
 ### Production inputs missing
 
 | | |
