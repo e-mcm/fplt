@@ -10,7 +10,10 @@ max_proposals: 3
 # Weekly GHA minutes budget for auto-run / runner (PR 7 / 12).
 budget_gha_minutes_per_week: 360
 
-# Auto-dispatch merged config-only proposals (PR 12). Off by default.
+# Auto-dispatch merged config-only proposals (PR 12 / model review B4). Off by
+# default. When true, experiment-autorun.yml dispatches experiment.yml for each
+# proposal a push to main adds that still validates and fits the weekly budget
+# (`fplt loop auto-run`). Flip only in a reviewed PR.
 auto_run: false
 
 # Live weeks of non-negative paired diff before primary promotion (PR 13).
