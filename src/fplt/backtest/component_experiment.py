@@ -43,6 +43,7 @@ from fplt.backtest.measure import (
     get_measure,
     validate_measure_metrics,
 )
+from fplt.backtest.metrics import event_score_rows
 from fplt.backtest.minutes_measurement import brier_score, log_score
 from fplt.backtest.produce_ledger import uv_lock_sha256
 from fplt.data.outcomes import build_player_fixture_outcomes
@@ -494,17 +495,20 @@ def run_component_experiment(
     cache = CacheStats()
     component_summaries: list[pl.DataFrame] = []
     forecast_scores: list[pl.DataFrame] = []
+    event_summaries: list[pl.DataFrame] = []
     by_gw_rows: list[pl.DataFrame] = []
 
     def _score_tracked(arm_label: str, model: CompositePredictor, **kw: Any) -> None:
         """Score one arm × deadline and keep that deadline's own metric rows."""
         c0, f0 = len(component_summaries), len(forecast_scores)
+        e0 = len(event_summaries)
         _score_arm(
             arm_label=arm_label,
             model=model,
             component=component,
             component_summaries=component_summaries,
             forecast_scores=forecast_scores,
+            event_summaries=event_summaries,
             **kw,
         )
         by_gw_rows.append(
@@ -513,6 +517,7 @@ def run_component_experiment(
                 kw["as_of"],
                 component_summaries[c0:],
                 forecast_scores[f0:],
+                event_summaries[e0:],
             )
         )
 
@@ -594,6 +599,7 @@ def run_component_experiment(
                 component_summaries=component_summaries,
                 forecast_scores=forecast_scores,
                 window_label=window_label,
+                event_summaries=event_summaries,
             )
             arm_metrics = measure_to_arm_metrics(measure_rows)
             arm_metrics_by_gw = _concat_arm_metrics_by_gw(by_gw_rows)
@@ -1141,8 +1147,15 @@ def _score_arm(
     component: str,
     component_summaries: list[pl.DataFrame],
     forecast_scores: list[pl.DataFrame],
+    event_summaries: list[pl.DataFrame] | None = None,
 ) -> None:
-    """Append component-stage and prediction-stage rows for one arm × deadline."""
+    """Append component-stage and prediction-stage rows for one arm × deadline.
+
+    ``event_summaries`` receives player-fixture event log losses (``log_*``
+    for played / 60 / goal / assist / CS / haul) from ``predict``,
+    scored at the prediction stage, so involvement and other-points levers
+    have a slot-specific stage-1 metric.
+    """
     if component == "minutes":
         detail = _minutes_detail_rows(model.minutes_model, view, store, as_of)
         if not detail.is_empty():
@@ -1157,6 +1170,10 @@ def _score_arm(
     preds = model.predict(view, [as_of])
     if preds.is_empty():
         return
+    if event_summaries is not None:
+        events = _event_eval_rows(preds, outcomes, as_of, arm_label)
+        if not events.is_empty():
+            event_summaries.append(events)
     players = (
         view.latest("players", by=["season", "player_key"])
         .select("player_key", "team_key", "position")
@@ -1230,6 +1247,7 @@ def _gw_arm_metrics(
     as_of: GWKey,
     components: Sequence[pl.DataFrame],
     forecasts: Sequence[pl.DataFrame],
+    events: Sequence[pl.DataFrame] = (),
 ) -> pl.DataFrame:
     """One arm × one deadline of arm metrics, same definitions as the aggregate.
 
@@ -1241,6 +1259,7 @@ def _gw_arm_metrics(
         component_summaries=components,
         forecast_scores=forecasts,
         window_label=f"{as_of.season}:{as_of.gw}-{as_of.gw}",
+        event_summaries=events,
     )
     metrics = measure_to_arm_metrics(measured).filter(pl.col("value").is_not_null())
     if metrics.is_empty():
@@ -1262,9 +1281,25 @@ def _score_measures(
     component_summaries: Sequence[pl.DataFrame],
     forecast_scores: Sequence[pl.DataFrame],
     window_label: str,
+    event_summaries: Sequence[pl.DataFrame] = (),
 ) -> pl.DataFrame:
-    """Run Measure adapters and concatenate validated metrics."""
+    """Run Measure adapters and concatenate validated metrics.
+
+    Player-fixture event scores go through the ``component_eval`` adapter at
+    stage ``prediction`` (deadline-weighted mean, so pooled Brier / log loss).
+    """
     frames: list[pl.DataFrame] = []
+    non_empty_events = [frame for frame in event_summaries if not frame.is_empty()]
+    if non_empty_events:
+        events = _aggregate_component_eval(
+            pl.concat(non_empty_events, how="vertical_relaxed")
+        )
+        if not events.is_empty():
+            frames.append(
+                get_measure("component_eval").score(
+                    "prediction", events, pl.DataFrame(), window=window_label
+                )
+            )
     non_empty_components = [
         frame for frame in component_summaries if not frame.is_empty()
     ]
@@ -1420,6 +1455,53 @@ def _component_eval_from_detail(detail: pl.DataFrame, arm: str) -> pl.DataFrame:
                     "n": n,
                 }
             )
+    return pl.DataFrame(rows, schema=COMPONENT_EVAL_COLUMNS)
+
+
+def _event_eval_rows(
+    preds: pl.DataFrame, outcomes: pl.DataFrame, as_of: GWKey, arm: str
+) -> pl.DataFrame:
+    """One-deadline player-fixture event scores as ``component_eval`` rows.
+
+    Joins ``predict`` rows for ``as_of``'s own GW to realised outcomes and
+    keeps the ``log_<event>`` rows of ``metrics.event_score_rows`` (``slice``
+    ``all``). ``forecast_scores`` already reports ``brier_<event>`` at the
+    prediction stage, so only the log losses are added here.
+    """
+    keys = ["target_season", "target_gw", "player_key", "fixture_id"]
+    gw_preds = preds.filter(
+        (pl.col("target_season") == as_of.season) & (pl.col("target_gw") == as_of.gw)
+    )
+    actual = outcomes.filter(
+        (pl.col("season") == as_of.season) & (pl.col("gw") == as_of.gw)
+    ).select(
+        pl.col("season").alias("target_season"),
+        pl.col("gw").cast(pl.Int64).alias("target_gw"),
+        pl.col("player_key"),
+        pl.col("fixture_id"),
+        pl.col("pts").alias("actual_pts"),
+        pl.col("minutes").alias("actual_minutes"),
+        pl.col("goals").alias("actual_goals"),
+        pl.col("assists").alias("actual_assists"),
+        pl.col("clean_sheets").alias("actual_cs"),
+    )
+    if gw_preds.is_empty() or actual.is_empty():
+        return pl.DataFrame(schema=COMPONENT_EVAL_COLUMNS)
+    joined = gw_preds.with_columns(pl.col("target_gw").cast(pl.Int64)).join(
+        actual, on=keys, how="inner"
+    )
+    rows = [
+        {
+            "component": "player_fixture",
+            "metric": row["metric"],
+            "model_name": arm,
+            "slice": "all",
+            "value": row["value"],
+            "n": row["n"],
+        }
+        for row in event_score_rows(joined)
+        if str(row["metric"]).startswith("log_")
+    ]
     return pl.DataFrame(rows, schema=COMPONENT_EVAL_COLUMNS)
 
 

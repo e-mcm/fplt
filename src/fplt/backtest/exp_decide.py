@@ -143,6 +143,7 @@ def decide_experiment(
     *,
     loop: LoopConfig | None = None,
     computed_at: datetime | None = None,
+    stage1_stop_reason: str | None = None,
 ) -> ExpDecision:
     """Run stage 2 + holdout for survivors and write the verdict artefacts.
 
@@ -157,6 +158,9 @@ def decide_experiment(
         scorer: Decision-series source.
         loop: Loop config (default ``configs/loop.yaml``).
         computed_at: Verdict timestamp (tests).
+        stage1_stop_reason: Stage 1 could not judge the lever (the screen
+            metric tied or cannot see the changed slot): stop ``inconclusive``
+            at stage 1 with this reason, never ``revert``.
 
     Returns:
         ``ExpDecision``; ``verdict.json`` and (when arms were scored)
@@ -167,6 +171,8 @@ def decide_experiment(
     decision, source = _decision_for(manifest)
     season = holdout_season_for(manifest.windows)
     ctx = _Ctx(data_dir, experiment_id, manifest, source, season, computed_at, cfg)
+    if stage1_stop_reason is not None:
+        return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
     survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
     if not survivors:
         return _finish(ctx, "revert", "stage1", "no stage-1 survivors")
