@@ -1,0 +1,61 @@
+# #612 Problem 2: penalty_bonus dose 0.3 → 0.1. Both arms use
+# involvement_xg_v2 (scoped miss fallback), so only the dose changes.
+name: penalty_bonus_01_ab
+kind: config
+question: >
+  FPL xG and goals already include penalties, so the +0.3/90 taker bump
+  double-counts them. Does penalty_bonus=0.1 beat 0.3 on goal-share MAE and
+  player-fixture RMSE?
+description: "penalty_bonus 0.3 vs 0.1 on involvement_xg_v2 (#612). Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  slot: involvement
+  control_kind: involvement_xg_v2
+  treatment_kind: involvement_xg_v2
+  tables: [player_status, player_fixture_stats]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.involvement.params.penalty_bonus: 0.3 → 0.1"
+  notes: >
+    Control dc_layered_pen_fallback_v1 (dose 0.3). Treatment
+    dc_layered_pen_dose_01_v1. Sibling doses: penalty_bonus_0_ab /
+    penalty_bonus_01_ab. In 2025-26 (no penalties_order) the bump fires only
+    for visible penalty missers, which are mostly the real takers; from
+    2026-27 GW11 it fires for every listed taker. Penalty goals are ~7% of
+    team goals; 0.3 gives a taker ~13%. No PRODUCTION flip; a flip needs a
+    new dc_layered_v5+.
+
+control: dc_layered_pen_fallback_v1
+treatment: dc_layered_pen_dose_01_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2025-26 GW1–19. Confirmation = 2025-26 GW20–38, then
+    2026-27 GW11+ (snapshot penalties_order) once finished. Do not retune
+    the dose on confirmation.
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    components_any: [mae_goal_share]
+    prediction_any: [rmse]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+report:
+  title: "penalty_bonus 0.3 vs 0.1 (#612)"
