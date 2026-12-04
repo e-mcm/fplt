@@ -1,0 +1,64 @@
+# A2b (model review 2026-12-04): isotonic recalibration of P(played) and
+# P(>=60). On 2025-26 production under-predicts P(played) for every outfield
+# position (DEF 0.672 vs 0.720, MID 0.626 vs 0.685, FWD 0.639 vs 0.707),
+# worst in the middle xPts deciles (decile 5: 0.633 vs 0.754), and slightly
+# over-predicts P(60+) at the top (decile 9: 0.838 vs 0.785).
+name: minutes_isotonic_ab
+kind: component
+question: >
+  Does isotonic recalibration of the minutes component's P(played) and
+  P(60+), fitted on the prior season's out-of-sample predictions, improve
+  Brier on played and on 60+, and then player-fixture RMSE?
+description: "Isotonic P(played) / P(60+) recalibration of minutes (A2b). Opt-in."
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: minutes
+  control_kind: empirical_minutes_v2
+  treatment_kind: isotonic_minutes
+  tables: [player_fixture_stats, gameweeks]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.minutes.kind: empirical_minutes_v2 → isotonic_minutes (base = the same empirical_minutes_v2)"
+  notes: >
+    Control dc_layered_v4. Treatment dc_layered_minutes_isotonic_v1: the
+    production minutes component unchanged as components.minutes.components.base,
+    with P(played) / P(60+) remapped by pool-adjacent-violators maps fitted on
+    the prior season (base refit at GW 4, 8, ..., 36 deadlines, PIT rewind).
+    Primary metrics: components brier_played and brier_60, then prediction
+    RMSE. Exact zeros (hard availability gate) stay zero. No PRODUCTION flip;
+    a flip needs a new dc_layered_v5+.
+
+control: dc_layered_v4
+treatment: dc_layered_minutes_isotonic_v1
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1–38 (maps fitted on 2023-24). Confirmation =
+    the 2025-26 holdout (maps fitted on 2024-25), which fplt exp run re-tests
+    at stage 2. Do not retune calibration_every / min_count on confirmation.
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    components_any: [brier_played, brier_60]
+    prediction_any: [rmse, mae]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+report:
+  title: "Isotonic P(played) / P(60+) recalibration (A2b)"

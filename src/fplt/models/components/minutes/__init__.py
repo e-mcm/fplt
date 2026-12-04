@@ -5,5 +5,11 @@ from fplt.models.components.minutes.empirical_v2 import (
     EmpiricalMinutesV2,
     EmpiricalMinutesV3,
 )
+from fplt.models.components.minutes.isotonic import IsotonicMinutes
 
-__all__ = ["EmpiricalMinutes", "EmpiricalMinutesV2", "EmpiricalMinutesV3"]
+__all__ = [
+    "EmpiricalMinutes",
+    "EmpiricalMinutesV2",
+    "EmpiricalMinutesV3",
+    "IsotonicMinutes",
+]
