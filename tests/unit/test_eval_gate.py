@@ -25,14 +25,18 @@ from fplt.backtest.eval_gate import (
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.intervals import per_gw_losses
 from fplt.backtest.metrics import overall_summary
+from fplt.backtest.power import detectable_effect
 from fplt.backtest.promote_eval import (
     EvalSpec,
     PreflightResult,
     _gate_paragraph,
+    _gate_power_warning,
     _prediction_deltas,
+    _window_power,
     execute_promote_eval,
     gate_verdict,
     load_eval_spec,
+    plan_promote_eval,
 )
 from fplt.models.spec import ModelSpec
 
@@ -417,3 +421,82 @@ def test_execute_uses_the_gate_verdict_and_exit_code(tmp_path: Path) -> None:
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["verdict"] == "drop"
     assert summary["deltas"]["gate"]["verdict"] == "drop"
+
+
+# --- power estimate in the gate's units -------------------------------------
+
+_POWER = detectable_effect([0.01, -0.02, 0.03, 0.0], n_gw=38, metric="log_goal")
+
+
+def _example_gated(**gate: Any) -> EvalSpec:
+    spec = load_eval_spec("example_model_lgbm_vs_rolling")
+    return spec.model_copy(update={"gate": EvalGateSpec(metric="log_goal", **gate)})
+
+
+def test_window_power_uses_the_gate_metric_and_alpha(tmp_path: Path) -> None:
+    spec = _example_gated(alpha=0.1)
+    plan = plan_promote_eval(spec, dry_run=True)
+    with patch(
+        "fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER
+    ) as called:
+        assert _window_power(spec, plan, tmp_path) == _POWER
+    assert called.call_args.kwargs["metric"] == "log_goal"
+    assert called.call_args.kwargs["alpha"] == 0.1
+    ungated = spec.model_copy(update={"gate": None})
+    with patch(
+        "fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER
+    ) as called:
+        _window_power(ungated, plan, tmp_path)
+    assert called.call_args.kwargs["metric"] == "rmse"
+    assert called.call_args.kwargs["alpha"] == 0.05
+
+
+def test_gate_power_warning_rules() -> None:
+    detectable = _POWER.detectable_effect
+    small = _example_gated(min_effect=detectable / 10)
+    warning = _gate_power_warning(small, _POWER)
+    assert warning is not None
+    assert f"gate min_effect {detectable / 10:g} is below" in warning
+    assert _gate_power_warning(small, None) is None
+    assert _gate_power_warning(_example_gated(min_effect=0.0), _POWER) is None
+    assert _gate_power_warning(_example_gated(min_effect=detectable), _POWER) is None
+    assert _gate_power_warning(small.model_copy(update={"gate": None}), _POWER) is None
+
+
+def test_dry_run_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
+    spec = _example_gated(min_effect=_POWER.detectable_effect / 10)
+    with patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER):
+        result = execute_promote_eval(
+            spec, data_dir=tmp_path, dry_run=True, output_dir=tmp_path / "out"
+        )
+    assert result.exit_code == 0
+    assert "structural preflight warnings:" in result.recommendation
+    assert "most likely end inconclusive" in result.recommendation
+    assert any("gate min_effect" in w for w in result.preflight.warnings)
+
+
+def test_preflight_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
+    from fplt.backtest.inert import InertSpec
+    from tests.unit.test_promote_eval import _seed_pens_store
+
+    _seed_pens_store(tmp_path, order=None, source="vaastav")
+    loaded = load_eval_spec("pens_order_involvement_ab")
+    spec = loaded.model_copy(
+        update={
+            "gates": loaded.gates.model_copy(
+                update={"inert": InertSpec(enabled=False)}
+            ),
+            "gate": EvalGateSpec(
+                metric="log_goal", min_effect=_POWER.detectable_effect / 10
+            ),
+        }
+    )
+    with (
+        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
+        patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER),
+    ):
+        result = execute_promote_eval(
+            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=tmp_path / "o"
+        )
+    assert result.preflight.power == _POWER
+    assert any("gate min_effect" in w for w in result.preflight.warnings)

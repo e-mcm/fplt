@@ -127,7 +127,7 @@ Most levers move player RMSE by about 1e-3, inside one season's noise, so a run 
 - **Control only** (no earlier treatment run): an upper bound, using √2 · sd of the control's per-GW RMSE. Paired arms share each GW's noise, so the real figure is usually far smaller.
 - **None**: no earlier backtest run of the control on the window. Nothing is fitted to produce one.
 
-`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. A warning when a pre-registered `min_effect` is below x (`power.min_effect_warning`) follows with the numeric `gate:` block.
+`n` is the planned window's GW count. `alpha` / power come from `configs/loop.yaml` (`power_alpha`, `power_target`). The estimate uses the iid standard error; per-GW losses are mildly autocorrelated, so treat it as slightly optimistic. If x is far above any plausible effect, lengthen the window or pick a higher-power target (component Brier / log loss) before running. With a `gate:` block (§2.7) the estimate is in the gate's metric at the gate's `alpha`, and a positive `min_effect` below x adds a preflight warning (`power.min_effect_warning`; printed by `--dry-run`): the run will most likely end inconclusive.
 
 ---
 

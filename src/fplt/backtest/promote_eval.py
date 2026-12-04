@@ -91,7 +91,12 @@ from fplt.backtest.metrics import (
     format_calibration_markdown,
     top_decile_calibration_gap,
 )
-from fplt.backtest.power import PowerEstimate, format_power, window_power_estimate
+from fplt.backtest.power import (
+    PowerEstimate,
+    format_power,
+    min_effect_warning,
+    window_power_estimate,
+)
 from fplt.backtest.produce_ledger import (
     StaleLedgerCacheError,
     repo_root,
@@ -1065,6 +1070,10 @@ def preflight_promote_eval(
                 leak = True
                 failures.append(leak_msg)
 
+    power = None if failures else _window_power(spec, plan, data_dir)
+    gate_warning = _gate_power_warning(spec, power)
+    if gate_warning is not None:
+        warnings.append(gate_warning)
     return PreflightResult(
         ok=not failures and not leak,
         failures=failures,
@@ -1084,21 +1093,25 @@ def preflight_promote_eval(
         treatment_ref=treatment_ref,
         control_ref_sha=control_ref_sha,
         treatment_ref_sha=treatment_ref_sha,
-        power=None if failures else _window_power(spec, plan, data_dir),
+        power=power,
     )
 
 
 def _window_power(
     spec: EvalSpec, plan: PromoteEvalPlan, data_dir: Path
 ) -> PowerEstimate | None:
-    """Detectable ΔRMSE for the plan's window from earlier runs (B5).
+    """Detectable effect for the plan's window from earlier runs (B5).
 
+    ΔRMSE at ``loop.power_alpha`` by default; a pre-registered ``gate`` sets
+    the metric and alpha so the estimate is in the gate's units.
     Equivalence kinds (control == treatment) have no effect to detect. An
     unreadable catalog or ledger logs a WARNING and returns ``None``.
     """
     if is_equivalence_kind(spec.kind):
         return None
     loop = load_loop_config()
+    metric = cast(MetricName, spec.gate.metric) if spec.gate else "rmse"
+    alpha = spec.gate.alpha if spec.gate else loop.power_alpha
     try:
         estimate = window_power_estimate(
             data_dir,
@@ -1107,8 +1120,9 @@ def _window_power(
             seasons=plan.seasons,
             from_gw=plan.from_gw,
             to_gw=plan.to_gw,
-            alpha=loop.power_alpha,
+            alpha=alpha,
             power=loop.power_target,
+            metric=metric,
         )
     except (OSError, ValueError) as exc:
         logger.warning(
@@ -1118,6 +1132,13 @@ def _window_power(
     if estimate is not None:
         logger.info("promote-eval %s: %s", spec.name, estimate.describe())
     return estimate
+
+
+def _gate_power_warning(spec: EvalSpec, power: PowerEstimate | None) -> str | None:
+    """Warn when the gate's positive ``min_effect`` is below what the window detects."""
+    if spec.gate is None or power is None or spec.gate.min_effect <= 0:
+        return None
+    return min_effect_warning(power, spec.gate.min_effect)
 
 
 def execute_promote_eval(
@@ -1171,6 +1192,9 @@ def execute_promote_eval(
         structural = _structural_failures(spec, plan)
         holdout = _structural_warnings(spec)
         power = _window_power(spec, plan, data_dir)
+        gate_warning = _gate_power_warning(spec, power)
+        if gate_warning is not None:
+            holdout.append(gate_warning)
         text = (
             format_plan(plan)
             + format_structural_failures(structural)
