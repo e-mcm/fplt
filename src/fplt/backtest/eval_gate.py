@@ -268,7 +268,9 @@ def decide_gate(
         interval.bootstrap_ci_high,
     )
     outcomes = tuple(
-        _guardrail(g.metric, g.max_worsening, guardrails.get(g.metric, ()), gate)
+        guardrail_outcome(
+            g.metric, g.max_worsening, guardrails.get(g.metric, ()), alpha=gate.alpha
+        )
         for g in gate.guardrails
     )
     superior = interval_clears_threshold(*bounds, threshold=0.0)
@@ -314,12 +316,30 @@ def decide_gate(
     )
 
 
-def _guardrail(
+def guardrail_outcome(
     metric: str,
     max_worsening: float,
     series: Sequence[float],
-    gate: EvalGateSpec,
+    *,
+    alpha: float = 0.05,
 ) -> GuardrailOutcome:
+    """Test that ``metric`` did not worsen by more than ``max_worsening``.
+
+    Non-inferiority on the oriented paired series (positive = treatment
+    better): ``pass`` when the interval clears ``-max_worsening``, ``fail``
+    when it lies entirely below it, else ``inconclusive`` (also with fewer
+    than 2 paired GWs). Also used by the ``fplt exp run`` stage-1 screen
+    guardrails.
+
+    Args:
+        metric: Guardrail metric name (for the report and the HAC lag rule).
+        max_worsening: Tolerated worsening in metric units (> 0).
+        series: Oriented paired per-GW ``d_t``.
+        alpha: Two-sided interval level.
+
+    Returns:
+        ``GuardrailOutcome``.
+    """
     values = [float(x) for x in series]
     if len(values) < 2:
         return GuardrailOutcome(
@@ -332,7 +352,7 @@ def _guardrail(
         values,
         decision_type="non_inferiority",
         metric=metric,
-        alpha=gate.alpha,
+        alpha=alpha,
         margin=max_worsening,
     )
     status: Literal["pass", "fail", "inconclusive"] = "inconclusive"
@@ -352,4 +372,5 @@ __all__ = [
     "GuardrailOutcome",
     "decide_gate",
     "gate_series",
+    "guardrail_outcome",
 ]

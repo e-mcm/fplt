@@ -32,6 +32,7 @@ from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
 )
+from fplt.backtest.eval_gate import guardrail_outcome
 from fplt.backtest.exp_compare import (
     COMPARE_ENGINE,
     COMPARE_STAGE,
@@ -127,6 +128,16 @@ SLOT_SCREEN_CANDIDATES: Mapping[str, tuple[ScreenMetric, ...]] = {
     "other": (("prediction", "log_haul"), *PLAYER_RMSE_SCREEN),
 }
 
+SLOT_SCREEN_GUARDRAILS: Mapping[str, tuple[ScreenMetric, ...]] = {
+    "minutes": (("components", "log_60"),),
+}
+"""Metrics a slot's default screen must not clearly worsen (B2b).
+
+``minutes_isotonic_ab`` passed on ``components/brier_60`` while ``log_60`` got
+clearly worse (sharper but miscalibrated tails), so the minutes screen also
+guards ``components/log_60``. A declared ``screen_metric`` carries none.
+"""
+
 SCREEN_TIE_ABS = 1e-12
 """Largest |control − treatment| on the screen metric still read as a tie."""
 
@@ -203,6 +214,85 @@ def screen_candidates_for(slots: Collection[str]) -> tuple[ScreenMetric, ...]:
         (slot,) = tuple(slots)
         return SLOT_SCREEN_CANDIDATES.get(slot, PLAYER_RMSE_SCREEN)
     return PLAYER_RMSE_SCREEN
+
+
+def screen_guardrails_for(
+    candidates: Sequence[ScreenMetric] | None,
+) -> tuple[ScreenMetric, ...]:
+    """Return the guardrails of the slot default screen ``candidates`` is.
+
+    Args:
+        candidates: Default screen candidates (``screen_candidates_for``), or
+            ``None``.
+
+    Returns:
+        ``SLOT_SCREEN_GUARDRAILS`` of the slot whose ``SLOT_SCREEN_CANDIDATES``
+        equal ``candidates``; empty otherwise.
+    """
+    if candidates is None:
+        return ()
+    for slot, guards in SLOT_SCREEN_GUARDRAILS.items():
+        if tuple(candidates) == SLOT_SCREEN_CANDIDATES[slot]:
+            return guards
+    return ()
+
+
+def apply_screen_guardrails(
+    screen: pl.DataFrame,
+    by_gw: pl.DataFrame | None,
+    guardrails: Sequence[ScreenMetric],
+    *,
+    max_worsening: float,
+    control_arm: str = CONTROL_ARM,
+) -> pl.DataFrame:
+    """Stop stage-1 survivors that clearly worsen a guardrail metric.
+
+    For each survivor and guardrail loss, ``d_t = control - treatment`` per GW
+    (as for the screen metric) goes through ``eval_gate.guardrail_outcome``.
+    A ``fail`` (non-inferiority interval entirely below ``-max_worsening``)
+    stops the arm at stage 1 with ``stop_reason`` ``stage1_guardrail``; an
+    unresolved guardrail (or no per-GW rows) lets it through to stage 2.
+
+    Args:
+        screen: ``TwoStageScreenSchema`` rows.
+        by_gw: ``ArmMetricsByGwSchema`` rows, or ``None``.
+        guardrails: ``(stage, metric)`` losses (``screen_guardrails_for``).
+        max_worsening: Tolerated worsening (``loop.stage1_guardrail_max_worsening``).
+        control_arm: Control arm label.
+
+    Returns:
+        ``screen`` with failing survivors deselected (``TwoStageScreenSchema``).
+    """
+    survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
+    failed: set[str] = set()
+    for stage, metric in guardrails if survivors else ():
+        series = _paired_series_by_arm(
+            by_gw, stage=stage, metric=metric, arms=survivors, control=control_arm
+        )
+        for arm in survivors:
+            outcome = guardrail_outcome(metric, max_worsening, series[arm])
+            if outcome.status == "fail":
+                logger.warning(
+                    "stage 1: %s worsens guardrail %s/%s beyond %g; stopped",
+                    arm,
+                    stage,
+                    metric,
+                    max_worsening,
+                )
+                failed.add(arm)
+    if not failed:
+        return screen
+    hit = pl.col("arm").is_in(sorted(failed))
+    guarded = screen.with_columns(
+        pl.when(hit).then(pl.lit("stage1")).otherwise("stop_stage").alias("stop_stage"),
+        pl.when(hit)
+        .then(pl.lit("stage1_guardrail"))
+        .otherwise("stop_reason")
+        .alias("stop_reason"),
+        (pl.col("stage1_pass") & ~hit).alias("stage1_pass"),
+        (pl.col("stage2_selected") & ~hit).alias("stage2_selected"),
+    )
+    return require_dataframe(TwoStageScreenSchema.validate(guarded))
 
 
 def screen_stop_reason(
@@ -1078,7 +1168,9 @@ def decide_and_summarise(
 
     By default stage 2 simulates the control and stage-1 survivors with a
     ``DecisionSeriesProducer`` (#494); the holdout season is played only for
-    the selected arm. Writes ``paired.parquet`` (when arms were scored),
+    the selected arm. An EvalSpec ``gate:`` frozen at submit is decided by
+    that gate on the producer's prediction-metric series instead (B2b).
+    Writes ``paired.parquet`` (when arms were scored),
     ``verdict.json``, ``per_unit.parquet`` (every simulated decision row, once,
     after the decision) and ``summary.md``. Without arm models (or without
     decision rows) the verdict is ``inconclusive`` with the early-stop reason;
@@ -1140,6 +1232,7 @@ def decide_and_summarise(
         chosen,
         loop=loop,
         stage1_stop_reason=result.screen_stop_reason,
+        gate_scorer=producer,
     )
     if producer is not None:
         hits = sum(producer.cache_stats.hits.values())
@@ -1214,7 +1307,8 @@ def _screen_from_metrics(
     screen_metric: ScreenMetric | None = None,
     candidates: Sequence[ScreenMetric] | None = None,
 ) -> pl.DataFrame:
-    min_gws = load_loop_config().stage1_min_gws
+    loop = load_loop_config()
+    min_gws = loop.stage1_min_gws
     scores = stage1_scores_from_arm_metrics(
         arm_metrics,
         by_gw,
@@ -1229,8 +1323,12 @@ def _screen_from_metrics(
             min_gws,
             short,
         )
-    return require_dataframe(
+    screen = require_dataframe(
         run_two_stage_screen(scores, config=ScreeningConfig(), stage2_scores=None)
+    )
+    guards = () if screen_metric is not None else screen_guardrails_for(candidates)
+    return apply_screen_guardrails(
+        screen, by_gw, guards, max_worsening=loop.stage1_guardrail_max_worsening
     )
 
 
@@ -1317,15 +1415,18 @@ __all__ = [
     "PLAYER_RMSE_SCREEN",
     "SCREEN_TIE_ABS",
     "SLOT_SCREEN_CANDIDATES",
+    "SLOT_SCREEN_GUARDRAILS",
     "TOP_LEVEL",
     "ExpRunResult",
     "ScreenMetric",
+    "apply_screen_guardrails",
     "changed_slots",
     "decide_and_summarise",
     "eval_window_label",
     "execute_compare_stage1",
     "run_experiment",
     "screen_candidates_for",
+    "screen_guardrails_for",
     "screen_stop_reason",
     "stage1_component_slot",
     "stage1_inert_check",

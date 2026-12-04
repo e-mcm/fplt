@@ -413,3 +413,126 @@ def test_publish_twice_does_not_re_emit_intermediate_rows(
     updates = bucket.root / runner.REGISTER_UPDATES_KEY
     statuses = [json.loads(x)["status"] for x in updates.read_text().splitlines()]
     assert statuses == ["queued", "running", "keep", "keep"]
+
+
+_REPO = Path(__file__).resolve().parents[2]
+_PROPOSAL = _REPO / "configs/experiments/proposals/2026-27-gw13-dc-twoscale.yaml"
+_EVAL = "example_config_dc_v1_vs_v2"
+
+
+def test_seed_idea_entry_from_proposal_file() -> None:
+    seed = runner.seed_idea_entry(str(_PROPOSAL))
+    assert seed is not None
+    assert seed.idea_id == "2026-27-gw13-dc-twoscale"
+    assert seed.status == "proposed"
+    assert seed.spec == str(_PROPOSAL)
+    assert seed.base == "production"
+    assert seed.gap_ids == ["minutes.calibration.def.price_lt_5"]
+    assert seed.hypothesis.startswith("Fitting home advantage and rho")
+
+
+@pytest.mark.parametrize(
+    "ref", [_EVAL, str(_REPO / "configs" / "evals" / f"{_EVAL}.yaml")]
+)
+def test_seed_idea_entry_from_evalspec_stem_or_path(ref: str) -> None:
+    seed = runner.seed_idea_entry(ref)
+    assert seed is not None
+    assert seed.idea_id == _EVAL
+    assert seed.spec == ref
+    assert seed.base == "dc_layered_v1"
+    assert seed.gap_ids == []
+    assert seed.hypothesis.startswith("Scaffold only: does dc_layered_v2")
+
+
+def test_seed_idea_entry_unknown_or_unreadable(tmp_path: Path) -> None:
+    assert runner.seed_idea_entry("no-such-spec") is None
+    junk = tmp_path / "junk.yaml"
+    junk.write_text("hypothesis: [unclosed\n", encoding="utf-8")
+    assert runner.seed_idea_entry(str(junk)) is None
+    other = tmp_path / "other.yaml"
+    other.write_text("just: a mapping\n", encoding="utf-8")
+    assert runner.seed_idea_entry(str(other)) is None
+
+
+def test_register_update_row_seeds_entry_when_unregistered(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    reg = _register(tmp_path)
+    with caplog.at_level("WARNING"):
+        row = runner.register_update_row(_EVAL, "exp_1", "keep", _TS, register_path=reg)
+    assert "no idea-register entry" not in caplog.text
+    assert row is not None
+    assert row["idea_id"] == _EVAL
+    assert row["status"] == "keep"
+    assert row["entry"]["idea_id"] == _EVAL
+    assert row["entry"]["base"] == "dc_layered_v1"
+    rows = runner.lifecycle_rows(row, "proposed")
+    assert [r["status"] for r in rows] == ["queued", "running", "keep"]
+    assert all(r["entry"] == row["entry"] for r in rows)
+
+
+def test_publish_unregistered_evalspec_seeds_register_via_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    bucket = _FakeBucket(tmp_path / "lab")
+    bucket.install(monkeypatch)
+    _seed_experiment(data, overall="revert", run_id=None)
+    reg = _register(tmp_path)
+    runner.publish_experiment(
+        data,
+        "exp_1",
+        spec=_EVAL,
+        minutes=1.0,
+        lab=_lab(),
+        now=_TS,
+        register_path=reg,
+    )
+    assert runner.REGISTER_UPDATES_KEY in bucket.writes
+    updates = bucket.root / runner.REGISTER_UPDATES_KEY
+    result = sync_register(updates, reg)
+    assert result.rejected == []
+    assert result.seeded == [_EVAL]
+    ideas = {i.idea_id: i for i in load_idea_register(reg).ideas}
+    assert ideas[_EVAL].status == "revert"
+    assert ideas[_EVAL].experiment_id == "exp_1"
+    assert ideas["idea-1"].status == "running"
+
+
+def test_pull_status_mirrors_lab_and_refuses_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket = _FakeBucket(tmp_path / "lab")
+    bucket.install(monkeypatch)
+    empty = runner.pull_status(tmp_path / "d1", _lab())
+    assert empty == tmp_path / "d1" / runner.STATUS_PREFIX
+    assert empty.is_dir()
+    assert list(empty.iterdir()) == []
+    src = bucket.root / runner.REGISTER_UPDATES_KEY
+    src.parent.mkdir(parents=True)
+    src.write_text('{"x": 1}\n', encoding="utf-8")
+    pulled = runner.pull_status(tmp_path / "d2", _lab())
+    assert (tmp_path / "d2" / runner.REGISTER_UPDATES_KEY).read_text() == '{"x": 1}\n'
+    assert pulled.is_dir()
+    assert bucket.writes == []
+    data_remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    with pytest.raises(ValueError, match="lab bucket"):
+        runner.pull_status(tmp_path / "d3", data_remote)
+
+
+def test_seed_idea_entry_invalid_evalspec_is_none(
+    tmp_path: Path,
+) -> None:
+    text = (_REPO / "configs" / "evals" / f"{_EVAL}.yaml").read_text("utf-8")
+    blank = tmp_path / f"{_EVAL}.yaml"
+    blank.write_text(
+        text.replace(
+            'question: "Scaffold only: does dc_layered_v2 differ from v1 on xPts? '
+            '(multi-lever)"',
+            'question: " "',
+        ),
+        encoding="utf-8",
+    )
+    assert 'question: " "' in blank.read_text("utf-8")
+    # EvalSpec rejects a blank question, so no seed (and no crash).
+    assert runner.seed_idea_entry(str(blank)) is None

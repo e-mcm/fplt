@@ -517,6 +517,7 @@ _SCHEDULED_WITHOUT_HEARTBEAT = frozenset(
         "codeql.yml",  # #309 weekly CodeQL
         "dependency-audit.yml",  # #309 weekly osv-scanner SARIF
         "experiment-proposals.yml",  # #442 cheap issue opener; no HC ping yet
+        "experiment-register-sync.yml",  # B4 daily register PR; no HC ping
     }
 )
 

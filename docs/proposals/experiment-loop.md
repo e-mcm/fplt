@@ -93,7 +93,7 @@ Either of:
 A spec is runnable only once it's on `main` (the proposal PR is merged), so every run is traceable to reviewed config.
 
 ### 4.2 Auto-run (opt-in, off by default)
-With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-only**, validate cleanly and fit the **weekly budget** (`budget_gha_minutes_per_week`, default 360) are dispatched automatically after merge. Everything else waits for a manual run. The budget is checked against `status/experiments/budget.json` (the sum of recorded runtimes in the current ISO week).
+With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-only**, validate cleanly and fit the **weekly budget** (`budget_gha_minutes_per_week`, default 360) are dispatched automatically after merge. Everything else waits for a manual run. The budget is checked against `status/experiments/budget.json` (the sum of recorded runtimes in the current ISO week). **Built (model review B4):** `.github/workflows/experiment-autorun.yml` runs on pushes to `main` that touch `configs/experiments/proposals/**`. It lists the proposals the push added, asks `fplt loop auto-run` (`fplt.loop.auto_run.plan_auto_runs`) which to dispatch, and runs `gh workflow run experiment.yml -f spec=<path> -f ref=<merge sha>` for each `dispatch=` line. `plan_auto_runs` dispatches nothing while `auto_run` is false, re-validates each proposal (brief rule off, as in CI), and spends `est_cost_minutes` in sorted order against the week's remaining budget, read-only from `fplt-lab`. Runs dispatched but not yet published are not in the ledger yet, so a batch can overrun by the runs in flight; `concurrency: experiments` still runs them one at a time.
 
 ## 5. Runner
 
@@ -106,6 +106,7 @@ With `configs/loop.yaml` `auto_run: true`, merged proposals that are **config-on
    - the holdout re-test for the selected arm only.
 4. Write the experiment manifest, measure tables, `verdict.json` and `summary.md` to **`fplt-lab`** `experiments/exp=<id>/`, and the runs to `fplt-lab/runs/`.
 5. Update the idea register status via a bot PR (or a `status/experiments/register_updates.jsonl` that the next proposal PR folds in, if bot PRs aren't wanted), update the budget ledger, and send ntfy: "exp minutes-blend: KEEP (+0.8 RPS skill, CI [0.3, 1.2]); stage 2 squad points +4.1 [−2, 10]".
+   *Built (B4 step 4):* `fplt exp publish` appends the jsonl rows, and the daily `experiment-register-sync.yml` runs `fplt loop ideas sync --pull` and opens the register bot PR for a human to merge. A spec with no register entry (an EvalSpec, say) is seeded from the spec instead of being skipped.
 
 `summary.md` is generated from the results (template: hypothesis → evidence → arms → stage results → verdict → caveats). A later option is an agent-written commentary appended below it, clearly marked.
 
@@ -126,6 +127,8 @@ All panels use the existing renderer registry and measure-table shapes. There's 
 ## 8. Approve → challenger (optional, last)
 
 On a `keep` verdict, an **Approve as challenger** button opens a PR that sets the challenger shadow line (#391's slot) in `configs/ops/production.yaml` to the winning `PipelineSpec`, citing the experiment id. CI's governance check verifies the verdict. Promotion to **primary** stays a separate owner PR after N live weeks (`loop.promotion_min_weeks`, default 6) of non-negative paired difference vs the primary, with chips and ex-chips (#392).
+
+*Built (B4 step 5), narrower than above:* the automatic PR only mints the kept patched arm (`fplt spec mint`: the ModelSpec file plus one lock line). It does not edit `configs/ops/production.yaml`, because promotion stays human-approved; the PR body carries the challenger line and the `promote-eval-run:` marker for the human to add.
 
 ## 9. Guardrails
 

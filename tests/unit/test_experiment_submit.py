@@ -121,6 +121,39 @@ def test_batch_deduplicates_shared_control(tmp_path: Path) -> None:
         assert experiment_status(tmp_path / "data", exp_id).status == "running"
 
 
+def test_batch_freezes_the_pre_registered_gate(tmp_path: Path) -> None:
+    """B2b: stage 2 reads ``gates["gate"]``; specs without one freeze no key."""
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    path = _write_eval(
+        evals, name="gated", control="rolling_mean_v1", treatment="lgbm_direct_v1"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["gate"] = {"metric": "rmse", "min_effect": 0.01}
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    _write_eval(
+        evals, name="plain", control="rolling_mean_v1", treatment="dc_layered_v1"
+    )
+    result = submit_batch(
+        tmp_path / "data",
+        [load_eval_ref(n, evals_dir=evals) for n in ("gated", "plain")],
+        batch_label="nightly",
+        code_sha="abc1234",
+        lockfile_hash="b" * 64,
+        build_id=None,
+        submitted_at=_TS,
+        host="test",
+        submitted_by="test",
+    )
+    gated, plain = (
+        load_experiment_manifest(tmp_path / "data", e) for e in result.experiment_ids
+    )
+    assert gated.gates["gate"]["metric"] == "rmse"
+    assert gated.gates["gate"]["min_effect"] == 0.01
+    assert gated.gates["min_coverage"] == 0.5
+    assert "gate" not in plain.gates
+
+
 def test_submit_comparison_pins_build_and_no_gates(tmp_path: Path) -> None:
     result = submit_comparison(
         tmp_path,

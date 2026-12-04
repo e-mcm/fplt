@@ -10,7 +10,10 @@ max_proposals: 3
 # Weekly GHA minutes budget for auto-run / runner (PR 7 / 12).
 budget_gha_minutes_per_week: 360
 
-# Auto-dispatch merged config-only proposals (PR 12). Off by default.
+# Auto-dispatch merged config-only proposals (PR 12 / model review B4). Off by
+# default. When true, experiment-autorun.yml dispatches experiment.yml for each
+# proposal a push to main adds that still validates and fits the weekly budget
+# (`fplt loop auto-run`). Flip only in a reviewed PR.
 auto_run: false
 
 # Live weeks of non-negative paired diff before primary promotion (PR 13).
@@ -33,6 +36,13 @@ stage1_n_sims: 2000
 # shorter per-GW series is not meaningful; shorter arms stop at stage 1 with
 # stop_reason "stage1_insufficient_gws" instead of a silent NaN p).
 stage1_min_gws: 8
+
+# Stage-1 screen guardrails (B2b). A default slot screen can carry guardrail
+# metrics (minutes: components/log_60 next to components/brier_60). A survivor
+# whose guardrail clearly worsens by more than this (non-inferiority interval
+# entirely below -tolerance, metric units) stops at stage 1 with stop_reason
+# "stage1_guardrail". Unresolved guardrails pass to stage 2.
+stage1_guardrail_max_worsening: 0.001
 
 # Inert-lever abort (model review B1). Before any statistics, promote-eval and
 # `fplt exp run` compare control vs treatment predictions; rows identical within

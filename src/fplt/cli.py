@@ -1782,6 +1782,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.loop.ideas_cli import register_ideas_parser
 
     register_ideas_parser(loop_sub, log_flags)
+    from fplt.loop.auto_run_cli import register_auto_run_parser
+
+    register_auto_run_parser(loop_sub, log_flags)
     data = sub.add_parser(
         "data",
         parents=[log_flags],
@@ -2616,6 +2619,11 @@ def _loop(args: argparse.Namespace) -> None:
         from fplt.loop.ideas_cli import run_ideas_cli
 
         run_ideas_cli(args)
+        return
+    if command == "auto-run":
+        from fplt.loop.auto_run_cli import run_auto_run_cli
+
+        run_auto_run_cli(args)
         return
     raise SystemExit(_not_implemented(f"loop {command}"))
 

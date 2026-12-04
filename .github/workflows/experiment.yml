@@ -36,6 +36,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment: r2
+    outputs:
+      experiment_id: ${{ steps.run.outputs.experiment_id }}
+      mint_name: ${{ steps.keep.outputs.mint_name }}
     steps:
       - name: Record job start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -146,6 +149,21 @@ jobs:
           minutes="$(( ($(date +%s) - JOB_STARTED_AT + 59) / 60 ))"
           uv run fplt exp publish "$EXPERIMENT_ID" --spec "$SPEC" --minutes "$minutes" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
 
+      # B4 step 5: a keep on a patched treatment arm hands its mint name to the
+      # challenger job. A planning error never fails a finished experiment.
+      - name: Plan challenger mint (keep on a patched arm only)
+        id: keep
+        continue-on-error: true
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          SPEC: ${{ inputs.spec }}
+          EXPERIMENT_ID: ${{ steps.run.outputs.experiment_id }}
+        run: |
+          set -euo pipefail
+          uv run fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID" | tee "$RUNNER_TEMP/keep.out"
+          name="$(sed -n 's/^mint=//p' "$RUNNER_TEMP/keep.out")"
+          echo "mint_name=${name}" >> "$GITHUB_OUTPUT"
+
       # Summary + ::error annotations from timing artifacts and the tee'd console
       # (fplt.automation.ci_report). Never fails the job.
       - name: Job report
@@ -159,6 +177,87 @@ jobs:
           uv run --no-sync python -m fplt.automation.ci_report
           --workflow experiment --console-log "$RUNNER_TEMP/console.log"
           --timeout-minutes 360
+
+  # B4 step 5: mint the kept arm (`fplt spec mint`: one ModelSpec file plus one
+  # new lock line) and open a PR for a human to approve. Never edits ops
+  # config; installing the challenger line stays a human edit in that PR.
+  challenger:
+    needs: run
+    if: needs.run.outputs.mint_name != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write  # dispatch ci.yml on the challenger branch
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: Mint the kept arm
+        env:
+          SPEC: ${{ inputs.spec }}
+          NAME: ${{ needs.run.outputs.mint_name }}
+          EXPERIMENT_ID: ${{ needs.run.outputs.experiment_id }}
+        run: |
+          set -euo pipefail
+          uv run fplt spec mint "$SPEC" --name "$NAME"
+          uv run fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID" \
+            --verdict keep --body-out "$RUNNER_TEMP/body.md" | tee "$RUNNER_TEMP/plan.out"
+
+      # The commit goes through the contents API on a new branch, so the
+      # checkout never holds a write token (zizmor artipacked).
+      - name: Open the challenger PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.run.outputs.mint_name }}
+        run: |
+          set -euo pipefail
+          branch="$(sed -n 's/^branch=//p' "$RUNNER_TEMP/plan.out")"
+          title="$(sed -n 's/^title=//p' "$RUNNER_TEMP/plan.out")"
+          test -n "$branch"
+          test -n "$title"
+          spec_file="configs/models/${NAME}.yaml"
+          lock="configs/models/registry.lock.yaml"
+          # Only the minted spec and the lock may change.
+          git status --porcelain
+          unexpected="$(git status --porcelain | awk '{print $2}' | grep -vxF -e "$spec_file" -e "$lock" || true)"
+          if [ -n "$unexpected" ]; then
+            echo "::error::mint changed unexpected files: ${unexpected}"
+            exit 1
+          fi
+          test -f "$spec_file"
+          base_sha="$(git rev-parse HEAD)"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/heads/${branch}" -f sha="$base_sha" > /dev/null
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${spec_file}" \
+            -f message="Mint ${NAME} from a keep experiment" \
+            -f content="$(base64 -w0 "$spec_file")" \
+            -f branch="$branch" > /dev/null
+          lock_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${lock}?ref=${base_sha}" --jq .sha)"
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${lock}" \
+            -f message="Pin ${NAME} in the registry lock" \
+            -f content="$(base64 -w0 "$lock")" \
+            -f sha="$lock_sha" -f branch="$branch" > /dev/null
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f title="$title" -f head="$branch" -f base=main \
+            -F body=@"$RUNNER_TEMP/body.md" --jq .html_url; then
+            echo "::warning::could not open the PR (Actions may not create PRs here); branch ${branch} holds the mint"
+          fi
+          # A GITHUB_TOKEN PR starts no pull_request run; workflow_dispatch is
+          # the one event that token may trigger, so dispatch CI on the branch.
+          if ! gh workflow run ci.yml --ref "$branch"; then
+            echo "::warning::could not dispatch ci.yml on ${branch}; run it by hand"
+          fi
 
   alerts:
     needs: run

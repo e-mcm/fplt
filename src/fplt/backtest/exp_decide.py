@@ -5,6 +5,11 @@ decision engine picks the best arm on selection windows, and only that arm is
 re-tested on the holdout season (each touch is logged per season). Writes
 ``paired.parquet`` and ``verdict.json`` under
 ``experiments/exp=<id>/results/``.
+
+An EvalSpec with a pre-registered ``gate:`` (frozen into the manifest gates at
+submit) is decided by that gate instead (B2b): ``decide_gate`` on each
+survivor's paired prediction-metric series, the best ``keep`` arm is selected,
+and the same gate is re-applied on the holdout.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import polars as pl
 
@@ -31,6 +36,7 @@ from fplt.backtest.decision_engine import (
     select_arm,
     standing_holdout_season,
 )
+from fplt.backtest.eval_gate import EvalGateSpec, GateDecision, decide_gate
 from fplt.backtest.two_stage_screening import (
     STAGE2_MEASURE_STAGES,
     scores_from_paired_series,
@@ -60,6 +66,9 @@ DEFAULT_DECISION = DecisionSpec(
     primary=PrimaryMetric(stage="season", metric="season_points", window="holdout"),
 )
 _LABELS = {"pass": "keep", "fail": "revert"}
+_GATE_LABELS = {"keep": "keep", "drop": "revert", "inconclusive": "inconclusive"}
+GATE_SOURCE = "gate"
+"""``ExpDecision.decision_source`` when the frozen EvalSpec gate decided."""
 
 
 class DecisionScorer(Protocol):
@@ -72,6 +81,28 @@ class DecisionScorer(Protocol):
     def holdout_series(self, arm: str) -> list[float]:
         """Return the holdout-window series for one arm (empty when absent)."""
         ...
+
+
+class GateScorer(Protocol):
+    """Source of oriented paired per-GW gate-metric series (positive ⇒ better)."""
+
+    def selection_gate_series(
+        self, arms: Sequence[str], metrics: Sequence[str]
+    ) -> Mapping[str, Mapping[str, list[float]]]:
+        """Return metric → selection-window series per arm (missing omitted)."""
+        ...
+
+    def holdout_gate_series(
+        self, arm: str, metrics: Sequence[str]
+    ) -> Mapping[str, list[float]]:
+        """Return metric → holdout series for one arm (empty when absent)."""
+        ...
+
+
+def frozen_eval_gate(manifest: ExperimentManifest) -> EvalGateSpec | None:
+    """Return the EvalSpec ``gate:`` frozen at submit (``gates["gate"]``), or None."""
+    raw = frozen_gates(manifest).get("gate")
+    return None if raw is None else EvalGateSpec.model_validate(raw)
 
 
 @dataclass(frozen=True)
@@ -137,6 +168,23 @@ def record_holdout_touch(data_dir: Path, season: str, experiment_id: str) -> int
     return holdout_touch_count(data_dir, season)
 
 
+def all_arms_untested(screen: pl.DataFrame) -> bool:
+    """Return whether stage 1 tested no treatment arm (all too short).
+
+    True when the screen has at least one non-control row and every one of
+    them stopped with ``stage1_insufficient_gws``. Such a stage 1 is no
+    evidence against the lever, so the verdict is ``inconclusive``, never
+    ``revert``.
+
+    Args:
+        screen: ``TwoStageScreenSchema`` rows.
+    """
+    treated = screen.filter(pl.col("stop_reason") != "control")
+    if treated.is_empty():
+        return False
+    return bool((treated["stop_reason"] == "stage1_insufficient_gws").all())
+
+
 def decide_experiment(
     data_dir: Path,
     experiment_id: str,
@@ -146,6 +194,7 @@ def decide_experiment(
     loop: LoopConfig | None = None,
     computed_at: datetime | None = None,
     stage1_stop_reason: str | None = None,
+    gate_scorer: GateScorer | None = None,
 ) -> ExpDecision:
     """Run stage 2 + holdout for survivors and write the verdict artefacts.
 
@@ -163,6 +212,9 @@ def decide_experiment(
         stage1_stop_reason: Stage 1 could not judge the lever (the screen
             metric tied or cannot see the changed slot): stop ``inconclusive``
             at stage 1 with this reason, never ``revert``.
+        gate_scorer: Prediction-metric series for a frozen EvalSpec ``gate:``;
+            with a frozen gate but no scorer the verdict is ``inconclusive``
+            (never ``DEFAULT_DECISION``).
 
     Returns:
         ``ExpDecision``; ``verdict.json`` and (when arms were scored)
@@ -171,13 +223,25 @@ def decide_experiment(
     cfg = loop if loop is not None else load_loop_config()
     manifest = load_experiment_manifest(data_dir, experiment_id)
     decision, source = _decision_for(manifest)
+    gate = frozen_eval_gate(manifest)
+    if gate is not None:
+        source = GATE_SOURCE
     season = holdout_season_for(manifest.windows)
     ctx = _Ctx(data_dir, experiment_id, manifest, source, season, computed_at, cfg)
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
     survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
     if not survivors:
+        if all_arms_untested(screen):
+            reason = (
+                f"every treatment arm has fewer than loop.stage1_min_gws "
+                f"({cfg.stage1_min_gws}) paired GWs (stage1_insufficient_gws): "
+                "stage 1 could not test the lever"
+            )
+            return _finish(ctx, "inconclusive", "stage1", reason)
         return _finish(ctx, "revert", "stage1", "no stage-1 survivors")
+    if gate is not None:
+        return _decide_gated(ctx, survivors, gate, gate_scorer)
     series = scorer.selection_series(survivors)
     if not series:
         reason = "no decision series for stage-1 survivors"
@@ -235,6 +299,66 @@ def decide_experiment(
     return fin(label, "holdout", reason, holdout=final.primary, touches=touches)
 
 
+def _decide_gated(
+    ctx: _Ctx,
+    survivors: Sequence[str],
+    gate: EvalGateSpec,
+    scorer: GateScorer | None,
+) -> ExpDecision:
+    """Decide survivors with the frozen gate; re-test the best ``keep`` arm."""
+    if scorer is None:
+        reason = "pre-registered gate needs prediction series; none available"
+        return _finish(ctx, "inconclusive", "stage2", reason)
+    metrics = gate.metrics()
+    series = scorer.selection_gate_series(survivors, metrics)
+    if not series:
+        return _finish(ctx, "inconclusive", "stage2", "no gate series for survivors")
+    decided = {
+        arm: _apply_gate(gate, s, ctx.loop.stage1_min_gws) for arm, s in series.items()
+    }
+    rows = [_gate_row("selection", arm, d) for arm, d in decided.items()]
+    kept = {arm: d for arm, d in decided.items() if d.verdict == "keep"}
+    if not kept:
+        drops = all(d.verdict == "drop" for d in decided.values())
+        why = "; ".join(f"{arm}: {d.reason}" for arm, d in sorted(decided.items()))
+        label = "revert" if drops else "inconclusive"
+        return _finish(ctx, label, "stage2", f"gate on selection: {why}", gates=rows)
+    selected = max(sorted(kept), key=lambda arm: kept[arm].mean or 0.0)
+    overlap = holdout_overlap_reason(ctx.manifest.windows, ctx.season)
+    if overlap is not None:
+        return _finish(ctx, "inconclusive", "stage2", overlap, selected, gates=rows)
+    held = scorer.holdout_gate_series(selected, metrics)
+    if not held.get(gate.metric):
+        reason = (
+            f"gate keep on selection for {selected}; holdout {ctx.season} "
+            "not played (no holdout series)"
+        )
+        return _finish(ctx, "inconclusive", "holdout", reason, selected, gates=rows)
+    touches = record_holdout_touch(ctx.data_dir, ctx.season, ctx.experiment_id)
+    final = _apply_gate(gate, held, ctx.loop.stage1_min_gws)
+    rows.append(_gate_row("holdout", selected, final))
+    reason = f"gate on holdout {ctx.season} re-test of {selected}: {final.reason}"
+    label = _GATE_LABELS[final.verdict]
+    return _finish(ctx, label, "holdout", reason, selected, gates=rows, touches=touches)
+
+
+def _apply_gate(
+    gate: EvalGateSpec, series: Mapping[str, Sequence[float]], min_gws: int
+) -> GateDecision:
+    guardrails = {g.metric: series.get(g.metric, ()) for g in gate.guardrails}
+    return decide_gate(gate, series.get(gate.metric, ()), guardrails, min_gws=min_gws)
+
+
+def _gate_row(window: str, arm: str, decision: GateDecision) -> dict[str, Any]:
+    """One ``verdict.json`` gate entry (``stage`` / ``status`` / ``reason`` first)."""
+    return {
+        "stage": f"gate:{window}",
+        "arm": arm,
+        "status": decision.verdict,
+        **decision.to_dict(),
+    }
+
+
 @dataclass(frozen=True)
 class _Ctx:
     data_dir: Path
@@ -256,8 +380,12 @@ def _finish(
     *,
     holdout: TestResult | None = None,
     touches: int | None = None,
+    gates: Sequence[Mapping[str, Any]] = (),
 ) -> ExpDecision:
-    """Write paired / verdict / summary artefacts and return the outcome."""
+    """Write paired / verdict / summary artefacts and return the outcome.
+
+    ``gates`` (frozen EvalSpec gate readouts) replace the verdict's ``gates``.
+    """
     selection = selection or {}
     count = holdout_touch_count(ctx.data_dir, ctx.season)
     if touches is not None and count > ctx.loop.max_holdout_touches:
@@ -290,6 +418,8 @@ def _finish(
             "reason": reason,
         },
     )
+    if gates:
+        verdict = verdict.model_copy(update={"gates": [dict(g) for g in gates]})
     outcome = ExpDecision(
         verdict, label, selected, stopped, reason, count, ctx.source, selection, holdout
     )
@@ -393,10 +523,14 @@ def _paired_rows(
 
 __all__ = [
     "DEFAULT_DECISION",
+    "GATE_SOURCE",
     "DecisionScorer",
     "ExpDecision",
+    "GateScorer",
     "PerUnitDecisionScorer",
+    "all_arms_untested",
     "decide_experiment",
+    "frozen_eval_gate",
     "holdout_overlap_reason",
     "holdout_season_for",
     "holdout_touch_count",
