@@ -21,6 +21,7 @@ Standalone capture / bootstrap helpers. Prefer **`make …`** or **`uv run fplt 
 | `check_workflow_security_lints.py` | Run pinned `actionlint` + `zizmor` (fail on medium+) (#309) | `make check` / CI lint |
 | `check_osv_scanner_gate.py` | Assert osv-scanner still detects the known-vulnerable fixture (#309) | `dependency-audit` workflow |
 | `secret_rotation_reminders.py` | List due secret-rotation reminder issues (ops-11) | `.github/workflows/secret-rotation-reminder.yml` |
+| `migrate_registers.py` | One-off: merge the v1 results registry and idea register into the one experiment register (B2c) | manual (already applied) |
 
 ## Invariants
 
