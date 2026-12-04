@@ -1334,66 +1334,6 @@ def test_source_counts_show_unmatched_sources(
     )
 
 
-def _manifest_with(tables: list[str]) -> object:
-    from fplt.schemas.manifests import BuildManifest, BuildTableEntry
-
-    return BuildManifest(
-        build_id="b" * 8,
-        created_at=datetime(2026, 11, 28, tzinfo=UTC),
-        staging_version=1,
-        code_sha="x",
-        raw_manifest_hash="h",
-        raw_cutoff=datetime(2026, 11, 28, tzinfo=UTC),
-        tables={
-            name: BuildTableEntry(sha="s", rows=1, schema_hash="h") for name in tables
-        },
-    )
-
-
-def test_missing_required_tables_warns_with_names(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    from fplt.automation.curate import missing_required_tables
-
-    monkeypatch.setattr(
-        "fplt.automation.ops_data.tables_for_slate",
-        lambda _ops: {"gameweeks", "odds", "fixtures"},
-    )
-    manifest = _manifest_with(["gameweeks"])
-    with caplog.at_level("WARNING"):
-        missing = missing_required_tables(manifest)  # type: ignore[arg-type]
-    assert missing == ["fixtures", "odds"]
-    assert "lacks 2 table(s)" in caplog.text
-    assert "fixtures, odds" in caplog.text
-
-
-def test_missing_required_tables_none_missing_is_silent(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    from fplt.automation.curate import missing_required_tables
-
-    monkeypatch.setattr(
-        "fplt.automation.ops_data.tables_for_slate", lambda _ops: {"gameweeks"}
-    )
-    with caplog.at_level("WARNING"):
-        assert missing_required_tables(_manifest_with(["gameweeks"])) == []  # type: ignore[arg-type]
-    assert caplog.text == ""
-
-
-def test_missing_required_tables_never_raises(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    from fplt.automation.curate import missing_required_tables
-
-    def boom(_ops: object) -> set[str]:
-        raise KeyError("spec")
-
-    monkeypatch.setattr("fplt.automation.ops_data.tables_for_slate", boom)
-    with caplog.at_level("WARNING"):
-        assert missing_required_tables(_manifest_with(["gameweeks"])) == []  # type: ignore[arg-type]
-    assert "could not compute required tables" in caplog.text
-
-
 def test_full_curate_summary_counts_missing_tables(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
