@@ -62,6 +62,12 @@ _REGISTERED = (
 )
 
 
+_NATIVE_RATE_SHAPES = (
+    "mc_backend=native does not yet support involvement rate uncertainty "
+    "(per-sim Gamma weights, A3b); use mc_backend=python"
+)
+
+
 @register_model("dc_layered")
 class CompositePredictor:
     """Dixon-Coles, minutes, involvement, and other points, combined by simulation.
@@ -135,6 +141,8 @@ class CompositePredictor:
         self._minutes = _build(spec, "minutes")
         self._involvement = _build(spec, "involvement")
         self._other = _build(spec, "other")
+        if backend == "native" and hasattr(self._involvement, "rate_shapes"):
+            raise NotImplementedError(_NATIVE_RATE_SHAPES)
         self._fitted = False
 
     def fit(
@@ -387,6 +395,7 @@ def _fixture_summary(
         match_other=drawn.match_other,
         p_penalty=model._p_penalty,
         penalty_taker=drawn.penalty_taker,
+        rate_shapes=drawn.rate_shapes,
     )
     return drawn.players.with_columns(
         pl.Series("xpts", result.points.mean(axis=1)),
@@ -453,6 +462,7 @@ class _FixtureDraw:
     rng: np.random.Generator
     match_other: Any
     penalty_taker: np.ndarray
+    rate_shapes: tuple[np.ndarray, np.ndarray] | None
 
 
 def _draw_fixture_inputs(
@@ -509,6 +519,28 @@ def _draw_fixture_inputs(
             [int(key) in model._penalty_taker_keys for key in player_keys],
             dtype=bool,
         ),
+        rate_shapes=_rate_shapes(model._involvement, asked, player_keys),
+    )
+
+
+def _rate_shapes(
+    involvement: Any, asked: pl.DataFrame, player_keys: list[int]
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Goal / assist Gamma shapes aligned with ``player_keys`` (A3b).
+
+    Duck-typed like ``own_goal_weight``: involvement components without a
+    ``rate_shapes`` method keep fixed weights (``None``).
+    """
+    shaper = getattr(involvement, "rate_shapes", None)
+    if shaper is None:
+        return None
+    frame: pl.DataFrame = shaper(asked)
+    keys = frame["player_key"].to_list()
+    goal = dict(zip(keys, frame["goal_shape"].to_list(), strict=True))
+    assist = dict(zip(keys, frame["assist_shape"].to_list(), strict=True))
+    return (
+        np.asarray([float(goal[key]) for key in player_keys], dtype=np.float64),
+        np.asarray([float(assist[key]) for key in player_keys], dtype=np.float64),
     )
 
 
@@ -563,6 +595,7 @@ def _simulate_fixture(
         match_other=drawn.match_other,
         p_penalty=model._p_penalty,
         penalty_taker=drawn.penalty_taker,
+        rate_shapes=drawn.rate_shapes,
     )
     return drawn.players, drawn.minutes, result
 

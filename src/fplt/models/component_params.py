@@ -44,6 +44,19 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
     },
+    "involvement_xg_gamma": {
+        "window": 10,
+        "shrinkage": 5.0,
+        "penalty_bonus": 0.3,
+        "xg_blend": 0.7,
+        "use_penalties_order": True,
+        "use_penalty_event": False,
+        "p_penalty": 0.12,
+        "use_set_piece_orders": False,
+        "set_piece_bonus": 0.1,
+        "rate_shape_scale": 1.0,
+        "rate_min_shape": 1.0,
+    },
     "involvement_xg_v2": {
         "window": 10,
         "shrinkage": 5.0,
@@ -253,6 +266,17 @@ class InvolvementXgParams(BaseModel):
     set_piece_bonus: float = Field(default=0.1, ge=0.0)
 
 
+class InvolvementXgGammaParams(InvolvementXgParams):
+    """Params for ``involvement_xg_gamma`` (A3b): v1 plus Gamma rate uncertainty.
+
+    ``rate_shape_scale`` multiplies the Gamma–Poisson posterior shape
+    (rate · (window 90s + shrinkage)); ``rate_min_shape`` floors it.
+    """
+
+    rate_shape_scale: float = Field(default=1.0, gt=0.0)
+    rate_min_shape: float = Field(default=1.0, gt=0.0)
+
+
 class InvolvementXgV2Params(InvolvementXgParams):
     """Params for ``involvement_xg_v2``: v1 plus a scoped penalty-miss fallback.
 
@@ -454,6 +478,7 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "involvement_shares": InvolvementSharesParams,
     "involvement_xg": InvolvementXgParams,
     "involvement_xg_v2": InvolvementXgV2Params,
+    "involvement_xg_gamma": InvolvementXgGammaParams,
     "empirical_minutes": EmpiricalMinutesParams,
     "empirical_minutes_v2": EmpiricalMinutesV2Params,
     # v3 (#609) only changes the logistic training-row order; same params.

@@ -137,6 +137,15 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
             "understat_player_matches",
         }
     ),
+    "involvement_xg_gamma": frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "understat_player_matches",
+        }
+    ),
     "involvement_xg_v2": frozenset(
         {
             "players",
