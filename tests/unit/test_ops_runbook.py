@@ -31,7 +31,8 @@ def _github_slug(heading: str) -> str:
     """Approximate GitHub's heading anchor slug."""
     text = heading.strip().lower()
     text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"\s+", "-", text).strip("-")
+    # GitHub maps each space to "-" (``Go-live / pause`` → ``go-live--pause``).
+    return text.replace(" ", "-").strip("-")
 
 
 def _runbook_slugs() -> set[str]:
@@ -125,3 +126,65 @@ def test_notify_call_sites_name_a_runbook_anchor() -> None:
 def test_docs_index_links_the_runbook() -> None:
     text = (_REPO / "docs" / "README.md").read_text(encoding="utf-8")
     assert "ops-runbook.md" in text
+
+
+def _runbook_anchor_args() -> list[tuple[str, ast.expr]]:
+    """Every ``runbook_anchor=`` keyword argument passed under ``src/``."""
+    found: list[tuple[str, ast.expr]] = []
+    for path in sorted(_SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "runbook_anchor":
+                    where = f"{path.relative_to(_REPO)}:{node.lineno}"
+                    found.append((where, keyword.value))
+    return found
+
+
+def test_runbook_anchor_arguments_are_full_paths_to_headings() -> None:
+    """Regression: curate passed the bare ``"data-curate"`` (no path prefix).
+
+    ``footer`` prints the value verbatim, so the parity alert read
+    ``Runbook: data-curate`` and pointed nowhere.
+    """
+    slugs = _runbook_slugs()
+    args = _runbook_anchor_args()
+    assert args, "expected runbook_anchor= call sites under src/"
+    for where, value in args:
+        if isinstance(value, ast.Constant) and value.value is None:
+            continue
+        if isinstance(value, ast.Name) and value.id == "runbook_anchor":
+            continue  # forwarded parameter (notify.py)
+        if isinstance(value, ast.Constant):
+            anchor = value.value
+        else:
+            assert isinstance(value, ast.Name), f"{where}: unexpected expression"
+            anchor = getattr(runbook_mod, value.id, None)
+            assert anchor is not None, f"{where}: {value.id} not in runbook.py"
+        assert isinstance(anchor, str), where
+        match = _ANCHOR_RE.fullmatch(anchor)
+        assert match is not None, f"{where}: {anchor!r} lacks docs/ops-runbook.md#"
+        assert match.group(1) in slugs, f"{where}: #{match.group(1)} not a heading"
+
+
+def test_runbook_links_in_code_and_docs_resolve() -> None:
+    """Literal anchors in src / workflows and in-page links hit real headings.
+
+    GitHub ignores ``{#custom-id}`` heading suffixes (they become part of the
+    slug), so an anchor that only exists as a custom id is a dead link.
+    """
+    slugs = _runbook_slugs()
+    texts = [p.read_text(encoding="utf-8") for p in sorted(_SRC.rglob("*.py"))]
+    texts += [
+        p.read_text(encoding="utf-8")
+        for p in sorted((_REPO / ".github").rglob("*.yml"))
+    ]
+    for slug in {s for text in texts for s in _ANCHOR_RE.findall(text)}:
+        assert slug in slugs, f"docs/ops-runbook.md#{slug} is not a heading"
+    runbook = _RUNBOOK.read_text(encoding="utf-8")
+    for slug in set(re.findall(r"\]\(#([a-z0-9-]+)\)", runbook)):
+        assert slug in slugs, f"runbook link (#{slug}) is not a heading"
+    headings = [m.group(1) for m in _HEADING_RE.finditer(runbook)]
+    assert not [h for h in headings if "{#" in h], "GitHub ignores {#id} suffixes"
