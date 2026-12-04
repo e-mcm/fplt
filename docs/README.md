@@ -12,6 +12,7 @@ Authoritative architecture is **[`design.md`](design.md)**. Everything else here
 | [`next-gw-actions.md`](next-gw-actions.md) | Ops / agents | Logged-in squad: browser auth → production `fplt predict` → next-deadline `fplt plan` (not `apply --confirm`) |
 | [`feature-eval-pipeline.md`](feature-eval-pipeline.md) | Modelling / agents | Promote-eval, bakeoffs, control vs treatment, keep/drop |
 | [`evaluation-north-star.md`](evaluation-north-star.md) | Eval / agents | Forecast / decision / live aims; RMSE headline; points-at-rank bars (2400 / 2235) |
+| [`results.md`](results.md) | Humans + agents | Every experiment outcome on record (written calls, provisional keeps, runner verdicts), generated from the one experiment register (B2c) |
 | [`eval-protocol.md`](eval-protocol.md) | Eval / agents | Windows, interim written keep, reference board, HiGHS; `claim: squad_points` decisions gate |
 | [`benchmark-archives.md`](benchmark-archives.md) | Eval / agents | `benchmark_projections` table (ep_next / OpenFPL / FPL Review) |
 | [`openfpl.md`](openfpl.md) | Ops / agents | OpenFPL subprocess setup and season floor |
