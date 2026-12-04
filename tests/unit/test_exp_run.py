@@ -25,6 +25,7 @@ from fplt.backtest.exp_run import (
     stage1_component_slot,
     stage1_scores_from_arm_metrics,
     treatment_patches_from_eval,
+    validate_eval_spec,
 )
 from fplt.backtest.promote_eval import (
     ChangeSpec,
@@ -39,6 +40,7 @@ from fplt.data.store import DataStore
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
+from fplt.store.experiment_submit import load_eval_ref
 from fplt.store.experiments import (
     experiment_dir,
     is_stage1_arm_complete,
@@ -845,3 +847,54 @@ def test_screened_label_empty_fallback_and_declared() -> None:
     frame = _metrics_frame(metric="scoreline_logloss")
     declared = ("components", "scoreline_logloss")
     assert _screened_label(frame, declared) == "components/scoreline_logloss"
+
+
+def test_validate_eval_spec_config_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B6d: validation needs no data dir and returns the stage-1 slot."""
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="validate_ok")
+    spec = load_eval_ref("validate_ok", evals_dir=evals)
+    _skip_structural_checks(monkeypatch)
+    assert validate_eval_spec(spec) == "minutes"
+
+
+def test_validate_eval_spec_rejects_structural_and_unknown_arms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="validate_window")
+    spec = load_eval_ref("validate_window", evals_dir=evals)
+    # The real structural preflight rejects the one-GW window (min paired GWs).
+    with pytest.raises(ValueError, match="structural preflight"):
+        validate_eval_spec(spec)
+    _skip_structural_checks(monkeypatch)
+    _write_eval(evals, name="validate_unknown", control="no_such_spec")
+    unknown = load_eval_ref("validate_unknown", evals_dir=evals)
+    with pytest.raises(KeyError, match="no_such_spec"):
+        validate_eval_spec(unknown)
+
+
+def test_cli_exp_run_validate_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``--validate-only`` prints spec_ok and never touches FPLT_DATA_DIR."""
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    _write_eval(evals, name="cli_validate")
+    data_dir = tmp_path / "never_created"
+    monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
+    _skip_structural_checks(monkeypatch)
+    main(["exp", "run", "cli_validate", "--evals-dir", str(evals), "--validate-only"])
+    out = capsys.readouterr().out
+    assert "spec_ok=cli_validate kind=evalspec slot=minutes" in out
+    assert not data_dir.exists()
+    with pytest.raises(SystemExit) as excinfo:
+        main(["exp", "run", "missing", "--evals-dir", str(evals), "--validate-only"])
+    assert excinfo.value.code == 1
+    assert "spec invalid" in capsys.readouterr().err

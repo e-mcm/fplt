@@ -101,7 +101,7 @@ def transition_status(entry: IdeaEntry, new_status: IdeaStatus) -> IdeaEntry:
     """Return a copy of ``entry`` with a validated status transition.
 
     Allowed edges: ``proposed → queued|rejected``, ``queued → running|rejected``,
-    ``running → keep|revert|inconclusive|rejected``. Terminal statuses have no
+    ``running → keep|revert|inconclusive|inert|rejected``. Terminal statuses have no
     outgoing edges.
 
     Args:

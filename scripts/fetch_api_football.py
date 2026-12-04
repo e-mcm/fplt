@@ -409,14 +409,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     key = resolve_api_key()
-    if not key:
-        names = ", ".join(_KEY_ENV_NAMES)
-        print(
-            f"missing API-Football key; set one of: {names}",
-            file=sys.stderr,
-        )
-        return 2
     health = _capture_health()
+    if not key:
+        # A missing secret is a distinct, visible state (not "healthy"): the
+        # job stays green but no heartbeat is pinged and the first such run
+        # raises credentials_alert so the workflow alerts once.
+        names = ", ".join(_KEY_ENV_NAMES)
+        print(f"missing API-Football key; set one of: {names}", file=sys.stderr)
+        health.record_capture_skipped_no_credentials(
+            source="api_football",
+            status_dir=args.status_dir,
+            reason=f"none of {names} is set",
+        )
+        return 0
     moment = datetime.now(UTC)
     season = args.season or season_label(moment)
     threshold = args.unavailable_threshold

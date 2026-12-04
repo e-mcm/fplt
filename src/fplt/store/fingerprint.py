@@ -140,6 +140,9 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
     # their own inputs through the component / feature walk.
     "stacked_gbm": frozenset({"players", "fixtures", "player_fixture_stats"}),
 }
+# Mean-anchored layered model reads what dc_layered reads; its anchor
+# component's feature inputs come in through the recursive component walk.
+_KIND_INPUT_TABLES["dc_layered_anchored"] = _KIND_INPUT_TABLES["dc_layered"]
 
 
 class FpIndexEntry(BaseModel):

@@ -151,6 +151,24 @@ def test_compare_prediction_frames_identical_and_beyond() -> None:
     assert diff.top_offenders
 
 
+def test_compare_prediction_frames_key_mismatch() -> None:
+    """Equal row counts on different players must not read as identical."""
+    left = pl.DataFrame([_pred_row(player_key=1), _pred_row(player_key=2)])
+    right = pl.DataFrame([_pred_row(player_key=3), _pred_row(player_key=4)])
+    report = compare_prediction_frames(left, right, EquivalenceTolerance())
+    assert not report.identical
+    assert report.n_rows == 0
+    assert report.n_beyond_tolerance == 2
+    assert report.top_offenders[0]["reason"] == "key_mismatch"
+    duplicated = pl.DataFrame([_pred_row(player_key=1), _pred_row(player_key=1)])
+    dup = compare_prediction_frames(left, duplicated, EquivalenceTolerance())
+    assert not dup.identical
+    assert dup.n_rows == 1
+    assert dup.n_beyond_tolerance == 1
+    narrow = left.with_columns(pl.col("player_key").cast(pl.Int32))
+    assert compare_prediction_frames(left, narrow, EquivalenceTolerance()).identical
+
+
 def test_compare_prediction_frames_within_tolerance_is_identical() -> None:
     left = pl.DataFrame([_pred_row(xpts=4.0)])
     right = pl.DataFrame([_pred_row(xpts=4.0 + 5.0e-7)])

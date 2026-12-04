@@ -34,8 +34,12 @@ logger = logging.getLogger(__name__)
 
 # Bump whenever any staging transform changes output. Same discipline as
 # feature versions (AGENTS.md §2). Golden hash test fails if output drifts
-# without a bump — see ``tests/unit/test_staging_version_golden.py``.
-STAGING_VERSION = 1
+# without a bump — see ``tests/unit/test_staging_version_golden.py``. Also bump
+# when curate starts staging a table it did not before: the next incremental
+# curate sees the pointer build's older version and restages all of ``raw/``
+# (``fplt.automation.curate``), so history reaches the new table too.
+# 2: football_data ``match_odds`` staged by curate (A0).
+STAGING_VERSION = 2
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

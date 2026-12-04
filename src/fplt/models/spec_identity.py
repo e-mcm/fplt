@@ -1,10 +1,18 @@
 """Spec identity: ``spec_hash``, registry lock, and ``specs/sha=`` store.
 
-``spec_hash`` is the sha256 of the fully resolved ModelSpec: ``extends`` /
-``overrides`` already applied by the loader, every typed component default
-filled in, ``name`` excluded (recursively), canonical JSON. Names stay human
-labels; the lock file pins released names to hashes so an in-place edit fails
-CI (data-model §3.7 / rollout B8).
+``spec_hash`` is the sha256 of the resolved ModelSpec: ``extends`` /
+``overrides`` already applied by the loader, ``name`` excluded (recursively),
+canonical JSON. Names stay human labels; the lock file pins released names to
+hashes so an in-place edit fails CI (data-model §3.7 / rollout B8).
+
+Hash scheme v2 (``SPEC_HASH_VERSION``, B3a): fields that existed when v2 was
+introduced (``HASH_BASELINE_FIELDS`` per typed component kind, plus the
+``ModelSpec`` / ``TrainWindow`` baseline sets below) are always written, filled
+with their defaults, exactly as v1 did, so every v1 hash, and so every locked
+hash, reproduces unchanged. A field added after that enters the payload only
+when it differs from its default. A kind's ``PARAM_SCHEMA_VERSIONS`` entry
+above 1 is written as ``params_schema``. Net effect: adding a default-off param
+neither drifts released hashes nor forces a new component kind.
 """
 
 from __future__ import annotations
@@ -16,19 +24,72 @@ from typing import Any, cast
 
 import yaml
 
-from fplt.models.component_params import PARAMS_BY_KIND, resolve_component_params
-from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.component_params import (
+    PARAMS_BY_KIND,
+    param_schema_version,
+    params_for_hash,
+)
+from fplt.models.spec import ModelSpec, TrainWindow, load_model_specs
 
 _LOCK_SCHEMA_VERSION = 1
 
+SPEC_HASH_VERSION = 2
+"""Identity scheme: v2 = frozen baseline fields plus non-default additions."""
+
+# ``ModelSpec`` / ``TrainWindow`` fields present when hash v2 was introduced:
+# always written (v1 behaviour). A field added later is written only when it
+# differs from its default. Never add to these sets.
+_BASELINE_SPEC_FIELDS = frozenset(
+    {
+        "kind",
+        "params",
+        "components",
+        "features",
+        "train_window",
+        "refit",
+        "refit_every",
+        "seed",
+    }
+)
+_BASELINE_TRAIN_WINDOW_FIELDS = frozenset({"seasons_back", "time_decay"})
+
+
+def drop_new_defaults(
+    dump: dict[str, Any], defaults: dict[str, Any], baseline: frozenset[str]
+) -> dict[str, Any]:
+    """Return ``dump`` without non-baseline keys whose value equals the default.
+
+    Args:
+        dump: JSON-mode mapping (a spec node or its train window).
+        defaults: JSON-mode defaults for the same model.
+        baseline: Keys always kept (the frozen v1 field set).
+
+    Returns:
+        A new mapping keeping baseline keys and non-default values.
+    """
+    return {
+        key: value
+        for key, value in dump.items()
+        if key in baseline or key not in defaults or value != defaults[key]
+    }
+
+
+def _spec_defaults() -> dict[str, Any]:
+    dump = ModelSpec(name="_", kind="_").model_dump(mode="json")
+    dump.pop("name", None)
+    return dump
+
 
 def resolved_spec_payload(spec: ModelSpec) -> dict[str, Any]:
-    """Return the nameless, defaults-filled payload used for ``spec_hash``.
+    """Return the nameless payload used for ``spec_hash`` (hash scheme v2).
 
-    Component kinds in ``PARAMS_BY_KIND`` get params validated so every default
-    is explicit. Nested component ``name`` fields are dropped the same way as
-    the top-level name. Top-level predictor params (e.g. ``dc_layered``
-    ``n_sims``) stay as written until those kinds gain typed params models.
+    Component kinds in ``PARAMS_BY_KIND`` get params validated; baseline
+    fields are written with defaults filled, later fields only when they
+    differ from the default (``params_for_hash``). Nested component ``name``
+    fields are dropped the same way as the top-level name. Top-level predictor
+    params (e.g. ``dc_layered`` ``n_sims``) stay as written until those kinds
+    gain typed params models. Non-baseline ``ModelSpec`` / ``TrainWindow``
+    fields at their default are dropped.
 
     Args:
         spec: A loaded (already extends-resolved) ``ModelSpec``.
@@ -43,9 +104,10 @@ def resolved_spec_payload(spec: ModelSpec) -> dict[str, Any]:
         raw_params_obj: object = dump.get("params", {})
         if not isinstance(raw_params_obj, dict):
             raise TypeError(f"params for kind {kind!r} must be a mapping")
-        dump["params"] = resolve_component_params(
-            kind, cast(dict[str, Any], raw_params_obj)
-        )
+        dump["params"] = params_for_hash(kind, cast(dict[str, Any], raw_params_obj))
+    schema_version = param_schema_version(kind)
+    if schema_version != 1:
+        dump["params_schema"] = schema_version
     components_obj: object = dump.get("components", {})
     if not isinstance(components_obj, dict):
         raise TypeError("components must be a mapping")
@@ -54,7 +116,13 @@ def resolved_spec_payload(spec: ModelSpec) -> dict[str, Any]:
         child_spec = ModelSpec.model_validate(child)
         components[str(slot_obj)] = resolved_spec_payload(child_spec)
     dump["components"] = components
-    return dump
+    window_defaults = TrainWindow().model_dump(mode="json")
+    dump["train_window"] = drop_new_defaults(
+        cast(dict[str, Any], dump["train_window"]),
+        window_defaults,
+        _BASELINE_TRAIN_WINDOW_FIELDS,
+    )
+    return drop_new_defaults(dump, _spec_defaults(), _BASELINE_SPEC_FIELDS)
 
 
 def canonical_spec_json(payload: dict[str, Any]) -> str:

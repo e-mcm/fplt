@@ -544,3 +544,28 @@ def test_every_scheduled_workflow_file_is_covered() -> None:
           tested:  {sorted(expected)}
         """
     )
+
+
+def test_api_football_missing_key_is_not_a_healthy_soft_skip() -> None:
+    """Regression: no API key used to set source_ok=true and ping the heartbeat.
+
+    The script now records ``skipped_no_credentials`` (job green, no heartbeat)
+    and the alerts job sends one ntfy when ``credentials_alert`` is true.
+    """
+    doc = _load("api_football.yml")
+    capture = next(
+        s for s in _main_steps(doc, "api_football.yml") if s.get("id") == "capture"
+    )
+    assert 'echo "source_ok=true"' not in capture["run"]
+    assert "exit 0" not in capture["run"]
+    assert doc["jobs"]["capture"]["outputs"]["credentials_alert"] == (
+        "${{ steps.capture.outputs.credentials_alert }}"
+    )
+    alert = [
+        s
+        for s in _alert_steps(doc)
+        if s.get("if") == "needs.capture.outputs.credentials_alert == 'true'"
+    ]
+    assert len(alert) == 1
+    assert alert[0]["env"]["NTFY_URL"] == "${{ secrets.NTFY_URL }}"
+    assert "#capture-skipped-no-credentials" in alert[0]["run"]

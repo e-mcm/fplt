@@ -27,6 +27,7 @@ jobs:
     outputs:
       uploaded: ${{ steps.upload.outputs.uploaded }}
       source_ok: ${{ steps.capture.outputs.source_ok }}
+      credentials_alert: ${{ steps.capture.outputs.credentials_alert }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -77,15 +78,14 @@ jobs:
           FPLT_API_FOOTBALL_KEY: ${{ secrets.FPLT_API_FOOTBALL_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${FPLT_API_FOOTBALL_KEY:-}${API_FOOTBALL_KEY:-}${APISPORTS_KEY:-}" ]; then
-            echo "No API-Football key in secrets (API_FOOTBALL_KEY / APISPORTS_KEY / FPLT_API_FOOTBALL_KEY); skipping."
-            # Soft-skip is healthy (nothing to check); keep heartbeat eligible.
-            echo "source_ok=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           # Prefer the same resolution order as scripts/fetch_api_football.py; mask it.
           key="${FPLT_API_FOOTBALL_KEY:-${API_FOOTBALL_KEY:-${APISPORTS_KEY:-}}}"
-          echo "::add-mask::${key}"
+          if [ -n "${key}" ]; then
+            echo "::add-mask::${key}"
+          fi
+          # No key: the script records status skipped_no_credentials, exits 0,
+          # sets source_ok=false (no heartbeat) and credentials_alert=true on
+          # the first skipped run only (one ntfy below, not one per run).
           python scripts/fetch_api_football.py \
             --out "$RUNNER_TEMP/raw" \
             --status-dir "$RUNNER_TEMP/status"
@@ -134,6 +134,30 @@ jobs:
         uses: ./.github/actions/heartbeat
         with:
           ping_url: ${{ secrets.HC_PING_URL_API_FOOTBALL }}
+
+      - name: Notify missing API key (once)
+        if: needs.capture.outputs.credentials_alert == 'true'
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_URL:-}" ]; then
+            echo "soft skip: NTFY_URL unset"
+            exit 0
+          fi
+          body="api_football capture is skipped: no API key (set repo secret API_FOOTBALL_KEY).
+          player_injuries, competition_fixtures and API-Football lineups stay empty until then.
+
+          Runbook: docs/ops-runbook.md#capture-skipped-no-credentials"
+          # Never echo NTFY_URL; report only the HTTP status.
+          code="$(
+            curl -sS -o /dev/null -w "%{http_code}" -m 10 \
+              -H "Title: fplt api_football skipped (no credentials)" \
+              -H "Tags: warning" \
+              -d "${body}" \
+              -- "$NTFY_URL" 2>/dev/null || echo "000"
+          )"
+          echo "ntfy credentials alert (http ${code})"
 
       - name: Notify failure
         if: needs.capture.result == 'failure' || needs.capture.result == 'cancelled'

@@ -179,6 +179,11 @@ def _hint(
         return "No verdict.json: the run is incomplete; check the workflow log."
     if overall == "keep":
         return "KEEP: review summary.md, then open the promotion PR."
+    if overall == "inert":
+        return (
+            "INERT: the arms cannot differ (coverage 0 or identical predictions); "
+            "fix the lever's input before re-running."
+        )
     if treated and all(a.p is None for a in treated) and stopped_at == "stage1":
         best = max(
             (a for a in treated if a.effect is not None),

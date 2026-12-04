@@ -96,6 +96,16 @@ Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 
 Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
 
+### Capture skipped (no credentials)
+
+| | |
+|---|---|
+| **Means** | A capture job ran without its API key (today: `api_football` without `API_FOOTBALL_KEY` / `APISPORTS_KEY` / `FPLT_API_FOOTBALL_KEY`). It writes `status/api_football_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt api_football skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. `player_injuries`, `competition_fixtures` and API-Football lineups stay empty, so curated builds lack those production inputs. |
+| **Urgency** | **Warning.** Production lines run degraded (no injury feed) until the key is set. |
+| **Fix** | Add the repo secret `API_FOOTBALL_KEY` (Settings → Secrets and variables → Actions), then `gh workflow run api_football.yml`. A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
+
+Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
+
 ### ops-04: Bad release
 
 | | |
@@ -144,6 +154,14 @@ the capture. Clear or accept quarantine only after understanding the gate.
 
 Thresholds and the `ignore_before` cut for known history: `configs/ops/data_audit.yaml`.
 The #609 recapture bug showed as about 96 captures a day on every check.
+
+### Curate parity and restage {#data-curate}
+
+| | |
+|---|---|
+| **Means** | The weekly `curate-full.yml` rebuild produced different table shas from the build `status/curated/latest.json` names (ntfy `fplt curate parity`, one line per differing table). Separately, after a `STAGING_VERSION` bump the first incremental `curate.yml` run logs `staging_version=N, code has M; full restage` and copies all of `raw/` (as long as a weekly full run); the weekly run skips parity once for the same reason. |
+| **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
+| **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
 
 ### ops-07: Season rollover
 

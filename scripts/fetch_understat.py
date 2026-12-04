@@ -5,9 +5,9 @@ minimal GitHub Actions job. Raw responses are written once as gzipped JSON
 under ``data/raw/understat/...``.
 
 League dates and team Deep / PPDA come from the AJAX ``getLeagueData``
-payload (``dates`` / ``teams``). Older league pages that still embed
-``datesData`` / ``teamsData`` remain a fallback. Match rosters still use
-``getMatchData``.
+payload (``dates`` / ``teams``), tried even when the league HTML page is the
+maintenance page. Older league pages that still embed ``datesData`` /
+``teamsData`` remain a fallback. Match rosters still use ``getMatchData``.
 """
 
 from __future__ import annotations
@@ -200,35 +200,53 @@ def fetch_league_page(client: httpx.Client, year: str) -> str:
     return _seed_session(client, year)
 
 
+def _page_down(page: str) -> bool:
+    """True when the league HTML is missing or Understat's maintenance page."""
+    return not page or is_maintenance_html(page)
+
+
 def fetch_league_data(
     client: httpx.Client, year: str, html: str | None = None
 ) -> dict[str, Any]:
     """Return the ``getLeagueData`` object for EPL ``year``.
 
+    The JSON endpoint is tried even when the league HTML page is the
+    maintenance page (or failed): the page is only a cookie / referer seed
+    and its embedded data is a fallback, so a gated page alone must not stop
+    the capture (2026-12: GHA got maintenance HTML on every run and never
+    reached ``getLeagueData``).
+
     Raises:
-        UnderstatUnavailable: The site is on maintenance or returns non-JSON.
-        httpx.HTTPError: The AJAX request fails with a non-success status.
+        UnderstatUnavailable: ``getLeagueData`` serves maintenance HTML or
+            non-JSON, or fails while the league page is also down.
+        httpx.HTTPError: The AJAX request fails while the page looked fine
+            (callers fall back to the HTML embed).
     """
     page = html if html is not None else fetch_league_page(client, year)
-    if is_maintenance_html(page):
-        raise UnderstatUnavailable(
-            "Understat league page is a maintenance HTML response"
+    page_note = " (league page is maintenance HTML too)" if _page_down(page) else ""
+    try:
+        response = client.get(
+            f"{API_ROOT}/getLeagueData/EPL/{year}",
+            headers={**_AJAX, "Referer": f"{API_ROOT}/league/EPL/{year}"},
         )
-    response = client.get(
-        f"{API_ROOT}/getLeagueData/EPL/{year}",
-        headers={**_AJAX, "Referer": f"{API_ROOT}/league/EPL/{year}"},
-    )
-    response.raise_for_status()
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        if _page_down(page):
+            raise UnderstatUnavailable(
+                f"Understat getLeagueData failed ({exc}){page_note}"
+            ) from exc
+        raise
     body = response.text
     if is_maintenance_html(body):
         raise UnderstatUnavailable(
-            "Understat getLeagueData is a maintenance HTML response"
+            f"Understat getLeagueData is a maintenance HTML response{page_note}"
         )
     try:
         payload = response.json()
     except json.JSONDecodeError as exc:
         raise UnderstatUnavailable(
             "getLeagueData returned non-JSON; dates are no longer embedded in HTML"
+            + page_note
         ) from exc
     if not isinstance(payload, dict):
         raise UnderstatUnavailable("getLeagueData must return a JSON object")
@@ -304,13 +322,17 @@ def capture(
     """
     moment = now or datetime.now(UTC)
     year = understat_year(season)
-    html = fetch_league_page(client, year)
+    try:
+        html = fetch_league_page(client, year)
+    except httpx.HTTPError:
+        # The JSON endpoint may still answer; fetch_league_data decides.
+        html = ""
     league_data: dict[str, Any] | None = None
     try:
         league_data = fetch_league_data(client, year, html)
         dates = dates_from_league_data(league_data)
     except UnderstatUnavailable:
-        if is_maintenance_html(html):
+        if _page_down(html):
             raise
         # Legacy HTML still embeds datesData (pre-AJAX pages / recorded fixtures).
         dates = parse_embedded_json(html, "datesData")

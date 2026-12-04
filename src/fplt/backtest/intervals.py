@@ -26,8 +26,19 @@ MetricName = Literal[
     "spearman",
     "top10_precision",
     "brier_haul",
+    "log_haul",
+    "captain_regret",
     "brier_60",
 ]
+
+# Paired per-GW haul / captaincy metrics an EvalSpec may opt into via
+# ``gates.keep_if.prediction_any`` (A3 haul / variance experiments).
+HAUL_INTERVAL_METRICS: tuple[MetricName, ...] = (
+    "brier_haul",
+    "log_haul",
+    "captain_regret",
+)
+_LOG_EPS = 1.0e-15
 
 DEFAULT_BOOTSTRAP_REPS = 2000
 DEFAULT_BOOTSTRAP_SEED = 0
@@ -686,6 +697,16 @@ def _gw_loss(group: pl.DataFrame, metric: MetricName) -> float | None:
             return None
         residual = haul["p_haul"] - (haul["actual_pts"] >= 10).cast(pl.Float64)
         return _mean_num(residual.cast(pl.Float64).pow(2))
+    if metric == "log_haul":
+        haul = group.filter(pl.col("p_haul").is_not_null())
+        if haul.is_empty():
+            return None
+        raw = haul["p_haul"].to_numpy().astype(np.float64)
+        p = np.clip(raw, _LOG_EPS, 1.0 - _LOG_EPS)
+        y = (haul["actual_pts"] >= 10).cast(pl.Float64).to_numpy()
+        return float(-np.mean(y * np.log(p) + (1.0 - y) * np.log(1.0 - p)))
+    if metric == "captain_regret":
+        return _captain_regret(group)
     if metric == "brier_60":
         played = group.filter(
             pl.col("p_60").is_not_null() & pl.col("actual_minutes").is_not_null()
@@ -695,6 +716,21 @@ def _gw_loss(group: pl.DataFrame, metric: MetricName) -> float | None:
         residual = played["p_60"] - (played["actual_minutes"] >= 60).cast(pl.Float64)
         return _mean_num(residual.cast(pl.Float64).pow(2))
     raise ValueError(f"unknown metric {metric!r}")
+
+
+def _captain_regret(group: pl.DataFrame) -> float:
+    """Unconstrained captain regret for one gameweek's pool.
+
+    Points of the best realised player minus points of the max-``xpts`` pick
+    (ties broken by ``player_key`` so the loss is deterministic). This is a
+    forecast-ranking proxy, not the squad-constrained regret board; it matches
+    ``other_points_measurement.captain_regret_by_gw``.
+    """
+    chosen = group.sort(["xpts", "player_key"], descending=[True, False]).row(
+        0, named=True
+    )
+    best = float(group["actual_pts"].cast(pl.Float64).to_numpy().max())
+    return max(0.0, best - float(chosen["actual_pts"]))
 
 
 def _mean_num(series: pl.Series) -> float:
@@ -714,6 +750,7 @@ __all__ = [
     "DEFAULT_BOOTSTRAP_SEED",
     "DEFAULT_MCS_SIZE",
     "DEFAULT_SPA_REPS",
+    "HAUL_INTERVAL_METRICS",
     "McsResult",
     "PairedInterval",
     "SpaResult",

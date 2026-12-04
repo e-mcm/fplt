@@ -16,6 +16,7 @@ IdeaStatus = Literal[
     "keep",
     "revert",
     "inconclusive",
+    "inert",
     "rejected",
 ]
 
@@ -26,6 +27,7 @@ IDEA_STATUSES: tuple[str, ...] = (
     "keep",
     "revert",
     "inconclusive",
+    "inert",
     "rejected",
 )
 
@@ -33,10 +35,11 @@ IDEA_STATUSES: tuple[str, ...] = (
 STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
     "proposed": frozenset({"queued", "rejected"}),
     "queued": frozenset({"running", "rejected"}),
-    "running": frozenset({"keep", "revert", "inconclusive", "rejected"}),
+    "running": frozenset({"keep", "revert", "inconclusive", "inert", "rejected"}),
     "keep": frozenset(),
     "revert": frozenset(),
     "inconclusive": frozenset(),
+    "inert": frozenset(),
     "rejected": frozenset(),
 }
 

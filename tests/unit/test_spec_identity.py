@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from pydantic import BaseModel, ConfigDict
 
+from fplt.models.component_params import (
+    HASH_BASELINE_FIELDS,
+    PARAM_SCHEMA_VERSIONS,
+    PARAMS_BY_KIND,
+    InvolvementXgV2Params,
+    param_schema_version,
+    resolve_component_params,
+)
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import (
+    SPEC_HASH_VERSION,
+    canonical_spec_json,
     check_registry_lock,
+    drop_new_defaults,
     duplicate_hash_groups,
     load_registry_lock,
     load_resolved_spec,
@@ -160,3 +174,119 @@ def test_write_predict_run_persists_specs_store(tmp_path: Path) -> None:
     )
     assert spec_store_path(tmp_path, digest).is_file()
     assert load_resolved_spec(tmp_path, digest)["kind"] == "rolling_mean"
+
+
+# --- spec_hash v2 (B3a) ------------------------------------------------------
+
+
+def _v1_payload(spec: ModelSpec) -> dict[str, Any]:
+    """Hash scheme v1, frozen here: every typed default filled, name dropped."""
+    dump: dict[str, Any] = spec.model_dump(mode="json")
+    dump.pop("name", None)
+    kind = str(dump["kind"])
+    if kind in PARAMS_BY_KIND:
+        dump["params"] = resolve_component_params(kind, dict(dump["params"]))
+    dump["components"] = {
+        slot: _v1_payload(ModelSpec.model_validate(child))
+        for slot, child in dict(dump["components"]).items()
+    }
+    return dump
+
+
+def _v1_hash(spec: ModelSpec) -> str:
+    return hashlib.sha256(canonical_spec_json(_v1_payload(spec)).encode()).hexdigest()
+
+
+def test_spec_hash_v2_reproduces_v1_for_every_registered_spec() -> None:
+    """v2 equals v1 on every spec, so no locked hash can move."""
+    specs = load_model_specs()
+    assert {n: spec_hash(s) for n, s in specs.items()} == {
+        n: _v1_hash(s) for n, s in specs.items()
+    }
+
+
+def test_spec_hash_v2_reproduces_every_lock_entry() -> None:
+    """Each lock entry, checked one by one against the v2 hash and v1 hash."""
+    specs = load_model_specs()
+    lock = load_registry_lock()
+    assert lock
+    for name, digest in lock.items():
+        assert spec_hash(specs[name]) == digest, name
+        assert _v1_hash(specs[name]) == digest, name
+    assert SPEC_HASH_VERSION == 2
+
+
+class _InvolvementWithNewParam(InvolvementXgV2Params):
+    """``involvement_xg_v2`` plus a param added after hash v2 (default off)."""
+
+    new_toggle: bool = False
+
+
+def test_new_default_off_param_does_not_drift_hashes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    specs = load_model_specs()
+    before = registry_hashes(specs)
+    monkeypatch.setitem(PARAMS_BY_KIND, "involvement_xg_v2", _InvolvementWithNewParam)
+    assert registry_hashes(specs) == before
+    check_registry_lock(specs=specs)
+    leaf = ModelSpec(name="x", kind="involvement_xg_v2", params={"new_toggle": True})
+    plain = ModelSpec(name="x", kind="involvement_xg_v2")
+    explicit_default = ModelSpec(
+        name="x", kind="involvement_xg_v2", params={"new_toggle": False}
+    )
+    assert spec_hash(leaf) != spec_hash(plain)
+    assert spec_hash(explicit_default) == spec_hash(plain)
+    payload = resolved_spec_payload(leaf)
+    assert payload["params"]["new_toggle"] is True
+    assert "new_toggle" not in resolved_spec_payload(plain)["params"]
+
+
+class _BrandNewKindParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    alpha: float = 1.0
+    beta: int = 3
+
+
+def test_kind_without_baseline_hashes_only_non_default_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(PARAMS_BY_KIND, "brand_new_kind", _BrandNewKindParams)
+    bare = ModelSpec(name="a", kind="brand_new_kind")
+    tuned = ModelSpec(name="b", kind="brand_new_kind", params={"beta": 4})
+    assert resolved_spec_payload(bare)["params"] == {}
+    assert resolved_spec_payload(tuned)["params"] == {"beta": 4}
+    same = ModelSpec(name="c", kind="brand_new_kind", params={"alpha": 1.0})
+    assert spec_hash(same) == spec_hash(bare)
+
+
+def test_param_schema_version_bump_changes_hash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = load_model_specs()["dc_layered_v4"]
+    before = spec_hash(spec)
+    assert param_schema_version("empirical_minutes_v2") == 1
+    monkeypatch.setitem(PARAM_SCHEMA_VERSIONS, "empirical_minutes_v2", 2)
+    after = spec_hash(spec)
+    assert after != before
+    minutes = resolved_spec_payload(spec)["components"]["minutes"]
+    assert minutes["params_schema"] == 2
+    assert "params_schema" not in resolved_spec_payload(spec)["components"]["score"]
+
+
+def test_drop_new_defaults_keeps_baseline_and_non_defaults() -> None:
+    dump = {"a": 1, "b": 2, "c": 3, "d": 4}
+    defaults = {"a": 1, "b": 2, "c": 0}
+    assert drop_new_defaults(dump, defaults, frozenset({"a"})) == {
+        "a": 1,
+        "c": 3,
+        "d": 4,
+    }
+
+
+def test_hash_baseline_fields_cover_typed_kinds() -> None:
+    """Baseline sets list only real fields (no typo can hide a param)."""
+    for kind, fields in HASH_BASELINE_FIELDS.items():
+        model = PARAMS_BY_KIND[kind]
+        assert fields <= set(model.model_fields), kind
