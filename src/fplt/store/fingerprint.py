@@ -114,6 +114,8 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
             "predicted_lineups",
         }
     ),
+    # Wrapper (A2b): its base minutes component adds its own tables.
+    "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
     "involvement_xg": frozenset(
         {
             "players",

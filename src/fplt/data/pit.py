@@ -8,10 +8,11 @@ content-addressed curated build via ``PITView.from_build`` /
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 import polars as pl
 
@@ -97,35 +98,46 @@ class PITView:
             build_id=self.build_id,
         )
 
-    def rewind(self, as_of: GWKey) -> PITView:
-        """The same source (and season window) at an earlier deadline.
+    def rewind(self, as_of: GWKey, cutoff: datetime | None = None) -> PITView:
+        """The same source (and season window) seen at an earlier deadline.
 
-        Nested walk-forward fits (e.g. ``stacked_gbm`` training on
-        out-of-sample layered forecasts) use this to see exactly what was
-        visible at a past deadline. A view can only move back in time, so it
-        never reveals rows hidden from ``self``.
+        Used by components that need genuinely out-of-sample predictions on
+        past deadlines (e.g. ``isotonic_minutes`` fits its calibration maps on
+        prior-season refits; ``stacked_gbm`` trains on out-of-sample layered
+        forecasts). A rewound view can only hide more rows, never reveal any,
+        so it cannot leak past ``self.cutoff``.
 
         Args:
-            as_of: Gameweek whose deadline becomes the new cutoff.
+            as_of: Gameweek key for the earlier deadline.
+            cutoff: The earlier PIT cutoff. Defaults to ``as_of``'s deadline.
 
         Returns:
-            A view with ``cutoff = deadline(as_of)``.
+            A ``PITView`` with ``cutoff`` and ``as_of`` replaced.
 
         Raises:
-            ValueError: ``as_of``'s deadline is after this view's cutoff.
+            ValueError: ``cutoff`` is after this view's cutoff.
         """
-        cutoff = self._source.deadline(as_of)
+        if cutoff is None:
+            cutoff = self._source.deadline(as_of)
         if cutoff > self.cutoff:
             raise ValueError(
-                f"cannot rewind to {as_of}: its deadline {cutoff.isoformat()} is "
-                f"after this view's cutoff {self.cutoff.isoformat()}"
+                f"cannot rewind forward: {cutoff.isoformat()} is after "
+                f"{self.cutoff.isoformat()}"
             )
         return PITView(
-            as_of=as_of,
-            cutoff=cutoff,
-            _source=self._source,
-            build_id=self.build_id,
+            as_of=as_of, cutoff=cutoff, _source=self._source, build_id=self.build_id
         )
+
+    @property
+    def cache_identity(self) -> Hashable:
+        """Opaque, hashable identity of the backing source (and season window).
+
+        Two views over the same store and season window compare equal, so an
+        in-process cache of results that do not depend on the cutoff can be
+        shared across deadlines. The returned object keeps the source alive
+        while a cache holds it. Never read tables through it.
+        """
+        return (self.build_id, cast(Hashable, self._source))
 
     def table(self, name: str) -> pl.LazyFrame:
         """Rows of ``name`` with ``available_at`` at or before the cutoff."""
