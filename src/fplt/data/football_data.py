@@ -642,7 +642,11 @@ def ingest_football_data(
             continue
         try:
             stage_match_odds(
-                store, path, season, team_keys, join_fixtures=join_fixtures
+                store,
+                path,
+                season,
+                team_keys,
+                join_fixtures=join_fixtures,
             )
         except UnknownTeamError as exc:
             if skipped is None:
