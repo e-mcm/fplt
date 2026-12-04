@@ -96,6 +96,13 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
     },
+    "isotonic_minutes": {
+        "calibration_seasons": 1,
+        "calibration_every": 4,
+        "min_count": 500,
+        "calibrate_played": True,
+        "calibrate_60": True,
+    },
     "other_player": {
         "window": 10,
         "shrinkage": 5.0,
@@ -265,6 +272,24 @@ class EmpiricalMinutesV2Params(BaseModel):
     predicted_xi_strength: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
+class IsotonicMinutesParams(BaseModel):
+    """Params for ``isotonic_minutes`` (A2b recalibration wrapper).
+
+    ``calibration_seasons`` prior complete seasons are used; inside each, the
+    wrapped ``components.base`` is refit at every ``calibration_every``-th GW
+    deadline. With fewer than ``min_count`` calibration rows the wrapper is
+    the identity. ``calibrate_played`` / ``calibrate_60`` switch each map.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    calibration_seasons: int = Field(default=1, ge=1)
+    calibration_every: int = Field(default=4, ge=1, le=38)
+    min_count: int = Field(default=500, ge=1)
+    calibrate_played: bool = True
+    calibrate_60: bool = True
+
+
 class OtherPlayerParams(BaseModel):
     """Params for ``other_player``."""
 
@@ -388,6 +413,7 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "empirical_minutes_v2": EmpiricalMinutesV2Params,
     # v3 (#609) only changes the logistic training-row order; same params.
     "empirical_minutes_v3": EmpiricalMinutesV2Params,
+    "isotonic_minutes": IsotonicMinutesParams,
     "other_player": OtherPlayerParams,
     "other_match_conditioned": OtherMatchConditionedParams,
     "other_priors": OtherPriorsParams,

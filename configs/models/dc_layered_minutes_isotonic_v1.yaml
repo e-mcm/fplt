@@ -1,0 +1,35 @@
+# A2b: dc_layered_v4 with its minutes component wrapped in isotonic_minutes
+# (P(played) / P(>=60) recalibrated on the prior season, PIT). Everything
+# else is production. Eval-only (EvalSpec minutes_isotonic_ab); a flip needs
+# a new dc_layered_v5+. Native MC works unchanged (minutes are drawn in
+# Python).
+name: dc_layered_minutes_isotonic_v1
+extends: dc_layered_v4
+overrides:
+  components:
+    minutes:
+      name: isotonic_minutes_v1
+      kind: isotonic_minutes
+      params:
+        calibration_seasons: 1
+        calibration_every: 4
+        min_count: 500
+        calibrate_played: true
+        calibrate_60: true
+      components:
+        base:
+          name: empirical_minutes_v2
+          kind: empirical_minutes_v2
+          params:
+            windows: [3, 5, 10]
+            shrinkage: 5
+            doubtful_chance: 0.5
+            soft_squad: true
+            target_starters: 11.0
+            soft_squad_strength: 0.5
+            logistic_blend: 0.5
+            l2: 1.0
+            return_ramp_games: 2.0
+            availability_recovery_games: 3.0
+            calibrate_chance_flags: true
+            chance_cal_min_count: 20
