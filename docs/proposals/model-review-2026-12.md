@@ -42,6 +42,7 @@ Order is by expected impact on the points the optimiser sees.
 - **The confirmed clean-sheet prior is inert.** The one confirmed score-slot keep, `market_cs_strength: 0.5` (FDB-262/267), falls back to pure Dixon–Coles live because `match_odds` is absent. Rest and congestion features use league fixtures only.
 - **Decisions that conflict with their own records:**
   - **Native MC:** production is `dc_layered_v4_native`, citing "FDB-293 native keep", but the registry records FDB-292 as **drop** (FWD signed ΔxPts CI excludes 0). There is no FDB-293 write-up in the repo.
+    - *Written up 2026-12-04:* [`archive/native-mc-promote.md`](../archive/native-mc-promote.md), plus registry entry `dc_layered_v4_native_production` (provisional `keep`). The strict gate failed on FWD signed bias +7.8e-4 xPts (p = 0.027 unadjusted over five position tests; about 4% of the 0.02 \|ΔxPts\| tolerance). No L7 timing record survives. Production is unchanged, pending human re-approval or revert.
   - **Minutes P1–P6 package (FDB-257):** it is in production, but its keep run had coverage 0.000, so it was never measured.
   - **Defcon `rate` (FDB-211):** it failed confirmation on disjoint windows (FDB-255) and stays in production under the no-silent-un-flip rule.
 
