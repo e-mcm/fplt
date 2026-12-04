@@ -69,6 +69,26 @@ jobs:
       - name: Install rclone (pinned static binary, cached)
         uses: ./.github/actions/install-rclone
 
+      # B6b: component fits are keyed per component (spec hash + code
+      # fingerprint + lockfile + build + deadline), so a cache from any earlier
+      # run is safe to restore: only components whose key changed refit.
+      - name: Component cache key (component code fingerprints)
+        id: component_cache
+        run: |
+          set -euo pipefail
+          key="$(uv run fplt exp cache --key | sed -n 's/^key=//p')"
+          test -n "$key"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore / save component cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: data/component_cache
+          key: component-cache-v1-${{ steps.component_cache.outputs.key }}-${{ github.run_id }}
+          restore-keys: |
+            component-cache-v1-${{ steps.component_cache.outputs.key }}-
+            component-cache-v1-
+
       - name: Pull latest curated build (read-only)
         env:
           FPLT_DATA_DIR: ${{ github.workspace }}/data
@@ -95,6 +115,11 @@ jobs:
           exp_id="$(sed -n 's/^experiment_id=//p' "$RUNNER_TEMP/exp_run.out" | tail -n 1)"
           test -n "$exp_id"
           echo "experiment_id=${exp_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Prune stale component cache entries
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+        run: uv run fplt exp cache --prune-days 14
 
       - name: Publish to fplt-lab (lab only), budget, register, ntfy
         env:

@@ -87,7 +87,7 @@ def test_upstream_fit_fp_matches_component_cache_key() -> None:
     kwargs = {
         "component_spec_hash": "a" * 64,
         "upstream_hashes": {"minutes": "b" * 64},
-        "code_sha": _SHA,
+        "code_fingerprint": "c" * 64,
         "lockfile_hash": _LOCK,
         "build_id": "build1",
         "deadline": deadline,
