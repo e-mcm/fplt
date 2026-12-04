@@ -1,0 +1,92 @@
+name: experiment-register-sync
+
+# Model review B4 step 4: fold experiment verdicts into the git-tracked idea
+# register without a human running `fplt loop ideas sync`. `fplt exp publish`
+# appends status rows to fplt-lab status/experiments/register_updates.jsonl;
+# this job pulls that file (read-only), applies it with `fplt loop ideas sync`
+# (fplt.loop.ideas_sync; a spec run without a register entry is seeded from
+# the spec), and opens a PR with the register change for a human to merge.
+# Nothing is pushed to main; nothing is written to R2.
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: experiment-register-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: r2
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check required secrets are non-empty
+        uses: ./.github/actions/check-nonempty-env
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        with:
+          names: R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: Apply lab register updates to the register
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FPLT_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FPLT_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_LAB_BUCKET: ${{ vars.LAB_BUCKET }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$FPLT_DATA_DIR"
+          uv run fplt loop ideas sync --pull
+
+      # The commit goes through the contents API on a new branch, so the
+      # checkout never holds a write token (zizmor artipacked).
+      - name: Open a register PR when it changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.sha }}
+          REGISTER: configs/experiments/register.yaml
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- "$REGISTER"; then
+            echo "register unchanged; no PR"
+            exit 0
+          fi
+          git diff -- "$REGISTER"
+          branch="bot/register-sync-${GITHUB_RUN_ID}"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/heads/${branch}" -f sha="$BASE_SHA" > /dev/null
+          old_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${REGISTER}?ref=${BASE_SHA}" --jq .sha)"
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${REGISTER}" \
+            -f message="Sync idea register from experiment verdicts" \
+            -f content="$(base64 -w0 "$REGISTER")" \
+            -f sha="$old_sha" -f branch="$branch" > /dev/null
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f title="Sync idea register from experiment verdicts" \
+            -f head="$branch" -f base=main \
+            -f body="Automated: \`fplt loop ideas sync --pull\` applied fplt-lab status/experiments/register_updates.jsonl (experiment-register-sync.yml). Review and merge." \
+            --jq .html_url; then
+            echo "::warning::could not open the PR (Actions may not create PRs here); branch ${branch} holds the change"
+          fi

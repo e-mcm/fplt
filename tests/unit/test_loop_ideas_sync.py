@@ -230,3 +230,136 @@ def test_main_parses_sync_flags(
         ]
     )
     assert "would apply=0" in capsys.readouterr().out
+
+
+def _seed(idea_id: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "idea_id": idea_id,
+        "hypothesis": "seeded h",
+        "gap_ids": ["g1"],
+        "spec": f"configs/evals/{idea_id}.yaml",
+        "base": "dc_layered_v1",
+        **extra,
+    }
+
+
+def test_entry_seeds_unknown_idea_then_applies_lifecycle(tmp_path: Path) -> None:
+    reg = _register(tmp_path / "r.yaml", a="running")
+    # The seed's own status/decision fields are ignored: it enters at proposed.
+    seed = _seed("new", status="keep", experiment_id="old", reason="stale")
+    ups = _jsonl(
+        tmp_path / "u.jsonl",
+        _row("new", "queued", "2026-01-02T00:00:00+00:00", entry=seed),
+        _row("new", "running", "2026-01-02T00:00:01+00:00", entry=seed),
+        _row("new", "keep", "2026-01-02T00:00:02+00:00", entry=seed),
+    )
+    result = sync_register(ups, reg)
+    assert result.seeded == ["new"]
+    assert result.applied == ["new", "new", "new"]
+    assert result.rejected == []
+    text = reg.read_text(encoding="utf-8")
+    assert text.startswith(HEADER)
+    ideas = load_idea_register(reg).ideas
+    assert [i.idea_id for i in ideas] == ["a", "new"]
+    new = ideas[1]
+    assert new.status == "keep"
+    assert new.experiment_id == "e1"
+    assert new.reason is None
+    assert new.hypothesis == "seeded h"
+    assert new.gap_ids == ["g1"]
+    assert new.base == "dc_layered_v1"
+    # Replay: the idea now exists, nothing is seeded or re-applied.
+    again = sync_register(ups, reg)
+    assert again.seeded == []
+    assert again.applied == []
+    assert reg.read_text(encoding="utf-8") == text
+
+
+def test_seed_with_illegal_first_transition_is_rejected_not_written(
+    tmp_path: Path,
+) -> None:
+    reg = _register(tmp_path / "r.yaml", a="running")
+    before = reg.read_text(encoding="utf-8")
+    ups = _jsonl(
+        tmp_path / "u.jsonl",
+        _row("new", "keep", "2026-01-02T00:00:00+00:00", entry=_seed("new")),
+    )
+    result = sync_register(ups, reg, dry_run=True)
+    assert result.seeded == ["new"]
+    assert result.applied == []
+    assert len(result.rejected) == 1
+    assert reg.read_text(encoding="utf-8") == before
+
+
+def test_entry_idea_id_mismatch_is_malformed(tmp_path: Path) -> None:
+    ups = _jsonl(
+        tmp_path / "u.jsonl",
+        _row("new", "queued", "2026-01-02T00:00:00+00:00", entry=_seed("other")),
+    )
+    updates, errors = read_updates(ups)
+    assert updates == []
+    assert len(errors) == 1
+    assert "entry.idea_id 'other' != idea_id 'new'" in errors[0]
+
+
+def _sync_args(reg: Path, ups: Path, **extra: Any) -> SimpleNamespace:
+    return SimpleNamespace(
+        loop_command="ideas",
+        ideas_command="sync",
+        register=reg,
+        updates=ups,
+        dry_run=False,
+        **extra,
+    )
+
+
+def test_cli_sync_pull_mirrors_lab_status_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.data.remote import Remote
+    from fplt.loop import runner
+    from fplt.store import pull_experiments
+
+    reg = _register(tmp_path / "r.yaml", a="running")
+    ups = tmp_path / "u.jsonl"
+    lab = Remote(target="fplt:fplt-lab", kind="lab", env={})
+    calls: list[tuple[Path, Remote]] = []
+
+    def fake_pull(data_dir: Path, remote: Remote) -> Path:
+        # The pull lands the lab file before sync reads it.
+        calls.append((data_dir, remote))
+        _jsonl(
+            ups,
+            _row("new", "queued", "2026-01-02T00:00:00+00:00", entry=_seed("new")),
+        )
+        return data_dir
+
+    monkeypatch.setattr(pull_experiments, "require_lab_remote", lambda: lab)
+    monkeypatch.setattr(runner, "pull_status", fake_pull)
+    _loop(_sync_args(reg, ups, pull=True))
+    assert len(calls) == 1
+    assert calls[0][1] is lab
+    out = capsys.readouterr().out
+    assert "applied=1 already_applied=0 rejected=0 seeded=1" in out
+    assert load_idea_register(reg).ideas[1].status == "queued"
+
+
+def test_cli_sync_pull_remote_error_exits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.data.remote import RemoteError
+    from fplt.store import pull_experiments
+
+    def no_remote() -> None:
+        raise RemoteError("FPLT_LAB_BUCKET is not set")
+
+    monkeypatch.setattr(pull_experiments, "require_lab_remote", no_remote)
+    reg = _register(tmp_path / "r.yaml", a="running")
+    with pytest.raises(SystemExit) as exited:
+        _loop(_sync_args(reg, tmp_path / "u.jsonl", pull=True))
+    assert exited.value.code == 1
+    assert "FPLT_LAB_BUCKET is not set" in capsys.readouterr().err
