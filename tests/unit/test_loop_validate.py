@@ -81,7 +81,9 @@ def _payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "hypothesis": "Stronger logistic blend improves minutes Brier.",
         "gap_ids": ["minutes.calibration.def.price_lt_5"],
-        "base": "production",
+        # Pinned, not "production": the patch addresses empirical minutes params,
+        # which a production flip can move (lgbm_minutes nests them under base).
+        "base": "dc_layered_defcon_minutes_v1",
         "intervention": {
             "patch": {
                 "model.components.minutes.params.logistic_blend": 0.8,
@@ -262,7 +264,7 @@ def test_reject_duplicate_without_rerun_reason(tmp_path: Path) -> None:
                 gap_ids=["minutes.calibration.def.price_lt_5"],
                 spec="prior.yaml",
                 status="keep",
-                base="production",
+                base="dc_layered_defcon_minutes_v1",
                 pipeline_hashes=list(hashes),
             )
         ]
@@ -278,7 +280,7 @@ def test_reject_duplicate_without_rerun_reason(tmp_path: Path) -> None:
                         "gap_ids": ["minutes.calibration.def.price_lt_5"],
                         "spec": "prior.yaml",
                         "status": "keep",
-                        "base": "production",
+                        "base": "dc_layered_defcon_minutes_v1",
                         "pipeline_hashes": hashes,
                     }
                 ],

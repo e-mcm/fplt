@@ -674,3 +674,47 @@ entries:
   base: dc_layered_defcon_minutes_v1
   experiment_id: exp_20261205T063810Z_af072e
   decided_at: '2026-12-05T07:01:33.132375Z'
+  written:
+    date: '2026-12-05'
+    task: lgbm-minutes-promotion
+    path: modelspec
+    verdict: keep
+    eval_spec: lgbm_minutes_hist_ab
+    control: dc_layered_defcon_minutes_v1
+    treatment: dc_layered_lgbm_minutes_v1
+    store_doc: proposals/model-review-2026-12.md
+    windows:
+    - role: primary
+      seasons:
+      - 2022-23
+      - 2023-24
+      from_gw: 1
+      to_gw: 38
+      audit: results/lgbm_minutes_hist/protocol/audit.json
+      git_sha: 4032c4d760428f9c6e88553bfa8a2749ce3688cb
+      uv_lock_sha256: fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a
+      runner_verdict: keep
+      control_spec_sha256: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
+      treatment_spec_sha256: 2e67cb3466c2557e636d86b7f8aad284c0ef6193a890d1244819b5030872d5ba
+      note: Selection window; pre-registered RMSE gate +0.0634, HAC CI [0.0462, 0.0806]; log_played, log_60
+        and brier_60 guardrails pass.
+    - role: confirm_retest
+      seasons:
+      - 2024-25
+      from_gw: 1
+      to_gw: 38
+      audit: results/lgbm_minutes_hist/protocol/audit.json
+      git_sha: 4032c4d760428f9c6e88553bfa8a2749ce3688cb
+      uv_lock_sha256: fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a
+      runner_verdict: keep
+      control_spec_sha256: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
+      treatment_spec_sha256: 2e67cb3466c2557e636d86b7f8aad284c0ef6193a890d1244819b5030872d5ba
+      note: Disjoint holdout season; RMSE gate +0.0446, HAC CI [0.0307, 0.0586]; guardrails pass.
+    notes: 'Owner-approved production flip 2026-12-05: configs/ops/production.yaml models and lines move
+      from dc_layered_defcon_minutes_v1 to dc_layered_lgbm_minutes_v2, which is the tested
+      dc_layered_lgbm_minutes_v1 plus apply_availability_gate (heads multiplied by the base FPL
+      availability gate). Past seasons carry no flags and the gate is exactly 1.0 on every row there
+      (checked 2022-23 to 2025-26; test_gate_is_identity_without_flags), so this keep carries over to v2.
+      Revert only by an explicit flip PR.
+
+      '

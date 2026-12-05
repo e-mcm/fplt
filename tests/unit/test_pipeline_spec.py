@@ -89,9 +89,9 @@ def test_committed_production_pipeline_matches_live_ops() -> None:
     ops = load_production_ops()
     pipeline = load_production_pipeline()
     assert ops.pipeline == pipeline
-    assert ops.models == ["dc_layered_defcon_minutes_v1"]
+    assert ops.models == ["dc_layered_lgbm_minutes_v2"]
     assert ops.plan_horizon == DEFAULT_PLAN_HORIZON
-    assert pipeline.model_name == "dc_layered_defcon_minutes_v1"
+    assert pipeline.model_name == "dc_layered_lgbm_minutes_v2"
     assert pipeline.planner.horizon == 3
     assert pipeline.planner.decay == pytest.approx(load_squad_state().decay)
     assert pipeline.planner.pool.target == DEFAULT_TARGET_POOL
@@ -134,7 +134,7 @@ def test_production_pipeline_hash_is_stable() -> None:
     assert digest == pipeline_hash(load_production_pipeline())
     # Defaults-only builder for the same model/horizon matches the file.
     synthesised = live_pipeline_defaults(
-        model="dc_layered_defcon_minutes_v1",
+        model="dc_layered_lgbm_minutes_v2",
         horizon=3,
         mc_backend="native",
     )
@@ -250,7 +250,7 @@ def test_committed_production_lines_slate() -> None:
     ops = load_production_ops()
     assert ops.primary_line().line == "v4_h3"
     assert ops.predict_groups() == {
-        "dc_layered_defcon_minutes_v1": 9,
+        "dc_layered_lgbm_minutes_v2": 9,
         "ep_next_v1": 3,
     }
     assert load_production_pipeline().planner.horizon == 3
