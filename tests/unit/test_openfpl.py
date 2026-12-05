@@ -170,6 +170,21 @@ def test_payload_includes_openfpl_feature_matrix(tmp_path: Path) -> None:
     assert got["xpts"].to_list() == [7.0, 7.0]
 
 
+def test_runner_sees_fpl_availability_and_score_is_not_rescaled(
+    tmp_path: Path,
+) -> None:
+    """2026-12 bias review: chance of playing reaches the runner as a fraction.
+
+    OpenFPL takes availability as a model input, so the adapter passes it
+    through and returns the runner's score unchanged (no second multiply).
+    """
+    _store, data = _named(tmp_path)
+    model = OpenFPLPredictor(_spec(command=_command("availability")))
+    got = model.predict(data.view(_AS_OF), _HORIZON).sort("player_key")
+    # build_league: chance 100 for player 100, 75 for player 200.
+    assert got["xpts"].to_list() == pytest.approx([10.0, 7.5])
+
+
 def test_empty_model_dir_raises(tmp_path: Path) -> None:
     store = build_league(DataStore(tmp_path))
     model = OpenFPLPredictor(_spec(model_dir=""))

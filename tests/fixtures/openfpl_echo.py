@@ -25,6 +25,8 @@ def main() -> None:
         if mode == "features":
             # Stay inside PredictionSchema xpts bounds; 7 = “full matrix present”.
             score = 7.0 if len(row.get("features") or {}) == 228 else 0.0
+        elif mode == "availability":
+            score = 10.0 * row["features"]["status player availability"]
         else:
             score = float(len(row["openfpl_player_id"]))
         rows.append(
