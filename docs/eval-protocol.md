@@ -66,7 +66,7 @@ A lever that changes only the score component (Dixon–Coles decay, two-timescal
 
 | Role | Seasons | Use |
 |---|---|---|
-| **Development** | Target `2017-18..2022-23` once older results are staged (#606, design §13.1 amendment). **Until then `2021-22..2022-23`** (staged seasons; 2021-22 starts without a prior season). Re-screen on the full window before any confirmation run. | Stage-1 screen of every arm, dose selection, response curves |
+| **Development** | `2017-18..2022-23` once older results are staged (#606, design §13.1). Flag 2019-20 restart and 2020-21 no-crowd seasons in slices. Re-screen on the full window before any confirmation run (existing long proposals may still declare the interim `2021-22..2022-23` until re-cut). | Stage-1 screen of every arm, dose selection, response curves |
 | **Confirmation** | `2023-24` and `2024-25`, minus any season the same lever was already screened on | Two-arm run (control vs the selected arm only); written keep / drop on the score slot; no re-selection |
 | **Holdout** | Standing holdout (`2025-26`) | Selected arm only (`fplt-experiments.md` §8) |
 
