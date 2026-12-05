@@ -532,8 +532,9 @@ def test_player_depth_fills_layered_fields(tmp_path) -> None:
         parts=parts,
     )
     row = depth.depth.row(0, named=True)
-    assert float(row["goal_weight"]) == pytest.approx(0.4)
-    assert float(row["assist_weight"]) == pytest.approx(0.25)
+    # Player 200 is team 7's only player: the whole on-pitch share.
+    assert float(row["goal_share"]) == pytest.approx(1.0)
+    assert float(row["assist_share"]) == pytest.approx(1.0)
     assert float(row["xmins"]) == pytest.approx(90.0)
     # Player 200 is team 7, home in GW2 fixture 2 vs team 3.
     assert row["is_home"] is True
@@ -1319,8 +1320,8 @@ def test_player_depth_normalises_over_full_fixture_squads(tmp_path) -> None:
     """Regression: depth predicted components over the asked players only.
 
     Team-share involvement (and soft-squad minutes) then treated the asked
-    player as the whole team, so ``goal_weight`` / ``assist_weight`` were
-    always 1.0. Components must see every player in the asked fixtures.
+    player as the whole team, so the goal / assist shares were always 1.0.
+    Components must see every player in the asked fixtures.
     """
     import numpy as np
 
@@ -1414,6 +1415,6 @@ def test_player_depth_normalises_over_full_fixture_squads(tmp_path) -> None:
     assert seen["minutes"] == {100, 200, 201}
     assert depth.depth["player_key"].to_list() == [200]
     row = depth.depth.row(0, named=True)
-    assert float(row["goal_weight"]) == pytest.approx(0.75)
-    assert float(row["assist_weight"]) == pytest.approx(0.75)
+    assert float(row["goal_share"]) == pytest.approx(0.75)
+    assert float(row["assist_share"]) == pytest.approx(0.75)
     assert float(row["xmins"]) == pytest.approx(90.0)

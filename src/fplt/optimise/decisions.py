@@ -1069,6 +1069,7 @@ def _with_explain_sections(
             season=season,
             gameweek=gameweek,
             player_keys=[int(key) for key in step0],
+            predictions=preds,
         )
         if model_name is not None
         else None

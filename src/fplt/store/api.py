@@ -65,6 +65,7 @@ _LOAD_TABLES: dict[str, str] = {
     "scoreline": "predictions/components/scoreline.parquet",
     "involvement": "predictions/components/involvement.parquet",
     "other": "predictions/components/other.parquet",
+    "minutes_pmf": "predictions/components/minutes_pmf.parquet",
     "points_pmf": "predictions/points_pmf.parquet",
     "points_pmf_gw": "predictions/points_pmf_gw.parquet",
     "plans": "plans/plan.parquet",
