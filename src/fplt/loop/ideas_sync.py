@@ -25,7 +25,12 @@ from fplt.loop.ideas import (
     IllegalStatusTransitionError,
     transition_status,
 )
-from fplt.schemas.loop_ideas import IdeaRegister, RegisterUpdate
+from fplt.schemas.loop_ideas import (
+    STATUS_TRANSITIONS,
+    IdeaEntry,
+    IdeaRegister,
+    RegisterUpdate,
+)
 
 
 @dataclass
@@ -71,6 +76,41 @@ def read_updates(path: Path) -> tuple[list[RegisterUpdate], list[str]]:
     return updates, errors
 
 
+def _terminal(status: str) -> bool:
+    return not STATUS_TRANSITIONS[status]
+
+
+def _replays_decided_experiment(entry: IdeaEntry, update: RegisterUpdate) -> bool:
+    """An earlier lifecycle row (or older run) of an idea already decided later.
+
+    The jsonl is append-only and replayed in full on every sync, so a decided
+    entry sees its own ``queued`` / ``running`` rows again, and a re-run entry
+    sees the superseded run's rows. Both are history, not conflicts.
+    """
+    if not _terminal(entry.status) or entry.experiment_id is None:
+        return False
+    if update.experiment_id == entry.experiment_id:
+        return True
+    return entry.decided_at is not None and update.decided_at <= entry.decided_at
+
+
+def _is_rerun(entry: IdeaEntry, update: RegisterUpdate) -> bool:
+    """A newer runner verdict for an idea the runner already decided.
+
+    Re-running an EvalSpec (for example after a framework fix voided the first
+    verdict) publishes only the verdict row, because the effective status is
+    already terminal. It supersedes the earlier machine verdict. An entry with
+    no ``experiment_id`` was decided by hand, so a conflicting machine verdict
+    is still rejected.
+    """
+    return (
+        _terminal(entry.status)
+        and _terminal(update.status)
+        and entry.experiment_id is not None
+        and update.experiment_id != entry.experiment_id
+    )
+
+
 def apply_updates(
     register: IdeaRegister, updates: list[RegisterUpdate]
 ) -> tuple[IdeaRegister, SyncResult]:
@@ -107,14 +147,17 @@ def apply_updates(
         if (
             entry.status == update.status
             and entry.experiment_id == update.experiment_id
-        ):
+        ) or _replays_decided_experiment(entry, update):
             result.skipped.append(update.idea_id)
             continue
-        try:
-            moved = transition_status(entry, update.status)
-        except IllegalStatusTransitionError as exc:
-            result.rejected.append(str(exc))
-            continue
+        if _is_rerun(entry, update):
+            moved = entry.model_copy(update={"status": update.status})
+        else:
+            try:
+                moved = transition_status(entry, update.status)
+            except IllegalStatusTransitionError as exc:
+                result.rejected.append(str(exc))
+                continue
         ideas[update.idea_id] = moved.model_copy(
             update={
                 "experiment_id": update.experiment_id,
