@@ -1788,6 +1788,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.loop.auto_run_cli import register_auto_run_parser
 
     register_auto_run_parser(loop_sub, log_flags)
+    from fplt.loop.run_command_cli import register_run_command_parser
+
+    register_run_command_parser(loop_sub, log_flags)
     from fplt.loop.proposer_cli import register_proposer_parser
 
     register_proposer_parser(loop_sub, log_flags)
@@ -2630,6 +2633,11 @@ def _loop(args: argparse.Namespace) -> None:
         from fplt.loop.auto_run_cli import run_auto_run_cli
 
         run_auto_run_cli(args)
+        return
+    if command == "run-command":
+        from fplt.loop.run_command_cli import run_run_command_cli
+
+        run_run_command_cli(args)
         return
     if command == "proposer":
         from fplt.loop.proposer_cli import run_proposer_cli

@@ -257,7 +257,7 @@ The loop is about 80% built. The manual links:
 - **Context pack:** nothing writes it after post-GW.
 - **Proposer:** a prompt only; no workflow runs an agent.
 - **Gating knobs:** `auto_run` and `max_proposals` are defined but never read.
-- **Kick-off:** dispatch is manual, and `/run-experiment` was never built.
+- **Kick-off:** dispatch is manual via UI / `gh workflow run`, plus `/run-experiment` on issues/PRs (`experiment-command.yml`, #448).
 - **Register sync:** manual.
 
 **Change:**

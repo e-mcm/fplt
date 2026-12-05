@@ -88,7 +88,7 @@ Sources, all already built:
 ### 4.1 Manual (default)
 Either of:
 - **UI:** a **Run** button on a proposal (local Streamlit). It calls `gh workflow run experiment.yml -f spec=<path> -f ref=main` via the owner's `gh` login.
-- **GitHub:** an owner comment `/run-experiment <slug|all>` on the proposal issue or PR. `experiment-command.yml` accepts it only when `github.event.comment.author_association` is `OWNER` (or the actor has admin permission), then dispatches the runner.
+- **GitHub:** an owner comment `/run-experiment <slug|all>` on the proposal issue or PR. `experiment-command.yml` accepts it only when `github.event.comment.author_association` is `OWNER` (or the actor has admin permission), then dispatches the runner. **Built (loop #448):** `.github/workflows/experiment-command.yml` on `issue_comment`; `fplt loop run-command` (`fplt.loop.run_command`) parses the command, checks owner/admin, resolves `<slug|all>` to proposal paths on `main`, and prints `dispatch=` lines; the workflow runs `gh workflow run experiment.yml -f spec=… -f ref=main` and replies with the run URL(s). Untrusted inputs pass via env only.
 
 A spec is runnable only once it's on `main` (the proposal PR is merged), so every run is traceable to reviewed config.
 
@@ -147,7 +147,7 @@ On a `keep` verdict, an **Approve as challenger** button opens a PR that sets th
 5. `fplt exp run`: submit + execute stage 1 (component / forecast) and write results.
 6. `fplt exp run` stage 2 + holdout + `verdict.json` + `summary.md` (decision engine, two-stage, sweeps).
 7. `experiment.yml` runner (pull build, run, push to lab, ntfy, budget ledger, register update).
-8. `experiment-command.yml`: owner-only `/run-experiment` comments → dispatch.
+8. `experiment-command.yml`: owner-only `/run-experiment` comments → dispatch. **Built (#448).**
 9. `fplt data pull --experiments` (lab → laptop) + `--build latest` if missing.
 10. UI experiments: results list + detail.
 11. UI proposals + queue panels + **Run** button.
