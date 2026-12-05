@@ -18,6 +18,7 @@ from fplt.backtest.component_experiment import (
 )
 from fplt.backtest.decision_engine import GateSpec
 from fplt.backtest.eval_gate import GATE_METRICS, EvalGateSpec
+from fplt.backtest.eval_spec import EvalSpec, load_eval_spec, parse_screen_metric
 from fplt.backtest.exp_run import (
     GATE_SCREEN_METRICS,
     PLAYER_RMSE_SCREEN,
@@ -39,7 +40,6 @@ from fplt.backtest.exp_run import (
     stage1_scores_from_arm_metrics,
 )
 from fplt.backtest.metrics import event_score_rows, overall_summary
-from fplt.backtest.promote_eval import EvalSpec, load_eval_spec, parse_screen_metric
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.component_eval import COMPONENT_EVAL_COLUMNS

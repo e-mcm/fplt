@@ -17,6 +17,7 @@ from hypothesis.extra.numpy import arrays
 import fplt.models.components.minutes  # noqa: F401 — registers components
 import fplt.models.components.minutes.lgbm as lgbm_minutes
 import fplt.models.composite  # noqa: F401 — registers dc_layered
+from fplt.backtest.eval_spec import load_eval_spec
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import (
     changed_slots,
@@ -24,7 +25,6 @@ from fplt.backtest.exp_run import (
     screen_candidates_with_gate,
     screen_guardrails_for,
 )
-from fplt.backtest.promote_eval import load_eval_spec
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV2

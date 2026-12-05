@@ -341,6 +341,7 @@ def test_window_power_skips_equivalence_and_survives_read_errors(
     assert "power estimate unavailable: catalog unreadable" in caplog.text
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_records_power_in_audit(tmp_path: Path) -> None:
     from tests.unit.test_promote_eval import _seed_pens_store
 
@@ -365,6 +366,7 @@ def test_execute_records_power_in_audit(tmp_path: Path) -> None:
     assert isinstance(result.preflight.power, PowerEstimate)
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_prediction_path_summary_json_records_power(tmp_path: Path) -> None:
     from tests.unit.test_inert_wiring import _FakeCompare
     from tests.unit.test_promote_eval import _seed_pens_store

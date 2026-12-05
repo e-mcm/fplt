@@ -170,7 +170,7 @@ def test_execute_bakeoff_runs_pairwise_evals(tmp_path: Path) -> None:
         ),
         patch("fplt.backtest.bakeoff.load_eval_spec", return_value=MagicMock()),
         patch(
-            "fplt.backtest.bakeoff.execute_promote_eval",
+            "fplt.backtest.bakeoff.run_eval_spec",
             return_value=pair_result,
         ) as pair_exec,
         patch("fplt.backtest.bakeoff.default_evals_dir", return_value=evals),

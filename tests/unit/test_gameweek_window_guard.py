@@ -21,7 +21,7 @@ _ALLOWED = {
     ("backtest/component_experiment.py", "as_ofs"): (
         "nominal ParsedWindow keys; callers filter via staged_as_ofs"
     ),
-    ("backtest/promote_eval.py", "_confirm_protocol"): "window overlap check",
+    ("backtest/eval_spec.py", "_confirm_protocol"): "window overlap check",
     ("backtest/exp_decide.py", "_window_gws"): "window overlap set",
     ("backtest/inert.py", "sample_gws"): (
         "ints fed to produce_ledger, which filters through PITData.window"

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from fplt.backtest.promote_eval import EvalSpec
+from fplt.backtest.eval_spec import EvalSpec
 from fplt.cli import main
 from fplt.store.experiment_submit import (
     load_eval_ref,

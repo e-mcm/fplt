@@ -71,6 +71,8 @@ def test_extract_promote_eval_runs() -> None:
         "See board.\n\npromote-eval-run: pe-abc123\nAlso promote-eval-run: other_id\n"
     )
     assert extract_promote_eval_runs(body) == ["pe-abc123", "other_id"]
+    mixed = "experiment-run: exp_1\npromote-eval-run: pe_legacy\n"
+    assert extract_promote_eval_runs(mixed) == ["exp_1", "pe_legacy"]
 
 
 def test_unchanged_config_passes() -> None:

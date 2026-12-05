@@ -13,9 +13,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import fplt.models.components.minutes  # noqa: F401 — registers the component
+from fplt.backtest.eval_spec import load_eval_spec
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import changed_slots
-from fplt.backtest.promote_eval import load_eval_spec
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.component_params import (

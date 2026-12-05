@@ -2,14 +2,14 @@
 
 Fails a PR that retargets the live slate in ``configs/ops/production.yaml``
 (``models`` / ``plan_horizon`` / ``pipeline`` / **primary** ``lines``) or a
-ModelSpec listed in it unless the PR body links a promote-eval result
-(``promote-eval-run: <run_id>``) whose verdict is passing (``keep``).
+ModelSpec listed in it unless the PR body links a keep experiment
+(``experiment-run: <id>`` or legacy ``promote-eval-run: <id>``).
 Adding ordinary ``candidate`` / ``shadow_predict`` lines alone does not gate
 (#389 / #391). Setting the reserved **challenger** slot (#453 / loop §8)
-does gate and must cite a ``keep`` experiment via ``promote-eval-run:``.
-Additive ops keys (e.g. ``min_prior_seasons``) do not require a promote-eval.
-Production ModelSpecs are immutable: an in-place edit of a listed YAML
-always fails — bump the name.
+does gate and must cite a ``keep`` experiment. Additive ops keys
+(e.g. ``min_prior_seasons``) do not require a linked keep. Production
+ModelSpecs are immutable: an in-place edit of a listed YAML always fails —
+bump the name.
 """
 
 from __future__ import annotations
@@ -32,8 +32,9 @@ from fplt.utils.process import run_command
 
 PRODUCTION_RELPATH = "configs/ops/production.yaml"
 MODELS_PREFIX = "configs/models/"
+# Prefer experiment-run; promote-eval-run kept for historical PR bodies (#463).
 PROMOTE_EVAL_RUN_RE = re.compile(
-    r"promote-eval-run:\s*([A-Za-z0-9._/-]+)",
+    r"(?:experiment-run|promote-eval-run):\s*([A-Za-z0-9._/-]+)",
     re.IGNORECASE,
 )
 PASSING_VERDICTS = frozenset({"keep"})
@@ -107,7 +108,7 @@ def parse_production_models(yaml_text: str) -> list[str]:
 
 
 def extract_promote_eval_runs(pr_body: str) -> list[str]:
-    """Return ``promote-eval-run:`` ids linked in a PR description."""
+    """Return ``experiment-run:`` / ``promote-eval-run:`` ids from a PR body."""
     return PROMOTE_EVAL_RUN_RE.findall(pr_body or "")
 
 
@@ -117,15 +118,16 @@ def resolve_promote_eval_verdict(
     data_dir: Path | None = None,
     registry_path: Path | None = None,
 ) -> str | None:
-    """Look up a promote-eval verdict for ``run_id``.
+    """Look up an experiment / promote-eval verdict for ``run_id``.
 
     Search order: a written call (``written.verdict``) on the experiment
     register (``configs/experiments/register.yaml``, B2c), then
+    ``$data_dir/experiments/exp=<id>/results/verdict.json``, then
     ``configs/evals/results/<run_id>/summary.json``, then under
-    ``$data_dir/promote_eval/**/summary.json`` / ``runs/run=<run_id>/``.
+    ``runs/run=<run_id>/`` and legacy ``$data_dir/promote_eval/**``.
 
     Args:
-        run_id: Linked promote-eval / registry id from the PR body.
+        run_id: Linked experiment / registry id from the PR body.
         data_dir: Optional ``$FPLT_DATA_DIR`` mirror for live artifacts.
         registry_path: Override path to the experiment register.
 
@@ -135,6 +137,18 @@ def resolve_promote_eval_verdict(
     registry_verdict = _registry_verdict(run_id, registry_path=registry_path)
     if registry_verdict is not None:
         return registry_verdict
+
+    if data_dir is not None:
+        exp_verdict = (
+            data_dir / "experiments" / f"exp={run_id}" / "results" / "verdict.json"
+        )
+        from_exp = _verdict_from_summary(exp_verdict)
+        if from_exp is not None:
+            return from_exp
+        run_summary = data_dir / "runs" / f"run={run_id}" / "summary.json"
+        from_run = _verdict_from_summary(run_summary)
+        if from_run is not None:
+            return from_run
 
     committed = (
         Path(__file__).resolve().parents[3]
@@ -149,16 +163,6 @@ def resolve_promote_eval_verdict(
         return from_file
 
     if data_dir is not None:
-        run_summary = data_dir / "runs" / f"run={run_id}" / "summary.json"
-        from_run = _verdict_from_summary(run_summary)
-        if from_run is not None:
-            return from_run
-        exp_verdict = (
-            data_dir / "experiments" / f"exp={run_id}" / "results" / "verdict.json"
-        )
-        from_exp = _verdict_from_summary(exp_verdict)
-        if from_exp is not None:
-            return from_exp
         promote_root = data_dir / "promote_eval"
         if promote_root.is_dir():
             for path in sorted(promote_root.rglob("summary.json")):
@@ -409,8 +413,8 @@ def _require_passing_promote_eval(
     if not runs:
         state.reasons.append(
             "production config or listed ModelSpec changed without a "
-            "promote-eval link; add `promote-eval-run: <run_id>` with a "
-            "passing (keep) verdict"
+            "promote-eval link; add `experiment-run: <id>` (or legacy "
+            "`promote-eval-run: <id>`) with a passing (keep) verdict"
         )
         return
     passing = False
@@ -426,8 +430,8 @@ def _require_passing_promote_eval(
             passing = True
     if not passing:
         state.reasons.append(
-            "promote-eval link present but no passing (keep) verdict "
-            f"({', '.join(details)})"
+            "experiment-run / promote-eval link present but no passing "
+            f"(keep) verdict ({', '.join(details)})"
         )
 
 

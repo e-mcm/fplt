@@ -273,6 +273,7 @@ def test_preflight_includes_structural_failures(tmp_path: Path) -> None:
     assert any("overlaps the screening window" in w for w in result.warnings)
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_dry_run_exits_two_on_structural_failure(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -287,6 +288,7 @@ def test_cli_dry_run_exits_two_on_structural_failure(
     assert "structural preflight failed: window: stage-1 window" in captured.err
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_dry_run_json_still_fails(capsys: pytest.CaptureFixture[str]) -> None:
     spec = _spec(seasons=["2024-25"], from_gw=11, to_gw=12)
     with patch("fplt.cli.load_eval_spec", return_value=spec):
@@ -298,6 +300,7 @@ def test_cli_dry_run_json_still_fails(capsys: pytest.CaptureFixture[str]) -> Non
     assert "paired GWs" in captured.err
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_dry_run_holdout_overlap_warns_and_exits_zero(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -309,6 +312,7 @@ def test_cli_dry_run_holdout_overlap_warns_and_exits_zero(
     assert "warning: window: holdout 2025-26 overlaps" in captured.err
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_dry_run_passing_spec_exits_zero(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

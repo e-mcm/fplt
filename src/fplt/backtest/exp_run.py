@@ -32,7 +32,14 @@ from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
 )
+from fplt.backtest.equivalence import is_equivalence_kind
 from fplt.backtest.eval_gate import EvalGateSpec, guardrail_outcome
+from fplt.backtest.eval_spec import (
+    EvalSpec,
+    eval_spec_models,
+    measure_eval_coverage,
+    parse_screen_metric,
+)
 from fplt.backtest.exp_compare import (
     COMPARE_ENGINE,
     COMPARE_STAGE,
@@ -54,12 +61,6 @@ from fplt.backtest.inert import (
     resolve_inert_settings,
     run_inert_precheck,
     sample_gws,
-)
-from fplt.backtest.promote_eval import (
-    EvalSpec,
-    eval_spec_models,
-    measure_eval_coverage,
-    parse_screen_metric,
 )
 from fplt.backtest.two_stage_screening import (
     ArmStageScore,
@@ -714,6 +715,65 @@ def _paired_series_by_arm(
         )
         series[arm] = (paired["control_value"] - paired["value"]).to_list()
     return series
+
+
+def run_eval_spec(
+    data_dir: Path,
+    spec: str | Path | EvalSpec,
+    *,
+    output_dir: Path | None = None,
+    evals_dir: Path | None = None,
+    models_dir: Path | None = None,
+    allow_dirty: bool = False,
+    argv: list[str] | None = None,
+    batch_label: str = "exp-run",
+    **experiment_kwargs: Any,
+) -> ExpRunResult | Any:
+    """Run an EvalSpec through ``exp run`` (or equivalence for env/refactor).
+
+    Improvement / component EvalSpecs use :func:`run_experiment`. Environment
+    and refactor equivalence boards (``deps-equivalence``) still use the
+    worktree harness via :func:`fplt.backtest.promote_eval.execute_promote_eval`
+    until that path is folded into experiment storage (#463 follow-up).
+
+    Args:
+        data_dir: Local data root.
+        spec: EvalSpec, stem, or YAML path.
+        output_dir: Equivalence artifact directory (ignored for ``exp run``).
+        evals_dir / models_dir: Registry overrides.
+        allow_dirty / argv: Passed to the equivalence harness.
+        batch_label: Batch label for ``run_experiment``.
+        **experiment_kwargs: Forwarded to :func:`run_experiment`.
+
+    Returns:
+        :class:`ExpRunResult` for improvement specs, or ``PromoteEvalResult``
+        for equivalence kinds.
+    """
+    loaded = (
+        spec
+        if isinstance(spec, EvalSpec)
+        else load_eval_ref(str(spec), evals_dir=evals_dir)
+    )
+    if is_equivalence_kind(loaded.kind):
+        from fplt.backtest.promote_eval import execute_promote_eval
+
+        return execute_promote_eval(
+            loaded,
+            data_dir=data_dir,
+            dry_run=False,
+            allow_dirty=allow_dirty,
+            models_dir=models_dir,
+            output_dir=output_dir,
+            argv=argv,
+        )
+    return run_experiment(
+        data_dir,
+        loaded,
+        batch_label=batch_label,
+        evals_dir=evals_dir,
+        models_dir=models_dir,
+        **experiment_kwargs,
+    )
 
 
 def run_experiment(
@@ -1565,6 +1625,7 @@ __all__ = [
     "decide_and_summarise",
     "eval_window_label",
     "execute_compare_stage1",
+    "run_eval_spec",
     "run_experiment",
     "GATE_SCREEN_METRICS",
     "gate_screen_metric",

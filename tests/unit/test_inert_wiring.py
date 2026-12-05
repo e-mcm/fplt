@@ -97,6 +97,7 @@ class _FakeCompare:
 # --- promote-eval ---------------------------------------------------------
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_promote_eval_coverage_zero_is_inert(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -130,6 +131,7 @@ def test_promote_eval_coverage_zero_is_inert(tmp_path: Path) -> None:
     assert verdict["overall"] == "inert"
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_promote_eval_precheck_inert_stops_before_compare(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -150,6 +152,7 @@ def test_promote_eval_precheck_inert_stops_before_compare(tmp_path: Path) -> Non
     assert "Inert lever: identical" in result.recommendation
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_promote_eval_full_window_inert_after_compare(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     spec = load_eval_spec("pens_order_involvement_ab")

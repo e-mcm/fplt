@@ -262,11 +262,11 @@ def test_environment_preflight_identical_lockfiles_fail(tmp_path: Path) -> None:
     with (
         patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             return_value=lock_text,
         ),
     ):
@@ -289,11 +289,11 @@ def test_environment_preflight_missing_package(tmp_path: Path) -> None:
     with (
         patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             side_effect=[control_lock, treatment_lock],
         ),
     ):
@@ -323,11 +323,11 @@ def test_refactor_preflight_rejects_lock_diff(tmp_path: Path) -> None:
     with (
         patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             side_effect=[
                 '[[package]]\nname = "numpy"\nversion = "1.0.0"\n',
                 '[[package]]\nname = "numpy"\nversion = "2.0.0"\n',
@@ -355,11 +355,11 @@ def test_execute_equivalence_keep(tmp_path: Path) -> None:
     with (
         patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb", "aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             side_effect=[
                 '[[package]]\nname = "polars"\nversion = "1.0.0"\n',
                 '[[package]]\nname = "polars"\nversion = "2.0.0"\n',
@@ -413,11 +413,11 @@ def test_execute_equivalence_drop_on_bad_interval(tmp_path: Path) -> None:
     with (
         patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb", "aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             side_effect=[
                 '[[package]]\nname = "polars"\nversion = "1.0.0"\n',
                 '[[package]]\nname = "polars"\nversion = "2.0.0"\n',

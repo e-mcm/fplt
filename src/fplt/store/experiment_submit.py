@@ -41,7 +41,7 @@ from fplt.store.runs import detect_host
 from fplt.utils.logging import log_context
 
 if TYPE_CHECKING:
-    from fplt.backtest.promote_eval import EvalSpec
+    from fplt.backtest.eval_spec import EvalSpec
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,7 @@ def load_eval_ref(ref: str, *, evals_dir: Path | None = None) -> EvalSpec:
         FileNotFoundError: Path or stem does not exist.
         ValueError: YAML fails validation.
     """
-    from fplt.backtest.promote_eval import load_eval_spec
+    from fplt.backtest.eval_spec import load_eval_spec
 
     path = Path(ref)
     if path.suffix in {".yaml", ".yml"} and path.is_file():
@@ -111,7 +111,7 @@ def load_eval_ref(ref: str, *, evals_dir: Path | None = None) -> EvalSpec:
 
 def default_evals_dir() -> Path:
     """Return ``configs/evals`` at the repo root."""
-    from fplt.backtest.promote_eval import default_evals_dir as _default
+    from fplt.backtest.eval_spec import default_evals_dir as _default
 
     return _default()
 
@@ -204,7 +204,7 @@ def submit_batch(
     fresh = 0
     reused = 0
 
-    from fplt.backtest.promote_eval import eval_spec_models
+    from fplt.backtest.eval_spec import eval_spec_models
 
     for spec in specs:
         arms_plan = _ab_arm_plans(spec, eval_spec_models(spec, specs=model_specs))

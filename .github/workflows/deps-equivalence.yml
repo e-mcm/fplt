@@ -2,7 +2,7 @@ name: deps-equivalence
 
 # ops-12: Renovate runtime PRs carry label deps:runtime / equivalence.
 # This workflow prepares the fixed environment board, optionally executes
-# promote-eval when DEPS_EQUIVALENCE_LIVE=true, and posts the verdict.
+# equivalence via exp run when DEPS_EQUIVALENCE_LIVE=true, and posts the verdict.
 # Merge of runtime PRs must wait on CI + this check (no Renovate automerge).
 # Prod freeze (ops-04): soft-skip until fplt.ops.freeze.in_prod_freeze exists.
 
@@ -97,7 +97,7 @@ jobs:
           force="${{ github.event_name == 'workflow_dispatch' && inputs.live }}"
           if [ "$live" = "true" ] || [ "$force" = "true" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "DEPS_EQUIVALENCE_LIVE enabled (or force); will execute promote-eval"
+            echo "DEPS_EQUIVALENCE_LIVE enabled (or force); will execute via exp run"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "DEPS_EQUIVALENCE_LIVE unset; prepare EvalSpec only (soft-skip execute)"
@@ -107,7 +107,7 @@ jobs:
         if: steps.live.outputs.enabled == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
 
-      - name: Refresh feeds for promote-eval
+      - name: Refresh feeds for equivalence
         if: steps.live.outputs.enabled == 'true'
         env:
           FPLT_DATA_DIR: ${{ github.workspace }}/data
