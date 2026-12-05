@@ -148,6 +148,7 @@ data/
 │   ├── understat_player_matches/
 │   ├── understat_team_matches/  # Deep / PPDA / team xG per match
 │   ├── player_injuries/         # API-Football injuries; available_at=captured_at
+│   ├── player_transfers/        # vaastav per-GW transfers in/out/balance + selected; available_at=GW deadline
 │   ├── competition_fixtures/    # API-Football cups/Europe; available_at=captured_at
 │   ├── match_odds/              # closing_proxy (+ prematch_scheduled); see §4.4
 │   └── predicted_lineups/       # near-deadline XI/bench/out overrides (PIT)
@@ -195,6 +196,7 @@ Every staged table carries an `available_at` timestamp (UTC):
 - Scheduled prematch odds (`match_odds`, `odds_kind=prematch_scheduled`): `available_at` = conservative football-data collection estimate (Fri/Tue 17:00 London). Still not automatically deadline-legal — gate on `available_at <= deadline`.
 - Captured prematch odds (`match_odds`, `odds_kind=prematch_captured`, from `fixtures.csv`): `available_at` = capture time, so they are deadline-legal by construction.
 - API-Football injuries (`player_injuries`): `available_at = captured_at` of the raw snapshot.
+- Crowd transfers (`player_transfers`, `PlayerTransfersSchema`): vaastav `merged_gw.csv` `transfers_in` / `transfers_out` / `transfers_balance` / `selected`, one row per player and GW, `available_at` = that GW's deadline. A GW-`N` row's balance tracks the ownership change *into* GW `N`: correlation 0.97 on 2026-27 GW2–9, against 0.33 for the change after it. So the counts are pre-deadline. Live FPL `transfers_in_event` from bootstrap snapshots is not staged yet. A model that reads this table therefore sees vaastav's lag in the live season.
 - API-Football cup/Europe fixtures (`competition_fixtures`): `available_at = captured_at` of the raw snapshot.
 
 `PITData` is the only way models read data. Stage B6 also constructs a view from a curated build: `PITData.from_build(data_dir, build_id)` / `PITView.from_build(data_dir, build_id, deadline=…, as_of=…)`.

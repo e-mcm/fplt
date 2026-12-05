@@ -212,6 +212,10 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
         "player_fixture_stats",
         _stats(gameweeks, code_by_element, fixtures, season),
     )
+    store.write(
+        "player_transfers",
+        _transfers(gameweeks, code_by_element, season, deadlines),
+    )
 
 
 def import_available(
@@ -538,6 +542,51 @@ def _status(
         pl.col("corners_and_indirect_freekicks_order").cast(pl.Int64),
         pl.col("direct_freekicks_order").cast(pl.Int64),
     )
+
+
+_TRANSFER_COLUMNS = ("transfers_in", "transfers_out", "transfers_balance", "selected")
+
+
+def _transfers(
+    gw: pl.DataFrame,
+    codes: dict[int, int],
+    season: str,
+    deadlines: dict[int, datetime],
+) -> pl.DataFrame:
+    """Stage per-GW crowd transfers and ownership at that GW's deadline.
+
+    A double gameweek repeats the same counts on each fixture row, so one row
+    per player and GW is kept. GWs without a known deadline are skipped:
+    without it the counts have no point-in-time stamp. Sources without the
+    transfer columns stage an empty table.
+    """
+    if gw.is_empty() or not {"element", "GW", *_TRANSFER_COLUMNS} <= set(gw.columns):
+        return pl.DataFrame(schema=POLARS_SCHEMAS["player_transfers"])
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    for row in gw.iter_rows(named=True):
+        element = _as_int(row["element"])
+        gameweek = _as_int(row.get("GW"), 0)
+        deadline = deadlines.get(gameweek)
+        if deadline is None or (element, gameweek) in seen:
+            continue
+        seen.add((element, gameweek))
+        rows.append(
+            {
+                "season": season,
+                "gw": gameweek,
+                "player_key": codes.get(element, element),
+                "transfers_in": _as_int(row.get("transfers_in")),
+                "transfers_out": _as_int(row.get("transfers_out")),
+                "transfers_balance": _as_int(row.get("transfers_balance")),
+                "selected": _as_int(row.get("selected")),
+                "available_at": deadline,
+                "source": "vaastav",
+            }
+        )
+    if not rows:
+        return pl.DataFrame(schema=POLARS_SCHEMAS["player_transfers"])
+    return pl.DataFrame(rows, schema=POLARS_SCHEMAS["player_transfers"])
 
 
 def _status_row(
