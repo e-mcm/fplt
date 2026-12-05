@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,7 @@ from fplt.backtest.produce_ledger import (
     StaleLedgerCacheError,
     build_ledger_cache_key,
     hash_staged_data,
+    ledger_code_fingerprint,
     produce_ledger,
     read_ledger_cache,
     resolved_spec_sha256,
@@ -24,6 +27,13 @@ from fplt.backtest.produce_ledger import (
 )
 from fplt.backtest.promote_eval import execute_promote_eval, load_eval_spec
 from fplt.data.store import DataStore
+from fplt.models import code_fingerprint as code_fingerprint_module
+from fplt.models import spec as spec_module
+from fplt.models.code_fingerprint import (
+    model_code_fingerprint,
+    module_import_closure,
+    spec_code_fingerprint,
+)
 from fplt.models.spec import ModelSpec, TrainWindow
 
 _PRIOR = "2023-24"
@@ -94,6 +104,8 @@ def test_cache_key_includes_required_fields(tmp_path: Path) -> None:
     assert payload["n_sims"] == 100
     assert payload["seed"] == 7
     assert payload["eval_seed"] is None
+    assert payload["version"] == 2
+    assert payload["code_fingerprint"] == ledger_code_fingerprint(spec)
     assert len(key.digest()) == 64
 
     paired = build_ledger_cache_key(
@@ -290,6 +302,172 @@ def test_promote_eval_stale_cache_exits_2(tmp_path: Path) -> None:
     assert result.verdict == "drop"
     assert "stale ledger cache" in result.recommendation
     assert any("stale ledger cache" in f for f in result.preflight.failures)
+
+
+def _key_for(spec: ModelSpec, root: Path, **kwargs: Any) -> LedgerCacheKey:
+    return build_ledger_cache_key(
+        spec,
+        data_dir=root,
+        season=_TEST,
+        test_from_gw=1,
+        test_to_gw=2,
+        fit_gw=1,
+        mode="walk_forward",
+        steps=1,
+        seasons_back=2,
+        lock_root=root,
+        **kwargs,
+    )
+
+
+def test_ledger_code_fingerprint_covers_spec_tree_and_backtest_code() -> None:
+    spec = ModelSpec(name="rolling_mean_v1", kind="rolling_mean")
+    assert ledger_code_fingerprint(spec) == spec_code_fingerprint(
+        spec, modules=("fplt.backtest.produce_ledger",)
+    )
+    assert ledger_code_fingerprint(spec) != spec_code_fingerprint(spec)
+    closure = module_import_closure("fplt.backtest.produce_ledger")
+    assert "fplt.backtest.walk_forward" in closure
+    assert "fplt.data.pit" in closure
+
+
+def test_cache_key_misses_on_kind_code_change_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the ledger cache ignored code, so stale ledgers were reused.
+
+    Same spec, data, lockfile and window: a changed fingerprint for any kind in
+    the spec tree (top level or nested component) must change the digest; a
+    changed fingerprint for a kind outside the tree must not.
+    """
+    _store(tmp_path)
+    fps = {"rolling_mean": "rm-1", "ep_next": "ep-1", "other_player": "op-1"}
+    monkeypatch.setattr(
+        code_fingerprint_module, "model_code_fingerprint", lambda kind: fps[kind]
+    )
+    monkeypatch.setattr(
+        code_fingerprint_module, "component_code_fingerprint", lambda kind: fps[kind]
+    )
+    nested = ModelSpec(name="other_v1", kind="other_player")
+    spec = ModelSpec(
+        name="rolling_mean_v1", kind="rolling_mean", components={"other": nested}
+    )
+    before = _key_for(spec, tmp_path)
+
+    fps["ep_next"] = "ep-2"  # unrelated kind: still the same entry
+    assert _key_for(spec, tmp_path).digest() == before.digest()
+
+    fps["other_player"] = "op-2"  # nested component code changed
+    nested_change = _key_for(spec, tmp_path)
+    assert nested_change.resolved_spec_sha256 == before.resolved_spec_sha256
+    assert nested_change.digest() != before.digest()
+
+    fps["other_player"] = "op-1"
+    fps["rolling_mean"] = "rm-2"  # top-level kind code changed
+    top_change = _key_for(spec, tmp_path)
+    assert top_change.digest() not in {before.digest(), nested_change.digest()}
+
+
+def test_cache_key_code_fingerprint_override_and_unknown_kind(tmp_path: Path) -> None:
+    _store(tmp_path)
+    spec = ModelSpec(name="rolling_mean_v1", kind="rolling_mean")
+    a = _key_for(spec, tmp_path, code_fingerprint="a" * 64)
+    b = _key_for(spec, tmp_path, code_fingerprint="b" * 64)
+    assert a.code_fingerprint == "a" * 64
+    assert a.digest() != b.digest()
+    with pytest.raises(KeyError, match="not_a_registered_kind"):
+        _key_for(ModelSpec(name="x", kind="not_a_registered_kind"), tmp_path)
+
+
+def test_v1_key_without_code_fingerprint_is_stale(tmp_path: Path) -> None:
+    """A pre-v2 ``key.json`` parses but never matches a v2 key."""
+    _store(tmp_path)
+    spec = ModelSpec(name="rolling_mean_v1", kind="rolling_mean")
+    key = _key_for(spec, tmp_path)
+    old = key.to_dict()
+    old.pop("code_fingerprint")
+    old["version"] = 1
+    parsed = LedgerCacheKey.from_dict(old)
+    assert parsed.code_fingerprint == ""
+    assert parsed.version == 1
+    cache_dir = tmp_path / "ledger_cache" / key.digest()
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "key.json").write_text(json.dumps(old), encoding="utf-8")
+    pl.DataFrame({"x": [1]}).write_parquet(cache_dir / "ledger.parquet")
+    with pytest.raises(StaleLedgerCacheError, match="stale ledger cache"):
+        read_ledger_cache(cache_dir, key)
+
+
+_ARM_SOURCE = """\
+from fplt.models.baselines.rolling_mean import RollingMeanPredictor
+
+
+class LedgerKeyArm(RollingMeanPredictor):
+    \"\"\"Rolling mean under a test-only kind (ledger cache key regression).\"\"\"
+"""
+
+
+def test_produce_ledger_misses_after_kind_source_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: a code-only edit to a kind reused the stale cached ledger.
+
+    End to end with real sources: the kind's class lives in a module file under
+    ``tmp_path``. Editing an unrelated file keeps the cache hit; editing the
+    kind's own source makes the same spec miss and write a new entry.
+    """
+    data = tmp_path / "data"
+    _store(data)
+    code = tmp_path / "code"
+    code.mkdir()
+    arm_path = code / "ledger_key_arm_mod.py"
+    arm_path.write_text(_ARM_SOURCE, encoding="utf-8")
+    unrelated = code / "unrelated_mod.py"
+    unrelated.write_text("X = 1\n", encoding="utf-8")
+    loader = importlib.util.spec_from_file_location("ledger_key_arm_mod", arm_path)
+    assert loader is not None
+    assert loader.loader is not None
+    module = importlib.util.module_from_spec(loader)
+    monkeypatch.setitem(sys.modules, "ledger_key_arm_mod", module)
+    loader.loader.exec_module(module)
+    kind = "ledger_key_regression_arm"
+    monkeypatch.setitem(spec_module._REGISTRY, kind, module.LedgerKeyArm)
+    spec = ModelSpec(
+        name="ledger_key_arm_v1",
+        kind=kind,
+        train_window=TrainWindow(seasons_back=2),
+    )
+
+    def produce() -> Any:
+        model_code_fingerprint.cache_clear()
+        return produce_ledger(
+            data,
+            spec,
+            _TEST,
+            mode="walk_forward",
+            test_from_gw=1,
+            test_to_gw=2,
+            seasons_back=2,
+            lock_root=tmp_path,
+        )
+
+    try:
+        first = produce()
+        assert first.cache_hit is False
+        assert first.frame.height > 0
+        assert produce().cache_hit is True
+
+        unrelated.write_text("X = 2\n", encoding="utf-8")
+        assert produce().cache_hit is True
+
+        arm_path.write_text(_ARM_SOURCE + "\nBEHAVIOUR = 2\n", encoding="utf-8")
+        edited = produce()
+        assert edited.cache_hit is False
+        assert edited.key.resolved_spec_sha256 == first.key.resolved_spec_sha256
+        assert edited.cache_dir != first.cache_dir
+        assert produce().cache_hit is True
+    finally:
+        model_code_fingerprint.cache_clear()
 
 
 def test_write_read_round_trip(tmp_path: Path) -> None:

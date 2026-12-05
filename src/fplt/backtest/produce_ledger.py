@@ -2,9 +2,15 @@
 
 P2.5 splits produce from compare. ``produce_ledger`` walks one ModelSpec over a
 shared window and stores the result under ``data_dir/ledger_cache/<digest>/``
-keyed by resolved-spec hash, ``uv.lock`` hash, staged-data hashes, window,
-``seasons_back``, ``n_sims``, and seed. The key is written beside the parquet
-and verified on every read. This is plain parquet on disk, not ``joblib``.
+keyed by resolved-spec hash, code fingerprint, ``uv.lock`` hash, staged-data
+hashes, window, ``seasons_back``, ``n_sims``, and seed. The key is written beside
+the parquet and verified on every read. This is plain parquet on disk, not
+``joblib``.
+
+The code fingerprint (key v2) is ``spec_code_fingerprint`` over every kind in
+the spec tree plus the closure of this module (``walk_forward``, ``PITData``),
+so a code-only change to a model or component misses instead of reusing a
+stale ledger for an unchanged spec.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import polars as pl
 from fplt.backtest.walk_forward import walk_forward
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
+from fplt.models.code_fingerprint import spec_code_fingerprint
 from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec, get_model
 from fplt.types import GWKey
@@ -31,7 +38,12 @@ from fplt.utils.timing import timing_artifacts
 logger = logging.getLogger(__name__)
 
 CompareMode = Literal["walk_forward", "fixed"]
-_KEY_VERSION = 1
+# v2: added ``code_fingerprint``. Bumping changes every digest, so entries
+# written under an older key meaning are never read again.
+_KEY_VERSION = 2
+# Backtest code that turns fits into ledger rows; its module-level closure
+# includes ``walk_forward``, ``horizons`` and ``PITData``.
+_LEDGER_CODE_MODULES = ("fplt.backtest.produce_ledger",)
 _CACHE_DIRNAME = "ledger_cache"
 _LEDGER_FILE = "ledger.parquet"
 _KEY_FILE = "key.json"
@@ -58,6 +70,7 @@ class LedgerCacheKey:
     n_sims: int | None
     seed: int
     eval_seed: int | None = None
+    code_fingerprint: str = ""
     version: int = _KEY_VERSION
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +90,7 @@ class LedgerCacheKey:
             "n_sims": self.n_sims,
             "seed": self.seed,
             "eval_seed": self.eval_seed,
+            "code_fingerprint": self.code_fingerprint,
         }
 
     def digest(self) -> str:
@@ -117,6 +131,7 @@ class LedgerCacheKey:
             eval_seed=(
                 None if payload.get("eval_seed") is None else int(payload["eval_seed"])
             ),
+            code_fingerprint=str(payload.get("code_fingerprint", "")),
             version=int(payload.get("version", _KEY_VERSION)),
         )
 
@@ -167,6 +182,20 @@ def hash_staged_data(data_dir: Path) -> dict[str, str]:
     return out
 
 
+def ledger_code_fingerprint(spec: ModelSpec) -> str:
+    """Code identity of one arm's ledger rows (ledger cache key v2).
+
+    ``spec_code_fingerprint`` over every kind in ``spec``'s tree plus the
+    ``fplt`` closure of the backtest modules that produce the rows. Scoring
+    code is covered through the kinds that import it (``dc_layered`` →
+    ``fplt.scoring.rules``). Third-party code is covered by ``uv.lock``.
+
+    Raises:
+        KeyError: A kind in ``spec`` is not registered.
+    """
+    return spec_code_fingerprint(spec, modules=_LEDGER_CODE_MODULES)
+
+
 def n_sims_of(spec: ModelSpec) -> int | None:
     """Top-level ``params.n_sims`` when set."""
     value = spec.params.get("n_sims")
@@ -186,8 +215,12 @@ def build_ledger_cache_key(
     seasons_back: int | None,
     lock_root: Path | None = None,
     eval_seed: int | None = None,
+    code_fingerprint: str | None = None,
 ) -> LedgerCacheKey:
-    """Build the cache key for one arm × window × mode."""
+    """Build the cache key for one arm × window × mode.
+
+    ``code_fingerprint`` overrides ``ledger_code_fingerprint(spec)`` (tests).
+    """
     return LedgerCacheKey(
         resolved_spec_sha256=resolved_spec_sha256(spec),
         uv_lock_sha256=uv_lock_sha256(root=lock_root),
@@ -202,6 +235,11 @@ def build_ledger_cache_key(
         n_sims=n_sims_of(spec),
         seed=int(spec.seed),
         eval_seed=eval_seed,
+        code_fingerprint=(
+            code_fingerprint
+            if code_fingerprint is not None
+            else ledger_code_fingerprint(spec)
+        ),
     )
 
 
@@ -428,6 +466,7 @@ __all__ = [
     "build_ledger_cache_key",
     "hash_staged_data",
     "ledger_cache_dir",
+    "ledger_code_fingerprint",
     "n_sims_of",
     "produce_ledger",
     "read_ledger_cache",
