@@ -31,6 +31,7 @@ def test_committed_production_yaml_defaults() -> None:
         "v4_h7",
         "v4_h9",
         "ep_next_h3",
+        "challenger_h3",
     ]
     assert [entry.line for entry in ops.shadow_predict_lines()] == [
         "ep_next_h1",
@@ -53,6 +54,7 @@ def test_committed_production_yaml_defaults() -> None:
     assert ops.predict_groups() == {
         "dc_layered_lgbm_minutes_v2": 9,
         "ep_next_v1": 3,
+        "dc_layered_lgbm_crowd_v1": 3,
     }
     assert ops.shadow_predict_groups() == {
         "ep_next_v1": 1,
