@@ -315,6 +315,73 @@ def test_proposal_without_stage1_gate_keeps_candidate_fallback(
     assert "stage-1 metric components/rps" in render_text(report)
 
 
+def test_declared_metric_survives_missing_arm_metrics(tmp_path: Path) -> None:
+    """Header still names the screened metric when arm_metrics is absent (#605)."""
+    _proposal_setup(
+        tmp_path,
+        ["control", "xi_long"],
+        gates=[GateSpec(stage="component:score", metric="scoreline_logloss")],
+    )
+    write_experiment_results(
+        tmp_path, _EXP, screen=_screen([_CTRL, _fail("xi_long", 0.05, None, None)])
+    )
+    report = build_report(tmp_path, _EXP)
+    assert report.primary == "components/scoreline_logloss"
+    assert "arm_metrics.parquet" in report.missing
+    assert "stage-1 metric components/scoreline_logloss" in render_text(report)
+    # Direct branch: None frame + declared metric (diff-cover on _primary_key).
+    assert exp_report._primary_key(None, ("components", "scoreline_logloss")) == (
+        "components/scoreline_logloss"
+    )
+    assert exp_report._primary_key(None) is None
+
+
+def test_unreadable_decision_gates_fall_back_to_candidates(tmp_path: Path) -> None:
+    """Garbage manifest gates skip the declaration and keep the candidate pick."""
+    # Comparison manifests may carry non-DecisionSpec gates; soft-fail them.
+    broken = ExperimentManifest(
+        experiment_id=_EXP,
+        flavour="comparison",
+        question="Does a longer half-life help?",
+        arms=[
+            ExperimentArm(
+                arm=a,
+                role="control" if a == "control" else "treatment",
+                spec_hash="a" * 64,
+                spec_label=a,
+            )
+            for a in ["control", "hl_30"]
+        ],
+        windows=[
+            ExperimentWindow(role="primary", seasons=["2024-25"], from_gw=1, to_gw=2)
+        ],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="c" * 64,
+        submitted_by="test",
+        host="test",
+        submitted_at=_TS,
+        stage1_n_sims=2000,
+        production_n_sims=10000,
+        gates={"not_a_decision": True},
+    )
+    write_experiment_manifest(tmp_path, broken)
+    write_experiment_results(
+        tmp_path,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {"components/rps": 0.22},
+                "hl_30": {"components/rps": 0.21},
+            }
+        ),
+        screen=_screen([_CTRL, _fail("hl_30", 0.01, None, None)]),
+    )
+    assert exp_report._declared_screen_metric(broken) is None
+    report = build_report(tmp_path, _EXP)
+    assert report.primary == "components/rps"
+
+
 def test_elimination_rules_with_p_values(tmp_path: Path) -> None:
     _setup(tmp_path, ["control", "a", "b", "c", "d"])
     passed: dict[str, Any] = {
