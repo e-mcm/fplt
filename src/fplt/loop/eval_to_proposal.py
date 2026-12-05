@@ -1,10 +1,10 @@
-"""Mechanical EvalSpec → ProposalSpec conversion (#463 PR2).
+"""Mechanical EvalSpec → ProposalSpec conversion (#463).
 
 Converts layered control/treatment EvalSpecs whose arms differ in exactly one
 component slot into a ``ProposalSpec`` the proposal runner can screen
 (``component:<slot>`` intervention). Equivalence boards, bakeoffs, multi-slot
 levers, model forks, and windows that include the standing holdout stay on the
-EvalSpec path until a later slice.
+EvalSpec path (loader retained) until those shapes have ProposalSpec support.
 """
 
 from __future__ import annotations

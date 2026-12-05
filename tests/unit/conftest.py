@@ -28,5 +28,6 @@ def _inert_precheck_off(monkeypatch: pytest.MonkeyPatch) -> None:
             gws=tuple(kwargs.get("gws", ())),
         )
 
-    monkeypatch.setattr("fplt.backtest.promote_eval.run_inert_precheck", _not_inert)
+    # promote-eval A/B execute (and its inert pre-check) is retired (#463);
+    # only ``exp_run`` still imports ``run_inert_precheck``.
     monkeypatch.setattr("fplt.backtest.exp_run.run_inert_precheck", _not_inert)

@@ -48,17 +48,19 @@ from fplt.schemas.loop_ideas import (
 )
 from tests.unit.eval_fixtures import FIXTURE_EVALS_DIR, load_fixture_eval
 
-# Layered A/Bs migrated in this PR (no holdout-season screen, single slot).
+# Layered A/Bs migrated off configs/evals (no holdout-season screen, single slot).
 _MIGRATED: tuple[str, ...] = (
     "crowd_transfers_ab",
     "cs_only_market_lambda_ab",
     "cs_only_player_rmse_ab",
     "dynamic_covariate_ratings_ab",
+    "example_data_odds_prior",
     "fpl_availability_gate_ab",
     "involvement_xg_vs_shares_ab",
     "lgbm_minutes_hist_ab",
     "match_conditioned_other_ab",
     "minutes_appearance_order_ab",
+    "minutes_gate_relative_ab",
     "minutes_injury_overlay_ab",
     "minutes_isotonic_ab",
     "minutes_p1p6_keep_ab",
@@ -66,6 +68,8 @@ _MIGRATED: tuple[str, ...] = (
     "penalty_bonus_0_ab",
     "penalty_event_involvement_ab",
     "penalty_miss_fallback_ab",
+    "predicted_xi_ab",
+    "prematch_1x2_prior_ab",
     "rate_uncertainty_ab",
     "xg_blend_ab",
 )

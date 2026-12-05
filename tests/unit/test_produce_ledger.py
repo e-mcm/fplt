@@ -25,7 +25,6 @@ from fplt.backtest.produce_ledger import (
     resolved_spec_sha256,
     write_ledger_cache,
 )
-from fplt.backtest.promote_eval import execute_promote_eval, load_eval_spec
 from fplt.data.store import DataStore
 from fplt.models import code_fingerprint as code_fingerprint_module
 from fplt.models import spec as spec_module
@@ -255,54 +254,6 @@ def test_compare_models_reuses_cached_ledgers(
     assert calls["n"] == 1  # cache hit; walk_forward not called again
     assert second.runs[0].cache_hit is True
     assert read_predictions(tmp_path).height > 0
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_promote_eval_stale_cache_exits_2(tmp_path: Path) -> None:
-    """Execute maps StaleLedgerCacheError to exit 2 (preflight fail)."""
-    from unittest.mock import patch
-
-    from fplt.backtest.promote_eval import PreflightResult
-    from fplt.models.spec import load_model_specs
-
-    spec = load_eval_spec("pens_order_involvement_ab")
-    specs = load_model_specs()
-    out = tmp_path / "out"
-
-    def boom(*_a: Any, **_k: Any) -> Any:
-        raise StaleLedgerCacheError("stored key ≠ computed key")
-
-    def ok_preflight(*_a: Any, **_k: Any) -> PreflightResult:
-        return PreflightResult(
-            ok=True,
-            control_spec=specs[spec.control],
-            treatment_spec=specs[spec.treatment],
-        )
-
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch(
-            "fplt.backtest.promote_eval.preflight_promote_eval",
-            side_effect=ok_preflight,
-        ),
-        patch(
-            "fplt.backtest.promote_eval._run_components",
-            return_value=(None, None, None),
-        ),
-        patch("fplt.backtest.promote_eval.compare_models", side_effect=boom),
-    ):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            to_gw=1,
-            output_dir=out,
-            argv=["promote-eval", "--execute"],
-        )
-    assert result.exit_code == 2
-    assert result.verdict == "drop"
-    assert "stale ledger cache" in result.recommendation
-    assert any("stale ledger cache" in f for f in result.preflight.failures)
 
 
 def _key_for(spec: ModelSpec, root: Path, **kwargs: Any) -> LedgerCacheKey:
