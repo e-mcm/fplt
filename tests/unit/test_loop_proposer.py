@@ -94,6 +94,8 @@ def test_prompt_points_at_instructions_and_narrows_the_agent() -> None:
     assert "configs/experiments/proposals/2026-27-gw13-<slug>.yaml" in prompt
     assert "Never edit configs/ops/" in prompt
     assert "Do not run git" in prompt
+    assert "fplt exp validate <spec> --open-proposals /d/open-proposals`" in prompt
+    assert "`duplicate_content`" in prompt
 
 
 def _clear_settings() -> None:

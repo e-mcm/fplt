@@ -83,3 +83,19 @@ def test_job_validates_guards_and_opens_pr_then_ci() -> None:
         assert "${{" not in body
         if "\n" in body.strip():
             assert "set -euo pipefail" in body
+
+
+def test_plan_fetches_open_proposal_prs_for_content_dedup() -> None:
+    plan = _step("Plan the proposer run")["run"]
+    branch_check = plan.index("already exists")
+    fetch = plan.index('"repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100"')
+    output = plan.index('echo "branch=${branch}" >> "$GITHUB_OUTPUT"')
+    assert branch_check < fetch < output
+    assert 'open_dir="$FPLT_DATA_DIR/open-proposals"' in plan
+    assert "ref=refs/pull/${pr}/head" in plan
+    assert "configs/experiments/proposals/" in plan
+    final = _step("Validate and open the proposals PR")["run"]
+    assert (
+        "fplt exp validate --allow-missing-brief --open-proposals "
+        '"$FPLT_DATA_DIR/open-proposals"'
+    ) in final

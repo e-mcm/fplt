@@ -41,6 +41,11 @@ PR. Do not change library code, scoring rules, production lines, or data.
 - Before opening the PR, run `fplt loop ideas check <spec>` for every new spec.
   It fails when an equivalent resolved `pipeline_hash` vs the same `base`
   already exists in the register, unless `rerun_reason` is set.
+- `fplt exp validate` also fails `duplicate_content` when an arm repeats a
+  register idea or an open proposal PR (`--open-proposals <dir>`; the scheduled
+  workflow fetches them): the same lever path and value on the same base, or
+  the same patched-arm `spec_hash`. Drop such an idea, or set `rerun_reason`
+  for a deliberate re-run. The same lever with a new value is fine.
 
 ## Steps
 
