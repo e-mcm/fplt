@@ -1,6 +1,8 @@
 """Decision rows for candidate (virtual) lines, for post_gw ``line_comparison`` (#496).
 
-The primary line's season decisions come from the decision ledger. Candidate
+The primary line's season decisions come from the decision ledger, or from
+its own pointers when the ledger has none for the primary model (a production
+flip leaves the replay ledger without rows for the new model). Candidate
 lines have no ledger rows in live ops: each GW's T-90m official pointer names a
 succeeded plan run, and that run's step-0 rows (``target_gw == as_of_gw``) are
 the squad the line "played". This module joins them with realised
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ForecastGroup",
     "candidate_line_decisions",
+    "line_decision_history",
     "line_gw_decisions",
     "pointer_predict_id",
     "split_forecast_lines",
@@ -75,23 +78,53 @@ def candidate_line_decisions(
     for entry in ops.lines:
         if entry.role != "candidate":
             continue
-        parts = [
-            part
-            for gw in range(1, key.gw + 1)
-            if (
-                part := line_gw_decisions(
-                    data_dir,
-                    GWKey(key.season, gw),
-                    line=entry.line,
-                    outcomes=outcomes,
-                    checkpoint=checkpoint,
-                )
-            )
-            is not None
-        ]
-        if parts:
-            out[entry.line] = pl.concat(parts)
+        history = line_decision_history(
+            data_dir, key, line=entry.line, outcomes=outcomes, checkpoint=checkpoint
+        )
+        if history is not None:
+            out[entry.line] = history
     return out
+
+
+def line_decision_history(
+    data_dir: Path,
+    key: GWKey,
+    *,
+    line: str,
+    store: DataStore | None = None,
+    outcomes: pl.DataFrame | None = None,
+    checkpoint: str = _CHECKPOINT,
+) -> pl.DataFrame | None:
+    """Season-to-date ``DecisionSchema`` rows for one line, from its pointers.
+
+    Args:
+        data_dir: Local data root (``official/``, ``runs/``, ``staged/``).
+        key: Gameweek being analysed (inclusive ceiling).
+        line: Official line name.
+        store: Optional ``DataStore``; used only when ``outcomes`` is ``None``.
+        outcomes: Optional pre-summed outcomes (see ``line_gw_decisions``).
+        checkpoint: Official checkpoint whose pointers are read.
+
+    Returns:
+        Rows for every GW with a usable pointer, or ``None`` when there are none.
+    """
+    if outcomes is None:
+        outcomes = _gw_outcomes((store or DataStore(data_dir)), key)
+    parts = [
+        part
+        for gw in range(1, key.gw + 1)
+        if (
+            part := line_gw_decisions(
+                data_dir,
+                GWKey(key.season, gw),
+                line=line,
+                outcomes=outcomes,
+                checkpoint=checkpoint,
+            )
+        )
+        is not None
+    ]
+    return pl.concat(parts) if parts else None
 
 
 def line_gw_decisions(

@@ -34,9 +34,11 @@ from fplt.automation.biggest_misses import (
 )
 from fplt.automation.cycle import current_season
 from fplt.automation.notify import notify_recommendation
+from fplt.automation.post_gw_inputs import hydrate_official_history
 from fplt.automation.post_gw_lines import (
     ForecastGroup,
     candidate_line_decisions,
+    line_decision_history,
     split_forecast_lines,
 )
 from fplt.automation.post_gw_points import (
@@ -56,6 +58,7 @@ from fplt.backtest.forecast_scores import (
 from fplt.backtest.other_points_measurement import minutes_bucket
 from fplt.data.overall_rank import OverallRankSnapshot, load_latest_overall_rank
 from fplt.data.raw import iter_snapshots, read_json
+from fplt.data.remote import Remote
 from fplt.data.store import DataStore
 from fplt.loop.brief import build_brief, write_brief
 from fplt.loop.context import write_post_gw_context
@@ -414,7 +417,12 @@ def run_post_gw(
     frame = (decisions if decisions is not None else read_decisions(data_dir)).filter(
         pl.col("season") == key.season
     )
-    model_id, model_frame = _model_frame(frame, spec.model_id, key)
+    try:
+        model_id, model_frame = _model_frame(frame, spec.model_id, key)
+    except NoDecisionsError:
+        if decisions is not None:
+            raise
+        model_id, model_frame = _pointer_frame(data_dir, store, primary.line, key)
     fixtures_n = n_fixtures if n_fixtures is not None else _n_fixtures(store, key)
     snap = rank_snapshot or load_latest_overall_rank(data_dir / "raw", key.season)
     history = score_gameweeks(
@@ -461,10 +469,13 @@ def run_post_gw(
         deadline = datetime.now(UTC)
     elif deadline.tzinfo is None:
         deadline = deadline.replace(tzinfo=UTC)
+    forecast_model = _official_model_id(
+        data_dir, key, line=primary.line, default=spec.model_id
+    )
     misses = _biggest_misses(
         data_dir,
         key,
-        model_id=spec.model_id,
+        model_id=forecast_model,
         line=primary.line,
         deadline=deadline,
     )
@@ -472,7 +483,7 @@ def run_post_gw(
     forecast_scores, forecast_agg = _forecast_eval(
         data_dir,
         key,
-        model_id=spec.model_id,
+        model_id=forecast_model,
         line=primary.line,
         decisions=model_frame,
         extra_selected=shared,
@@ -612,8 +623,17 @@ def run_pending_post_gw(
     line_decisions: Mapping[str, pl.DataFrame] | None = None,
     post: Any | None = None,
     push: bool = True,
+    remote: Remote | None = None,
 ) -> list[PostGwResult]:
-    """Write post_gw runs for every pending checked gameweek."""
+    """Write post_gw runs for every pending checked gameweek.
+
+    Args:
+        remote: Data remote to hydrate T-90m pointers and their runs from
+            before the pending check (``hydrate_official_history``). The ops
+            tick passes its data remote; ``None`` skips hydration.
+    """
+    if remote is not None:
+        _hydrate_checked(data_dir, store, remote)
     results: list[PostGwResult] = []
     skipped: list[NoDecisionsError] = []
     for key, fp in pending_post_gw(
@@ -652,6 +672,24 @@ def run_pending_post_gw(
             format_gw_ranges([exc.key for exc in skipped]),
         )
     return results
+
+
+def _hydrate_checked(data_dir: Path, store: DataStore, remote: Remote) -> None:
+    """Pull T-90m pointers / runs for all the current season's checked GWs.
+
+    All of them, not only pending ones: the season history needs GW1 onwards.
+    """
+    season = current_season(store)
+    if season is None:
+        return
+    gws = (
+        store.read("gameweeks")
+        .filter(pl.col("data_checked") & (pl.col("season") == season))["gw"]
+        .unique()
+        .sort()
+        .to_list()
+    )
+    hydrate_official_history(data_dir, remote, season=season, gws=gws)
 
 
 def format_post_gw_summary(
@@ -833,6 +871,29 @@ def _best_line_ntfy(line_comparison: pl.DataFrame | None, *, gw: int) -> str | N
     if int(best["weekly_diff"]) <= 0:
         return None
     return f"best line {best['line']} {int(best['weekly_diff']):+d}"
+
+
+def _pointer_frame(
+    data_dir: Path, store: DataStore, line: str, key: GWKey
+) -> tuple[str, pl.DataFrame]:
+    """Primary decisions from the line's own T-90m pointers (the real squads).
+
+    The replay ledger has no rows for a model that was just promoted, so a
+    production flip used to leave every past GW without a post_gw run. The
+    pointers record what the primary line actually played each week. Rows are
+    labelled with the model that made the ``key.gw`` decision so the season
+    history scores as one series across flips.
+
+    Raises:
+        NoDecisionsError: No usable pointer for ``key.gw``.
+    """
+    history = line_decision_history(data_dir, key, line=line, store=store)
+    week = None if history is None else history.filter(pl.col("gw") == key.gw)
+    if history is None or week is None or week.is_empty():
+        raise NoDecisionsError(f"line={line}", key)
+    mid = str(week["model_id"][0])
+    logger.info("post_gw: %s decisions for %s from official pointers", line, key)
+    return mid, history.with_columns(pl.lit(mid).alias("model_id"))
 
 
 def _model_frame(
@@ -1222,6 +1283,20 @@ def _prior_forecast_scores(
     if not frames:
         return empty_forecast_scores()
     return pl.concat(frames, how="diagonal_relaxed")
+
+
+def _official_model_id(data_dir: Path, key: GWKey, *, line: str, default: str) -> str:
+    """Model id of the line's official T-90m predictions, else ``default``.
+
+    After a production flip the primary spec names a model that did not make
+    the predictions for earlier GWs; filtering them by the current model id
+    left biggest misses empty.
+    """
+    predictions = _official_predictions(data_dir, key, line=line)
+    if "model_id" not in predictions.columns:
+        return default
+    ids = predictions["model_id"].unique().to_list()
+    return str(ids[0]) if len(ids) == 1 else default
 
 
 def _official_predictions(data_dir: Path, key: GWKey, *, line: str) -> pl.DataFrame:
