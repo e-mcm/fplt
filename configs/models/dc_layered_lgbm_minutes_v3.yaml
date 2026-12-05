@@ -1,0 +1,23 @@
+# Production dc_layered_lgbm_minutes_v2 with the calibrated FPL play gate made
+# relative. v2 multiplies the LightGBM heads (which already reflect each
+# player's selection history) by play_gate[bucket] = raw P(played | chance
+# bucket) over all players, so squad / rotation non-selection is counted
+# twice: bucket 100 (explicit chance 100) fits ~0.70. 2026-27 GW13 replay:
+# 217 chance-100 rows at gate 0.699, sum p_played 126.9 vs 158 played.
+# play_gate_mode: relative divides by the unflagged play rate (bucket 100 ~
+# 1.0, flagged buckets keep their relative penalty); drop_stale_this_round
+# ignores a this-round chance of 0 on status "a" (GW11-13: 17 rows, 12
+# played). One lever (the base's chance-flag gate). Eval-only (EvalSpec
+# minutes_gate_relative_ab). Past seasons have no fpl_api flags, the gate is
+# 1.0 there in both arms, so v3 == v2 on history.
+name: dc_layered_lgbm_minutes_v3
+extends: dc_layered_lgbm_minutes_v2
+overrides:
+  components:
+    minutes:
+      name: lgbm_minutes_v3
+      components:
+        base:
+          params:
+            play_gate_mode: relative
+            drop_stale_this_round: true
