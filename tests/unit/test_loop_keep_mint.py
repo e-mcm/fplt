@@ -272,9 +272,19 @@ def test_proposal_arm_patch_maps_model_levers_and_swaps(tmp_path: Path) -> None:
     assert patch.patch["components.minutes"]["name"] == "isotonic_minutes_v1"
 
 
+def _proposal_base() -> str:
+    """Base model the committed sweep proposal resolves to (tracks production)."""
+    from fplt.loop.ideas import load_proposal_spec
+    from fplt.loop.proposal_submit import resolve_proposal_arms
+
+    control, _ = resolve_proposal_arms(load_proposal_spec(_PROPOSAL))
+    return control.pipeline.model_name
+
+
 def test_sweep_proposal_needs_the_selected_arm() -> None:
+    base = _proposal_base()
     labels = [
-        f"dc_layered_v4_native[score=dc_twoscale_xt{t}_xg{g}]"
+        f"{base}[score=dc_twoscale_xt{t}_xg{g}]"
         for t in ("0100", "0165")
         for g in ("0000", "0020")
     ]
@@ -284,7 +294,7 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
     )
     plan = plan_keep_mint(str(_PROPOSAL), "exp_1", "keep", arm=labels[-1])
     assert isinstance(plan, KeepMintPlan)
-    assert plan.base == "dc_layered_v4_native"
+    assert plan.base == base
     assert plan.arm == labels[-1]
     other = plan_keep_mint(str(_PROPOSAL), "exp_1", "keep", arm=labels[0])
     assert isinstance(other, KeepMintPlan)
@@ -390,9 +400,10 @@ def test_cli_challenger_reads_selected_arm_from_verdict(
     data = tmp_path / "data"
     monkeypatch.setenv("FPLT_DATA_DIR", str(data))
     get_settings.cache_clear()
+    base = _proposal_base()
     labels = [
-        "dc_layered_v4_native[score=dc_twoscale_xt0100_xg0000]",
-        "dc_layered_v4_native[score=dc_twoscale_xt0165_xg0020]",
+        f"{base}[score=dc_twoscale_xt0100_xg0000]",
+        f"{base}[score=dc_twoscale_xt0165_xg0020]",
     ]
     results = experiment_dir(data, "exp_1") / "results"
     results.mkdir(parents=True)
