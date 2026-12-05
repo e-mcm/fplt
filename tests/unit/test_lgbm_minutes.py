@@ -219,19 +219,38 @@ def test_hard_zero_stays_zero(league: DataStore) -> None:
     assert dist.pmf[1, 0] < 1.0
 
 
-def test_new_player_without_history_gets_a_distribution(tmp_path: Path) -> None:
+def test_new_player_keeps_the_base_until_min_history(tmp_path: Path) -> None:
+    """Regression (2025-26 GW1 smoke): debutants read as unused squad players.
+
+    With no visible appearance the zero-filled form matches the never-used
+    player 3, so the heads put the debutant near 0 (GW1 smoke: 0.13 vs 0.42
+    realised for new players). ``min_history`` hands those rows to the base.
+    """
     store = _store(
         tmp_path,
         stats=_HISTORY,
         status={**_STATUS, 9: ("a", 100.0)},
-        extra_players=[(9, "FWD", 1)],
+        extra_players=[(9, "MID", 1)],
     )
+    keys = _keys([9, 1])
     model, view = _fitted(store)
-    dist = model.predict(view, _keys([9]))
-    played, long = played_and_long(dist)
-    assert np.isfinite(dist.pmf).all()
-    assert dist.pmf.sum() == pytest.approx(1.0)
+    dist = model.predict(view, keys)
+    base = EmpiricalMinutesV2(_spec())
+    base.fit(view)
+    want = base.predict(view, keys).pmf
+    assert np.allclose(dist.pmf[0], want[0])
+    assert not np.allclose(dist.pmf[1], want[1])
+    # min_history 0 always uses the heads, debutants included.
+    heads_only, _ = _fitted(store, min_history=0)
+    scored = heads_only.predict(view, keys)
+    played, long = played_and_long(scored)
+    assert np.isfinite(scored.pmf).all()
     assert 0.0 <= long[0] <= played[0] <= 1.0
+    assert not np.allclose(scored.pmf[0], want[0])
+    assert np.allclose(scored.pmf[1], dist.pmf[1])
+    # A threshold above the history length hands every row to the base.
+    strict, _ = _fitted(store, min_history=8)
+    assert np.allclose(strict.predict(view, keys).pmf, want)
 
 
 def test_double_gameweek_rows_and_one_matrix_per_gameweek(

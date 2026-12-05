@@ -33,7 +33,9 @@ change:
     features and booster settings), then rescales the production minutes
     PMF's 0 / 1-59 / 60+ groups to 1 - p_played / p_played - p_60 / p_60
     (p_60 capped at p_played), keeping its within-group shape and its hard
-    availability zeros. The heads see no availability flags. The 2026-12-05
+    availability zeros. The heads see no availability flags, and players with
+    no visible appearance (min_history 1) keep the base's probabilities,
+    because zero-filled form reads a debut as an unused squad player. The 2026-12-05
     measurement used 2025-26 GW1-38 for the minutes probabilities only (not
     RMSE, and not this stack); no dose was tuned on it. No PRODUCTION flip.
 

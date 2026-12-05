@@ -153,6 +153,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "feature_fraction": 0.8,
         "bagging_fraction": 0.8,
         "bagging_freq": 5,
+        "min_history": 1,
     },
     "other_player": {
         "window": 10,
@@ -375,7 +376,9 @@ class LGBMMinutesParams(BaseModel):
 
     The same booster settings as ``lgbm_direct`` (defaults are
     ``lgbm_probs_v2``'s), shared by both binary heads. The wrapped
-    ``components.base`` minutes component supplies the within-bucket shape.
+    ``components.base`` minutes component supplies the within-bucket shape,
+    and its probabilities for players with fewer than ``min_history`` visible
+    appearances (0 = always use the heads).
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -387,6 +390,7 @@ class LGBMMinutesParams(BaseModel):
     feature_fraction: float = Field(default=0.8, gt=0.0, le=1.0)
     bagging_fraction: float = Field(default=0.8, gt=0.0, le=1.0)
     bagging_freq: int = Field(default=5, ge=0)
+    min_history: int = Field(default=1, ge=0)
 
 
 class OtherPlayerParams(BaseModel):

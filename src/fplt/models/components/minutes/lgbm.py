@@ -18,7 +18,9 @@ puts those two probabilities into the layered simulator's minutes slot:
 
 The heads see no availability flags. Rows the base gates to exactly 0 minutes
 (injured / suspended) stay at 0, and the base's own probabilities are kept
-for rows without a feature row or when there was nothing to train on.
+for players with fewer than ``min_history`` visible appearances (debutants,
+whose zero-filled form reads as an unused squad player), for rows without a
+feature row, and when there was nothing to train on.
 """
 
 from __future__ import annotations
@@ -70,7 +72,8 @@ class LGBMMinutes:
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
-        parse_component_params(LGBMMinutesParams, spec.params)
+        params = parse_component_params(LGBMMinutesParams, spec.params)
+        self._min_history = params.min_history
         if _BASE_SLOT not in spec.components:
             raise ValueError("lgbm_minutes needs components.base")
         if not spec.features:
@@ -182,7 +185,7 @@ class LGBMMinutes:
             .with_columns(pl.col(column).fill_null(0.0) for column in FEATURE_COLUMNS)
             .to_numpy()
         )
-        return matrix.select(
+        scored = matrix.select(
             pl.col("player_key").cast(pl.Int64),
             pl.col("fixture_id").cast(pl.Int64),
             *(
@@ -191,6 +194,27 @@ class LGBMMinutes:
                 )
                 for name in _PROBS
             ),
+        )
+        if self._min_history == 0:
+            return scored
+        # Zero-filled rolling form cannot tell "no history" (a debut) from "a
+        # history of zero minutes", so the heads read debutants as unused
+        # squad players. Those rows keep the base's probabilities.
+        seen = (
+            view.table("player_fixture_stats")
+            .select("season", "fixture_id", pl.col("player_key").cast(pl.Int64))
+            .unique()
+            .group_by("player_key")
+            .agg(pl.len().alias("_seen"))
+            .collect()
+        )
+        enough = pl.col("_seen").fill_null(0) >= self._min_history
+        return (
+            scored.join(seen, on="player_key", how="left")
+            .with_columns(
+                pl.when(enough).then(pl.col(name)).alias(name) for name in _PROBS
+            )
+            .drop("_seen")
         )
 
     def __getstate__(self) -> dict[str, Any]:

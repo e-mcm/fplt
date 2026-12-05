@@ -17,6 +17,7 @@ overrides:
         feature_fraction: 0.8
         bagging_fraction: 0.8
         bagging_freq: 5
+        min_history: 1
       features:
         - context@1
         - rolling_form@2
