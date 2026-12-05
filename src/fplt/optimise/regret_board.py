@@ -391,7 +391,12 @@ def _market_frame(
     """
     pit = PITData(store)
     pools: list[pl.DataFrame] = []
-    for key in pit.window(season, from_gw, to_gw):
+    try:
+        keys = pit.window(season, from_gw, to_gw)
+    except KeyError:
+        logger.info("regret board: no staged gameweeks for %s", season)
+        keys = []
+    for key in keys:
         pools.append(
             candidates_as_of(pit.view(key)).with_columns(
                 pl.lit(key.gw).cast(pl.Int64).alias("gw")

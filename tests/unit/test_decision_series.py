@@ -17,6 +17,7 @@ from fplt.backtest.decision_series import (
 )
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
+from tests.builders import nominal_window
 
 _POSITIONS = [
     "GK",
@@ -187,7 +188,9 @@ def _patch_pipeline(
     monkeypatch.setattr(decision_series, "produce_ledger", fake_produce)
     monkeypatch.setattr(decision_series, "DataStore", _Store)
     monkeypatch.setattr(
-        decision_series, "PITData", lambda _s: SimpleNamespace(view=lambda k: k)
+        decision_series,
+        "PITData",
+        lambda _s: SimpleNamespace(view=lambda k: k, window=nominal_window),
     )
     monkeypatch.setattr(
         decision_series,

@@ -199,8 +199,8 @@ def test_window_skips_blank_gameweeks_with_warning(
 
 def test_window_expands_seasons_in_order(tmp_path: Path) -> None:
     store = build_league(DataStore(tmp_path))
-    keys = gameweek_window(store, ["2023-24", "2024-25"], 2, 2)
-    assert keys == [GWKey("2024-25", 2)]
+    with pytest.raises(KeyError, match="2030-31"):
+        gameweek_window(store, ["2024-25", "2030-31"], 2, 2)
     assert gameweek_window(store, "2024-25", 1, 2) == [
         GWKey("2024-25", 1),
         GWKey("2024-25", 2),

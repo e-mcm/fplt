@@ -24,6 +24,8 @@ from fplt.optimise.decisions import simulate_decisions
 from fplt.optimise.realised import format_decision_scoreboard, summarise_decisions
 from fplt.optimise.regret_board import format_regret_report
 from fplt.optimise.state import SquadState
+from fplt.types import GWKey
+from tests.builders import nominal_window
 
 
 def test_attainable_share_is_realised_over_oracle() -> None:
@@ -905,6 +907,9 @@ def test_run_hindsight_oracle_staged_path(tmp_path, monkeypatch) -> None:
     class _Pit:
         def view(self, _key: object) -> None:
             return None
+
+        def window(self, season: str, from_gw: int, to_gw: int) -> list[GWKey]:
+            return nominal_window(season, from_gw, to_gw)
 
     monkeypatch.setattr(mod, "PITData", lambda _store: _Pit())
     path = mod.run_hindsight_oracle(

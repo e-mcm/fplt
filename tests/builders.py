@@ -9,6 +9,7 @@ from unittest.mock import patch
 import polars as pl
 
 from fplt.data.store import DataStore
+from fplt.types import GWKey
 
 _START = datetime(2024, 8, 1, tzinfo=UTC)
 _DEADLINE_GW1 = datetime(2024, 8, 16, 17, tzinfo=UTC)
@@ -358,3 +359,9 @@ def add_recaptured_history(
     with uncollapsed_writes():
         root.write("player_fixture_stats", _utc(frame))
     return root
+
+
+def nominal_window(seasons: str | list[str], from_gw: int, to_gw: int) -> list[GWKey]:
+    """Unfiltered GW keys, for fakes standing in for ``PITData.window``."""
+    labels = [seasons] if isinstance(seasons, str) else seasons
+    return [GWKey(season, gw) for season in labels for gw in range(from_gw, to_gw + 1)]

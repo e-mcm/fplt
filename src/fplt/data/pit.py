@@ -222,8 +222,23 @@ def gameweek_window(
 
     Returns:
         ``GWKey`` deadlines season by season, blank gameweeks omitted.
+
+    Raises:
+        KeyError: A season has no staged gameweeks at all. That is missing
+            data or a typo, not a blank gameweek, so it is not skipped.
     """
     labels = [seasons] if isinstance(seasons, str) else list(seasons)
+    known = set(
+        source.table("gameweeks")
+        .select(pl.col("season").cast(pl.String))
+        .unique()
+        .collect()
+        .get_column("season")
+        .to_list()
+    )
+    unknown = [season for season in labels if season not in known]
+    if unknown:
+        raise KeyError(f"no staged gameweeks for season(s) {', '.join(unknown)}")
     return staged_as_ofs(
         source,
         (GWKey(season, gw) for season in labels for gw in range(from_gw, to_gw + 1)),
