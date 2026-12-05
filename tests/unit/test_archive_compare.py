@@ -285,3 +285,16 @@ def _bench_rows(
     checked = BenchmarkProjectionSchema.validate(frame)
     assert isinstance(checked, pl.DataFrame)
     return checked
+
+
+def test_deadlines_frame_skips_blank_gameweeks(tmp_path: Path) -> None:
+    """Regression: GWs with no staged deadline are skipped (2022-23 GW7)."""
+    from fplt.backtest.archive_compare import deadlines_frame
+    from fplt.data.store import DataStore
+    from tests.builders import build_league
+
+    store = build_league(DataStore(tmp_path))
+    frame = deadlines_frame(store, "2024-25", 1, 3)
+    assert frame["as_of_gw"].to_list() == [1, 2]
+    assert frame["as_of_season"].unique().to_list() == ["2024-25"]
+    assert all(t.tzinfo is not None for t in frame["deadline_time"].to_list())
