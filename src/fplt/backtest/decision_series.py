@@ -57,6 +57,17 @@ def gw_net_points(decisions: pl.DataFrame) -> pl.DataFrame:
     return pl.DataFrame({"gw": weeks, "net_points": nets}).cast(pl.Int64)
 
 
+# ``player_fixture_outcomes`` column -> ledger actual it fills (same mapping
+# as the ``Store.ledger`` join).
+_OUTCOME_ACTUALS: tuple[tuple[str, str], ...] = (
+    ("pts", "actual_pts"),
+    ("minutes", "actual_minutes"),
+    ("goals", "actual_goals"),
+    ("assists", "actual_assists"),
+    ("clean_sheets", "actual_cs"),
+)
+
+
 def attach_outcomes(predictions: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
     """Fill ledger actuals from staged ``player_fixture_outcomes`` rows.
 
@@ -70,22 +81,30 @@ def attach_outcomes(predictions: pl.DataFrame, outcomes: pl.DataFrame) -> pl.Dat
         outcomes: Staged ``player_fixture_outcomes`` rows (may be empty).
 
     Returns:
-        ``predictions`` with ``actual_pts`` / ``actual_minutes`` filled where an
-        outcomes row exists; unchanged when ``outcomes`` is empty.
+        ``predictions`` with ``actual_pts`` / ``actual_minutes`` and, when both
+        frames carry them, ``actual_goals`` / ``actual_assists`` / ``actual_cs``
+        filled where an outcomes row exists; unchanged when ``outcomes`` is
+        empty. Without the event actuals the per-GW goal / assist / CS gate
+        metrics had no series, so those gates and guardrails were always
+        inconclusive.
     """
     if outcomes.is_empty():
         return predictions
     latest = outcomes.sort("available_at").unique(
         subset=["season", "gw", "player_key", "fixture_id"], keep="last"
     )
-    joined = predictions.drop("actual_pts", "actual_minutes").join(
+    pairs = [
+        (source, target)
+        for source, target in _OUTCOME_ACTUALS
+        if source in latest.columns and target in predictions.columns
+    ]
+    joined = predictions.drop([target for _, target in pairs]).join(
         latest.select(
             pl.col("season").alias("target_season"),
             pl.col("gw").alias("target_gw"),
             "player_key",
             "fixture_id",
-            pl.col("pts").alias("actual_pts"),
-            pl.col("minutes").alias("actual_minutes"),
+            *(pl.col(source).alias(target) for source, target in pairs),
         ),
         on=["target_season", "target_gw", "player_key", "fixture_id"],
         how="left",

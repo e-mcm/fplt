@@ -246,3 +246,66 @@ def test_simulate_arm_gw_nets_without_scored_actuals_is_empty(
     nets = simulate_arm_gw_nets(tmp_path, _spec(), "2024-25", 1, 2, 3)
     assert nets.is_empty()
     assert "sim" not in seen
+
+
+def _event_ledger() -> pl.DataFrame:
+    """Two players, one fixture, with every ledger actual column null."""
+    nulls = pl.Series([None, None], dtype=pl.Int64)
+    return pl.DataFrame(
+        {
+            "model_id": ["m", "m"],
+            "horizon": [1, 1],
+            "target_season": ["2024-25", "2024-25"],
+            "target_gw": [1, 1],
+            "player_key": [1, 2],
+            "fixture_id": [10, 10],
+            "xpts": [3.0, 4.0],
+            "p_goal": [0.4, 0.1],
+            "actual_pts": nulls,
+            "actual_minutes": nulls,
+            "actual_goals": nulls,
+            "actual_assists": nulls,
+            "actual_cs": nulls,
+        }
+    )
+
+
+def _event_outcomes() -> pl.DataFrame:
+    return _outcomes([(1, 10, 1, 8, 90, 20), (1, 10, 2, 2, 90, 20)]).with_columns(
+        pl.Series("goals", [1, 0]),
+        pl.Series("assists", [0, 1]),
+        pl.Series("clean_sheets", [1, 1]),
+    )
+
+
+def test_attach_outcomes_fills_goal_assist_cs_actuals() -> None:
+    """Regression: only pts / minutes were filled, so goal gates had no series."""
+    out = attach_outcomes(_event_ledger(), _event_outcomes())
+    assert out.columns == _event_ledger().columns
+    assert out["actual_goals"].to_list() == [1, 0]
+    assert out["actual_assists"].to_list() == [0, 1]
+    assert out["actual_cs"].to_list() == [1, 1]
+    assert out["actual_pts"].to_list() == [8, 2]
+
+
+def test_attach_outcomes_gives_log_goal_gate_a_paired_series() -> None:
+    from fplt.backtest.eval_gate import gate_series
+
+    frames = []
+    for gw in (1, 2):
+        ledger = _event_ledger().with_columns(pl.lit(gw).alias("target_gw"))
+        outcomes = _event_outcomes().with_columns(pl.lit(gw).alias("gw"))
+        scored = attach_outcomes(ledger, outcomes)
+        frames.append(scored.with_columns(pl.lit("control").alias("model_id")))
+        frames.append(
+            scored.with_columns(
+                pl.lit("treatment").alias("model_id"), pl.lit(0.5).alias("p_goal")
+            )
+        )
+    series = gate_series(
+        pl.concat(frames),
+        control_id="control",
+        treatment_id="treatment",
+        metrics=["log_goal"],
+    )
+    assert len(series["log_goal"]) == 2
