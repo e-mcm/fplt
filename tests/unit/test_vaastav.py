@@ -12,6 +12,7 @@ import pytest
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.data.vaastav import (
+    _transfers,  # pyright: ignore[reportPrivateUsage]
     import_available,
     import_season,
     is_complete_vaastav_capture,
@@ -187,6 +188,61 @@ def test_status_stages_per_gw_value_as_price(tmp_path: Path) -> None:
     )
     assert later["price"].to_list() == [51, 45]
     assert later["player_key"].to_list() == [2, 100]
+
+
+def _with_transfers(season: Path, *, double: bool = False) -> None:
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv").with_columns(
+        pl.Series("transfers_in", [500, 20]),
+        pl.Series("transfers_out", [100, 80]),
+        pl.Series("transfers_balance", [400, -60]),
+        pl.Series("selected", [9000, 300]),
+    )
+    if double:
+        # A double gameweek repeats the same counts on a second fixture row.
+        gw = pl.concat([gw, gw.head(1)])
+    gw.write_csv(season / "gws" / "merged_gw.csv")
+
+
+def test_transfers_staged_at_each_gw_deadline(tmp_path: Path) -> None:
+    season = _write_season(tmp_path)
+    _with_transfers(season, double=True)
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2021-22")
+    rows = store.read("player_transfers").sort("gw")
+    assert rows.height == 2  # the repeated DGW row collapses
+    assert rows["player_key"].to_list() == [100, 2]
+    assert rows["transfers_in"].to_list() == [500, 20]
+    assert rows["transfers_out"].to_list() == [100, 80]
+    assert rows["transfers_balance"].to_list() == [400, -60]
+    assert rows["selected"].to_list() == [9000, 300]
+    assert rows["source"].to_list() == ["vaastav", "vaastav"]
+    assert rows["available_at"].to_list() == [
+        _KICKOFF - timedelta(hours=2),
+        _KICKOFF_GW2 - timedelta(hours=2),
+    ]
+    # PIT: GW2's transfers are hidden at the GW1 deadline, visible at GW2's.
+    gw1 = PITData(store).view(GWKey("2021-22", 1)).table("player_transfers")
+    assert gw1.collect()["gw"].to_list() == [1]
+    gw2 = PITData(store).view(GWKey("2021-22", 2)).table("player_transfers")
+    assert sorted(gw2.collect()["gw"].to_list()) == [1, 2]
+
+
+def test_transfers_empty_without_columns_or_deadline(tmp_path: Path) -> None:
+    store = DataStore(tmp_path / "store")
+    import_season(store, _write_season(tmp_path), "2021-22")
+    assert store.read("player_transfers").is_empty()
+    gw = pl.DataFrame(
+        {
+            "element": [1],
+            "GW": [5],
+            "transfers_in": [1],
+            "transfers_out": [0],
+            "transfers_balance": [1],
+            "selected": [1],
+        }
+    )
+    assert _transfers(gw, {1: 100}, "2021-22", {}).is_empty()
+    assert _transfers(gw.head(0), {}, "2021-22", {}).is_empty()
 
 
 def test_zero_starts_are_kept(tmp_path: Path) -> None:

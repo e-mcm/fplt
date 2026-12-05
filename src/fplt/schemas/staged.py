@@ -241,6 +241,32 @@ class PlayerInjuriesSchema(pa.DataFrameModel):
         coerce = True
 
 
+class PlayerTransfersSchema(pa.DataFrameModel):
+    """Crowd transfers and ownership for one player ahead of one gameweek.
+
+    ``transfers_in`` / ``transfers_out`` / ``transfers_balance`` count FPL
+    managers' moves made before GW ``gw``'s deadline, and ``selected`` is the
+    number of managers owning the player for that GW. In vaastav's
+    ``merged_gw.csv`` a GW-``N`` row's ``transfers_balance`` tracks the
+    ownership change *into* GW ``N`` (correlation 0.97 on 2026-27 GW2-9, against
+    0.33 for the change after it), so ``available_at`` is GW ``N``'s deadline.
+    """
+
+    season: str
+    gw: int = pa.Field(ge=1, le=38)
+    player_key: int
+    transfers_in: int = pa.Field(ge=0)
+    transfers_out: int = pa.Field(ge=0)
+    transfers_balance: int
+    selected: int = pa.Field(ge=0)
+    available_at: datetime
+    source: str
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+
+
 class MatchOddsSchema(pa.DataFrameModel):
     """Bookmaker 1X2 (+ O/U 2.5) for one EPL match.
 
@@ -343,6 +369,7 @@ STAGED_SCHEMAS: dict[str, type[pa.DataFrameModel]] = {
     "understat_player_matches": UnderstatPlayerMatchSchema,
     "understat_team_matches": UnderstatTeamMatchSchema,
     "player_injuries": PlayerInjuriesSchema,
+    "player_transfers": PlayerTransfersSchema,
     "match_odds": MatchOddsSchema,
     "predicted_lineups": PredictedLineupsSchema,
     "competition_fixtures": CompetitionFixturesSchema,
@@ -383,6 +410,7 @@ TABLE_KEYS: dict[str, list[str]] = {
         "api_fixture_id",
         "available_at",
     ],
+    "player_transfers": ["season", "gw", "player_key", "available_at"],
     "match_odds": [
         "season",
         "team_h_key",
@@ -542,6 +570,17 @@ POLARS_SCHEMAS: dict[str, dict[str, pl.DataType]] = {
         "injury_type": pl.Utf8(),
         "reason": pl.Utf8(),
         "category": pl.Utf8(),
+        "available_at": pl.Datetime(time_zone="UTC"),
+        "source": pl.Utf8(),
+    },
+    "player_transfers": {
+        "season": pl.Utf8(),
+        "gw": pl.Int64(),
+        "player_key": pl.Int64(),
+        "transfers_in": pl.Int64(),
+        "transfers_out": pl.Int64(),
+        "transfers_balance": pl.Int64(),
+        "selected": pl.Int64(),
         "available_at": pl.Datetime(time_zone="UTC"),
         "source": pl.Utf8(),
     },
