@@ -932,7 +932,8 @@ def test_run_eval_spec_routes_improvement_and_equivalence(tmp_path: Path) -> Non
     env = load_eval_spec("runtime_deps_equivalence")
     fake_pe = MagicMock(name="promote", verdict="keep")
     with patch(
-        "fplt.backtest.promote_eval.execute_promote_eval", return_value=fake_pe
+        "fplt.backtest.promote_eval.execute_promote_eval",
+        return_value=fake_pe,
     ) as execute:
         out_eq = run_eval_spec(
             tmp_path / "data",
