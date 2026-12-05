@@ -282,6 +282,12 @@ def _fpl(fail: set[str] | None = None) -> FPLClient:
             return httpx.Response(200, json=page)
         if path.endswith("/entry/7/history/"):
             return httpx.Response(200, json=history)
+        if path == "/api/entry/7/event/1/picks/":
+            return httpx.Response(404, json={"detail": "Not found."})
+        if path.startswith("/api/entry/7/event/") and path.endswith("/picks/"):
+            return httpx.Response(200, json={"picks": [], "active_chip": None})
+        if path.endswith("/entry/7/transfers/"):
+            return httpx.Response(200, json=[{"event": 2, "element_in": 1}])
         raise AssertionError(request.url)
 
     http = httpx.Client(transport=httpx.MockTransport(handler), base_url=_API)
@@ -294,11 +300,20 @@ def test_fetch_gw_context_reads_public_endpoints_and_degrades() -> None:
     assert context.entry_history is not None
     assert context.rank_snapshot is not None
     assert context.rank_snapshot.total_players == 10_000_000
+    assert context.entry_picks == {}  # no through_gw: no picks
+    assert context.entry_transfers is None
     assert fetch_gw_context(_fpl(), entry_id=None).entry_history is None
     broken = fetch_gw_context(
         _fpl(fail={"bootstrap-static", "history", "standings"}), entry_id=7
     )
     assert broken == GwContext()
+    # Picks GW1..through_gw; GW1 (404: before the entry existed) is skipped.
+    with_picks = fetch_gw_context(_fpl(), entry_id=7, through_gw=3)
+    assert sorted(with_picks.entry_picks) == [2, 3]
+    assert with_picks.entry_transfers == [{"event": 2, "element_in": 1}]
+    no_moves = fetch_gw_context(_fpl(fail={"transfers"}), entry_id=7, through_gw=2)
+    assert no_moves.entry_transfers is None
+    assert sorted(no_moves.entry_picks) == [2]
 
 
 def test_run_pending_fills_fpl_average_and_rank_change_from_live_context(
