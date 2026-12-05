@@ -1,0 +1,43 @@
+# Model-review next arm: A1a's anchored mean without the density damage.
+# Production dc_layered_defcon_minutes_v1 (native MC, empirical defcon
+# minutes) plus an lgbm_direct_v2 anchor with A1a's strength / clips / floor
+# (dc_layered_anchored_v1 values), but the mean moves by exponentially
+# tilting the simulated scenarios inside each minutes stratum (0 / 1-59 /
+# 60+) instead of multiplying appearance-sim points. The PMF stays on the
+# simulated integer values and p_played / p_60 are unchanged. Rationale:
+# fplt.models.ensemble.anchored_tilt and design §5.6. Not production.
+name: dc_layered_anchored_tilt_v1
+extends: dc_layered_defcon_minutes_v1
+overrides:
+  kind: dc_layered_anchored_tilt
+  params:
+    # Same target settings as dc_layered_anchored_v1.
+    anchor_strength: 1.0
+    anchor_min_ratio: 0.5
+    anchor_max_ratio: 2.0
+    anchor_min_layered_xpts: 0.2
+    # Largest |theta| per point. The 2x ratio clip binds first for most
+    # rows; this only stops a target beyond the simulated range from
+    # collapsing a row onto its largest draw (0.5/pt still weights a sim 4
+    # points higher about 7x more).
+    anchor_max_tilt: 0.5
+  components:
+    # Verbatim lgbm_direct_v2 (a unit test pins it), as in
+    # dc_layered_anchored_v1.
+    anchor:
+      name: lgbm_direct_v2
+      kind: lgbm_direct
+      params:
+        num_boost_round: 100
+        learning_rate: 0.05
+        num_leaves: 63
+        min_child_samples: 20
+        feature_fraction: 0.8
+        bagging_fraction: 0.8
+        bagging_freq: 5
+      features:
+        - context@1
+        - rolling_form@2
+        - opponent_strength@1
+      refit: every_gw
+      seed: 0
