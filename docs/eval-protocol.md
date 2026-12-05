@@ -195,7 +195,7 @@ Hansen SPA and the model confidence set are **shared** across every EvalSpec / b
 
 Rules:
 
-1. **Pre-register** multi-arm looks that share a window (bakeoff YAML, dose `arms:`, or a list in the promote plan).
+1. **Pre-register** multi-arm looks that share a window (bakeoff YAML, `dose_arms:` / `baselines:`, or a list in the promote plan). Only `dose_arms` are candidates: `fplt exp run` stage 2 may select one. `baselines` are comparison-only and are never selected, kept or minted.
 2. Each shared window has a **budget of one** championship-style SPA/MCS readout for keep purposes. Extra descriptive tables are allowed but must say “does not burn / does not keep.”
 3. Development-window SPA never promotes. Confirmation-window SPA may support a written keep (§2.2.3).
 4. Re-running SPA after peeking at rankings on the same window is forbidden; move to a fresh window or the sealed role.
@@ -297,4 +297,4 @@ Canonical detail: [`feature-eval-pipeline.md`](feature-eval-pipeline.md) §4.2 a
 
 Production `dc_layered_v2` was edited in place when defcon-rate flipped (`4d715b5`). **FDB-226** froze mean-wire `dc_layered_v2` (pre-flip `model_id`) and moved production to `dc_layered_v3`. **FDB-267** moved production to `dc_layered_v4` (`market_cs_strength=0.5`) without editing `dc_layered_v3` in place. Do not edit a released production ModelSpec in place again — bump the versioned YAML and retarget ops / forks. Boards label `name (model_id)` so a stable name alone cannot hide a hash change.
 
-**Patched arms (B3c).** To test one param change, write the treatment (or a dose arm) as `{base: dc_layered_v4, patch: {components.involvement.params.penalty_bonus: 0.0}}` in the EvalSpec instead of forking a ModelSpec and adding a lock line. `fplt exp run` materialises the arm in memory under a deterministic `<base>__p<hash>` name. Only a keep mints a file: `fplt spec mint <eval> --name <new>` writes the ModelSpec YAML and lock entry. Run it in the promotion PR, which is still human-approved.
+**Patched arms (B3c).** To test one param change, write the treatment (or a `dose_arms` / `baselines` entry) as `{base: dc_layered_v4, patch: {components.involvement.params.penalty_bonus: 0.0}}` in the EvalSpec instead of forking a ModelSpec and adding a lock line. `fplt exp run` materialises the arm in memory under a deterministic `<base>__p<hash>` name. Only a keep mints a file: `fplt spec mint <eval> --name <new>` writes the ModelSpec YAML and lock entry. Run it in the promotion PR, which is still human-approved.
