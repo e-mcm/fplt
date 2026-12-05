@@ -1,4 +1,4 @@
-.PHONY: test check lint typecheck ui eval-board compare-models eval-components minutes-brier minutes-measure other-measure predicted-xi-audit horizon-skill pruning-loss ensemble-sensitivity promote-eval bakeoff decisions-board chip-decision-board regret-board weekly-report decisions-explain horizon-decisions sim-season-smoke plan explain apply archive-benchmarks archive-compare ops-catchup ops-tick release clean bootstrap-vaastav fetch-understat fetch-api-football fetch-football-data fetch-overall-rank mc-dev mc-test mc-format mc-bench mc-ci mc-golden perf-report bench-nightly pytest-profile
+.PHONY: test check lint typecheck ui eval-board compare-models eval-components minutes-brier minutes-measure other-measure predicted-xi-audit horizon-skill pruning-loss ensemble-sensitivity bakeoff decisions-board chip-decision-board regret-board weekly-report decisions-explain horizon-decisions sim-season-smoke plan explain apply archive-benchmarks archive-compare ops-catchup ops-tick release clean bootstrap-vaastav fetch-understat fetch-api-football fetch-football-data fetch-overall-rank mc-dev mc-test mc-format mc-bench mc-ci mc-golden perf-report bench-nightly pytest-profile
 
 # ── Historical data (vaastav) → raw/vaastav/captured_at=… ─────────────────────
 # First seed: make bootstrap-vaastav ARGS='--full'
@@ -187,12 +187,8 @@ ensemble-sensitivity:
 		$(ARGS)
 
 # ── Promote-eval (control vs treatment EvalSpec; dry-run scaffold) ─────────────
-# Usage: make promote-eval EVAL=example_model_lgbm_vs_rolling
+# Usage: make EVAL=example_model_lgbm_vs_rolling
 # Optional: ARGS='--dry-run --tier S1'
-promote-eval:
-	@if [ -z "$(EVAL)" ]; then echo "Usage: make promote-eval EVAL=<name>"; exit 1; fi
-	uv run fplt promote-eval --eval $(EVAL) $(ARGS)
-
 # ── Multi-arm prediction bakeoff (compare + SPA/MCS ranking; not a keep) ───────
 # Usage: make bakeoff BAKEOFF=example_prediction_championship
 # Optional: ARGS='--execute' or CLI mode ARGS='--models a b c --control a --season 2024-25 --execute'

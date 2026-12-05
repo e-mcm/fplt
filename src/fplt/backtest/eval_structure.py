@@ -34,9 +34,9 @@ from collections.abc import Sequence
 from fplt.backtest.component_experiment import parse_component_window
 from fplt.backtest.decision_engine import standing_holdout_season
 from fplt.backtest.equivalence import is_equivalence_kind
+from fplt.backtest.eval_spec import EvalSpec, PromoteEvalPlan
 from fplt.backtest.exp_decide import holdout_overlap_reason, holdout_season_for
 from fplt.backtest.exp_run import eval_window_label, window_label
-from fplt.backtest.promote_eval import EvalSpec, PromoteEvalPlan
 from fplt.loop.config import load_loop_config
 from fplt.store.experiment_submit import eval_spec_windows
 

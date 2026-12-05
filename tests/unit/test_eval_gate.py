@@ -409,6 +409,7 @@ def test_prediction_deltas_applies_the_gate(tmp_path: Path) -> None:
     assert deltas["gate"]["n_gw"] == 12
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_uses_the_gate_verdict_and_exit_code(tmp_path: Path) -> None:
     from tests.unit.test_inert_wiring import _FakeCompare
     from tests.unit.test_promote_eval import _seed_pens_store
@@ -552,6 +553,7 @@ def test_dry_run_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
     assert any("gate min_effect" in w for w in result.preflight.warnings)
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_preflight_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
     from fplt.backtest.inert import InertSpec
     from tests.unit.test_promote_eval import _seed_pens_store

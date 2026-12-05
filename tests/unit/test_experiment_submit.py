@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from fplt.backtest.promote_eval import EvalSpec
+from fplt.backtest.eval_spec import EvalSpec
 from fplt.cli import main
 from fplt.store.experiment_submit import (
+    default_evals_dir,
     load_eval_ref,
     submit_batch,
     submit_comparison,
@@ -193,6 +194,13 @@ def test_load_eval_ref_path_and_stem(tmp_path: Path) -> None:
     from_stem = load_eval_ref("path_eval", evals_dir=tmp_path)
     assert isinstance(from_path, EvalSpec)
     assert from_path.name == from_stem.name == "path_eval"
+
+
+def test_default_evals_dir_reexports_eval_spec() -> None:
+    """``experiment_submit.default_evals_dir`` delegates to eval_spec (#463)."""
+    path = default_evals_dir()
+    assert path.name == "evals"
+    assert path.is_dir()
 
 
 def test_cli_exp_submit_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

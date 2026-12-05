@@ -21,7 +21,7 @@ from fplt.automation.deps_equivalence import (
     run_deps_equivalence,
     write_runtime_deps_eval,
 )
-from fplt.backtest.promote_eval import load_eval_spec
+from fplt.backtest.eval_spec import load_eval_spec
 
 
 def _lock_text(*pairs: tuple[str, str]) -> str:
@@ -325,7 +325,7 @@ def test_run_deps_equivalence_execute_maps_verdict(tmp_path: Path) -> None:
     fake_result.recommendation = "**keep**\n"
 
     with patch(
-        "fplt.automation.deps_equivalence.execute_promote_eval",
+        "fplt.automation.deps_equivalence.run_eval_spec",
         return_value=fake_result,
     ):
         gate = run_deps_equivalence(

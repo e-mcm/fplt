@@ -118,6 +118,8 @@ convention = "google"
 # CLI top-level except handlers re-raise SystemExit; logging.exception would
 # dump traces on every user-facing error. Keep logger.error; cover via e2e later.
 "src/fplt/cli.py" = ["TRY400"]
+# Compatibility shim re-exports EvalSpec helpers for callers/tests (#463).
+"src/fplt/backtest/promote_eval.py" = ["F401"]
 
 [tool.pyright]
 pythonVersion = "3.13"

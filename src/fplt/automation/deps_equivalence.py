@@ -1,10 +1,11 @@
-"""Runtime dependency PRs → environment promote-eval (ops-12).
+"""Runtime dependency PRs → environment equivalence via ``exp run`` (ops-12).
 
 Renovate labels runtime lockfile PRs ``deps:runtime`` / ``equivalence``.
 The label-triggered workflow builds a ``kind: environment`` EvalSpec from the
 base vs head ``uv.lock`` diff on the fixed board
-(``configs/evals/runtime_deps_equivalence.yaml``), runs promote-eval, and
-posts the verdict. ``fplt-mc`` is never an auto-bump target.
+(``configs/evals/runtime_deps_equivalence.yaml``), runs it through
+``fplt.backtest.exp_run.run_eval_spec``, and posts the verdict. ``fplt-mc`` is
+never an auto-bump target.
 
 Prod freeze (ops-04): when ``fplt.ops.freeze.in_prod_freeze`` exists it is
 honoured; until then :func:`check_prod_freeze` soft-skips.
@@ -25,12 +26,8 @@ from fplt.backtest.equivalence import (
     diff_lockfiles,
     lockfile_package_versions,
 )
-from fplt.backtest.promote_eval import (
-    EvalSpec,
-    PromoteEvalResult,
-    execute_promote_eval,
-    load_eval_spec,
-)
+from fplt.backtest.eval_spec import EvalSpec, load_eval_spec
+from fplt.backtest.exp_run import run_eval_spec
 from fplt.utils.process import run_command
 
 logger = logging.getLogger(__name__)
@@ -436,12 +433,12 @@ def run_deps_equivalence(
         repo_root: Repository root.
         control_ref: Control git ref (base SHA or ``main``).
         treatment_ref: Treatment git ref (head SHA).
-        data_dir: ``FPLT_DATA_DIR`` for promote-eval.
-        output_dir: Where promote-eval writes artifacts.
+        data_dir: ``FPLT_DATA_DIR`` for the equivalence harness.
+        output_dir: Where equivalence artifacts are written.
         control_lock: Override control lockfile path (tests).
         treatment_lock: Override treatment lockfile path (tests).
         live: When false, skip execute and soft-skip the gate (scaffolding).
-        execute: When true and ``live``, run ``execute_promote_eval``.
+        execute: When true and ``live``, run ``run_eval_spec``.
 
     Returns:
         :class:`DepsEquivalenceGate` for the workflow exit code / comment.
@@ -488,7 +485,7 @@ def run_deps_equivalence(
             summary=(
                 "Prepared EvalSpec "
                 f"({', '.join(prep.packages)}); execute skipped "
-                "(set DEPS_EQUIVALENCE_LIVE=true to run promote-eval)."
+                "(set DEPS_EQUIVALENCE_LIVE=true to run via exp run)."
             ),
             recommendation=None,
             freeze=freeze,
@@ -498,22 +495,20 @@ def run_deps_equivalence(
         )
 
     spec = load_eval_spec(prep.eval_name, directory=prep.evals_dir)
-    result: PromoteEvalResult = execute_promote_eval(
+    result = run_eval_spec(
+        data_dir,
         spec,
-        data_dir=data_dir,
-        dry_run=False,
         output_dir=output_dir / "promote",
         argv=["deps-equivalence", "--execute"],
     )
-    recommendation = result.recommendation
-    gate = gate_from_verdict(result.verdict)
-    summary = (
-        f"Equivalence verdict `{result.verdict}` → gate `{gate}` "
-        f"(exit {result.exit_code})."
-    )
+    recommendation = getattr(result, "recommendation", None)
+    verdict = str(getattr(result, "verdict", "inconclusive"))
+    exit_code = int(getattr(result, "exit_code", 1))
+    gate = gate_from_verdict(verdict)
+    summary = f"Equivalence verdict `{verdict}` → gate `{gate}` (exit {exit_code})."
     return DepsEquivalenceGate(
         gate=gate,
-        verdict=result.verdict,
+        verdict=verdict,
         summary=summary,
         recommendation=recommendation,
         freeze=freeze,

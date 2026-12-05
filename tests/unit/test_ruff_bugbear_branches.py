@@ -12,14 +12,16 @@ import polars as pl
 import pytest
 
 from fplt.backtest.compare import CompareRun
-from fplt.backtest.promote_eval import (
+from fplt.backtest.eval_spec import (
     EvalSpec,
-    PreflightResult,
     PromoteEvalPlan,
-    _actuals_for_equivalence,
     _check_leak,
-    _folds_from_compare,
     _member_prediction_keys,
+)
+from fplt.backtest.promote_eval import (
+    PreflightResult,
+    _actuals_for_equivalence,
+    _folds_from_compare,
     _write_audit,
 )
 from fplt.data.fpl_client import FPLAPIError, FPLClient
@@ -273,7 +275,7 @@ def test_check_leak_skips_corrupt_feature_parquet(tmp_path: Path) -> None:
         }
     )
     with patch(
-        "fplt.backtest.promote_eval._target_fixtures",
+        "fplt.backtest.eval_spec._target_fixtures",
         return_value=fixtures,
     ):
         assert _check_leak(spec, _plan(kind="feature"), tmp_path, store) is None

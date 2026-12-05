@@ -2,7 +2,7 @@
 
 Championship ranking of several ``ModelSpec`` names on one shared window.
 Reuses ``compare_models`` (content-addressed ledger cache), the intervals
-SPA/MCS helpers, and optionally pairwise ``execute_promote_eval`` runs.
+SPA/MCS helpers, and optionally pairwise ``run_eval_spec`` / ``fplt exp run`` boards.
 This is not a second framework and does not invent metric math.
 
 A bakeoff on one window is descriptive. It does not emit ``keep``; confirmation
@@ -24,19 +24,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from fplt.backtest.compare import CompareResult, compare_models, format_summary_table
 from fplt.backtest.decision_pool import HEADLINE_METRIC, filter_decision_pool
+from fplt.backtest.eval_spec import (
+    ReportSpec,
+    SuitesSpec,
+    WindowSpec,
+    default_evals_dir,
+    load_eval_spec,
+)
+from fplt.backtest.exp_run import run_eval_spec
 from fplt.backtest.intervals import (
     multi_arm_selection,
     per_gw_losses,
 )
 from fplt.backtest.ledger import read_predictions
-from fplt.backtest.promote_eval import (
-    ReportSpec,
-    SuitesSpec,
-    WindowSpec,
-    default_evals_dir,
-    execute_promote_eval,
-    load_eval_spec,
-)
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.utils.frames import require_not_none
@@ -437,22 +437,20 @@ def execute_bakeoff(
     for eval_name in plan.pairwise_evals:
         pair_spec = load_eval_spec(eval_name, directory=evals_dir)
         pair_out = out / "pairwise" / eval_name
-        pair_result = execute_promote_eval(
+        pair_result = run_eval_spec(
+            data_dir,
             pair_spec,
-            data_dir=data_dir,
-            dry_run=False,
-            from_gw=plan.from_gw,
-            to_gw=plan.to_gw,
-            seasons=list(plan.seasons),
             output_dir=pair_out,
             models_dir=models_dir,
         )
         pairwise_names.append(eval_name)
+        verdict = getattr(pair_result, "verdict", None)
+        if verdict is None and hasattr(pair_result, "experiment_id"):
+            verdict = pair_result.experiment_id
         logger.info(
-            "pairwise promote-eval %s → %s (exit %s)",
+            "pairwise exp run %s → %s",
             eval_name,
-            pair_result.verdict,
-            pair_result.exit_code,
+            verdict,
         )
 
     ranking = render_ranking(

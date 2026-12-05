@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import fplt.models.components.other  # noqa: F401 — registers other components
+from fplt.backtest.eval_spec import load_eval_spec, parse_screen_metric
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import gate_screen_metric
-from fplt.backtest.promote_eval import load_eval_spec, parse_screen_metric
 from fplt.models.spec import get_component, load_model_specs
 
 _COMBO = "dc_layered_bench_match_other_v1"

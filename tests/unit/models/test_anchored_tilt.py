@@ -14,9 +14,9 @@ from hypothesis import strategies as st
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 import fplt.models.direct  # noqa: F401 — registers lgbm_direct
 import fplt.models.ensemble  # noqa: F401 — registers the anchored kinds
+from fplt.backtest.eval_spec import load_eval_spec, parse_screen_metric
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import gate_screen_metric
-from fplt.backtest.promote_eval import load_eval_spec, parse_screen_metric
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.composite import CompositePredictor

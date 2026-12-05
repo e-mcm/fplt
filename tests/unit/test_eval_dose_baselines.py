@@ -19,14 +19,14 @@ import polars as pl
 import pytest
 import yaml
 
-from fplt.backtest.exp_decide import all_arms_untested, decide_experiment
-from fplt.backtest.exp_run import _screen_from_metrics, run_experiment
-from fplt.backtest.promote_eval import (
+from fplt.backtest.eval_spec import (
     LEGACY_ARMS_MESSAGE,
     EvalSpec,
     compare_arm_names,
     load_eval_spec,
 )
+from fplt.backtest.exp_decide import all_arms_untested, decide_experiment
+from fplt.backtest.exp_run import _screen_from_metrics, run_experiment
 from fplt.backtest.two_stage_screening import ArmStageScore, run_two_stage_screen
 from fplt.backtest.two_stage_screening import ScreeningConfig as Screening
 from fplt.loop.config import LoopConfig

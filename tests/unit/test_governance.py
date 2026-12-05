@@ -71,6 +71,8 @@ def test_extract_promote_eval_runs() -> None:
         "See board.\n\npromote-eval-run: pe-abc123\nAlso promote-eval-run: other_id\n"
     )
     assert extract_promote_eval_runs(body) == ["pe-abc123", "other_id"]
+    mixed = "experiment-run: exp_1\npromote-eval-run: pe_legacy\n"
+    assert extract_promote_eval_runs(mixed) == ["exp_1", "pe_legacy"]
 
 
 def test_unchanged_config_passes() -> None:
@@ -285,6 +287,15 @@ def test_resolve_verdict_from_summary_json(tmp_path: Path) -> None:
     summary = tmp_path / "runs" / f"run={run_id}" / "summary.json"
     summary.parent.mkdir(parents=True)
     summary.write_text('{"verdict": "keep"}\n', encoding="utf-8")
+    assert resolve_promote_eval_verdict(run_id, data_dir=tmp_path) == "keep"
+
+
+def test_resolve_verdict_from_experiment_tree(tmp_path: Path) -> None:
+    """Prefer ``experiments/exp=<id>/results/verdict.json`` (#463)."""
+    run_id = "exp_keep_1"
+    verdict = tmp_path / "experiments" / f"exp={run_id}" / "results" / "verdict.json"
+    verdict.parent.mkdir(parents=True)
+    verdict.write_text('{"verdict": "keep"}\n', encoding="utf-8")
     assert resolve_promote_eval_verdict(run_id, data_dir=tmp_path) == "keep"
 
 

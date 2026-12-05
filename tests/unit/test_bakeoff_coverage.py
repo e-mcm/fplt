@@ -138,7 +138,9 @@ def test_execute_bakeoff_runs_pairwise_evals(tmp_path: Path) -> None:
     )
     spec = BakeoffSpec.model_validate(_base_payload(pairwise_evals=["pair_a"]))
     compare = _compare(tmp_path, _summary())
-    pair_result = MagicMock(verdict="drop", exit_code=0)
+    # ExpRunResult-shaped: no ``verdict``, so bakeoff logs ``experiment_id``.
+    pair_result = MagicMock(spec=["experiment_id"])
+    pair_result.experiment_id = "exp_pair_a"
     with (
         patch(
             "fplt.backtest.bakeoff.load_model_specs",
@@ -170,7 +172,7 @@ def test_execute_bakeoff_runs_pairwise_evals(tmp_path: Path) -> None:
         ),
         patch("fplt.backtest.bakeoff.load_eval_spec", return_value=MagicMock()),
         patch(
-            "fplt.backtest.bakeoff.execute_promote_eval",
+            "fplt.backtest.bakeoff.run_eval_spec",
             return_value=pair_result,
         ) as pair_exec,
         patch("fplt.backtest.bakeoff.default_evals_dir", return_value=evals),

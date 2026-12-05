@@ -78,15 +78,6 @@ from fplt.backtest.predicted_xi_audit import (
     format_summary_table as format_predicted_xi_audit_table,
 )
 from fplt.backtest.produce_ledger import StaleLedgerCacheError
-from fplt.backtest.promote_eval import (
-    execute_promote_eval,
-    format_plan,
-    format_structural_failures,
-    format_structural_warnings,
-    load_eval_spec,
-    plan_promote_eval,
-    plan_to_json,
-)
 from fplt.backtest.run import run_backtest
 from fplt.backtest.simulated_season import (
     format_simulated_season_report,
@@ -1147,62 +1138,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Write plan/ranking/summary here",
     )
     bakeoff.add_argument(
-        "--json",
-        action="store_true",
-        help="Print plan JSON instead of the text table (dry-run)",
-    )
-    promote_eval = sub.add_parser(
-        "promote-eval",
-        parents=[log_flags],
-        help=(
-            "Control vs treatment EvalSpec: dry-run plan or execute "
-            "(preflight + compare + recommendation)"
-        ),
-    )
-    promote_eval.add_argument(
-        "--eval",
-        required=True,
-        help="EvalSpec name under configs/evals/<name>.yaml",
-    )
-    promote_eval.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=True,
-        help="Print the suite plan without fitting (default)",
-    )
-    promote_eval.add_argument(
-        "--execute",
-        action="store_true",
-        help="Run preflight and prediction compare; write recommendation.md",
-    )
-    promote_eval.add_argument(
-        "--allow-dirty",
-        action="store_true",
-        help="Continue with a dirty tree; forces inconclusive",
-    )
-    promote_eval.add_argument(
-        "--tier",
-        choices=("S0", "S1", "S2", "S3", "S4"),
-        help="Clamp to_gw / disable decisions for S0–S2; S0 is preflight only",
-    )
-    promote_eval.add_argument("--from-gw", type=int)
-    promote_eval.add_argument("--to-gw", type=int)
-    promote_eval.add_argument(
-        "--seasons",
-        nargs="+",
-        help="Override window.seasons",
-    )
-    promote_eval.add_argument(
-        "--skip-decisions",
-        action="store_true",
-        help="Force decisions suite off",
-    )
-    promote_eval.add_argument(
-        "--output-dir",
-        type=Path,
-        help="Write plan/audit/recommendation here",
-    )
-    promote_eval.add_argument(
         "--json",
         action="store_true",
         help="Print plan JSON instead of the text table (dry-run)",
@@ -2447,9 +2382,6 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "ensemble-sensitivity":
         _ensemble_sensitivity(args)
-        return
-    if args.command == "promote-eval":
-        _promote_eval(args)
         return
     if args.command == "bakeoff":
         _bakeoff(args)
@@ -4164,72 +4096,6 @@ def _pruning_loss(args: argparse.Namespace) -> None:
         raise SystemExit(2) from exc
     print(format_pruning_loss_summary(report.summary))
     print(f"wrote {paths['json']}")
-
-
-def _promote_eval(args: argparse.Namespace) -> None:
-    dry_run = not bool(args.execute)
-    try:
-        spec = load_eval_spec(str(args.eval))
-        if dry_run:
-            plan = plan_promote_eval(
-                spec,
-                dry_run=True,
-                tier=args.tier,
-                from_gw=args.from_gw,
-                to_gw=args.to_gw,
-                seasons=list(args.seasons) if args.seasons else None,
-                skip_decisions=bool(args.skip_decisions),
-            )
-            from fplt.backtest.eval_structure import (
-                holdout_warnings,
-                structural_eval_failures,
-            )
-
-            failures = structural_eval_failures(spec, plan, check_holdout=False)
-            warns = holdout_warnings(spec)
-            if args.json:
-                print(plan_to_json(plan), end="")
-            else:
-                print(
-                    format_plan(plan)
-                    + format_structural_failures(failures)
-                    + format_structural_warnings(warns)
-                )
-            for item in warns:
-                print(f"warning: {item}", file=sys.stderr)
-            if failures:
-                print(
-                    "structural preflight failed: " + "; ".join(failures),
-                    file=sys.stderr,
-                )
-                raise SystemExit(2)
-            return
-        result = execute_promote_eval(
-            spec,
-            data_dir=get_settings().data_dir,
-            dry_run=False,
-            tier=args.tier,
-            from_gw=args.from_gw,
-            to_gw=args.to_gw,
-            seasons=list(args.seasons) if args.seasons else None,
-            skip_decisions=bool(args.skip_decisions),
-            allow_dirty=bool(args.allow_dirty),
-            output_dir=args.output_dir,
-            argv=sys.argv[1:],
-        )
-    except (FileNotFoundError, ValueError, KeyError) as exc:
-        logger.error("promote-eval failed: %s", exc)
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(2) from exc
-    print(result.recommendation, end="")
-    print(f"wrote {result.output_dir}", file=sys.stderr)
-    if result.preflight.failures and result.exit_code == 2:
-        print(
-            "preflight failed: " + "; ".join(result.preflight.failures),
-            file=sys.stderr,
-        )
-    if result.exit_code != 0:
-        raise SystemExit(result.exit_code)
 
 
 def _bakeoff(args: argparse.Namespace) -> None:

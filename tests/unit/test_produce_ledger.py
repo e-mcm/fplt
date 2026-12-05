@@ -257,6 +257,7 @@ def test_compare_models_reuses_cached_ledgers(
     assert read_predictions(tmp_path).height > 0
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_promote_eval_stale_cache_exits_2(tmp_path: Path) -> None:
     """Execute maps StaleLedgerCacheError to exit 2 (preflight fail)."""
     from unittest.mock import patch

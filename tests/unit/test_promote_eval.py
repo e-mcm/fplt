@@ -17,24 +17,40 @@ from pydantic import ValidationError
 from fplt.backtest.compare import CompareResult, CompareRun
 from fplt.backtest.component_eval import ComponentEvalResult
 from fplt.backtest.equivalence import EquivalenceDiff, LockfileDiff
-from fplt.backtest.inert import InertSpec
-from fplt.backtest.intervals import McsResult, PairedInterval, SpaResult
-from fplt.backtest.promote_eval import (
+from fplt.backtest.eval_spec import (
+    _RAW_DE_VIG_ARM,
     CoverageResult,
     EvalSpec,
-    PreflightResult,
     PromoteEvalPlan,
     _check_equivalence_preflight,
     _check_kinds,
     _check_one_lever,
     _check_registered,
-    _component_deltas,
     _component_param_diffs,
+    _coverage_odds_join,
     _coverage_pass,
     _coverage_set_piece_order,
     _dict_diff_paths,
-    _format_interval_lines,
+    _ensure_model_registry,
     _git_show_file,
+    decisions_claim_failures,
+    detect_points_claim_phrase,
+    effective_param,
+    git_is_dirty,
+    haul_interval_metrics,
+    is_effectively_on,
+    is_n_sims_lever,
+    is_scoreline_lever,
+    load_eval_spec,
+    raw_de_vig_spec,
+    slot_component_names,
+)
+from fplt.backtest.inert import InertSpec
+from fplt.backtest.intervals import McsResult, PairedInterval, SpaResult
+from fplt.backtest.promote_eval import (
+    PreflightResult,
+    _component_deltas,
+    _format_interval_lines,
     _is_production_arm,
     _lever_is_position_specific,
     _n_sims,
@@ -43,23 +59,12 @@ from fplt.backtest.promote_eval import (
     _run_components,
     _spa_mcs_from_ledger,
     _verdict_paragraph,
-    decisions_claim_failures,
-    detect_points_claim_phrase,
-    effective_param,
     execute_promote_eval,
     format_plan,
-    git_is_dirty,
-    haul_interval_metrics,
-    is_effectively_on,
-    is_n_sims_lever,
-    is_scoreline_lever,
-    load_eval_spec,
     plan_promote_eval,
     plan_to_json,
     preflight_promote_eval,
-    raw_de_vig_spec,
     render_recommendation,
-    slot_component_names,
 )
 from fplt.cli import main
 from fplt.data.store import DataStore
@@ -653,6 +658,7 @@ def test_scoreline_helpers() -> None:
     assert proxy.params["use_closing_proxy"] is True
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_scoreline_execute_writes_per_match(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,6 +810,7 @@ def test_repo_example_evals_load() -> None:
             assert spec.claim == "forecasts"
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_promote_eval_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
     main(
         [
@@ -822,6 +829,7 @@ def test_cli_promote_eval_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert "dry-run" in out
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_promote_eval_missing_eval() -> None:
     with pytest.raises(SystemExit) as exc:
         main(["promote-eval", "--eval", "does_not_exist_zz"])
@@ -1138,6 +1146,7 @@ def test_preflight_multi_lever_without_allow(tmp_path: Path) -> None:
     assert any("multi-lever" in f or "param family" in f for f in result.failures)
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_coverage_drop_writes_recommendation(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
     loaded = load_eval_spec("pens_order_involvement_ab")
@@ -1180,6 +1189,7 @@ def test_execute_coverage_drop_writes_recommendation(tmp_path: Path) -> None:
     assert frozen["eval_spec_hash"]
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_records_dose_and_baseline_roles(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
     loaded = load_eval_spec("pens_order_involvement_ab")
@@ -1209,6 +1219,7 @@ def test_execute_records_dose_and_baseline_roles(tmp_path: Path) -> None:
     assert roles["dc_layered_v2"] == "baseline"
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_allow_dirty_inconclusive_skips_compare_on_s0(
     tmp_path: Path,
 ) -> None:
@@ -1236,6 +1247,7 @@ def test_execute_allow_dirty_inconclusive_skips_compare_on_s0(
     assert "inconclusive" in rec
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_execute_runs_compare_and_stays_inconclusive(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -1311,7 +1323,7 @@ def test_execute_runs_compare_and_stays_inconclusive(tmp_path: Path) -> None:
 def test_render_recommendation_order() -> None:
     spec = load_eval_spec("pens_order_involvement_ab")
     plan = plan_promote_eval(spec, dry_run=True, to_gw=1)
-    from fplt.backtest.promote_eval import CoverageResult, PreflightResult
+    from fplt.backtest.promote_eval import PreflightResult
 
     preflight = PreflightResult(
         ok=True,
@@ -1380,6 +1392,7 @@ def test_render_recommendation_order() -> None:
     assert positions == sorted(positions)
 
 
+@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
 def test_cli_promote_eval_execute_coverage_drop(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1407,6 +1420,7 @@ def test_cli_promote_eval_execute_coverage_drop(
     get_settings.cache_clear()
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_allow_low_coverage_forces_inconclusive(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
     payload = yaml.safe_load(
@@ -1439,6 +1453,7 @@ def test_allow_low_coverage_forces_inconclusive(tmp_path: Path) -> None:
     assert not result.preflight.coverage.passed
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_leak_fails_preflight(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     deadline = _DEADLINE_GW1
@@ -1532,6 +1547,7 @@ def test_odds_join_passes_when_available_before_deadline(tmp_path: Path) -> None
     assert result.coverage.rate == 1.0
 
 
+@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
 def test_structural_preflight_fail_exits_2(tmp_path: Path) -> None:
     payload = _base_payload(
         name="missing_arm",
@@ -1650,7 +1666,6 @@ def test_prematch_coverage_passes_for_cs_only_arm(tmp_path: Path) -> None:
 
 
 def test_prematch_read_rejects_closing_proxy_flag(tmp_path: Path) -> None:
-    from fplt.backtest.promote_eval import _coverage_odds_join
 
     available = datetime(2024, 8, 16, 16, tzinfo=UTC)
     store = _seed_odds_store(tmp_path, available_at=available)
@@ -2449,7 +2464,6 @@ def test_dict_diff_paths_and_component_param_diffs() -> None:
 
 
 def test_check_kinds_and_registered() -> None:
-    from fplt.backtest.promote_eval import _ensure_model_registry
 
     _ensure_model_registry()
     spec = EvalSpec.model_validate(
@@ -2526,11 +2540,11 @@ def test_check_kinds_and_registered() -> None:
 
     with (
         patch(
-            "fplt.backtest.promote_eval.registered_kinds",
+            "fplt.backtest.eval_spec.registered_kinds",
             return_value=["dc_layered"],
         ),
         patch(
-            "fplt.backtest.promote_eval.registered_components",
+            "fplt.backtest.eval_spec.registered_components",
             return_value=["empirical_minutes_v2"],
         ),
     ):
@@ -2894,15 +2908,15 @@ def test_check_equivalence_preflight_helpers() -> None:
     stub_same = _Stub("refactor", _Change(control_ref="main", treatment_ref="main"))
     with (
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "aaa"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             return_value='[[package]]\nname = "numpy"\nversion = "1.0.0"\n',
         ),
         patch(
-            "fplt.backtest.promote_eval.resolved_spec_sha256",
+            "fplt.backtest.eval_spec.resolved_spec_sha256",
             side_effect=["hash1", "hash1"],
         ),
     ):
@@ -2918,7 +2932,7 @@ def test_check_equivalence_preflight_helpers() -> None:
         _Change(control_ref="a", treatment_ref="b", packages=["numpy"]),
     )
     with patch(
-        "fplt.backtest.promote_eval.resolve_git_sha",
+        "fplt.backtest.eval_spec.resolve_git_sha",
         side_effect=subprocess.CalledProcessError(128, ["git"]),
     ):
         fails3, _, _ = _check_equivalence_preflight(
@@ -2930,15 +2944,15 @@ def test_check_equivalence_preflight_helpers() -> None:
 
     with (
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             return_value=None,
         ),
         patch(
-            "fplt.backtest.promote_eval.resolved_spec_sha256",
+            "fplt.backtest.eval_spec.resolved_spec_sha256",
             side_effect=["h1", "h1"],
         ),
     ):
@@ -2954,19 +2968,19 @@ def test_check_equivalence_preflight_helpers() -> None:
     lock_b = '[[package]]\nname = "numpy"\nversion = "2.0.0"\n'
     with (
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             side_effect=[lock_a, lock_b],
         ),
         patch(
-            "fplt.backtest.promote_eval.resolved_spec_sha256",
+            "fplt.backtest.eval_spec.resolved_spec_sha256",
             side_effect=["h1", "h2"],
         ),
         patch(
-            "fplt.backtest.promote_eval.diff_lockfiles",
+            "fplt.backtest.eval_spec.diff_lockfiles",
             return_value=LockfileDiff(
                 control_sha256="c",
                 treatment_sha256="t",
@@ -2992,19 +3006,19 @@ def test_check_equivalence_preflight_helpers() -> None:
     stub_ref = _Stub("refactor", _Change(control_ref="a", treatment_ref="b"))
     with (
         patch(
-            "fplt.backtest.promote_eval.resolve_git_sha",
+            "fplt.backtest.eval_spec.resolve_git_sha",
             side_effect=["aaa", "bbb"],
         ),
         patch(
-            "fplt.backtest.promote_eval._git_show_file",
+            "fplt.backtest.eval_spec._git_show_file",
             return_value=lock_a,
         ),
         patch(
-            "fplt.backtest.promote_eval.resolved_spec_sha256",
+            "fplt.backtest.eval_spec.resolved_spec_sha256",
             side_effect=["h1", "h2"],
         ),
         patch(
-            "fplt.backtest.promote_eval.diff_lockfiles",
+            "fplt.backtest.eval_spec.diff_lockfiles",
             return_value=LockfileDiff(
                 control_sha256="c",
                 treatment_sha256="c",
@@ -4047,7 +4061,6 @@ def test_component_deltas_and_pooled_arm_metric() -> None:
 
 def test_render_recommendation_scoreline_and_calibration() -> None:
     """Scoreline + calibration + window_note branches of render_recommendation."""
-    from fplt.backtest.promote_eval import _RAW_DE_VIG_ARM
 
     spec = load_eval_spec("example_data_odds_prior")
     plan = plan_promote_eval(spec, dry_run=True, to_gw=1)
@@ -4138,3 +4151,10 @@ def test_render_recommendation_scoreline_and_calibration() -> None:
     assert "market arm:" in text
     assert "per_match rows: 2" in text
     assert "brier_goal_delta" in text
+
+
+def test_execute_ab_runner_retired(tmp_path: Path) -> None:
+    """A/B execute is retired; use fplt exp run (#463)."""
+    spec = load_eval_spec("example_config_dc_v1_vs_v2")
+    with pytest.raises(RuntimeError, match="retired"):
+        execute_promote_eval(spec, data_dir=tmp_path, dry_run=False)
