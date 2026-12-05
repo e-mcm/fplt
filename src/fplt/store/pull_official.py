@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+
+import polars as pl
 
 from fplt.data.remote import (
     Remote,
@@ -15,7 +18,7 @@ from fplt.data.remote import (
     pull,
     r2_credentials_complete,
 )
-from fplt.schemas.manifests import OfficialPointer
+from fplt.schemas.manifests import OfficialPointer, PlanCheckpointMarker
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
     build_manifest_path,
@@ -32,6 +35,7 @@ _CHECKPOINT_ALIASES = frozenset({"manual", "latest"})
 _MANUAL_PREFIX = "manual-"
 _UI_TABLES = frozenset({"players", "teams", "fixtures", "gameweeks", "player_status"})
 _GW_RE = re.compile(r"^gw=(\d+)$")
+RESOLVED_PREFIX = "resolved_"
 _CRED_MSG = (
     "fplt data pull --official requires FPLT_DATA_BUCKET and "
     "FPLT_R2_ACCOUNT_ID, FPLT_R2_ACCESS_KEY_ID, FPLT_R2_SECRET_ACCESS_KEY"
@@ -298,12 +302,49 @@ def pull_official(
     gw: int,
     checkpoint: str = _DEFAULT_CHECKPOINT,
     line: str | None = None,
+    run_remotes: Sequence[Remote] = (),
+    catalog_loader: Callable[[], pl.DataFrame] | None = None,
 ) -> OfficialPullResult:
-    """Pull one GW's official pointers, runs, and curated UI tables."""
+    """Pull one GW's official pointers, runs, and curated UI tables.
+
+    Plan checkpoints (T−24h / T−6h / T−30m) leave a ``PlanCheckpointMarker``
+    that names no run. Each is resolved to the newest succeeded plan for the
+    line's spec and horizon that finished before the marker was written
+    (``resolve_marker_pointer``), and a local ``resolved_line=<line>.json``
+    pointer is written beside it so the UI can open that plan.
+
+    Args:
+        data_dir: Local data root.
+        remote: Data-bucket remote (official index, builds, official runs).
+        season: Season label.
+        gw: Gameweek.
+        checkpoint: Concrete checkpoint id.
+        line: Optional single line.
+        run_remotes: Extra remotes tried for runs missing from ``remote``
+            (the lab bucket holds ad hoc plans a marker may resolve to).
+        catalog_loader: Returns ``CatalogRunSchema`` rows; called only when
+            a marker needs resolving. Defaults to the remote plan catalog.
+
+    Returns:
+        Pull summary.
+
+    Raises:
+        OfficialPullError: No pointer, unresolvable marker, or missing run.
+    """
     prefix = f"official/season={season}/gw={gw}"
     gw_dir = data_dir / "official" / f"season={season}" / f"gw={gw}"
     written = _safe_pull(remote, prefix, gw_dir)
-    pointers = _load_pointers(gw_dir, checkpoint=checkpoint, line=line)
+    remotes = [remote, *run_remotes]
+    pointers = _load_pointers(
+        gw_dir,
+        checkpoint=checkpoint,
+        line=line,
+        resolve=_MarkerResolver(
+            season=season,
+            gw=gw,
+            loader=catalog_loader or (lambda: _remote_plan_catalog(remotes)),
+        ),
+    )
     if not pointers:
         raise OfficialPullError(
             f"no official line pointers under {prefix}/checkpoint={checkpoint}"
@@ -313,7 +354,7 @@ def pull_official(
     plan_ids: list[str] = []
     for pointer in pointers:
         for run_id in (pointer.predict_run_id, pointer.plan_run_id):
-            written += _pull_run(data_dir, remote, run_id)
+            written += _pull_run(data_dir, remotes, run_id)
         predict_ids.append(pointer.predict_run_id)
         plan_ids.append(pointer.plan_run_id)
     build_ids: list[str] = []
@@ -352,23 +393,22 @@ def _safe_pull(remote: Remote, prefix: str, dest: Path) -> int:
         raise
 
 
-def _pull_run(data_dir: Path, remote: Remote, run_id: str) -> int:
+def _pull_run(data_dir: Path, remotes: Sequence[Remote], run_id: str) -> int:
+    """Pull ``runs/run=<id>`` from the first remote that has it complete."""
     dest = run_dir(data_dir, run_id)
-    try:
-        n = len(pull(remote, f"runs/run={run_id}", dest))
-    except RemoteError as exc:
-        if "directory not found" in str(exc).lower():
-            raise OfficialPullError(
-                f"run {run_id} missing in the data bucket "
-                "(referenced by an official pointer)"
-            ) from exc
-        raise
-    if not (dest / "_SUCCESS").is_file():
-        raise OfficialPullError(
-            f"run {run_id} missing in the data bucket "
-            "(referenced by an official pointer)"
-        )
-    return n
+    n = 0
+    for remote in remotes:
+        try:
+            n += len(pull(remote, f"runs/run={run_id}", dest))
+        except RemoteError as exc:
+            if "directory not found" not in str(exc).lower():
+                raise
+            continue
+        if (dest / "_SUCCESS").is_file():
+            return n
+    raise OfficialPullError(
+        f"run {run_id} missing in the data bucket (referenced by an official pointer)"
+    )
 
 
 @grouped_transfers("pull_build")
@@ -418,8 +458,13 @@ def pull_build(
 
 
 def _load_pointers(
-    gw_dir: Path, *, checkpoint: str, line: str | None
+    gw_dir: Path,
+    *,
+    checkpoint: str,
+    line: str | None,
+    resolve: Callable[[PlanCheckpointMarker], OfficialPointer],
 ) -> list[OfficialPointer]:
+    """Read line pointers; resolve plan-checkpoint markers and cache them."""
     cp_dir = gw_dir / f"checkpoint={checkpoint}"
     if not cp_dir.is_dir():
         return []
@@ -428,8 +473,148 @@ def _load_pointers(
         if line is not None
         else sorted(cp_dir.glob("line=*.json"))
     )
-    return [
-        OfficialPointer.model_validate_json(p.read_text(encoding="utf-8"))
-        for p in paths
-        if p.is_file()
-    ]
+    out: list[OfficialPointer] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        try:
+            out.append(OfficialPointer.model_validate_json(text))
+            continue
+        except ValueError:
+            pass
+        try:
+            marker = PlanCheckpointMarker.model_validate_json(text)
+        except ValueError as exc:
+            raise OfficialPullError(
+                f"{path} is neither an official pointer nor a plan-checkpoint "
+                f"marker: {exc}"
+            ) from exc
+        pointer = resolve(marker)
+        resolved_pointer_path(path).write_text(
+            pointer.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        out.append(pointer)
+    return out
+
+
+def resolved_pointer_path(marker_path: Path) -> Path:
+    """Local path of the resolved pointer cached beside a plan-checkpoint marker."""
+    return marker_path.with_name(RESOLVED_PREFIX + marker_path.name)
+
+
+def resolve_marker_pointer(
+    catalog: pl.DataFrame,
+    marker: PlanCheckpointMarker,
+    *,
+    season: str,
+    gw: int,
+    spec: str,
+    horizon: int,
+    role: str,
+    squad_mode: str,
+) -> OfficialPointer:
+    """Name the plan a plan-checkpoint marker stood for.
+
+    ``plan_deadline`` marks the checkpoint done when any plan for the
+    deadline exists, so the plan it stood for is the newest succeeded plan
+    for the marker's line at ``horizon`` that finished before the marker was
+    written. Matching is on ``line``, not ``spec``: a production flip keeps
+    the line name but changes its spec, and a marker written before the flip
+    stood for the old spec's plan. Rows without a ``line`` fall back to
+    ``spec``. The predict run is the plan's ``parent_run_id``.
+
+    Args:
+        catalog: ``CatalogRunSchema`` rows (both buckets).
+        marker: The marker to resolve.
+        season: Season label.
+        gw: Gameweek.
+        spec: The line's current spec name (fallback for rows with no line).
+        horizon: The line's plan horizon.
+        role: The line's role, copied onto the pointer.
+        squad_mode: The line's squad mode, copied onto the pointer.
+
+    Returns:
+        A pointer with the marker's ``written_at``.
+
+    Raises:
+        OfficialPullError: No matching plan with a predict parent.
+    """
+    cutoff = marker.written_at.astimezone(UTC)
+    if catalog.is_empty():
+        plans = catalog
+    else:
+        dtype = catalog.schema["finished_at"]
+        naive = isinstance(dtype, pl.Datetime) and dtype.time_zone is None
+        finished = (
+            pl.col("finished_at").dt.replace_time_zone("UTC")
+            if naive
+            else pl.col("finished_at").dt.convert_time_zone("UTC")
+        )
+        plans = catalog.filter(
+            (pl.col("run_type") == "plan")
+            & (pl.col("status") == "succeeded")
+            & (
+                (pl.col("line") == marker.line)
+                | (pl.col("line").is_null() & (pl.col("spec_label") == spec))
+            )
+            & (pl.col("as_of_season") == season)
+            & (pl.col("as_of_gw") == gw)
+            & (pl.coalesce("plan_horizon", "horizon") == horizon)
+            & pl.col("parent_run_id").is_not_null()
+            & (finished <= pl.lit(cutoff))
+        ).sort("finished_at", "run_id")
+    if plans.is_empty():
+        raise OfficialPullError(
+            f"cannot resolve {marker.checkpoint} marker for line={marker.line}: "
+            f"no succeeded h{horizon} plan for that line for {season} GW{gw} finished "
+            f"before {cutoff.isoformat()} in the run catalog"
+        )
+    row = plans.row(-1, named=True)
+    return OfficialPointer(
+        predict_run_id=str(row["parent_run_id"]),
+        plan_run_id=str(row["run_id"]),
+        role=role,  # type: ignore[arg-type]
+        squad_mode=squad_mode,  # type: ignore[arg-type]
+        written_at=marker.written_at,
+    )
+
+
+@dataclass
+class _MarkerResolver:
+    """Resolve markers against the production lines and a lazily loaded catalog."""
+
+    season: str
+    gw: int
+    loader: Callable[[], pl.DataFrame]
+    _catalog: pl.DataFrame | None = None
+
+    def __call__(self, marker: PlanCheckpointMarker) -> OfficialPointer:
+        from fplt.automation.production import load_production_ops
+
+        lines = {entry.line: entry for entry in load_production_ops().lines}
+        entry = lines.get(marker.line)
+        if entry is None:
+            raise OfficialPullError(
+                f"cannot resolve {marker.checkpoint} marker: line={marker.line} "
+                "is not in configs/ops/production.yaml"
+            )
+        if self._catalog is None:
+            self._catalog = self.loader()
+        return resolve_marker_pointer(
+            self._catalog,
+            marker,
+            season=self.season,
+            gw=self.gw,
+            spec=entry.spec,
+            horizon=entry.horizon,
+            role=entry.role,
+            squad_mode=entry.squad_mode,
+        )
+
+
+def _remote_plan_catalog(remotes: Sequence[Remote]) -> pl.DataFrame:
+    """Union the run catalogs of ``remotes`` (lazy import: avoids a cycle)."""
+    from fplt.automation.plan_index import fetch_remote_plan_catalog
+
+    return fetch_remote_plan_catalog(remotes=remotes)

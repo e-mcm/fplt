@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 from pydantic import ValidationError
@@ -135,6 +135,9 @@ from fplt.utils.process import run_command
 
 _REFITS = ("every_gw", "every_n_gw", "never")
 _COMPARE_MODES = ("walk_forward", "fixed")
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from fplt.data.remote import Remote
+
 logger = logging.getLogger(__name__)
 
 
@@ -2878,6 +2881,7 @@ def _data_pull(args: argparse.Namespace) -> None:
             gw=gw,
             checkpoint=checkpoint,
             line=args.line,
+            run_remotes=_lab_run_remotes(remote),
         )
     except (RemoteError, OfficialPullError) as exc:
         print(str(exc), file=sys.stderr)
@@ -2888,6 +2892,13 @@ def _data_pull(args: argparse.Namespace) -> None:
         f"plan={list(result.plan_run_ids)} builds={list(result.build_ids)} "
         f"new_files={result.n_written}"
     )
+
+
+def _lab_run_remotes(data_remote: Remote) -> list[Remote]:
+    """Other catalog remotes (the lab bucket) to try for marker-resolved runs."""
+    from fplt.automation.plan_index import plan_index_remotes
+
+    return [r for r in plan_index_remotes() if r.target != data_remote.target]
 
 
 def _data_pull_lab_and_build(args: argparse.Namespace) -> None:
