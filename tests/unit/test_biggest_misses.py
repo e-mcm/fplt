@@ -1186,3 +1186,124 @@ def test_biggest_misses_outcomes_read_failure(
         deadline=_DEADLINE,
     )
     assert frame.is_empty()
+
+
+def _status_a(player_key: int) -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            {
+                "season": _SEASON,
+                "player_key": player_key,
+                "status": "a",
+                "chance_of_playing": None,
+                "chance_of_playing_this_round": None,
+                "available_at": _T90,
+            }
+        ],
+        schema=_empty_status().schema,
+    )
+
+
+def _start_lineup(player_key: int) -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            {
+                "season": _SEASON,
+                "player_key": player_key,
+                "fixture_id": 1,
+                "role": ROLE_START,
+                "available_at": _T90,
+            }
+        ],
+        schema=_empty_lineups().schema,
+    )
+
+
+def _undercall(
+    *, p_60: float | None, status: pl.DataFrame, lineups: pl.DataFrame
+) -> pl.DataFrame:
+    row: dict[str, object] = {"player_key": 5, "fixture_id": 1, "xpts": 2.0}
+    if p_60 is not None:
+        row["p_60"] = p_60
+    return compute_biggest_misses(
+        model_id=_MODEL,
+        key=_KEY,
+        predictions=_predictions([row]),
+        outcomes=_outcomes(
+            [
+                {
+                    "player_key": 5,
+                    "fixture_id": 1,
+                    "team_key": 1,
+                    "pts": 13,
+                    "minutes": 90,
+                }
+            ]
+        ),
+        stats=_stats(
+            [
+                {
+                    "player_key": 5,
+                    "fixture_id": 1,
+                    "minutes": 90,
+                    "starts": 1,
+                    "red_cards": 0,
+                    "penalties_missed": 0,
+                }
+            ]
+        ),
+        fixtures=_fixtures(n=1, team_keys=[(1, 2)]),
+        player_status=status,
+        predicted_lineups=lineups,
+        deadline=_DEADLINE,
+    )
+
+
+def test_plain_available_status_does_not_make_a_haul_predictable() -> None:
+    """Regression: GW13 2026-27 flagged 14 of 15 misses on ``status=a`` alone."""
+    frame = _undercall(p_60=0.9, status=_status_a(5), lineups=_empty_lineups())
+    assert frame["predictable_at_T90"].to_list() == [False]
+    assert frame["reason"].to_list() == ["other"]
+
+
+def test_start_signal_is_predictable_only_against_a_low_p60_forecast() -> None:
+    # The forecast already expected 60+: the predicted XI added nothing.
+    expected = _undercall(p_60=0.8, status=_status_a(5), lineups=_start_lineup(5))
+    assert expected["predictable_at_T90"].to_list() == [False]
+    assert expected["reason"].to_list() == ["other"]
+    # The forecast gave p_60 0.3 and the T-90m predicted XI had him starting.
+    missed = _undercall(p_60=0.3, status=_status_a(5), lineups=_start_lineup(5))
+    assert missed["predictable_at_T90"].to_list() == [True]
+    assert missed["reason"].to_list() == ["minutes_undercall"]
+    # Low p_60 but no T-90m start signal: a minutes miss, not predictable.
+    blind = _undercall(p_60=0.3, status=_status_a(5), lineups=_empty_lineups())
+    assert blind["predictable_at_T90"].to_list() == [False]
+    assert blind["reason"].to_list() == ["minutes_undercall"]
+
+
+@pytest.mark.parametrize(
+    ("p_60", "minutes", "expected"),
+    [
+        (0.3, 90, "minutes_undercall"),
+        (0.5, 90, "other"),
+        (None, 90, "other"),
+        (0.3, 59, "subbed_early"),
+    ],
+)
+def test_minutes_undercall_reason(
+    p_60: float | None, minutes: int, expected: str
+) -> None:
+    assert (
+        tag_miss_reason(
+            minutes=minutes,
+            starts=1,
+            red_cards=0,
+            penalties_missed=0,
+            status="a",
+            injury_out=False,
+            n_player_fixtures=1,
+            n_team_fixtures=1,
+            p_60=p_60,
+        )
+        == expected
+    )

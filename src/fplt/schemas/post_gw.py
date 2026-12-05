@@ -10,6 +10,7 @@ _GW_KINDS = ["normal", "blank", "double"]
 _MISS_REASONS = [
     "benched",
     "subbed_early",
+    "minutes_undercall",
     "red_card",
     "injury",
     "penalty",

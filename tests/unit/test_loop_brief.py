@@ -854,3 +854,15 @@ def test_main_dispatches_loop_brief(
         ["loop", "brief", "--season", _SEASON, "--gw", "7", "--data-dir", str(tmp_path)]
     )
     assert "GW7" in capsys.readouterr().out
+
+
+def test_minutes_undercall_misses_route_to_minutes() -> None:
+    misses = _misses_rows().with_columns(
+        pl.when(pl.col("reason") == "benched")
+        .then(pl.lit("minutes_undercall"))
+        .otherwise(pl.col("reason"))
+        .alias("reason")
+    )
+    brief = build_brief(season=_SEASON, gw=10, config=_cfg(), biggest_misses=misses)
+    ids = {g.gap_id for g in brief.gaps if g.kind == "predictable_misses"}
+    assert ids == {"minutes.predictable_misses.minutes_undercall"}
