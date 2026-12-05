@@ -28,6 +28,7 @@ from fplt.backtest.component_experiment import (
     FitCacheAddress,
     cached_fit_predictor,
 )
+from fplt.backtest.decision_engine import standing_holdout_season
 from fplt.backtest.decision_pool import filter_decision_pool
 from fplt.backtest.decision_series import (
     attach_outcomes,
@@ -74,8 +75,14 @@ def windows_from_manifest(
 
     Selection windows are every non-re-test role (primary, confirm, ...), one
     per season. The holdout is the last season of the ``holdout`` window, or
-    of an EvalSpec ``protocol: confirm`` window (``RETEST_ROLES``), matching
-    ``decide_experiment``.
+    of an EvalSpec ``protocol: confirm`` window (``RETEST_ROLES``). Without
+    either (an EvalSpec with ``protocol`` unset or ``holdout``), it is the
+    standing holdout season, GW1-38, matching ``holdout_season_for`` in
+    ``decide_experiment`` and the EvalSpec ``protocol`` contract ("re-tested
+    on the standing holdout"). Before, such manifests got no holdout window
+    here, so every selection ``keep`` ended "holdout not played". ``None``
+    only when the standing season is itself a selection window (the decision
+    reports that overlap).
 
     Returns:
         ``(selection_windows, holdout_or_None)``.
@@ -89,6 +96,10 @@ def windows_from_manifest(
             selection.extend(
                 DecisionWindow(s, window.from_gw, window.to_gw) for s in window.seasons
             )
+    if holdout is None:
+        standing = standing_holdout_season()
+        if all(w.season != standing for w in selection):
+            holdout = DecisionWindow(standing, 1, 38)
     return selection, holdout
 
 
