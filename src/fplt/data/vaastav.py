@@ -13,6 +13,11 @@ staged as ``player_status.price`` at that GW's deadline so historical
 transfer budgets bind. Opta ``expected_goals`` / ``expected_assists`` /
 ``expected_goal_involvements`` / ``expected_goals_conceded`` are staged when
 present (2022-23 onwards); earlier seasons leave them null.
+
+Results-only seasons (2016-17..2020-21) stage ``fixtures``, ``teams`` and
+``gameweeks`` for score-slot screening; player-level tables still start at
+2021-22 (design §13.1). The 2019-20 COVID restart is remapped from vaastav
+GW39–47 onto FPL GW30–38 so staged schemas stay within 1..38.
 """
 
 from __future__ import annotations
@@ -32,7 +37,14 @@ from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.schemas.vaastav_source import VaastavSourceManifest
 
 _RESULT_LAG = timedelta(hours=3)
-_MIN_SEASON = "2021-22"
+# Results-only tables (fixtures / teams / gameweeks) for score-slot levers.
+_RESULTS_MIN_SEASON = "2016-17"
+# Player-level tables still need snapshot-era history (design §13.1).
+_PLAYER_MIN_SEASON = "2021-22"
+_MIN_SEASON = _PLAYER_MIN_SEASON  # backwards-compatible alias
+_RESTART_SEASON = "2019-20"
+# Vaastav numbers the post-COVID restart as GW39–47; FPL used 30–38.
+_RESTART_GW_OFFSET = 9
 _POSITIONS = {"GK", "DEF", "MID", "FWD"}
 _UTC = pl.Datetime("us", "UTC")
 _CAP_RE = re.compile(r"^captured_at=(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)$")
@@ -45,6 +57,25 @@ def season_start(season: str) -> datetime:
     """1 July of the first year in ``season``, used as the schedule timestamp."""
     year = int(season.split("-")[0])
     return datetime(year, 7, 1, tzinfo=UTC)
+
+
+def remap_gameweek(season: str, gw: int) -> int:
+    """Map a vaastav gameweek onto the staged 1..38 schema.
+
+    For ``2019-20``, vaastav numbers the post-COVID restart as GW39–47 while
+    FPL used GW30–38. Subtract 9 so those rows validate and line up with the
+    official calendar. Other seasons (and 2019-20 GW1–29) are unchanged.
+
+    Args:
+        season: Season label such as ``"2019-20"``.
+        gw: Raw vaastav ``event`` / ``GW`` value.
+
+    Returns:
+        Gameweek in 1..38 for staging schemas.
+    """
+    if season == _RESTART_SEASON and gw >= 39:
+        return gw - _RESTART_GW_OFFSET
+    return gw
 
 
 def sha256_file(path: Path) -> str:
@@ -159,40 +190,35 @@ def latest_season_dirs(
         if not data.is_dir():
             continue
         for path in data.iterdir():
-            if (
-                path.is_dir()
-                and _SEASON_RE.match(path.name)
-                and (path / "gws" / "merged_gw.csv").is_file()
-            ):
+            if not path.is_dir() or not _SEASON_RE.match(path.name):
+                continue
+            # Player seasons need merged_gw; results-only seasons need fixtures.
+            has_players = (path / "gws" / "merged_gw.csv").is_file()
+            has_results = (path / "fixtures.csv").is_file()
+            if has_players or has_results:
                 by_season[path.name] = path
     return by_season
 
 
 def import_season(store: DataStore, season_dir: Path, season: str) -> None:
-    """Stage one vaastav season directory if it is 2021-22 or later.
+    """Stage one vaastav season directory from 2016-17 onward.
+
+    Seasons ``2016-17``..``2020-21`` are results-only: ``fixtures``, ``teams``
+    and ``gameweeks``. Player-level tables (``players``, ``player_status``,
+    ``player_fixture_stats``, ``player_transfers``) start at ``2021-22``.
 
     Args:
         store: Destination for the staged parquet tables.
-        season_dir: Directory containing ``players_raw.csv``, ``teams.csv``,
-            ``fixtures.csv``, and ``gws/merged_gw.csv``.
-        season: Season label such as ``"2021-22"``. Earlier seasons are ignored.
+        season_dir: Directory containing ``teams.csv``, ``fixtures.csv``, and
+            (from 2021-22) ``players_raw.csv`` / ``gws/merged_gw.csv``.
+        season: Season label such as ``"2021-22"``. Before 2016-17 is ignored.
     """
-    if season < _MIN_SEASON:
+    if season < _RESULTS_MIN_SEASON:
         return
-    gw_path = season_dir / "gws" / "merged_gw.csv"
-    if not gw_path.exists():
-        return
-    players = _read_optional(season_dir / "players_raw.csv")
     teams = _read_optional(season_dir / "teams.csv")
     fixtures = _read_optional(season_dir / "fixtures.csv")
-    gameweeks = _read_gw(gw_path)
-    code_by_element = _element_codes(players)
     team_code = _team_codes(teams)
     start = season_start(season)
-    store.write(
-        "players",
-        _players(gameweeks, code_by_element, _team_lookup(teams), season, start),
-    )
     if teams is not None:
         store.write("teams", _teams(teams, season, start))
     deadlines: dict[int, datetime] = {}
@@ -204,6 +230,18 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
             int(row["gw"]): row["deadline_time"]
             for row in gw_meta.iter_rows(named=True)
         }
+    if season < _PLAYER_MIN_SEASON:
+        return
+    gw_path = season_dir / "gws" / "merged_gw.csv"
+    if not gw_path.exists():
+        return
+    players = _read_optional(season_dir / "players_raw.csv")
+    gameweeks = _read_gw(gw_path)
+    code_by_element = _element_codes(players)
+    store.write(
+        "players",
+        _players(gameweeks, code_by_element, _team_lookup(teams), season, start),
+    )
     store.write(
         "player_status",
         _status(gameweeks, code_by_element, season, start, deadlines),
@@ -224,8 +262,9 @@ def import_available(
     """Import vaastav seasons from the latest ``raw/vaastav/captured_at=…`` trees.
 
     Reads ``data_dir/raw/vaastav/`` only (not ``data_dir/<season>/``). For each
-    season, uses the newest capture that contains it. Seasons before 2021-22
-    are skipped at import time; raw may still hold earlier seasons forever.
+    season, uses the newest capture that contains it. Results-only seasons
+    (fixtures / teams / gameweeks) import from 2016-17; player-level tables
+    still start at 2021-22. Raw may hold every published season forever.
 
     Args:
         store: Destination for staged parquet tables.
@@ -237,7 +276,7 @@ def import_available(
     """
     imported: list[str] = []
     for season, path in sorted(latest_season_dirs(data_dir, until=until).items()):
-        if season < _MIN_SEASON:
+        if season < _RESULTS_MIN_SEASON:
             continue
         import_season(store, path, season)
         imported.append(season)
@@ -416,7 +455,7 @@ def _fixtures(
         base = {
             "season": season,
             "fixture_id": _as_int(row["id"]),
-            "gw": _as_int(row["event"]),
+            "gw": remap_gameweek(season, _as_int(row["event"])),
             "team_h_key": team_code.get(home_id, home_id),
             "team_a_key": team_code.get(away_id, away_id),
             "kickoff_time": kickoff,
@@ -468,7 +507,7 @@ def _gameweeks(fixtures: pl.DataFrame, season: str, start: datetime) -> pl.DataF
         rows.append(
             {
                 "season": season,
-                "gw": _as_int(row["event"]),
+                "gw": remap_gameweek(season, _as_int(row["event"])),
                 "deadline_time": kickoff - timedelta(hours=2),
                 "finished": checked,
                 "data_checked": checked,

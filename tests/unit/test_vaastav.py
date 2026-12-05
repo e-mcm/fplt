@@ -9,6 +9,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from fplt.data.outcomes import stage_outcomes
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.data.vaastav import (
@@ -17,7 +18,9 @@ from fplt.data.vaastav import (
     import_season,
     is_complete_vaastav_capture,
     latest_season_dirs,
+    remap_gameweek,
 )
+from fplt.models.universe import player_fixtures
 from fplt.schemas.vaastav_source import VaastavSourceFile, VaastavSourceManifest
 from fplt.types import GWKey
 
@@ -306,14 +309,30 @@ def test_expected_xg_staged_from_vaastav_when_present(tmp_path: Path) -> None:
     ]
 
 
-def test_seasons_before_2021_and_missing_files_are_skipped(tmp_path: Path) -> None:
+def test_seasons_before_results_min_and_missing_files_are_skipped(
+    tmp_path: Path,
+) -> None:
     store = DataStore(tmp_path / "store")
-    early = tmp_path / "2020-21"
-    (early / "gws").mkdir(parents=True)
-    (early / "gws" / "merged_gw.csv").write_text("element,GW\n1,1\n", encoding="utf-8")
-    import_season(store, early, "2020-21")
+    too_early = tmp_path / "2015-16"
+    (too_early / "gws").mkdir(parents=True)
+    (too_early / "gws" / "merged_gw.csv").write_text(
+        "element,GW\n1,1\n", encoding="utf-8"
+    )
+    pl.DataFrame(
+        {
+            "id": [1],
+            "event": [1],
+            "team_h": [1],
+            "team_a": [2],
+            "kickoff_time": [_KICKOFF.strftime("%Y-%m-%dT%H:%M:%SZ")],
+            "finished": [True],
+            "team_h_score": [1],
+            "team_a_score": [0],
+        }
+    ).write_csv(too_early / "fixtures.csv")
+    import_season(store, too_early, "2015-16")
     import_season(store, tmp_path / "absent", "2024-25")
-    assert store.read("players").is_empty()
+    assert not store.path("fixtures").exists()
     assert not store.path("players").exists()
 
 
@@ -415,15 +434,34 @@ def _raw_season(
     return root
 
 
-def test_import_available_skips_early_seasons(tmp_path: Path) -> None:
-    _raw_season(tmp_path, "2020-21")
+def test_import_available_includes_results_only_seasons(tmp_path: Path) -> None:
+    early = _raw_season(tmp_path, "2020-21", finalize=False)
+    pl.DataFrame(
+        {"id": [1, 2], "code": [3, 7], "name": ["A", "B"], "short_name": ["A", "B"]}
+    ).write_csv(early / "teams.csv")
+    pl.DataFrame(
+        {
+            "id": [50],
+            "event": [1],
+            "team_h": [1],
+            "team_a": [2],
+            "kickoff_time": [_KICKOFF.strftime("%Y-%m-%dT%H:%M:%SZ")],
+            "finished": [True],
+            "team_h_score": [2],
+            "team_a_score": [0],
+        }
+    ).write_csv(early / "fixtures.csv")
     _raw_season(tmp_path, "2024-25")
     # Legacy data/<season>/ must be ignored.
     legacy = tmp_path / "2023-24" / "gws"
     legacy.mkdir(parents=True)
     (legacy / "merged_gw.csv").write_text("element,GW\n1,1\n", encoding="utf-8")
     store = DataStore(tmp_path / "store")
-    assert import_available(store, tmp_path) == ["2024-25"]
+    assert import_available(store, tmp_path) == ["2020-21", "2024-25"]
+    fixtures = store.read("fixtures")
+    assert fixtures["season"].unique().to_list() == ["2020-21"]
+    assert fixtures.height == 2  # schedule + result
+    assert store.read("teams")["season"].to_list() == ["2020-21", "2020-21"]
     assert store.read("players").is_empty()
 
 
@@ -548,3 +586,95 @@ def test_invalid_source_json_skips_capture(
         assert not is_complete_vaastav_capture(capture)
     assert "invalid _source.json" in caplog.text
     assert latest_season_dirs(tmp_path) == {}
+
+
+def _write_results_season(
+    root: Path,
+    season: str,
+    *,
+    events: list[int],
+    finished: list[bool] | None = None,
+) -> Path:
+    """Minimal results-only season (teams + fixtures, no player tables)."""
+    season_dir = root / season
+    season_dir.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(
+        {"id": [1, 2], "code": [3, 7], "name": ["A", "B"], "short_name": ["A", "B"]}
+    ).write_csv(season_dir / "teams.csv")
+    n = len(events)
+    done = [True] * n if finished is None else finished
+    kickoffs = [
+        datetime(int(season.split("-")[0]), 8, 10 + i, 14, 0, tzinfo=UTC)
+        for i in range(n)
+    ]
+    pl.DataFrame(
+        {
+            "id": list(range(50, 50 + n)),
+            "event": events,
+            "team_h": [1] * n,
+            "team_a": [2] * n,
+            "kickoff_time": [k.strftime("%Y-%m-%dT%H:%M:%SZ") for k in kickoffs],
+            "finished": done,
+            "team_h_score": [2 if d else None for d in done],
+            "team_a_score": [0 if d else None for d in done],
+        }
+    ).write_csv(season_dir / "fixtures.csv")
+    return season_dir
+
+
+def test_remap_gameweek_only_shifts_2019_20_restart() -> None:
+    assert remap_gameweek("2019-20", 29) == 29
+    assert remap_gameweek("2019-20", 39) == 30
+    assert remap_gameweek("2019-20", 47) == 38
+    assert remap_gameweek("2020-21", 39) == 39
+    assert remap_gameweek("2021-22", 1) == 1
+
+
+def test_results_only_season_stages_fixtures_not_players(tmp_path: Path) -> None:
+    season = _write_results_season(tmp_path, "2020-21", events=[1, 2])
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2020-21")
+    fixtures = store.read("fixtures").sort("gw", "available_at")
+    assert fixtures["gw"].to_list() == [1, 1, 2, 2]
+    assert fixtures["source"].to_list() == ["vaastav"] * 4
+    assert store.read("teams")["team_key"].sort().to_list() == [3, 7]
+    assert store.read("gameweeks")["gw"].sort().to_list() == [1, 2]
+    assert not store.path("players").exists()
+    assert not store.path("player_status").exists()
+    assert not store.path("player_fixture_stats").exists()
+    assert not store.path("player_transfers").exists()
+
+
+def test_2019_20_restart_gameweeks_remap_to_30_38(tmp_path: Path) -> None:
+    season = _write_results_season(
+        tmp_path, "2019-20", events=[29, 39, 47], finished=[True, True, True]
+    )
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2019-20")
+    gws = store.read("gameweeks").sort("gw")["gw"].to_list()
+    assert gws == [29, 30, 38]
+    fixture_gws = (
+        store.read("fixtures").filter(pl.col("finished")).sort("gw")["gw"].to_list()
+    )
+    assert fixture_gws == [29, 30, 38]
+    assert max(fixture_gws) <= 38
+
+
+def test_results_only_consumers_tolerate_missing_players(tmp_path: Path) -> None:
+    """player_fixtures / outcomes must not assume every staged season has players."""
+    season = _write_results_season(
+        tmp_path, "2018-19", events=[1, 2], finished=[True, False]
+    )
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2018-19")
+    stage_outcomes(store)
+    assert store.read("fixture_outcomes").height == 1
+    assert not store.path("player_fixture_outcomes").exists()
+    # At GW2 the GW1 result is visible, but there are still no players to join.
+    view = PITData(store).view(GWKey("2018-19", 2))
+    assert player_fixtures(view, [GWKey("2018-19", 2)]).is_empty()
+    finished = (
+        view.latest("fixtures", by=["fixture_id"]).filter(pl.col("finished")).collect()
+    )
+    assert finished["team_h_score"].to_list() == [2]
+    assert finished["gw"].to_list() == [1]

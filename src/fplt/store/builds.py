@@ -44,7 +44,9 @@ logger = logging.getLogger(__name__)
 #    ``available_at`` joins the ``match_odds`` key.
 # 5: vaastav ``player_transfers`` (crowd transfers / ownership) staged.
 # 6: Touchline ``raw/touchline`` → ``predicted_lineups`` staged by curate.
-STAGING_VERSION = 6
+# 7: vaastav results-only seasons 2016-17..2020-21 (fixtures/teams/gameweeks);
+#    2019-20 restart GW39–47 remapped to 30–38 (#606).
+STAGING_VERSION = 7
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
