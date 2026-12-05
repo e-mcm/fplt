@@ -8,7 +8,7 @@
 live: true
 #
 # Override without a PR via env (takes precedence over this file):
-#   FPLT_PRODUCTION_MODELS=dc_layered_v4_native   # comma-separated
+#   FPLT_PRODUCTION_MODELS=dc_layered_defcon_minutes_v1   # comma-separated
 #   FPLT_PLAN_HORIZON=3
 #
 # CLI / make plan still default to DEFAULT_PLAN_HORIZON in
@@ -20,6 +20,10 @@ live: true
 # https://e-mcm.github.io/fplt/simple/ (Mac arm64 + Linux x86_64).
 # Missing wheel fails loud — no silent Python MC fallback.
 # Python parent remains dc_layered_v4; frozen pre-CS parent dc_layered_v3.
+# Model review A6 (2026-12-05): production is dc_layered_defcon_minutes_v1 =
+# dc_layered_v4_native + defcon λ from empirical PIT minutes per position ×
+# bucket (keep: defcon_bucket_minutes_ab, exp_20261204T194516Z_f4a779).
+# Revert to dc_layered_v4_native only by an explicit flip PR.
 # Do not edit a released production ModelSpec in place — bump the versioned
 # YAML instead.
 #
@@ -41,7 +45,7 @@ live: true
 # Candidate additions do not change the primary → no promote-eval gate.
 
 models:
-  - dc_layered_v4_native
+  - dc_layered_defcon_minutes_v1
 plan_horizon: 3
 # Training-history guard (#285): fail ops-tick / catch_up when staged
 # history at the deadline has fewer completed prior seasons than this,
@@ -71,10 +75,10 @@ max_build_age_minutes: 30
 background_quiet_minutes: 45
 
 lines:
-  - {line: v4_h3, spec: dc_layered_v4_native, horizon: 3, role: primary}
-  - {line: v4_h5, spec: dc_layered_v4_native, horizon: 5, role: candidate, squad_mode: virtual}
-  - {line: v4_h7, spec: dc_layered_v4_native, horizon: 7, role: candidate, squad_mode: virtual}
-  - {line: v4_h9, spec: dc_layered_v4_native, horizon: 9, role: candidate, squad_mode: virtual}
+  - {line: v4_h3, spec: dc_layered_defcon_minutes_v1, horizon: 3, role: primary}
+  - {line: v4_h5, spec: dc_layered_defcon_minutes_v1, horizon: 5, role: candidate, squad_mode: virtual}
+  - {line: v4_h7, spec: dc_layered_defcon_minutes_v1, horizon: 7, role: candidate, squad_mode: virtual}
+  - {line: v4_h9, spec: dc_layered_defcon_minutes_v1, horizon: 9, role: candidate, squad_mode: virtual}
   # Baseline shadow decision line (#391 / weekly-lines §1.1): FPL ep_next
   # through our optimiser at h3. Virtual squad; chips independent per line.
   - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, squad_mode: virtual}
@@ -96,7 +100,7 @@ pipeline:
       fplcache: false
       api_football_injuries: true
     capture_checkpoint: T-90m
-  model: dc_layered_v4_native
+  model: dc_layered_defcon_minutes_v1
   planner:
     horizon: 3
     decay: 0.9

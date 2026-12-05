@@ -1,0 +1,188 @@
+{
+  "experiment_id": "exp_20261204T194516Z_f4a779",
+  "manifest": {
+    "arms": [
+      {
+        "arm": "control",
+        "env": {},
+        "role": "control",
+        "run_id": null,
+        "spec_hash": "ff34555e680a022d66c8945fe4943bcd8b87a340ec4145e2aa43b9977dd1a3b2",
+        "spec_label": "dc_layered_v4_native"
+      },
+      {
+        "arm": "treatment",
+        "env": {},
+        "role": "treatment",
+        "run_id": null,
+        "spec_hash": "ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127",
+        "spec_label": "dc_layered_defcon_minutes_v1"
+      },
+      {
+        "arm": "dc_layered_defcon_mean_v1",
+        "env": {},
+        "role": "baseline",
+        "run_id": null,
+        "spec_hash": "056c42ca53498350151605be1929c9d2dfff6fa916160af36550ca7c0f28fc01",
+        "spec_label": "dc_layered_defcon_mean_v1"
+      }
+    ],
+    "as_of": [
+      {
+        "deadline_utc": "2025-08-01T11:00:00Z",
+        "gw": 1,
+        "season": "2025-26"
+      },
+      {
+        "deadline_utc": "2025-12-05T11:00:00Z",
+        "gw": 19,
+        "season": "2025-26"
+      }
+    ],
+    "batch_id": "batch_20261204T194516Z_9b2f91",
+    "build_id": "bf2d34d8ef1e96cea994454ca528f7cf16533e85661e50c1f9ee8a7b67b7956f",
+    "code_sha": "91e8cf40a12734ab09733b97b46c4c4060d47d7c",
+    "eval_spec": "defcon_bucket_minutes_ab",
+    "eval_spec_hash": "8b55d50ec8f170c3fed98978a2e8995b94cbc2ad1c9df768c43596d5f86996d5",
+    "experiment_id": "exp_20261204T194516Z_f4a779",
+    "flavour": "ab",
+    "gates": {
+      "allow_low_coverage": false,
+      "coverage": {
+        "metric": "dc_season_eligible",
+        "read": "strict_pit"
+      },
+      "drop_if": {
+        "coverage_below_min": true,
+        "mean_ppg_gate_fail": true
+      },
+      "gate": {
+        "alpha": 0.05,
+        "direction": null,
+        "guardrails": [],
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "min_gws": null,
+        "suite": "prediction"
+      },
+      "keep_if": {
+        "components_any": [],
+        "prediction_any": [
+          "rmse"
+        ]
+      },
+      "min_coverage": 1.0
+    },
+    "horizon": 1,
+    "host": "unknown",
+    "lockfile_hash": "fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a",
+    "metrics": [
+      "rmse"
+    ],
+    "production_n_sims": 10000,
+    "proposal_hash": null,
+    "proposal_spec": null,
+    "question": "Does driving the defcon Poisson rate model's \u03bb with the PIT empirical mean minutes per position \u00d7 minutes bucket (DEF 60+ \u2248 87 min) beat the fixed 60+ = 75 / 1-59 = 45 representatives on player RMSE for 2025-26?",
+    "seeds": {
+      "eval": 0
+    },
+    "stage1_n_sims": 2000,
+    "submitted_at": "2026-12-04T19:45:16.897933Z",
+    "submitted_by": "exp-run",
+    "windows": [
+      {
+        "from_gw": 1,
+        "role": "primary",
+        "seasons": [
+          "2025-26"
+        ],
+        "to_gw": 19
+      },
+      {
+        "from_gw": 20,
+        "role": "confirm_retest",
+        "seasons": [
+          "2025-26"
+        ],
+        "to_gw": 38
+      }
+    ]
+  },
+  "source": "fplt exp run (confirm protocol); copied from fplt-lab experiments/exp=exp_20261204T194516Z_f4a779",
+  "verdict": {
+    "computed_at": "2026-12-04T19:57:31.766143Z",
+    "eval_spec_hash": "8b55d50ec8f170c3fed98978a2e8995b94cbc2ad1c9df768c43596d5f86996d5",
+    "gates": [
+      {
+        "alpha": 0.05,
+        "arm": "treatment",
+        "guardrails": [],
+        "mean": 0.007245924327861718,
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "n_gw": 19,
+        "primary": {
+          "bootstrap_ci": [
+            0.004692217628434674,
+            0.009973872475224863
+          ],
+          "bootstrap_reps": 500,
+          "bootstrap_seed": 0,
+          "entirely_bad": false,
+          "hac_ci": [
+            0.00432404912000367,
+            0.010167799535719769
+          ],
+          "hac_pvalue": 1.1709444800309206e-06,
+          "hac_se": 0.0014907800505036975,
+          "mean": 0.007245924327861718,
+          "metric": "rmse",
+          "n_gw": 19,
+          "position": null
+        },
+        "reason": "rmse interval clears 0 and mean +0.0072459 >= min_effect 0; guardrails pass",
+        "stage": "gate:selection",
+        "status": "keep",
+        "verdict": "keep"
+      },
+      {
+        "alpha": 0.05,
+        "arm": "treatment",
+        "guardrails": [],
+        "mean": 0.003842648936079405,
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "n_gw": 19,
+        "primary": {
+          "bootstrap_ci": [
+            0.0015087464815604608,
+            0.00604235702923007
+          ],
+          "bootstrap_reps": 500,
+          "bootstrap_seed": 0,
+          "entirely_bad": false,
+          "hac_ci": [
+            0.0010225799063069115,
+            0.006662717965851901
+          ],
+          "hac_pvalue": 0.007570164636996886,
+          "hac_se": 0.0014388371684463796,
+          "mean": 0.003842648936079405,
+          "metric": "rmse",
+          "n_gw": 19,
+          "position": null
+        },
+        "reason": "rmse interval clears 0 and mean +0.0038426 >= min_effect 0; guardrails pass",
+        "stage": "gate:holdout",
+        "status": "keep",
+        "verdict": "keep"
+      }
+    ],
+    "holdout_season": "2025-26",
+    "holdout_touches": 1,
+    "overall": "keep",
+    "reason": "gate on holdout 2025-26 re-test of treatment: rmse interval clears 0 and mean +0.0038426 >= min_effect 0; guardrails pass",
+    "selected_arm": "treatment",
+    "stopped_at": "holdout"
+  }
+}

@@ -94,10 +94,15 @@ def _write_yaml(path: Path, payload: dict[str, Any]) -> Path:
 
 
 def test_default_register_loads_empty() -> None:
-    """Repo register.yaml is a valid empty IdeaRegister."""
+    """Repo register.yaml loads as a valid IdeaRegister view.
+
+    The migrated records are written calls only; idea rows (a record with a
+    ``spec``) are appended later by runs, ``fplt loop ideas sync`` or a
+    written call that also records its EvalSpec.
+    """
     register = load_idea_register(default_register_path())
-    # The committed register (B2c) holds written calls only, no idea rows yet.
-    assert register.ideas == []
+    assert all(idea.spec and idea.hypothesis for idea in register.ideas)
+    assert len({idea.idea_id for idea in register.ideas}) == len(register.ideas)
 
 
 def test_template_proposal_validates() -> None:
