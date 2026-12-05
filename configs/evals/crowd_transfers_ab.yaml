@@ -1,0 +1,81 @@
+# Crowd-transfer feature in the LightGBM minutes heads (PRs #697 table, #700
+# feature, #701 restage). The crowd reacts to team news before the deadline,
+# so net transfers into a gameweek and ownership carry availability signal
+# that pre-capture seasons have no flags for. Same windows, gate and
+# guardrails as lgbm_minutes_hist_ab (nothing tuned on them for this lever).
+# Caveat for any flip: player_transfers is staged from vaastav only; the live
+# season needs bootstrap transfers staged first, or the feature is null live.
+name: crowd_transfers_ab
+kind: feature
+question: >
+  Does adding crowd_transfers@1 (ownership share and net transfers into the
+  gameweek, from player_transfers) to production's LightGBM minutes heads
+  improve player-fixture RMSE without worsening played / 60+ log-loss or
+  60+ Brier?
+description: "Minutes slot: lgbm_minutes features + crowd_transfers@1. Opt-in."
+
+change:
+  lever: feature_version
+  orientation: opt_in
+  slot: minutes
+  tables: [player_transfers]
+  features: [crowd_transfers@1]
+  allow_multi_lever: false
+  diff:
+    - "components.minutes.features: + crowd_transfers@1 (name lgbm_minutes_v2 → lgbm_minutes_crowd_v1)"
+  notes: >
+    Control dc_layered_lgbm_minutes_v2 (production since the 2026-12-05
+    flip). Treatment dc_layered_lgbm_crowd_v1: the same heads, booster
+    settings and availability gate, with crowd_ownership and
+    crowd_net_transfers (shares of all managers, sum(selected) / 15) joined
+    as-of by gameweek per player. Missing crowd rows stay NaN for LightGBM.
+    2022-24 and 2024-25 were the selection and confirmation windows of
+    lgbm_minutes_hist_ab, a different lever; no crowd setting was tuned on
+    them. No PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v2
+treatment: dc_layered_lgbm_crowd_v1
+
+window:
+  seasons: ["2022-23", "2023-24"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2022-23 + 2023-24 GW1-38. Confirmation = 2024-25 GW1-38
+    (confirm_window). The standing holdout is not played.
+
+protocol: confirm
+confirm_window:
+  season: "2024-25"
+  from_gw: 1
+  to_gw: 38
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [brier_played, brier_60]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+gate:
+  metric: rmse
+  guardrails:
+    - metric: log_played
+      max_worsening: 0.001
+    - metric: log_60
+      max_worsening: 0.001
+    - metric: brier_60
+      max_worsening: 0.001
+
+report:
+  title: "Crowd transfers in the LightGBM minutes heads (2022-23..2024-25)"
