@@ -256,6 +256,23 @@ class OfficialPointer(BaseModel):
     written_at: datetime
 
 
+class PlanCheckpointMarker(BaseModel):
+    """Write-once done marker for a plan checkpoint (T−24h / T−6h / T−30m).
+
+    Same path as an ``OfficialPointer`` (``…/checkpoint=<cp>/line=<line>.json``)
+    but it names no run: ``plan_deadline`` only checks that some plan for the
+    deadline exists. ``fplt data pull --official`` resolves the plan it stood
+    for from the run catalog (``fplt.store.pull_official``).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    checkpoint: str = Field(min_length=1)
+    line: str = Field(min_length=1)
+    kind: Literal["plan_checkpoint"]
+    written_at: datetime
+
+
 class AppliedRecord(BaseModel):
     """Which official line was actually applied for a gameweek checkpoint.
 

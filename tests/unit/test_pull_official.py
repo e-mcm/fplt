@@ -659,3 +659,258 @@ def test_cli_official_latest(
     out = capsys.readouterr().out
     assert "gw=13" in out
     assert "r_20261127T120000Z_plan13" in out
+
+
+# --- Plan-checkpoint markers (T-24h / T-6h): resolved from the run catalog ---
+
+
+def _catalog(rows: list[dict[str, object]]) -> pl.DataFrame:
+    base: dict[str, object] = {
+        "run_type": "plan",
+        "status": "succeeded",
+        "spec_label": "dc_layered_lgbm_minutes_v2",
+        "line": "v4_h3",
+        "as_of_season": _SEASON,
+        "as_of_gw": 14,
+        "plan_horizon": 3,
+        "horizon": 3,
+    }
+    return pl.DataFrame([{**base, **row} for row in rows])
+
+
+def _marker(written_at: datetime, line: str = "v4_h3"):
+    from fplt.schemas.manifests import PlanCheckpointMarker
+
+    return PlanCheckpointMarker(
+        checkpoint="T-6h", line=line, kind="plan_checkpoint", written_at=written_at
+    )
+
+
+def _resolve(catalog: pl.DataFrame, written_at: datetime) -> OfficialPointer:
+    from fplt.store.pull_official import resolve_marker_pointer
+
+    return resolve_marker_pointer(
+        catalog,
+        _marker(written_at),
+        season=_SEASON,
+        gw=14,
+        spec="dc_layered_lgbm_minutes_v2",
+        horizon=3,
+        role="primary",
+        squad_mode="real",
+    )
+
+
+def test_resolve_marker_picks_newest_plan_before_marker_across_flip() -> None:
+    """Regression: T-6h markers name no run, so the pull crashed on them.
+
+    The marker stands for the newest plan of its line before it was written,
+    even when production later flipped the line to another spec.
+    """
+    t = datetime(2026, 12, 5, 3, 9)
+    catalog = _catalog(
+        [
+            {
+                "run_id": "old",
+                "finished_at": t.replace(hour=2),
+                "parent_run_id": "p0",
+                "spec_label": "dc_layered_defcon_minutes_v1",
+            },
+            {
+                "run_id": "chosen",
+                "finished_at": t,
+                "parent_run_id": "p1",
+                "spec_label": "dc_layered_defcon_minutes_v1",
+            },
+            {
+                "run_id": "after",
+                "finished_at": t.replace(hour=8),
+                "parent_run_id": "p2",
+            },
+            {
+                "run_id": "no_parent",
+                "finished_at": t.replace(minute=30),
+                "parent_run_id": None,
+            },
+            {
+                "run_id": "h5",
+                "finished_at": t.replace(minute=40),
+                "parent_run_id": "p3",
+                "line": "v4_h5",
+                "plan_horizon": 5,
+            },
+            {
+                "run_id": "gw13",
+                "finished_at": t.replace(minute=50),
+                "parent_run_id": "p4",
+                "as_of_gw": 13,
+            },
+            {
+                "run_id": "failed",
+                "finished_at": t.replace(minute=55),
+                "parent_run_id": "p5",
+                "status": "failed",
+            },
+        ]
+    )
+    pointer = _resolve(catalog, datetime(2026, 12, 5, 5, 8, tzinfo=UTC))
+    assert (pointer.plan_run_id, pointer.predict_run_id) == ("chosen", "p1")
+    assert pointer.role == "primary"
+    assert pointer.squad_mode == "real"
+    assert pointer.written_at == datetime(2026, 12, 5, 5, 8, tzinfo=UTC)
+
+
+def test_resolve_marker_spec_fallback_and_aware_catalog() -> None:
+    """Rows with no line match on spec; a tz-aware finished_at column works."""
+    t = datetime(2026, 12, 5, 3, 0, tzinfo=UTC)
+    catalog = _catalog(
+        [
+            {
+                "run_id": "by_spec",
+                "finished_at": t,
+                "parent_run_id": "p1",
+                "line": None,
+            },
+            {
+                "run_id": "other_spec",
+                "finished_at": t.replace(minute=5),
+                "parent_run_id": "p2",
+                "line": None,
+                "spec_label": "ep_next_v1",
+            },
+        ]
+    )
+    assert _resolve(catalog, t.replace(hour=4)).plan_run_id == "by_spec"
+
+
+def test_resolve_marker_errors_when_nothing_matches() -> None:
+    late = datetime(2026, 12, 5, 9, 0)
+    catalog = _catalog([{"run_id": "late", "finished_at": late, "parent_run_id": "p"}])
+    with pytest.raises(OfficialPullError, match="no succeeded h3 plan"):
+        _resolve(catalog, datetime(2026, 12, 5, 5, 0, tzinfo=UTC))
+    with pytest.raises(OfficialPullError, match="T-6h marker"):
+        _resolve(pl.DataFrame(), datetime(2026, 12, 5, 5, 0, tzinfo=UTC))
+
+
+def test_pull_official_resolves_marker_and_pulls_lab_runs(tmp_path: Path) -> None:
+    """End to end: marker in the data bucket, runs only in the lab bucket."""
+    from fplt.automation.checkpoints import write_plan_checkpoint_marker
+    from fplt.store.pull_official import resolved_pointer_path
+    from fplt.types import GWKey
+    from fplt.ui.data import _scan_official_pointers
+
+    data_bucket = tmp_path / "data_bucket"
+    lab = tmp_path / "lab"
+    local = tmp_path / "local"
+    local.mkdir()
+    predict = _succeed(lab, "r_20261205T030910Z_pred")
+    plan = _succeed(
+        lab, "r_20261205T030933Z_plan", run_type="plan", plan_horizon=3, line="v4_h3"
+    )
+    marker = write_plan_checkpoint_marker(
+        data_bucket,
+        GWKey(_SEASON, 14),
+        "T-6h",
+        primary_line="v4_h3",
+        written_at=datetime(2026, 12, 5, 5, 8, tzinfo=UTC),
+    )
+    catalog = _catalog(
+        [
+            {
+                "run_id": plan,
+                "finished_at": datetime(2026, 12, 5, 3, 9),
+                "parent_run_id": predict,
+            }
+        ]
+    )
+    calls: list[int] = []
+
+    def _loader() -> pl.DataFrame:
+        calls.append(1)
+        return catalog
+
+    result = pull_official(
+        local,
+        Remote(target=str(data_bucket), kind="data", env={}),
+        season=_SEASON,
+        gw=14,
+        checkpoint="T-6h",
+        run_remotes=[Remote(target=str(lab), kind="lab", env={})],
+        catalog_loader=_loader,
+    )
+    assert result.plan_run_ids == (plan,)
+    assert result.predict_run_ids == (predict,)
+    assert result.build_ids == ()
+    assert calls == [1]
+    assert (run_dir(local, plan) / "_SUCCESS").is_file()
+    local_marker = local / marker.relative_to(data_bucket)
+    resolved = OfficialPointer.model_validate_json(
+        resolved_pointer_path(local_marker).read_text(encoding="utf-8")
+    )
+    assert resolved.plan_run_id == plan
+    # The UI now lists the checkpoint via the resolved pointer.
+    rows = _scan_official_pointers(local)
+    assert [(r[2], r[3], r[4].plan_run_id) for r in rows] == [("T-6h", "v4_h3", plan)]
+
+
+def test_pull_official_marker_unknown_line_and_garbage(tmp_path: Path) -> None:
+    def _pull_with(body: str, name: str) -> None:
+        bucket = tmp_path / name / "bucket"
+        local = tmp_path / name / "local"
+        local.mkdir(parents=True)
+        cp = bucket / "official" / f"season={_SEASON}" / "gw=14" / "checkpoint=T-6h"
+        cp.mkdir(parents=True)
+        (cp / "line=nope.json").write_text(body, encoding="utf-8")
+        pull_official(
+            local,
+            Remote(target=str(bucket), kind="data", env={}),
+            season=_SEASON,
+            gw=14,
+            checkpoint="T-6h",
+            catalog_loader=pl.DataFrame,
+        )
+
+    unknown = _marker(datetime(2026, 12, 5, 5, tzinfo=UTC), line="nope")
+    with pytest.raises(OfficialPullError, match="not in configs/ops/production.yaml"):
+        _pull_with(unknown.model_dump_json(), "unknown")
+    with pytest.raises(OfficialPullError, match="neither an official pointer"):
+        _pull_with('{"hello": 1}', "garbage")
+
+
+def test_ui_skips_unresolved_marker(tmp_path: Path) -> None:
+    from fplt.automation.checkpoints import write_plan_checkpoint_marker
+    from fplt.types import GWKey
+    from fplt.ui.data import _scan_official_pointers
+
+    write_plan_checkpoint_marker(
+        tmp_path, GWKey(_SEASON, 14), "T-24h", primary_line="v4_h3"
+    )
+    assert _scan_official_pointers(tmp_path) == []
+
+
+def test_lab_run_remotes_drops_the_data_remote(monkeypatch: pytest.MonkeyPatch) -> None:
+    import fplt.automation.plan_index as plan_index
+    from fplt.cli import _lab_run_remotes
+
+    data = Remote(target="fplt:fplt-data", kind="data", env={})
+    lab = Remote(target="fplt:fplt-lab", kind="lab", env={})
+    monkeypatch.setattr(plan_index, "plan_index_remotes", lambda *a, **k: [lab, data])
+    assert _lab_run_remotes(data) == [lab]
+
+
+def test_default_catalog_loader_uses_pull_remotes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import fplt.automation.plan_index as plan_index
+    from fplt.store.pull_official import _remote_plan_catalog
+
+    seen: list[object] = []
+
+    def _fake(*, remotes):
+        seen.append(remotes)
+        return pl.DataFrame({"run_id": ["x"]})
+
+    monkeypatch.setattr(plan_index, "fetch_remote_plan_catalog", _fake)
+    remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    assert _remote_plan_catalog([remote])["run_id"].to_list() == ["x"]
+    assert seen == [[remote]]

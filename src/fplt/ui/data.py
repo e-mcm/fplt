@@ -51,6 +51,7 @@ from fplt.store.experiments import (
     load_experiment_manifest,
 )
 from fplt.store.official import official_checkpoint_dir
+from fplt.store.pull_official import resolved_pointer_path
 from fplt.store.push import load_run_manifest
 from fplt.store.runs import run_dir
 from fplt.utils.timing import load_timing_records, ops_timing_path
@@ -553,12 +554,10 @@ def _scan_official_pointers(
         match = _OFFICIAL_RE.match(rel)
         if match is None:
             continue
-        try:
-            pointer = OfficialPointer.model_validate_json(
-                path.read_text(encoding="utf-8")
-            )
-        except ValueError as exc:
-            logger.debug("skip official pointer %s: %s", rel, exc)
+        pointer = _read_pointer(path) or _read_pointer(resolved_pointer_path(path))
+        if pointer is None:
+            # A plan-checkpoint marker not yet resolved by ``fplt data pull``.
+            logger.debug("skip official pointer %s", rel)
             continue
         rows.append(
             (
@@ -570,6 +569,15 @@ def _scan_official_pointers(
             )
         )
     return rows
+
+
+def _read_pointer(path: Path) -> OfficialPointer | None:
+    if not path.is_file():
+        return None
+    try:
+        return OfficialPointer.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
 
 
 def _read_parquet_or_empty(path: Path) -> pl.DataFrame:
