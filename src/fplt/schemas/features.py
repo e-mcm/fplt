@@ -78,3 +78,21 @@ class AvailabilityFeatureSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["player_key", "fixture_id"]  # noqa: RUF012
+
+
+class CrowdTransfersFeatureSchema(pa.DataFrameModel):
+    """FPL crowd ownership and net transfers at player-fixture grain.
+
+    Both are fractions of all managers, from the latest ``player_transfers``
+    row visible at the deadline for the fixture's gameweek or earlier.
+    """
+
+    player_key: int
+    fixture_id: int
+    crowd_ownership: float = pa.Field(nullable=True)
+    crowd_net_transfers: float = pa.Field(nullable=True)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["player_key", "fixture_id"]  # noqa: RUF012

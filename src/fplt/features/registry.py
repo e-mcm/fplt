@@ -119,11 +119,14 @@ def build_feature_matrix(
         ``player_fixtures`` rows with each feature's value columns attached.
     """
     import fplt.features.availability as availability_rows
+    import fplt.features.crowd as crowd_rows
     import fplt.features.form as form_features
     import fplt.features.understat as understat_rows
 
     if form_features.context.__name__ != "context":
         raise RuntimeError("context did not register")
+    if crowd_rows.crowd_transfers_v1.__name__ != "crowd_transfers_v1":
+        raise RuntimeError("crowd_transfers_v1 did not register")
     if understat_rows.understat_share.__name__ != "understat_share":
         raise RuntimeError("understat_share did not register")
     if availability_rows.availability_v1.__name__ != "availability_v1":
@@ -165,11 +168,14 @@ def materialise_feature(view: PITView, name: str, version: int, root: Path) -> P
         FileExistsError: This deadline was already materialised.
     """
     import fplt.features.availability as availability_rows
+    import fplt.features.crowd as crowd_rows
     import fplt.features.form as form_features
     import fplt.features.understat as understat_rows
 
     if form_features.context.__name__ != "context":
         raise RuntimeError("context did not register")
+    if crowd_rows.crowd_transfers_v1.__name__ != "crowd_transfers_v1":
+        raise RuntimeError("crowd_transfers_v1 did not register")
     if understat_rows.understat_share.__name__ != "understat_share":
         raise RuntimeError("understat_share did not register")
     if availability_rows.availability_v1.__name__ != "availability_v1":
