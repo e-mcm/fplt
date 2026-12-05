@@ -27,8 +27,14 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+from pydantic import ValidationError
 
-from fplt.backtest.exp_run import STAGE1_METRIC_CANDIDATES
+from fplt.backtest.decision_engine import load_frozen_decision
+from fplt.backtest.exp_run import (
+    ScreenMetric,
+    screen_metric_from_gates,
+    stage1_metric_key,
+)
 from fplt.backtest.signal_screen import DEFAULT_FDR_ALPHA
 from fplt.schemas.experiment_results import ArmMetricsSchema, PairedMetricsSchema
 from fplt.schemas.manifests import ExperimentManifest, ExperimentVerdict
@@ -102,15 +108,33 @@ def _read_frame(path: Path, schema: Any, missing: list[str]) -> pl.DataFrame | N
         return None
 
 
-def _primary_key(arm_metrics: pl.DataFrame) -> str | None:
-    """Stage-1 metric key, picked with the same candidate order as stage 1."""
-    for stage, metric in STAGE1_METRIC_CANDIDATES:
-        rows = arm_metrics.filter(
-            (pl.col("stage") == stage) & (pl.col("metric") == metric)
-        )
-        if rows["value"].drop_nulls().len() > 0:
+def _declared_screen_metric(manifest: ExperimentManifest) -> ScreenMetric | None:
+    """Stage-1 screen metric from the manifest's frozen DecisionSpec, if any.
+
+    Proposal experiments freeze the proposal gates under ``gates["decision"]``.
+    Comparison / ab manifests without a DecisionSpec return ``None`` so the
+    phone report keeps the ``STAGE1_METRIC_CANDIDATES`` fallback.
+    """
+    if not manifest.gates:
+        return None
+    try:
+        decision = load_frozen_decision(manifest.gates)
+    except (ValueError, TypeError, ValidationError):
+        return None
+    return screen_metric_from_gates(decision.gates)
+
+
+def _primary_key(
+    arm_metrics: pl.DataFrame | None,
+    screen_metric: ScreenMetric | None = None,
+) -> str | None:
+    """Stage-1 metric key: declared gate first, else the shared candidate order."""
+    if arm_metrics is None:
+        if screen_metric is not None:
+            stage, metric = screen_metric
             return f"{stage}/{metric}"
-    return None
+        return None
+    return stage1_metric_key(arm_metrics, screen_metric)
 
 
 def _arm_values(arm_metrics: pl.DataFrame | None) -> dict[str, dict[str, float]]:
@@ -252,7 +276,7 @@ def build_report(
     except (OSError, ValueError):
         missing.append("verdict.json")
     values = _arm_values(arm_metrics)
-    primary = _primary_key(arm_metrics) if arm_metrics is not None else None
+    primary = _primary_key(arm_metrics, _declared_screen_metric(manifest))
     screen_rows = (
         {r["arm"]: r for r in screen.iter_rows(named=True)}
         if screen is not None
@@ -470,15 +494,20 @@ def render_html(report: ExperimentReport) -> str:
     )
     cls = e((report.overall or "").lower())
     label = e((report.overall or "no verdict").upper())
+    mut = (
+        f"{e(report.experiment_id)}<br>"
+        f"stopped: {e(report.stopped_at or 'n/a')}"
+        f" &middot; reason: {e(report.reason or 'n/a')}"
+    )
+    if report.primary:
+        mut += f"<br>stage-1 metric: {e(report.primary)}"
     parts = [
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{e(report.spec)} {e(report.experiment_id)}</title>"
         f"<style>{_CSS}</style></head><body>",
         f"<h1><span class={cls}>{label}</span> {e(report.spec)}</h1>",
-        f"<div class=mut>{e(report.experiment_id)}<br>"
-        f"stopped: {e(report.stopped_at or 'n/a')}"
-        f" &middot; reason: {e(report.reason or 'n/a')}</div>",
+        f"<div class=mut>{mut}</div>",
         f"<p>{e(report.question)}</p><p><b>Next:</b> {e(report.hint)}</p>",
         "<h2>Arms (value, d = arm - control)</h2>",
         _table(

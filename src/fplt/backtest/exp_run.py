@@ -12,11 +12,11 @@ arms (per-arm stage-1 markers + existing result tables).
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import polars as pl
 
@@ -101,6 +101,54 @@ STAGE1_METRIC_CANDIDATES: tuple[tuple[str, str], ...] = (
 
 ScreenMetric = tuple[str, str]
 """``(arm_metrics stage, metric)`` a proposal's stage-1 gate declares (#601)."""
+
+
+class _GateLike(Protocol):
+    """Minimal gate shape shared by ``GateEntry`` and ``GateSpec``."""
+
+    stage: str
+    metric: str
+
+
+def screen_metric_from_gates(gates: Iterable[_GateLike]) -> ScreenMetric | None:
+    """Return the ``(arm_metrics stage, metric)`` the first stage-1 gate declares.
+
+    The first gate whose ``stage`` is ``component:<slot>`` (arm_metrics stage
+    ``components``) or ``prediction`` wins. ``None`` (no stage-1 gate) keeps
+    the slot / ``STAGE1_METRIC_CANDIDATES`` fallback.
+    """
+    for gate in gates:
+        stage = gate.stage.strip()
+        if stage.startswith("component:"):
+            return "components", gate.metric
+        if stage == "prediction":
+            return "prediction", gate.metric
+    return None
+
+
+def stage1_metric_key(
+    arm_metrics: pl.DataFrame,
+    screen_metric: ScreenMetric | None = None,
+    candidates: Sequence[ScreenMetric] | None = None,
+) -> str | None:
+    """``stage/metric`` for reporting: declared gate first, else first with values.
+
+    A declared ``screen_metric`` is always returned (even when arm_metrics has
+    no values for it), so the phone report header names what stage 1 screened
+    on. With no declaration, falls through ``_pick_stage1_metric_frame`` and
+    returns ``None`` when no candidate has values (never raises).
+    """
+    if screen_metric is not None:
+        stage, metric = screen_metric
+        return f"{stage}/{metric}"
+    if arm_metrics.is_empty():
+        return None
+    try:
+        stage, metric, _ = _pick_stage1_metric_frame(arm_metrics, None, candidates)
+    except ValueError:
+        return None
+    return f"{stage}/{metric}"
+
 
 TOP_LEVEL = "top-level"
 """``changed_slots`` label for a change outside every component slot."""
@@ -1508,6 +1556,7 @@ __all__ = [
     "SCREEN_TIE_ABS",
     "SLOT_SCREEN_CANDIDATES",
     "SLOT_SCREEN_GUARDRAILS",
+    "STAGE1_METRIC_CANDIDATES",
     "TOP_LEVEL",
     "ExpRunResult",
     "ScreenMetric",
@@ -1522,9 +1571,11 @@ __all__ = [
     "screen_candidates_for",
     "screen_candidates_with_gate",
     "screen_guardrails_for",
+    "screen_metric_from_gates",
     "screen_stop_reason",
     "stage1_component_slot",
     "stage1_inert_check",
+    "stage1_metric_key",
     "stage1_scores_from_arm_metrics",
     "treatment_patches_from_eval",
     "validate_eval_spec",
