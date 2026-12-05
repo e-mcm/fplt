@@ -1,6 +1,6 @@
 # The weekly experiment loop
 
-**Status:** proposal (2026-11-29). **Tracker:** #455 (issues #441–#454).
+**Status:** proposal (2026-11-29); Loop 14 dry-run notes in §11 (2026-12-05). **Tracker:** #455 (issues #441–#454).
 **Builds on:**
 - `weekly-lines-and-post-gw.md`: post-GW analysis, `forecast_scores`, misses, shadow lines;
 - `model-improvement-toolkit.md`: error attribution, signal screen, patch engine, component experiments, decision engine, two-stage screening, sweeps;
@@ -152,8 +152,8 @@ On a `keep` verdict, an **Approve as challenger** button opens a PR that sets th
 10. UI experiments: results list + detail.
 11. UI proposals + queue panels + **Run** button.
 12. Auto-run mode (`auto_run`, config-only check, budget), default off.
-13. (Optional) Approve-as-challenger PR button + promotion-weeks check.
-14. **End-to-end dry run** on real data: a minutes-blend sweep proposed from a real brief, run on GHA, viewed in the UI. Record timings in the spec.
+13. (Optional) Approve-as-challenger PR button + promotion-weeks check. **Built (#453 path / B4 step 5 mint).**
+14. **End-to-end dry run** on real data: propose from a real brief, run on GHA, view in the UI. Record timings here (§11). Spec example was a minutes-blend sweep; the first live brief did not surface a minutes gap (see §11).
 
 Tests throughout:
 - brief ranking on synthetic post-GW tables;
@@ -163,3 +163,53 @@ Tests throughout:
 - the runner writes only to lab (asserted with a local-dir remote);
 - register status transitions;
 - UI AppTest smoke for each panel.
+
+## 11. Loop 14 dry run (2026-12-05)
+
+End-to-end check after Loops 1–13. **No new library code** in the dry-run PR — timings and friction only.
+
+### What ran
+
+| Step | Artifact | Status |
+|---|---|---|
+| Brief | 2026-27 GW13 — one gap `other.predictable_misses.other` (approx EV 1.929). Issue [#710](https://github.com/e-mcm/fplt/issues/710); `brief.json` at `r2://fplt-data/runs/run=r_20261205T113809Z_396994/brief.json` | done |
+| Open proposal issue | `experiment-proposals.yml` [run 47515692602](https://github.com/e-mcm/fplt/actions/runs/47515692602) (~29 s) | done |
+| Propose | Three config-only other-slot sweeps/swaps vs production (`dc_layered_lgbm_minutes_v2`): `2026-27-gw13-other-{bps-bonus,match-conditioned,window}`. PR [#711](https://github.com/e-mcm/fplt/pull/711) merged 2026-12-05 20:08 HKT | done |
+| Validate on proposal PR | `experiment-validate` 28 s; full CI ~7.5 min | done |
+| Kick-off | Owner `gh workflow run` / UI Run / `/run-experiment` (agents cannot `workflow_dispatch` — 403) | **pending owner** — asked for one of the three, prefer `other-window` |
+| GHA `experiment.yml` | Placeholder until owner dispatch | **TBD** |
+| Pull + UI view | `fplt data pull --experiments` then Experiments page | **TBD** (needs lab artifacts + owner/R2 read) |
+| UI smoke (no live data) | `tests/unit/test_ui_experiments.py` + `test_ui_proposals_run.py` — 11 passed (2026-12-05) | done |
+
+### Timings (reconstructable GHA logs; proposal path still TBD)
+
+Same-day `experiment.yml` EvalSpec runs on `main` (not the GW13 proposals — those await kick-off). Useful as order-of-magnitude for budget / `est_cost_minutes`.
+
+| Spec | Run | Job wall | Validate | Pull build | `fplt exp run` | Publish | Verdict |
+|---|---|---:|---:|---:|---:|---:|---|
+| `lgbm_minutes_ab` | [47477408391](https://github.com/e-mcm/fplt/actions/runs/47477408391) | ~15 min | 6 s | 12 s step / 7.4 s transfer | 836 s wall | ~13–16 s | inconclusive @ holdout |
+| `lgbm_minutes_hist_ab` | [47489884938](https://github.com/e-mcm/fplt/actions/runs/47489884938) | ~24 min | 6 s | 12 s / 9.1 s | 1399 s | 16 s | **keep** @ holdout (`exp_20261205T063810Z_af072e`) |
+| `crowd_transfers_ab` | [47502136195](https://github.com/e-mcm/fplt/actions/runs/47502136195) | ~32 min | 7 s | 11 s / 8.6 s | 1859 s | 13 s | **keep** @ holdout |
+
+Overhead outside `fplt exp run` is small (~30–40 s setup + ~15 s publish). Job time ≈ run wall. `est_cost_minutes` on the GW13 proposals is 45–60; recent EvalSpec jobs landed in that band.
+
+**Owner-dispatched proposal run (fill in):**
+
+| Field | Value |
+|---|---|
+| Spec | `configs/experiments/proposals/2026-27-gw13-other-window.yaml` (or …) |
+| GHA run URL | _TBD_ |
+| `experiment_id` | _TBD_ |
+| Job wall / `fplt exp run` wall / publish | _TBD_ / _TBD_ / _TBD_ |
+| `est_cost_minutes` vs billed | 60 vs _TBD_ |
+| Verdict / `stopped_at` | _TBD_ |
+| `fplt data pull --experiments` wall | _TBD_ |
+| UI: proposals row + result detail visible | _TBD_ |
+
+### Friction / follow-ups
+
+1. **Spec example vs live brief.** §10 step 14 said “minutes-blend sweep”; GW13’s brief ranked only `other.predictable_misses.other`, and production minutes is `dc_layered_lgbm_minutes_v2` (LightGBM heads), not `logistic_blend` on `empirical_minutes_v2`. Dry-run used the real brief’s other-slot proposals (#711). Follow-up: when a minutes calibration gap reappears, prefer an LGBM-minutes lever (features / gate / component swap), not logistic_blend.
+2. **Kick-off is owner-only in practice.** Cloud agent and coordinator `gh` tokens get HTTP 403 on `workflow_dispatch` and must not comment `/run-experiment` (agent token 403 on issues). Manual UI Run or owner `gh` / comment remains the path while `auto_run: false`.
+3. **No R2 on the default-image agent VM.** Without `FPLT_R2_*`, agents cannot `fplt data pull --experiments` or `--build latest` locally; they can still read GHA logs. Live UI verification needs a laptop/VM with lab read credentials after publish.
+4. **`max_proposals=3` already filled for GW13.** Further GW13 proposal files would fail validate for the whole gameweek; next ideas wait for GW14+ or a deliberate replace.
+5. **Follow-ups to file (owner):** (a) after the pending dispatch, paste the TBD row above and close #454; (b) optional: document agent “kick-off blocked” in the ops runbook next to `/run-experiment`; (c) optional: consider a tiny `est_cost_minutes` calibration once three proposal runs have billed minutes.
