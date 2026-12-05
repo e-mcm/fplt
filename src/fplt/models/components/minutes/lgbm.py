@@ -1,0 +1,203 @@
+"""LightGBM P(played) / P(≥60) minutes component (``lgbm_minutes``).
+
+Walk-forward on 2024-25 and 2025-26, ``lgbm_probs_v2``'s binary heads beat the
+production minutes component by about 0.08 log-loss on played and 0.05 on 60+,
+and are calibrated where production under-predicts appearance. This component
+puts those two probabilities into the layered simulator's minutes slot:
+
+1. ``fit`` trains two LightGBM binary heads, played (minutes > 0) and 60+
+   (minutes ≥ 60), on the same PIT ``training_frame`` and booster code as
+   ``lgbm_direct`` (``emit_probs``). Heads are independent, as measured; the
+   60+ probability is capped at P(played) when the PMF is built.
+2. ``predict`` scores the spec's ``features`` (``build_feature_matrix``) for
+   the requested fixtures' gameweeks, then rescales the wrapped
+   ``components.base`` minutes PMF so its ``0`` / ``1–59`` / ``60+`` bin
+   groups carry ``1 − p_played`` / ``p_played − p_60`` / ``p_60``, keeping the
+   base's within-group shape (``rescale_minutes``). So the cameo and full-game
+   minutes that involvement, defcon and ``other`` see keep production's shape.
+
+The heads see no availability flags. Rows the base gates to exactly 0 minutes
+(injured / suspended) stay at 0, and the base's own probabilities are kept
+for rows without a feature row or when there was nothing to train on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Hashable
+from typing import Any
+
+import lightgbm as lgb
+import numpy as np
+import polars as pl
+
+from fplt.data.pit import PITView
+from fplt.features.form import FEATURE_COLUMNS, training_frame
+from fplt.features.registry import build_feature_matrix
+from fplt.models.component_params import LGBMMinutesParams, parse_component_params
+from fplt.models.components.minutes.isotonic import played_and_long, rescale_minutes
+
+# Shared with lgbm_direct's emit_probs heads so the booster settings, prior
+# fallback and training rows stay identical to the measured lgbm_probs_v2.
+from fplt.models.direct.lgbm import (
+    _fit_binary_head,  # pyright: ignore[reportPrivateUsage]
+    _predict_binary,  # pyright: ignore[reportPrivateUsage]
+    _unique_appearances,  # pyright: ignore[reportPrivateUsage]
+)
+from fplt.models.distributions import MinutesDist
+from fplt.models.spec import ModelSpec, get_component, register_component
+from fplt.models.time_decay import calendar_sample_weights
+from fplt.types import GWKey
+
+_BASE_SLOT = "base"
+_PROBS = ("p_played", "p_60")
+_SCORED_SCHEMA: dict[str, pl.DataType] = {
+    "player_key": pl.Int64(),
+    "fixture_id": pl.Int64(),
+    "p_played": pl.Float64(),
+    "p_60": pl.Float64(),
+}
+
+
+class LGBMMinutes:
+    """Minutes PMF with LightGBM P(played) / P(≥60) on a base component's shape.
+
+    The wrapped component lives at ``components.base``; the feature set is the
+    spec's ``features`` (``lgbm_probs_v2``: ``context@1``, ``rolling_form@2``,
+    ``opponent_strength@1``). Booster settings come from ``params``
+    (``LGBMMinutesParams``) and the seed from ``spec.seed``. See the module
+    docstring for the mapping onto minutes buckets.
+    """
+
+    def __init__(self, spec: ModelSpec) -> None:
+        self.spec = spec
+        parse_component_params(LGBMMinutesParams, spec.params)
+        if _BASE_SLOT not in spec.components:
+            raise ValueError("lgbm_minutes needs components.base")
+        if not spec.features:
+            raise ValueError("lgbm_minutes needs features")
+        self._features = list(spec.features)
+        self._base: Any = get_component(spec.components[_BASE_SLOT].kind)(
+            spec.components[_BASE_SLOT]
+        )
+        self._heads: dict[str, tuple[lgb.Booster | None, float]] = {}
+        self._fitted = False
+        self._memo_key: Hashable = None
+        self._memo: dict[GWKey, pl.DataFrame] = {}
+
+    def fit(self, view: PITView) -> None:
+        """Fit the base component and both heads on rows visible in ``view``.
+
+        With fewer than two training rows the heads are left empty and
+        ``predict`` returns the base distribution unchanged.
+        """
+        self._base.fit(view)
+        self._heads = {}
+        self._memo_key, self._memo = None, {}
+        train = training_frame(view, unique=_unique_appearances(self._features))
+        if train.height >= 2:
+            matrix = train.select(FEATURE_COLUMNS).to_numpy()
+            minutes = train["minutes"].to_numpy().astype(np.float64)
+            weights = calendar_sample_weights(
+                train["kickoff_time"].to_numpy(),
+                view.cutoff,
+                self.spec.train_window.time_decay,
+            )
+            labels = {"p_played": minutes > 0.0, "p_60": minutes >= 60.0}
+            for name, label in labels.items():
+                self._heads[name] = _fit_binary_head(
+                    matrix, label.astype(np.float64), weights, self.spec
+                )
+        self._fitted = True
+
+    def predict(self, view: PITView, player_fixtures: pl.DataFrame) -> MinutesDist:
+        """Base minutes PMF rescaled to the heads' P(played) and P(≥60).
+
+        Args:
+            view: Deadline view (features and the base component read it).
+            player_fixtures: Columns ``player_key`` and ``fixture_id``.
+
+        Returns:
+            A ``MinutesDist`` aligned with ``player_fixtures``.
+
+        Raises:
+            RuntimeError: ``fit`` has not been called.
+        """
+        if not self._fitted:
+            raise RuntimeError("fit the minutes model before predicting")
+        dist: MinutesDist = self._base.predict(view, player_fixtures)
+        if not self._heads or dist.pmf.shape[0] == 0:
+            return dist
+        base_played, base_long = played_and_long(dist)
+        scored = self._probabilities(view, dist.keys).with_columns(
+            pl.col(name).cast(dist.keys[name].dtype)
+            for name in ("player_key", "fixture_id")
+        )
+        probs = dist.keys.join(
+            scored,
+            on=["player_key", "fixture_id"],
+            how="left",
+            maintain_order="left",
+        )
+        played = probs["p_played"].to_numpy()
+        long = probs["p_60"].to_numpy()
+        return rescale_minutes(
+            dist,
+            np.where(np.isnan(played), base_played, played),
+            np.where(np.isnan(long), base_long, long),
+        )
+
+    def _probabilities(self, view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
+        """Head probabilities for every player-fixture in the keys' gameweeks.
+
+        The simulator asks one fixture at a time, so each gameweek's feature
+        matrix is built once per view and reused.
+        """
+        view_key = (view.cache_identity, view.cutoff, view.as_of)
+        if view_key != self._memo_key:
+            self._memo_key, self._memo = view_key, {}
+        fixtures = (
+            view.latest("fixtures", by=["season", "fixture_id"])
+            .filter(pl.col("season") == view.as_of.season)
+            .select("fixture_id", "gw")
+            .collect()
+            .join(keys.select("fixture_id").unique(), on="fixture_id")
+            .drop_nulls("gw")
+        )
+        gameweeks = sorted({int(gw) for gw in fixtures["gw"].to_list()})
+        parts: list[pl.DataFrame] = []
+        for gw in gameweeks:
+            key = GWKey(view.as_of.season, gw)
+            if key not in self._memo:
+                self._memo[key] = self._score(view, key)
+            parts.append(self._memo[key])
+        return pl.concat(parts) if parts else pl.DataFrame(schema=_SCORED_SCHEMA)
+
+    def _score(self, view: PITView, gameweek: GWKey) -> pl.DataFrame:
+        """Score both heads on one gameweek's feature matrix."""
+        matrix = build_feature_matrix(view, self._features, [gameweek])
+        if matrix.is_empty():
+            return pl.DataFrame(schema=_SCORED_SCHEMA)
+        values = (
+            matrix.select(FEATURE_COLUMNS)
+            .with_columns(pl.col(column).fill_null(0.0) for column in FEATURE_COLUMNS)
+            .to_numpy()
+        )
+        return matrix.select(
+            pl.col("player_key").cast(pl.Int64),
+            pl.col("fixture_id").cast(pl.Int64),
+            *(
+                pl.Series(
+                    name, _predict_binary(*self._heads[name], values, matrix.height)
+                )
+                for name in _PROBS
+            ),
+        )
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickle without the per-view feature memo (it holds the source)."""
+        state = dict(self.__dict__)
+        state["_memo_key"], state["_memo"] = None, {}
+        return state
+
+
+register_component("lgbm_minutes")(LGBMMinutes)
