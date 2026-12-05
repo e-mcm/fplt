@@ -242,6 +242,7 @@ def test_capture_workflows_r2_only_no_branch_publish() -> None:
         "api_football.yml",
         "football_data.yml",
         "vaastav.yml",
+        "touchline.yml",
     ):
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
         assert "push-raw" in text, name
@@ -294,6 +295,20 @@ def test_football_data_dispatch_backfills_a_season_under_todays_stamp() -> None:
     assert 'CAPTURED_AT="$(date -u +%Y-%m-%d)"' in run
     assert '--season "$SEASON_INPUT"' in run
     assert "${{" not in run  # inputs reach the shell via env only
+
+
+def test_touchline_capture_enables_the_flag_and_pushes_raw_only() -> None:
+    """touchline.yml fetches with the flag on and uploads only raw/ (no staging)."""
+    doc = _load("touchline.yml")
+    steps = doc["jobs"]["capture"]["steps"]
+    capture = next(s for s in steps if s.get("id") == "capture")
+    assert capture["env"]["FPLT_TOUCHLINE_LINEUPS_ENABLED"] == "1"
+    assert capture["env"]["FPLT_DATA_DIR"] == "${{ runner.temp }}/data"
+    assert "fplt ingest-lineups --fetch" in capture["run"]
+    assert 'echo "source_ok=true" >> "$GITHUB_OUTPUT"' in capture["run"]
+    upload = next(s for s in steps if s.get("id") == "upload")
+    assert upload["with"]["src"] == "${{ runner.temp }}/data/raw"
+    assert upload["if"] == "always()"
 
 
 def _release_ci_step_script() -> str:

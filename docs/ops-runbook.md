@@ -612,6 +612,7 @@ publish — #461).
 | `HC_PING_URL_UNDERSTAT` | ping URL for `understat` |
 | `HC_PING_URL_API_FOOTBALL` | ping URL for `api_football` |
 | `HC_PING_URL_FOOTBALL_DATA` | ping URL for `football_data` |
+| `HC_PING_URL_TOUCHLINE` | ping URL for `touchline` (predicted-XI raw capture) |
 | `HC_PING_URL_OPS_TICK` | ping URL for `ops-tick` |
 | `HC_PING_URL_OPS_CATCHUP` | ping URL for `ops-catchup` |
 | `HC_PING_URL_SECRET_ROTATION` | ping URL for `secret-rotation-reminder` |
@@ -626,6 +627,7 @@ publish — #461).
 | `fplt-snapshot` | `snapshot.yml` | 15 min | 45 min | `*/15 * * * *` |
 | `fplt-understat` | `understat.yml` | 3 days | 1 day | `30 22 * * 0,1,6` |
 | `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
+| `fplt-touchline` | `touchline.yml` | 3 h | 3 h | `40 */3 * * *` |
 | `fplt-football-data` | `football_data.yml` | 3 h | 3 h | `20 */3 * * *` (fixtures.csv) + `0 6 1 * *` (E0) |
 | `fplt-ops-tick` | `ops-tick.yml` | 15 min | 45 min | `7,22,37,52 * * * *` |
 | `fplt-secret-rotation` | `secret-rotation-reminder.yml` | 2 days | 1 day | `0 9 * * *` |

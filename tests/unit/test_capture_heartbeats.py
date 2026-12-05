@@ -19,6 +19,7 @@ _SCHEDULED = (
     "api_football.yml",
     "football_data.yml",
     "vaastav.yml",
+    "touchline.yml",
     "ops-tick.yml",
     "ops-catchup.yml",
     "curate-full.yml",
@@ -34,6 +35,7 @@ _MAIN_JOB = {
     "api_football.yml": "capture",
     "football_data.yml": "capture",
     "vaastav.yml": "capture",
+    "touchline.yml": "capture",
     "ops-tick.yml": "tick",
     "ops-catchup.yml": "catchup",
     "curate-full.yml": "curate_full",
@@ -49,6 +51,7 @@ _PING_SECRETS = {
     "api_football.yml": "HC_PING_URL_API_FOOTBALL",
     "football_data.yml": "HC_PING_URL_FOOTBALL_DATA",
     "vaastav.yml": "HC_PING_URL_VAASTAV",
+    "touchline.yml": "HC_PING_URL_TOUCHLINE",
     "ops-tick.yml": "HC_PING_URL_OPS_TICK",
     "ops-catchup.yml": "HC_PING_URL_OPS_CATCHUP",
     "curate-full.yml": "HC_PING_URL_CURATE_FULL",
@@ -66,6 +69,7 @@ _PUSH_RAW_CAPTURE = frozenset(
         "api_football.yml",
         "football_data.yml",
         "vaastav.yml",
+        "touchline.yml",
     }
 )
 
@@ -390,6 +394,7 @@ def test_r2_secret_jobs_use_environment_r2() -> None:
         "understat.yml",
         "api_football.yml",
         "football_data.yml",
+        "touchline.yml",
         "ops-tick.yml",
         "ops-catchup.yml",
         "curate-full.yml",
