@@ -19,7 +19,7 @@ injury/XI overlays off — enable via ``dc_layered_injuries_v1`` /
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import polars as pl
@@ -48,6 +48,8 @@ from fplt.models.components.minutes.common import (
     START_FALLBACK,
     SUB_FALLBACK,
     WIDTH,
+    PlayerAvailability,
+    PlayerInjury,
     availability,
     availability_gate,
     counts,
@@ -215,6 +217,91 @@ class EmpiricalMinutesV2:
                     self._l2,
                 )
 
+    def _gate_calibration(self) -> ChanceCalibration | None:
+        if self._calibrate_chance_flags and self._use_availability_gate:
+            return self._calibration
+        return None
+
+    def _row_gate(
+        self,
+        view: PITView,
+        row: dict[str, Any],
+        tags: PlayerAvailability | None,
+        injury_map: dict[int, PlayerInjury],
+        injury_by_fixture: dict[tuple[int, int], PlayerInjury],
+        *,
+        calibration: ChanceCalibration | None,
+    ) -> float:
+        """FPL availability multiplier on P(start) for one player-fixture row."""
+        player = int(row["player_key"])
+        injury = (
+            resolve_injury(
+                player, int(row["fixture_id"]), injury_map, injury_by_fixture
+            )
+            if self._use_injury_overlay
+            else None
+        )
+        target_gw = row.get("gw")
+        step = (
+            horizon_step(view.as_of.gw, int(target_gw)) if target_gw is not None else 0
+        )
+        return availability_gate(
+            tags,
+            self._doubtful,
+            injury=injury,
+            use_injury_overlay=self._use_injury_overlay,
+            use_availability_gate=self._use_availability_gate,
+            step=step,
+            recovery_games=self._availability_recovery_games,
+            calibration=calibration,
+        )
+
+    def availability_gates(
+        self, view: PITView, player_fixtures: pl.DataFrame
+    ) -> np.ndarray:
+        """The availability gate ``predict`` multiplies into P(start), per row.
+
+        Status / chance (calibrated when ``calibrate_chance_flags``), the
+        injury overlay and post-flag recovery, exactly as ``predict`` applies
+        them. A wrapper that replaces this component's probabilities (e.g.
+        ``lgbm_minutes`` with ``apply_availability_gate``) multiplies them by
+        it so live flags still count. 1.0 for a player with no flag.
+
+        Args:
+            view: Deadline view (status, injuries, fixtures).
+            player_fixtures: Columns ``player_key`` and ``fixture_id``.
+
+        Returns:
+            Gate values aligned with ``player_fixtures``.
+
+        Raises:
+            RuntimeError: ``fit`` has not been called.
+        """
+        if not self._fitted:
+            raise RuntimeError("fit the minutes model before predicting")
+        keys = player_fixtures.select("player_key", "fixture_id")
+        if keys.is_empty():
+            return np.zeros(0, dtype=np.float64)
+        context = _predict_context(view, keys)
+        chance_map = availability(view)
+        injury_map = injuries(view) if self._use_injury_overlay else {}
+        injury_by_fixture = fixture_injuries(view) if self._use_injury_overlay else {}
+        cal = self._gate_calibration()
+        return np.array(
+            [
+                self._row_gate(
+                    view,
+                    row,
+                    chance_map.get(int(row["player_key"])),
+                    injury_map,
+                    injury_by_fixture,
+                    calibration=cal,
+                )
+                for row in context.iter_rows(named=True)
+            ],
+            dtype=np.float64,
+        )
+
     def predict(self, view: PITView, player_fixtures: pl.DataFrame) -> MinutesDist:
         """Minutes distribution for each player-fixture.
 
@@ -244,34 +331,11 @@ class EmpiricalMinutesV2:
         sub_hist = np.zeros((keys.height, WIDTH), dtype=np.float64)
         for index, row in enumerate(context.iter_rows(named=True)):
             player = int(row["player_key"])
-            fixture = int(row["fixture_id"])
             position = self._position.get(player, "UNK")
             tags = chance_map.get(player)
-            injury = (
-                resolve_injury(player, fixture, injury_map, injury_by_fixture)
-                if self._use_injury_overlay
-                else None
-            )
-            target_gw = row.get("gw")
-            step = (
-                horizon_step(view.as_of.gw, int(target_gw))
-                if target_gw is not None
-                else 0
-            )
-            cal = (
-                self._calibration
-                if self._calibrate_chance_flags and self._use_availability_gate
-                else None
-            )
-            gate = availability_gate(
-                tags,
-                self._doubtful,
-                injury=injury,
-                use_injury_overlay=self._use_injury_overlay,
-                use_availability_gate=self._use_availability_gate,
-                step=step,
-                recovery_games=self._availability_recovery_games,
-                calibration=cal,
+            cal = self._gate_calibration()
+            gate = self._row_gate(
+                view, row, tags, injury_map, injury_by_fixture, calibration=cal
             )
             features = self._player_features.get(player, _empty_player_features())
             start_x = _start_vector(features, row)

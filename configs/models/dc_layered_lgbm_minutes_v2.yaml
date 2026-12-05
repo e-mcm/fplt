@@ -1,0 +1,15 @@
+# dc_layered_lgbm_minutes_v1 with the LightGBM heads multiplied by the base
+# minutes component's FPL availability gate (apply_availability_gate). v1's
+# heads ignore live status / chance flags (only hard zeros survive), so a
+# doubtful player kept a history-only P(played). Past seasons have no flags
+# and the gate is exactly 1.0 for every row there (checked on 2022-23 to
+# 2025-26), so v1's walk-forward evidence (lgbm_minutes_hist_ab, keep)
+# carries over unchanged; tests pin v2 == v1 on a flagless store.
+name: dc_layered_lgbm_minutes_v2
+extends: dc_layered_lgbm_minutes_v1
+overrides:
+  components:
+    minutes:
+      name: lgbm_minutes_v2
+      params:
+        apply_availability_gate: true
