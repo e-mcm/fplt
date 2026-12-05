@@ -71,9 +71,9 @@ def _catch_up_from_first_gw(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_production_models_are_defcon_minutes_at_default_horizon() -> None:
     """Unattended plans use native MC production at the live planner horizon."""
     ops = load_production_ops()
-    assert ops.models == ["dc_layered_defcon_minutes_v1"]
+    assert ops.models == ["dc_layered_lgbm_minutes_v2"]
     assert ops.plan_horizon == 3
-    assert PRODUCTION_MODELS == ["dc_layered_defcon_minutes_v1"]
+    assert PRODUCTION_MODELS == ["dc_layered_lgbm_minutes_v2"]
     assert DEFAULT_PLAN_HORIZON == 3
     assert catch_up.__defaults__ is not None
     assert catch_up.__defaults__[-1] is None
@@ -92,7 +92,7 @@ def test_production_models_is_lazy_not_import_time() -> None:
     import fplt.automation.cycle as cycle
 
     assert "PRODUCTION_MODELS" not in cycle.__dict__
-    assert cycle.PRODUCTION_MODELS == ["dc_layered_defcon_minutes_v1"]
+    assert cycle.PRODUCTION_MODELS == ["dc_layered_lgbm_minutes_v2"]
 
 
 def test_automation_import_tolerates_empty_and_bad_overrides() -> None:

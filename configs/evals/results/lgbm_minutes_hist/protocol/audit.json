@@ -1,0 +1,364 @@
+{
+  "experiment_id": "exp_20261205T063810Z_af072e",
+  "manifest": {
+    "arms": [
+      {
+        "arm": "control",
+        "env": {},
+        "role": "control",
+        "run_id": null,
+        "spec_hash": "ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127",
+        "spec_label": "dc_layered_defcon_minutes_v1"
+      },
+      {
+        "arm": "treatment",
+        "env": {},
+        "role": "treatment",
+        "run_id": null,
+        "spec_hash": "2e67cb3466c2557e636d86b7f8aad284c0ef6193a890d1244819b5030872d5ba",
+        "spec_label": "dc_layered_lgbm_minutes_v1"
+      }
+    ],
+    "as_of": [
+      {
+        "deadline_utc": "2022-08-01T11:00:00Z",
+        "gw": 1,
+        "season": "2022-23"
+      },
+      {
+        "deadline_utc": "2024-04-16T11:00:00Z",
+        "gw": 38,
+        "season": "2023-24"
+      }
+    ],
+    "batch_id": "batch_20261205T063810Z_a124fb",
+    "build_id": "6ec2005385490c8190a70a00225f33d9f128961bcab0ccbd07c0c6444aab1884",
+    "code_sha": "4032c4d760428f9c6e88553bfa8a2749ce3688cb",
+    "eval_spec": "lgbm_minutes_hist_ab",
+    "eval_spec_hash": "91334383a57f3c357dad6c8e6d695e67ae4aa05e2d8c48455c8d9d8167cfa1b1",
+    "experiment_id": "exp_20261205T063810Z_af072e",
+    "flavour": "ab",
+    "gates": {
+      "allow_low_coverage": false,
+      "coverage": {
+        "metric": null,
+        "read": null
+      },
+      "drop_if": {
+        "coverage_below_min": true,
+        "mean_ppg_gate_fail": true
+      },
+      "gate": {
+        "alpha": 0.05,
+        "direction": null,
+        "guardrails": [
+          {
+            "direction": null,
+            "max_worsening": 0.001,
+            "metric": "log_played"
+          },
+          {
+            "direction": null,
+            "max_worsening": 0.001,
+            "metric": "log_60"
+          },
+          {
+            "direction": null,
+            "max_worsening": 0.001,
+            "metric": "brier_60"
+          }
+        ],
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "min_gws": null,
+        "suite": "prediction"
+      },
+      "keep_if": {
+        "components_any": [
+          "brier_played",
+          "brier_60"
+        ],
+        "prediction_any": [
+          "rmse"
+        ]
+      },
+      "min_coverage": null
+    },
+    "horizon": 1,
+    "host": "unknown",
+    "lockfile_hash": "fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a",
+    "metrics": [
+      "rmse"
+    ],
+    "production_n_sims": 10000,
+    "proposal_hash": null,
+    "proposal_spec": null,
+    "question": "Does feeding LightGBM P(played) and P(>=60) (lgbm_probs_v2's heads and features) into the minutes slot of production, keeping production's within-bucket minutes shape, improve player-fixture RMSE on 2025-26 without worsening played / 60+ log-loss or 60+ Brier?",
+    "seeds": {
+      "eval": 0
+    },
+    "stage1_n_sims": 2000,
+    "submitted_at": "2026-12-05T06:38:10.520938Z",
+    "submitted_by": "exp-run",
+    "windows": [
+      {
+        "from_gw": 1,
+        "role": "primary",
+        "seasons": [
+          "2022-23",
+          "2023-24"
+        ],
+        "to_gw": 38
+      },
+      {
+        "from_gw": 1,
+        "role": "confirm_retest",
+        "seasons": [
+          "2024-25"
+        ],
+        "to_gw": 38
+      }
+    ]
+  },
+  "source": "fplt exp run (confirm protocol); copied from fplt-lab experiments/exp=exp_20261205T063810Z_af072e",
+  "verdict": {
+    "computed_at": "2026-12-05T07:01:29.210165Z",
+    "eval_spec_hash": "91334383a57f3c357dad6c8e6d695e67ae4aa05e2d8c48455c8d9d8167cfa1b1",
+    "gates": [
+      {
+        "alpha": 0.05,
+        "arm": "treatment",
+        "guardrails": [
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.07675073960397959,
+                0.2734654793230634
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.07660765406003281,
+                0.25075732298735576
+              ],
+              "hac_pvalue": 0.0002293116471593247,
+              "hac_se": 0.04442675230284673,
+              "margin": 0.001,
+              "mean": 0.16368248852369435,
+              "metric": "log_played",
+              "n_gw": 75,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "log_played",
+            "status": "pass"
+          },
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.03725323936109281,
+                0.08769043345275636
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.03733005720263548,
+                0.08373981842538983
+              ],
+              "hac_pvalue": 3.1710087097774425e-07,
+              "hac_se": 0.011839442354254624,
+              "margin": 0.001,
+              "mean": 0.06053493781401266,
+              "metric": "log_60",
+              "n_gw": 75,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "log_60",
+            "status": "pass"
+          },
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.016011024530396045,
+                0.03519227244791565
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.016060198180752678,
+                0.03350752226968948
+              ],
+              "hac_pvalue": 2.573202420855399e-08,
+              "hac_se": 0.004450929768750617,
+              "margin": 0.001,
+              "mean": 0.024783860225221086,
+              "metric": "brier_60",
+              "n_gw": 75,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "brier_60",
+            "status": "pass"
+          }
+        ],
+        "mean": 0.06337504336003934,
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "n_gw": 75,
+        "primary": {
+          "bootstrap_ci": [
+            0.0457173029279785,
+            0.08249770502280485
+          ],
+          "bootstrap_reps": 500,
+          "bootstrap_seed": 0,
+          "entirely_bad": false,
+          "hac_ci": [
+            0.04619809294821602,
+            0.08055199377186262
+          ],
+          "hac_pvalue": 4.781623568090409e-13,
+          "hac_se": 0.008763911249039726,
+          "mean": 0.06337504336003934,
+          "metric": "rmse",
+          "n_gw": 75,
+          "position": null
+        },
+        "reason": "rmse interval clears 0 and mean +0.063375 >= min_effect 0; guardrails pass",
+        "stage": "gate:selection",
+        "status": "keep",
+        "verdict": "keep"
+      },
+      {
+        "alpha": 0.05,
+        "arm": "treatment",
+        "guardrails": [
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.07828503273563578,
+                0.09248410360944108
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.07621355860023658,
+                0.0946972707496944
+              ],
+              "hac_pvalue": 2.1009231359837237e-73,
+              "hac_se": 0.004715319336287549,
+              "margin": 0.001,
+              "mean": 0.08545541467496548,
+              "metric": "log_played",
+              "n_gw": 38,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "log_played",
+            "status": "pass"
+          },
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.01571796214588681,
+                0.034978721117989414
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.013658315065476635,
+                0.03794209377886009
+              ],
+              "hac_pvalue": 3.1174592999712326e-05,
+              "hac_se": 0.006194955342274349,
+              "margin": 0.001,
+              "mean": 0.025800204422168356,
+              "metric": "log_60",
+              "n_gw": 38,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "log_60",
+            "status": "pass"
+          },
+          {
+            "detail": {
+              "bootstrap_ci": [
+                0.00818983261920332,
+                0.014832773562882186
+              ],
+              "bootstrap_reps": 500,
+              "bootstrap_seed": 0,
+              "clear_failure": false,
+              "entirely_bad": false,
+              "hac_ci": [
+                0.008002135527271803,
+                0.015476580251264364
+              ],
+              "hac_pvalue": 7.430624997809034e-10,
+              "hac_se": 0.001906781140610243,
+              "margin": 0.001,
+              "mean": 0.01173935788926808,
+              "metric": "brier_60",
+              "n_gw": 38,
+              "position": null,
+              "threshold": -0.001
+            },
+            "max_worsening": 0.001,
+            "metric": "brier_60",
+            "status": "pass"
+          }
+        ],
+        "mean": 0.04460680226105387,
+        "metric": "rmse",
+        "min_effect": 0.0,
+        "n_gw": 38,
+        "primary": {
+          "bootstrap_ci": [
+            0.03353416886094564,
+            0.05560858132662319
+          ],
+          "bootstrap_reps": 500,
+          "bootstrap_seed": 0,
+          "entirely_bad": false,
+          "hac_ci": [
+            0.03065621236541559,
+            0.05855739215669217
+          ],
+          "hac_pvalue": 3.6817534164374445e-10,
+          "hac_se": 0.0071177786967917605,
+          "mean": 0.04460680226105387,
+          "metric": "rmse",
+          "n_gw": 38,
+          "position": null
+        },
+        "reason": "rmse interval clears 0 and mean +0.044607 >= min_effect 0; guardrails pass",
+        "stage": "gate:holdout",
+        "status": "keep",
+        "verdict": "keep"
+      }
+    ],
+    "holdout_season": "2024-25",
+    "holdout_touches": 1,
+    "overall": "keep",
+    "reason": "gate on holdout 2024-25 re-test of treatment: rmse interval clears 0 and mean +0.044607 >= min_effect 0; guardrails pass",
+    "selected_arm": "treatment",
+    "stopped_at": "holdout"
+  }
+}
