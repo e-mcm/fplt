@@ -194,10 +194,12 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         "fplt.automation.post_gw.maybe_push_run",
         lambda *a, **k: None,
     )
-    context_calls: list[object] = []
+    context_calls: list[tuple[object, int | None]] = []
 
-    def fake_context(fpl: object, *, entry_id: int | None) -> GwContext:
-        context_calls.append(fpl)
+    def fake_context(
+        fpl: object, *, entry_id: int | None, through_gw: int | None = None
+    ) -> GwContext:
+        context_calls.append((fpl, through_gw))
         return GwContext()
 
     monkeypatch.setattr("fplt.automation.post_gw.fetch_gw_context", fake_context)
@@ -218,7 +220,9 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
     assert first.post_gw_runs == [GWKey(_SEASON, 1)]
     # The tick hands post_gw a live FPL client for the scorecard context.
     assert len(context_calls) == 1
-    assert isinstance(context_calls[0], FPLClient)
+    client, through_gw = context_calls[0]
+    assert isinstance(client, FPLClient)
+    assert through_gw == 1  # picks fetched through the newest pending GW
     # B7: the model-health step runs once for the newly written post_gw GW.
     assert health_calls == [[GWKey(_SEASON, 1)]]
 

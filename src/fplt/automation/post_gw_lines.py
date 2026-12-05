@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ForecastGroup",
     "candidate_line_decisions",
+    "gw_outcomes",
     "line_decision_history",
     "line_gw_decisions",
     "pointer_predict_id",
@@ -73,7 +74,7 @@ def candidate_line_decisions(
     Returns:
         ``{line: DecisionSchema frame}``. Lines with no usable GW are absent.
     """
-    outcomes = _gw_outcomes((store or DataStore(data_dir)), key)
+    outcomes = gw_outcomes((store or DataStore(data_dir)), key)
     out: dict[str, pl.DataFrame] = {}
     for entry in ops.lines:
         if entry.role != "candidate":
@@ -109,7 +110,7 @@ def line_decision_history(
         Rows for every GW with a usable pointer, or ``None`` when there are none.
     """
     if outcomes is None:
-        outcomes = _gw_outcomes((store or DataStore(data_dir)), key)
+        outcomes = gw_outcomes((store or DataStore(data_dir)), key)
     parts = [
         part
         for gw in range(1, key.gw + 1)
@@ -190,8 +191,13 @@ def line_gw_decisions(
         return None
 
 
-def _gw_outcomes(store: DataStore, key: GWKey) -> pl.DataFrame:
-    """Sum realised points / minutes per player-GW for ``key.season``."""
+def gw_outcomes(store: DataStore, key: GWKey) -> pl.DataFrame:
+    """Sum realised points / minutes per player-GW for ``key.season``.
+
+    Returns:
+        ``gw`` / ``player_key`` / ``actual_pts`` / ``actual_minutes`` (DGW
+        fixtures summed); empty typed frame when outcomes are missing.
+    """
     try:
         raw = store.read("player_fixture_outcomes")
     except (OSError, KeyError, ValueError):
