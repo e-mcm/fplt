@@ -369,6 +369,87 @@ def test_errors(league: DataStore) -> None:
         LGBMMinutes(_lgbm_spec()).predict(_view(league), _keys([1]))
 
 
+# --- availability gate (apply_availability_gate) -------------------------------
+
+
+def test_gate_scales_the_heads_by_the_base_flag(tmp_path: Path) -> None:
+    """Regression: v1's heads ignored a live doubtful flag.
+
+    Player 1 starts every game but is flagged 50%. Without the gate the heads
+    keep the history-only P(played); with it both heads carry the base's gate.
+    """
+    store = _store(tmp_path, stats=_HISTORY, status={**_STATUS, 1: ("d", 50.0)})
+    keys = _keys([1, 2, 4])
+    plain, view = _fitted(store)
+    gated, _ = _fitted(store, apply_availability_gate=True)
+    gate = gated._base.availability_gates(view, keys)  # pyright: ignore[reportPrivateUsage]
+    assert gate[0] < 1.0
+    assert np.allclose(gate[1:], 1.0)
+    want_played, want_long = played_and_long(plain.predict(view, keys))
+    got_played, got_long = played_and_long(gated.predict(view, keys))
+    assert np.allclose(got_played, want_played * gate)
+    assert np.allclose(got_long, np.minimum(want_long * gate, got_played))
+    assert got_played[0] < want_played[0]
+
+
+@pytest.mark.parametrize("chance", [100.0, None])
+def test_gate_is_identity_without_flags(tmp_path: Path, chance: float | None) -> None:
+    """v2 == v1 where nobody is flagged (history has no flags), so v1's
+    walk-forward evidence carries over to the gated spec."""
+    status: dict[int, tuple[str, float | None]] = {
+        player: ("a", chance) for player in (1, 2, 3, 4, 5)
+    }
+    store = _store(tmp_path, stats=_HISTORY, status=status)
+    keys = _keys([1, 2, 3, 4, 5])
+    plain, view = _fitted(store)
+    gated, _ = _fitted(store, apply_availability_gate=True)
+    assert np.array_equal(
+        gated._base.availability_gates(view, keys),  # pyright: ignore[reportPrivateUsage]
+        np.ones(5),
+    )
+    assert np.array_equal(gated.predict(view, keys).pmf, plain.predict(view, keys).pmf)
+
+
+def test_hard_zero_stays_zero_with_the_gate(league: DataStore) -> None:
+    model, view = _fitted(league, apply_availability_gate=True)
+    dist = model.predict(view, _keys([5, 1]))
+    assert dist.pmf[0, 0] == 1.0
+    assert dist.pmf[1, 0] < 1.0
+
+
+class _NoGateBase:
+    """A minutes component without ``availability_gates``."""
+
+    def __init__(self, inner: EmpiricalMinutesV2) -> None:
+        self._inner = inner
+
+    def fit(self, view: PITView) -> None:
+        self._inner.fit(view)
+
+    def predict(self, view: PITView, keys: pl.DataFrame) -> MinutesDist:
+        return self._inner.predict(view, keys)
+
+
+def test_gate_needs_a_base_with_availability_gates(league: DataStore) -> None:
+    model = LGBMMinutes(_lgbm_spec(apply_availability_gate=True))
+    model._base = _NoGateBase(EmpiricalMinutesV2(_spec()))  # pyright: ignore[reportPrivateUsage]
+    view = _view(league)
+    model.fit(view)
+    with pytest.raises(TypeError, match="availability_gates"):
+        model.predict(view, _keys([1]))
+
+
+def test_availability_gates_errors_and_empty(league: DataStore) -> None:
+    base = EmpiricalMinutesV2(_spec())
+    view = _view(league)
+    with pytest.raises(RuntimeError, match="fit"):
+        base.availability_gates(view, _keys([1]))
+    base.fit(view)
+    assert base.availability_gates(view, _keys([])).shape == (0,)
+    gates = base.availability_gates(view, _keys([1, 5]))
+    assert gates.tolist() == [1.0, 0.0]
+
+
 # --- specs ----------------------------------------------------------------------
 
 
@@ -389,6 +470,21 @@ def test_specs_load_register_and_swap_only_the_minutes_slot() -> None:
     assert (
         minutes.components["base"].model_dump()
         == control.components["minutes"].model_dump()
+    )
+
+
+def test_v2_spec_is_v1_plus_the_availability_gate() -> None:
+    specs = load_model_specs()
+    v1, v2 = specs["dc_layered_lgbm_minutes_v1"], specs["dc_layered_lgbm_minutes_v2"]
+    assert v2.params == v1.params
+    for slot in ("score", "involvement", "other"):
+        assert v2.components[slot] == v1.components[slot]
+    old, new = v1.components["minutes"], v2.components["minutes"]
+    assert new.name == "lgbm_minutes_v2"
+    assert new.params == {**old.params, "apply_availability_gate": True}
+    assert "apply_availability_gate" not in old.params
+    assert new.model_dump(exclude={"name", "params"}) == old.model_dump(
+        exclude={"name", "params"}
     )
 
 

@@ -154,6 +154,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "bagging_fraction": 0.8,
         "bagging_freq": 5,
         "min_history": 1,
+        "apply_availability_gate": False,
     },
     "other_player": {
         "window": 10,
@@ -378,7 +379,10 @@ class LGBMMinutesParams(BaseModel):
     ``lgbm_probs_v2``'s), shared by both binary heads. The wrapped
     ``components.base`` minutes component supplies the within-bucket shape,
     and its probabilities for players with fewer than ``min_history`` visible
-    appearances (0 = always use the heads).
+    appearances (0 = always use the heads). ``apply_availability_gate``
+    multiplies both head probabilities by the base's FPL availability gate
+    (``availability_gates``: calibrated status / chance, injury overlay,
+    recovery), so a doubtful flag still counts; the heads never see flags.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -391,6 +395,7 @@ class LGBMMinutesParams(BaseModel):
     bagging_fraction: float = Field(default=0.8, gt=0.0, le=1.0)
     bagging_freq: int = Field(default=5, ge=0)
     min_history: int = Field(default=1, ge=0)
+    apply_availability_gate: bool = False
 
 
 class OtherPlayerParams(BaseModel):

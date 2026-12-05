@@ -20,7 +20,11 @@ The heads see no availability flags. Rows the base gates to exactly 0 minutes
 (injured / suspended) stay at 0, and the base's own probabilities are kept
 for players with fewer than ``min_history`` visible appearances (debutants,
 whose zero-filled form reads as an unused squad player), for rows without a
-feature row, and when there was nothing to train on.
+feature row, and when there was nothing to train on. With
+``apply_availability_gate`` both head probabilities are multiplied by the
+base's FPL availability gate (calibrated status / chance, injury overlay,
+recovery). The gate is 1.0 for every player in seasons without flags, so
+history scores are unchanged; live, a doubtful flag still counts.
 """
 
 from __future__ import annotations
@@ -74,6 +78,7 @@ class LGBMMinutes:
         self.spec = spec
         params = parse_component_params(LGBMMinutesParams, spec.params)
         self._min_history = params.min_history
+        self._apply_gate = params.apply_availability_gate
         if _BASE_SLOT not in spec.components:
             raise ValueError("lgbm_minutes needs components.base")
         if not spec.features:
@@ -143,11 +148,26 @@ class LGBMMinutes:
         )
         played = probs["p_played"].to_numpy()
         long = probs["p_60"].to_numpy()
+        if self._apply_gate:
+            # The base already gates its own probabilities (the NaN fallback
+            # rows); the heads' need the same live flag multiplier.
+            gate = self._gates(view, dist.keys)
+            played, long = played * gate, long * gate
         return rescale_minutes(
             dist,
             np.where(np.isnan(played), base_played, played),
             np.where(np.isnan(long), base_long, long),
         )
+
+    def _gates(self, view: PITView, keys: pl.DataFrame) -> np.ndarray:
+        """The base component's availability gate per row (see params)."""
+        gates = getattr(self._base, "availability_gates", None)
+        if gates is None:
+            raise TypeError(
+                f"apply_availability_gate needs a base with availability_gates; "
+                f"{type(self._base).__name__} has none"
+            )
+        return np.asarray(gates(view, keys), dtype=np.float64)
 
     def _probabilities(self, view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
         """Head probabilities for every player-fixture in the keys' gameweeks.
