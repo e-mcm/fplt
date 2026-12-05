@@ -1,24 +1,37 @@
 """Keep → challenger mint PR (model review B4 step 5).
 
 A ``keep`` verdict on an EvalSpec whose treatment is a patched arm
-(``{base, patch}``, B3c) leaves the winner with no ModelSpec file and no
-registry-lock entry, so nothing can run it live. ``experiment.yml`` plans the
-mint here after ``fplt exp publish``; its ``challenger`` job then runs
-``fplt spec mint`` and opens a PR with the new spec and lock line for a human
-to approve. The PR never touches ``configs/ops/production.yaml``: installing
-the challenger line (``fplt.loop.challenger``) stays a human edit, because
-promotion is human-approved.
+(``{base, patch}``, B3c), or on a loop proposal's winning arm (a
+``PipelineSpec`` patch, ``fplt.loop.proposal_run``), leaves the winner with
+no ModelSpec file and no registry-lock entry, so nothing can run it live.
+``proposal_arm_patch`` turns a proposal arm whose levers are all under
+``model.`` into the same ``SpecPatch`` the EvalSpec path mints.
+``experiment.yml`` plans the mint here after ``fplt exp publish``; its
+``challenger`` job then runs ``fplt spec mint`` and opens a PR with the new
+spec and lock line for a human to approve. The PR never touches
+``configs/ops/production.yaml``: installing the challenger line
+(``fplt.loop.challenger``) stays a human edit, because promotion is
+human-approved.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from fplt.loop.challenger import PRODUCTION_RELPATH, build_challenger_line_yaml
-from fplt.models.spec_patch import PATCH_NAME_SEPARATOR, SpecPatch
+from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.spec_identity import load_registry_lock, spec_hash
+from fplt.models.spec_patch import (
+    PATCH_NAME_SEPARATOR,
+    SpecPatch,
+    materialise_patch,
+)
+
+_MODEL_PREFIX = "model."
 
 
 @dataclass(frozen=True)
@@ -30,11 +43,18 @@ class KeepMintPlan:
     arm: str
     base: str
     name: str
+    proposal: bool = False
 
     @property
     def branch(self) -> str:
         """Head branch of the challenger PR."""
         return f"challenger/{self.experiment_id}"
+
+    @property
+    def mint_command(self) -> str:
+        """The ``fplt spec mint`` call the challenger job runs."""
+        arm = f" --arm '{self.arm}'" if self.proposal else ""
+        return f"fplt spec mint {self.eval_name}{arm} --name {self.name}"
 
 
 def minted_challenger_name(patch: SpecPatch) -> str:
@@ -48,34 +68,133 @@ def minted_challenger_name(patch: SpecPatch) -> str:
     return f"{patch.base}_k{digest[:8]}"
 
 
+def proposal_arm_patch(
+    ref: str,
+    arm: str | None = None,
+    *,
+    proposals_dir: Path | None = None,
+    specs: dict[str, ModelSpec] | None = None,
+) -> tuple[str, SpecPatch]:
+    """Return a proposal treatment arm as a ``SpecPatch`` on its base ModelSpec.
+
+    Each ``model.<path>`` lever becomes ``<path>`` in the patch; a component
+    swap by name becomes that spec's mapping. The patch must resolve to
+    exactly the arm's model (``spec_hash``), so ``fplt spec mint`` writes a
+    spec that runs what the experiment ran.
+
+    Args:
+        ref: Proposal path or stem.
+        arm: Treatment arm label (the verdict's ``selected_arm``). ``None``
+            picks the only treatment arm.
+        proposals_dir: Override ``configs/experiments/proposals``.
+        specs: ModelSpec registry override (default ``load_model_specs()``).
+
+    Returns:
+        ``(arm label, patch)``.
+
+    Raises:
+        FileNotFoundError: Proposal missing.
+        KeyError: Unknown base or swapped-in ModelSpec.
+        ValueError: Unknown or ambiguous arm, a lever outside ``model.``, or
+            a patch that does not resolve to the arm's model (e.g. an
+            unregistered inline base model).
+    """
+    from fplt.loop.ideas import load_proposal_spec
+    from fplt.loop.proposal_run import resolve_proposal_path
+    from fplt.loop.proposal_submit import resolve_proposal_arms
+    from fplt.models.pipeline_spec import resolve_pipeline_model
+
+    loaded = specs if specs is not None else load_model_specs()
+    path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
+    control, treatments = resolve_proposal_arms(load_proposal_spec(path), specs=loaded)
+    labels = [t.label for t in treatments]
+    if arm is None and len(treatments) != 1:
+        raise ValueError(
+            f"{len(treatments)} treatment arms; pass --arm (one of {labels})"
+        )
+    chosen = treatments[0] if arm is None else None
+    for treatment in treatments:
+        if treatment.label == arm:
+            chosen = treatment
+    if chosen is None:
+        raise ValueError(f"arm {arm!r} is not a treatment arm (one of {labels})")
+    patch: dict[str, Any] = {}
+    for lever, value in chosen.patch.items():
+        if not lever.startswith(_MODEL_PREFIX):
+            raise ValueError(f"lever {lever!r} is outside the model; mint it by hand")
+        key = lever.removeprefix(_MODEL_PREFIX)
+        slot_swap = key.startswith("components.") and key.count(".") == 1
+        if slot_swap and isinstance(value, str):
+            value = loaded[value].model_dump(mode="json")
+        patch[key] = value
+    spec_patch = SpecPatch(base=control.pipeline.model_name, patch=patch)
+    expected = spec_hash(resolve_pipeline_model(chosen.pipeline, specs=loaded))
+    if spec_hash(materialise_patch(spec_patch, loaded)) != expected:
+        raise ValueError(f"arm {chosen.label!r} does not map onto a ModelSpec patch")
+    return chosen.label, spec_patch
+
+
+def _registered_as(patch: SpecPatch, specs: dict[str, ModelSpec]) -> str | None:
+    """Return the locked spec name that already hashes like ``patch``."""
+    digest = spec_hash(materialise_patch(patch, specs))
+    by_hash = {h: name for name, h in sorted(load_registry_lock().items())}
+    return by_hash.get(digest)
+
+
 def plan_keep_mint(
     spec_ref: str,
     experiment_id: str,
     overall: str | None,
     *,
+    arm: str | None = None,
     evals_dir: Path | None = None,
+    proposals_dir: Path | None = None,
 ) -> KeepMintPlan | str:
     """Decide whether a finished experiment gets a challenger mint PR.
 
     Args:
-        spec_ref: Spec stem or path the experiment ran.
+        spec_ref: Spec stem or path the experiment ran (EvalSpec or proposal).
         experiment_id: Experiment id the PR cites.
         overall: Verdict label (``keep`` / ``revert`` / ...), ``None`` if absent.
+        arm: Winning proposal arm label (verdict ``selected_arm``); ignored
+            for an EvalSpec, whose treatment is the arm.
         evals_dir: Override ``configs/evals`` for a stem.
+        proposals_dir: Override ``configs/experiments/proposals`` for a stem.
 
     Returns:
         A ``KeepMintPlan``, or the reason no PR is opened: the verdict is not
-        ``keep``, the spec is not an EvalSpec (proposal arms are pipeline
-        patches; mint those by hand), or the treatment is already registered.
+        ``keep``, the spec is neither an EvalSpec nor a proposal, the
+        proposal arm does not map onto a ModelSpec patch, or the arm is
+        already registered.
     """
+    from fplt.loop.proposal_run import is_proposal_ref
     from fplt.store.experiment_submit import load_eval_ref
 
     if overall != "keep":
         return f"verdict is {overall or 'missing'}, not keep"
+    if is_proposal_ref(spec_ref, proposals_dir=proposals_dir):
+        specs = load_model_specs()
+        try:
+            label, proposal_patch = proposal_arm_patch(
+                spec_ref, arm, proposals_dir=proposals_dir, specs=specs
+            )
+        except (KeyError, ValueError) as exc:
+            return f"proposal arm cannot be minted: {exc}"
+        registered = _registered_as(proposal_patch, specs)
+        if registered is not None:
+            return f"arm {label} is already registered as {registered}"
+        return KeepMintPlan(
+            experiment_id=experiment_id,
+            eval_name=spec_ref,
+            arm=label,
+            base=proposal_patch.base,
+            name=minted_challenger_name(proposal_patch),
+            proposal=True,
+        )
     try:
         spec = load_eval_ref(spec_ref, evals_dir=evals_dir)
     except (FileNotFoundError, ValueError, KeyError, yaml.YAMLError):
-        return f"{spec_ref} is not an EvalSpec; mint proposal arms by hand"
+        return f"{spec_ref} is neither an EvalSpec nor a proposal"
     patch = spec.patched_arms.get(spec.treatment)
     if patch is None:
         return f"treatment {spec.treatment} is already a registered ModelSpec"
@@ -104,8 +223,8 @@ def keep_mint_pr_body(plan: KeepMintPlan) -> str:
         f"Experiment `{plan.experiment_id}` (`{plan.eval_name}`) returned "
         f"**keep** for its treatment `{plan.arm}`, a patched arm of "
         f"`{plan.base}`. This PR mints it as the registered ModelSpec "
-        f"`{plan.name}` with `fplt spec mint {plan.eval_name} --name "
-        f"{plan.name}`: one new `configs/models/{plan.name}.yaml` (an "
+        f"`{plan.name}` with `{plan.mint_command}`: one new "
+        f"`configs/models/{plan.name}.yaml` (an "
         "`extends` fork) and one new `registry.lock.yaml` line. Existing "
         "lock entries are unchanged.\n\n"
         f"It does **not** touch `{PRODUCTION_RELPATH}`. To run the winner as "
@@ -130,4 +249,5 @@ __all__ = [
     "keep_mint_pr_title",
     "minted_challenger_name",
     "plan_keep_mint",
+    "proposal_arm_patch",
 ]
