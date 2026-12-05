@@ -21,7 +21,9 @@ from fplt.backtest.eval_set import _yaml_openfpl_model_dir_set
 from fplt.models.direct.lgbm import LGBMDirectPredictor
 from fplt.models.spec import ModelSpec, get_model
 from fplt.settings import get_settings
+from fplt.types import GWKey
 from scripts.eval_board import build_parser, main
+from tests.builders import nominal_window
 
 
 def test_default_models_are_the_core_set() -> None:
@@ -433,6 +435,9 @@ def test_run_openfpl_walks_forward(
         def __init__(self, root: Path) -> None:
             self.root = root
 
+        def window(self, season: str, from_gw: int, to_gw: int) -> list[GWKey]:
+            return nominal_window(season, from_gw, to_gw)
+
         def deadline(self, key: object) -> object:
             del key
             from datetime import UTC, datetime
@@ -487,6 +492,9 @@ def test_run_openfpl_warns_on_empty_dir(
     class _FakeStore:
         def __init__(self, root: Path) -> None:
             self.root = root
+
+        def window(self, season: str, from_gw: int, to_gw: int) -> list[GWKey]:
+            return nominal_window(season, from_gw, to_gw)
 
         def deadline(self, key: object) -> object:
             del key

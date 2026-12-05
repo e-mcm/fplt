@@ -33,6 +33,7 @@ from fplt.schemas.simulated_season import (
     SimulatedSeasonPathSchema,
     TruthRateSchema,
 )
+from tests.builders import nominal_window
 
 
 def test_path_seed_is_stable_and_varies_by_path() -> None:
@@ -754,7 +755,10 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
             return_value=_state(),
         ),
         patch("fplt.backtest.simulated_season.DataStore", return_value=_Store()),
-        patch("fplt.backtest.simulated_season.PITData") as pit_cls,
+        patch(
+            "fplt.backtest.simulated_season.PITData",
+            **{"return_value.window.side_effect": nominal_window},
+        ) as pit_cls,
         patch(
             "fplt.backtest.simulated_season.candidates_as_of",
             return_value=pool,
@@ -855,7 +859,10 @@ def test_run_chip_arm_sim_season_forwards_force_play(tmp_path) -> None:
             return_value=_state(),
         ),
         patch("fplt.backtest.simulated_season.DataStore", return_value=_Store()),
-        patch("fplt.backtest.simulated_season.PITData") as pit_cls,
+        patch(
+            "fplt.backtest.simulated_season.PITData",
+            **{"return_value.window.side_effect": nominal_window},
+        ) as pit_cls,
         patch(
             "fplt.backtest.simulated_season.candidates_as_of",
             return_value=pl.DataFrame(
@@ -919,7 +926,10 @@ def test_run_chip_arm_sim_season_rejects_empty_actuals(tmp_path) -> None:
             return_value=_state(),
         ),
         patch("fplt.backtest.simulated_season.DataStore"),
-        patch("fplt.backtest.simulated_season.PITData") as pit_cls,
+        patch(
+            "fplt.backtest.simulated_season.PITData",
+            **{"return_value.window.side_effect": nominal_window},
+        ) as pit_cls,
         patch(
             "fplt.backtest.simulated_season.candidates_as_of",
             return_value=pl.DataFrame(

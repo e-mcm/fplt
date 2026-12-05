@@ -92,6 +92,7 @@ def walk_forward(
     Returns:
         A ``LedgerSchema`` frame. ``actual_pts`` and ``actual_minutes`` are null.
     """
+    as_ofs = pit.staged(as_ofs)
     logger.info(
         "walk_forward model=%s as_ofs=%s steps=%s run_kind=%s",
         model.spec.name,

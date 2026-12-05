@@ -158,7 +158,7 @@ def run_component_eval(
 
     store = DataStore(data_dir)
     pit = PITData(store)
-    as_ofs = [GWKey(season, gw) for gw in range(from_gw, to_gw + 1)]
+    as_ofs = pit.window(season, from_gw, to_gw)
     rows: list[dict[str, object]] = []
     per_match_rows: list[dict[str, object]] = []
     if score_spec_list:

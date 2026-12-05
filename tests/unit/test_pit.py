@@ -2,13 +2,14 @@
 
 import gzip
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from fplt.data.pit import PITData
+from fplt.data.pit import PITData, gameweek_window, staged_as_ofs
 from fplt.data.raw import ingest_raw
 from fplt.data.staging import stage_bootstrap
 from fplt.data.store import DataStore
@@ -182,3 +183,38 @@ def test_rewind_moves_the_cutoff_back_and_keeps_the_season_window(
     assert windowed.rewind(GWKey("2024-25", 1)).table("players").collect().is_empty()
     with pytest.raises(ValueError, match="cannot rewind"):
         pit.view(GWKey("2024-25", 1)).rewind(GWKey("2024-25", 2))
+
+
+def test_window_skips_blank_gameweeks_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: a GW with no staged row (2022-23 GW7) must not crash a window."""
+    pit = PITData(build_league(DataStore(tmp_path)))
+    with caplog.at_level(logging.WARNING, logger="fplt.data.pit"):
+        keys = pit.window("2024-25", 1, 4)
+    assert keys == [GWKey("2024-25", 1), GWKey("2024-25", 2)]
+    assert "skipping 2 deadline(s) with no staged gameweek" in caplog.text
+    assert "2024-25 gw3, 2024-25 gw4" in caplog.text
+
+
+def test_window_expands_seasons_in_order(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    with pytest.raises(KeyError, match="2030-31"):
+        gameweek_window(store, ["2024-25", "2030-31"], 2, 2)
+    assert gameweek_window(store, "2024-25", 1, 2) == [
+        GWKey("2024-25", 1),
+        GWKey("2024-25", 2),
+    ]
+
+
+def test_staged_keeps_order_and_is_silent_when_all_staged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    keys = [GWKey("2024-25", 2), GWKey("2024-25", 1)]
+    with caplog.at_level(logging.WARNING, logger="fplt.data.pit"):
+        assert pit.staged(keys) == keys
+    assert caplog.text == ""
+    assert staged_as_ofs(store, []) == []
+    assert pit.window("2024-25", 3, 2) == []

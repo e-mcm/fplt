@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from fplt.optimise.attainable import (
     ORACLE_MODEL_ID,
@@ -180,3 +181,26 @@ def _gw(*, model_id: str, chip: str | None) -> pl.DataFrame:
             }
         )
     return pl.DataFrame(rows)
+
+
+def test_market_frame_skips_blank_gameweeks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: a GW with no staged deadline is skipped, not a crash."""
+    from fplt.data.store import DataStore
+    from fplt.optimise import regret_board
+    from tests.builders import build_league
+
+    store = build_league(DataStore(tmp_path))
+    seen: list[int] = []
+
+    def fake_candidates(view: object) -> pl.DataFrame:
+        seen.append(view.as_of.gw)  # type: ignore[attr-defined]
+        return pl.DataFrame({"player_key": [100]})
+
+    monkeypatch.setattr(regret_board, "candidates_as_of", fake_candidates)
+    monkeypatch.setattr(regret_board, "actuals_from_staged", lambda *_a: pl.DataFrame())
+    frame = regret_board._market_frame(store, "2024-25", 1, 3)
+    assert seen == [1, 2]
+    assert frame["gw"].to_list() == [1, 2]
+    assert frame["actual_pts"].null_count() == 2

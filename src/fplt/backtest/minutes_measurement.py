@@ -97,7 +97,7 @@ def run_minutes_measurement(
     spec = specs[minutes_model]
     store = DataStore(data_dir)
     pit = PITData(store)
-    as_ofs = [GWKey(season, gw) for gw in range(from_gw, to_gw + 1)]
+    as_ofs = pit.window(season, from_gw, to_gw)
     detail = _collect_detail(
         pit,
         store,

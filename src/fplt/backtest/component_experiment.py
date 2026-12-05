@@ -47,7 +47,7 @@ from fplt.backtest.metrics import event_score_rows
 from fplt.backtest.minutes_measurement import brier_score, log_score
 from fplt.backtest.produce_ledger import uv_lock_sha256
 from fplt.data.outcomes import build_player_fixture_outcomes
-from fplt.data.pit import PITData, PITView
+from fplt.data.pit import PITData, PITView, staged_as_ofs
 from fplt.data.pit_digest import pit_inputs_digest
 from fplt.data.store import DataStore
 from fplt.models.code_fingerprint import component_code_fingerprint
@@ -122,7 +122,11 @@ class ParsedWindow:
             raise ValueError("ParsedWindow needs at least one season")
 
     def as_ofs(self) -> list[GWKey]:
-        """Return ``GWKey`` deadlines season by season, ``from_gw``…``to_gw``."""
+        """Return nominal ``GWKey`` deadlines season by season, ``from_gw``…``to_gw``.
+
+        Blank gameweeks are *not* dropped (no store here); pass the result
+        through ``fplt.data.pit.staged_as_ofs`` before reading views.
+        """
         return [
             GWKey(season, gw)
             for season in self.seasons
@@ -525,7 +529,7 @@ def run_component_experiment(
             )
         )
 
-    as_ofs = _staged_as_ofs(store, parsed.as_ofs())
+    as_ofs = staged_as_ofs(store, parsed.as_ofs())
     with timing_session() as session:
         with timed_phase("exp_component"):
             for as_of in as_ofs:
@@ -1573,31 +1577,6 @@ def _forecast_score_rows(
         outcomes=outcomes,
         meta=meta,
     )
-
-
-def _staged_as_ofs(store: DataStore, as_ofs: list[GWKey]) -> list[GWKey]:
-    """Drop deadlines with no staged ``gameweeks`` row (they have no cutoff).
-
-    A whole gameweek can vanish from history: every 2022-23 GW7 fixture was
-    postponed (rescheduled into later events), so vaastav has no GW7. A
-    window spanning it must skip that deadline, not crash in ``pit.view``.
-    """
-    staged = {
-        (str(season), int(gw))
-        for season, gw in store.read("gameweeks")
-        .select("season", "gw")
-        .unique()
-        .iter_rows()
-    }
-    kept = [a for a in as_ofs if (a.season, a.gw) in staged]
-    missing = [f"{a.season} gw{a.gw}" for a in as_ofs if (a.season, a.gw) not in staged]
-    if missing:
-        logger.warning(
-            "skipping %d deadline(s) with no staged gameweek: %s",
-            len(missing),
-            ", ".join(missing),
-        )
-    return kept
 
 
 def _deadline_utc(store: DataStore, as_of: GWKey) -> datetime:

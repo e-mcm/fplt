@@ -165,7 +165,7 @@ def simulate_arm_gw_nets(
     actuals = actual_rows_from_ledger(ledger, spec.model_id, season)
     if predictions.is_empty() or actuals.is_empty():
         return gw_net_points(pl.DataFrame())
-    gameweeks = list(range(from_gw, to_gw + 1))
+    gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
     pit = PITData(store)
     pools = [
         candidates_as_of(pit.view(GWKey(season, gw))).with_columns(

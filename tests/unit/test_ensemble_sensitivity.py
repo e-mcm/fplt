@@ -382,3 +382,32 @@ def test_cli_ensemble_sensitivity_help() -> None:
     with pytest.raises(SystemExit) as exc:
         main(["ensemble-sensitivity", "--help"])
     assert exc.value.code == 0
+
+
+def test_from_data_dir_skips_blank_gameweeks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the GW list drops deadlines with no staged gameweek."""
+    from fplt.data.store import DataStore
+    from fplt.optimise import ensemble_sensitivity as mod
+    from tests.builders import build_league
+
+    build_league(DataStore(tmp_path))
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        mod, "candidates_as_of", lambda _v: pl.DataFrame({"player_key": [1]})
+    )
+    monkeypatch.setattr(mod, "read_predictions", lambda _d: pl.DataFrame())
+    monkeypatch.setattr(mod, "prediction_rows_from_ledger", lambda *_a: pl.DataFrame())
+
+    def fake_run(pools: pl.DataFrame, *_a: object, **kw: object) -> str:
+        captured["gws"] = kw["gameweeks"]
+        captured["pool_gws"] = pools["gw"].to_list()
+        return "report"
+
+    monkeypatch.setattr(mod, "run_ensemble_sensitivity", fake_run)
+    out = mod.run_ensemble_sensitivity_from_data_dir(
+        tmp_path, season="2024-25", from_gw=1, to_gw=3, horizon=1
+    )
+    assert out == "report"
+    assert captured == {"gws": [1, 2], "pool_gws": [1, 2]}

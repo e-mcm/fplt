@@ -101,7 +101,7 @@ def run_other_points_measurement(
         )
     store = DataStore(data_dir)
     pit = PITData(store)
-    as_ofs = [GWKey(season, gw) for gw in range(from_gw, to_gw + 1)]
+    as_ofs = pit.window(season, from_gw, to_gw)
     detail = _collect_detail(pit, store, as_ofs, spec)
     captain = captain_regret_by_gw(detail)
     summary = summarise_other_points_detail(detail, captain, model_name=spec.name)
