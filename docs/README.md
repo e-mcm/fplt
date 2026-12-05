@@ -16,6 +16,7 @@ Authoritative architecture is **[`design.md`](design.md)**. Everything else here
 | [`eval-protocol.md`](eval-protocol.md) | Eval / agents | Windows, interim written keep, reference board, HiGHS; `claim: squad_points` decisions gate |
 | [`benchmark-archives.md`](benchmark-archives.md) | Eval / agents | `benchmark_projections` table (ep_next / OpenFPL / FPL Review) |
 | [`openfpl.md`](openfpl.md) | Ops / agents | OpenFPL subprocess setup and season floor |
+| [`model-landscape.md`](model-landscape.md) | Humans + agents | How the layered model, LightGBM, OpenFPL, tabular foundation models and deep learning differ and connect |
 | [`fpl_review.md`](fpl_review.md) | Ops | Manual FPL Review CSV ingest (no scrape) |
 
 ## Measurement CLI companions
