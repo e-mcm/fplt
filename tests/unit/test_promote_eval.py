@@ -45,6 +45,7 @@ from fplt.backtest.eval_spec import (
 )
 from fplt.backtest.promote_eval import (
     PreflightResult,
+    _execute_promote_eval_body,
     _format_interval_lines,
     _is_production_arm,
     _n_sims,
@@ -3067,3 +3068,36 @@ def test_execute_ab_runner_retired(tmp_path: Path) -> None:
     spec = load_eval_spec("example_config_dc_v1_vs_v2")
     with pytest.raises(RuntimeError, match="retired"):
         execute_promote_eval(spec, data_dir=tmp_path, dry_run=False)
+
+
+def test_execute_body_rejects_non_equivalence_after_preflight(
+    tmp_path: Path,
+) -> None:
+    """Defensive body guard: A/B kinds raise even if preflight was clean."""
+    from fplt.models.spec import load_model_specs
+
+    spec = load_eval_spec("example_config_dc_v1_vs_v2")
+    plan = plan_promote_eval(spec, dry_run=False, to_gw=1)
+    specs = load_model_specs()
+    out = tmp_path / "out"
+    out.mkdir()
+    clean = PreflightResult(
+        ok=True,
+        control_spec=specs[spec.control],
+        treatment_spec=specs[spec.treatment],
+    )
+    with patch(
+        "fplt.backtest.promote_eval.preflight_promote_eval",
+        return_value=clean,
+    ):
+        with pytest.raises(RuntimeError, match="retired"):
+            _execute_promote_eval_body(
+                spec,
+                plan,
+                data_dir=tmp_path,
+                output_dir=out,
+                tier=None,
+                allow_dirty=False,
+                models_dir=None,
+                argv=None,
+            )

@@ -339,6 +339,48 @@ def test_refactor_preflight_rejects_lock_diff(tmp_path: Path) -> None:
     assert any("lockfile differs" in item for item in result.failures)
 
 
+def test_execute_equivalence_s0_skips_produce(tmp_path: Path) -> None:
+    """S0 smoke: preflight only; worktree produce is skipped (#463)."""
+    payload = _env_payload()
+    _write_eval(tmp_path, "env_demo", payload)
+    spec = load_eval_spec("env_demo", directory=tmp_path)
+    out = tmp_path / "out"
+    with (
+        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
+        patch(
+            "fplt.backtest.eval_spec.resolve_git_sha",
+            side_effect=["aaa", "bbb"],
+        ),
+        patch(
+            "fplt.backtest.eval_spec._git_show_file",
+            side_effect=[
+                '[[package]]\nname = "polars"\nversion = "1.0.0"\n',
+                '[[package]]\nname = "polars"\nversion = "2.0.0"\n',
+            ],
+        ),
+        patch("fplt.backtest.promote_eval.add_worktree") as add_wt,
+        patch("fplt.backtest.promote_eval.produce_ledger_in_worktree") as produce,
+    ):
+        result = execute_promote_eval(
+            spec,
+            data_dir=tmp_path,
+            dry_run=False,
+            tier="S0",
+            output_dir=out,
+            argv=["promote-eval", "--execute", "--tier", "S0"],
+        )
+    add_wt.assert_not_called()
+    produce.assert_not_called()
+    assert result.verdict == "inconclusive"
+    assert result.exit_code == 0
+    assert "S0 smoke" in result.recommendation
+    assert (
+        (out / "recommendation.md").read_text(encoding="utf-8").startswith("S0 smoke")
+    )
+    assert (out / "audit.json").is_file()
+    assert (out / "summary.json").is_file()
+
+
 def test_execute_equivalence_keep(tmp_path: Path) -> None:
     payload = _env_payload()
     _write_eval(tmp_path, "env_demo", payload)
