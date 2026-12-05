@@ -73,6 +73,14 @@ def register_exp_validate_parser(
         action="store_true",
         help="Skip the gap_ids rule when no brief is available (CI scaffolding)",
     )
+    validate.add_argument(
+        "--open-proposals",
+        type=Path,
+        help=(
+            "Folder of proposal YAMLs from open proposal PR branches; a proposal "
+            "repeating one fails duplicate_content (missing folder = none)"
+        ),
+    )
 
 
 def run_exp_validate_cli(args: argparse.Namespace) -> None:
@@ -94,6 +102,10 @@ def run_exp_validate_cli(args: argparse.Namespace) -> None:
             print("no proposal specs under configs/experiments/proposals/; ok")
             return
 
+    open_dir: Path | None = args.open_proposals
+    open_proposals: list[Path] = []
+    if open_dir is not None and open_dir.is_dir():
+        open_proposals = sorted(open_dir.rglob("*.yaml"))
     failed = 0
     # B4: loop.max_proposals per gameweek, counted over each spec's folder.
     caps: dict[Path, list[ValidationIssue]] = {}
@@ -115,6 +127,7 @@ def run_exp_validate_cli(args: argparse.Namespace) -> None:
                     else None
                 ),
                 require_brief=not bool(args.allow_missing_brief),
+                open_proposals=open_proposals,
             )
         except (FileNotFoundError, ValueError) as exc:
             print(f"{spec_path}: ERROR {exc}", file=sys.stderr)

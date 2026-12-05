@@ -3,7 +3,8 @@ name: experiment-proposer
 # Model review B4: the scheduled proposer agent. It runs a coding agent on the
 # latest post-GW brief and context pack, following
 # docs/agents/experiment-proposer.md, to write config-only proposal specs.
-# This job, not the agent, then validates them and opens one PR for a human.
+# This job, not the agent, then validates them (including the content de-dup
+# against the register and open proposal PRs) and opens one PR for a human.
 # Gate, target and prompt live in fplt.loop.proposer (`fplt loop proposer`).
 #
 # The agent needs the ANTHROPIC_API_KEY repo secret. Without it the job logs
@@ -130,6 +131,27 @@ jobs:
             echo "::notice title=experiment-proposer skipped::branch ${branch} already exists"
             exit 0
           fi
+          # Content de-dup (B4): copy every open PR's proposal files to
+          # $FPLT_DATA_DIR/open-proposals/<pr>/ so `fplt exp validate
+          # --open-proposals` (agent and final check) rejects a repeated idea.
+          open_dir="$FPLT_DATA_DIR/open-proposals"
+          mkdir -p "$open_dir"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+            --jq '.[].number' > "$RUNNER_TEMP/open_prs.txt"
+          while read -r pr; do
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr}/files?per_page=100" \
+              --jq '.[] | select(.status != "removed") | .filename | select(test("^configs/experiments/proposals/[^_/][^/]*[.]yaml$"))' \
+              > "$RUNNER_TEMP/pr_files.txt"
+            while IFS= read -r path; do
+              mkdir -p "$open_dir/$pr"
+              out="$open_dir/$pr/$(basename "$path")"
+              if ! gh api -H "Accept: application/vnd.github.raw" \
+                "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=refs/pull/${pr}/head" > "$out"; then
+                rm -f "$out"
+                echo "::warning::could not read ${path} from PR #${pr}; not de-duplicated against it"
+              fi
+            done < "$RUNNER_TEMP/pr_files.txt"
+          done < "$RUNNER_TEMP/open_prs.txt"
           echo "branch=${branch}" >> "$GITHUB_OUTPUT"
 
       # The agent gets the prompt and file tools plus `uv run fplt ...` only:
@@ -169,7 +191,7 @@ jobs:
             echo "::error::the agent changed files outside configs/experiments/: ${outside}"
             exit 1
           fi
-          uv run fplt exp validate --allow-missing-brief
+          uv run fplt exp validate --allow-missing-brief --open-proposals "$FPLT_DATA_DIR/open-proposals"
           title="$(sed -n 's/^target=//p' "$RUNNER_TEMP/plan.out") experiment proposals"
           base_sha="$(git rev-parse HEAD)"
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
