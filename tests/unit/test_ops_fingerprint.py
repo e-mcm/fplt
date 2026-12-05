@@ -400,8 +400,45 @@ def test_push_fp_index_noop_paths(
     class _R:
         pass
 
+    monkeypatch.setattr("fplt.data.remote.lsf", lambda *a, **k: [])
     push_fp_index(tmp_path, "e" * 64, remote=_R())  # type: ignore[arg-type]
     assert pushed == ["runs/by_fp"]
+
+
+def test_push_fp_index_retry_keeps_first_remote_entry(tmp_path: Path) -> None:
+    """Regression: a retried T-90m slate failed the tick on its by_fp push.
+
+    The first tick pushed ``fp=<fp>.json`` then failed later (plan/write). The
+    retry re-ran the same predict fp with a new run id; the immutable push of
+    the new entry failed with "immutable file modified". The first remote
+    entry must win, and other local entries must not be re-pushed.
+    """
+    from fplt.automation.ops_data import push_fp_index
+    from fplt.data.remote import Remote
+    from fplt.store.fingerprint import FpIndexEntry, by_fp_path
+
+    remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
+    first, retry = tmp_path / "tick1", tmp_path / "tick2"
+    fp, other = "a" * 64, "b" * 64
+    write_fp_index(first, fp, "r_first")
+    push_fp_index(first, fp, remote=remote)
+    remote_entry = tmp_path / "bucket" / "runs" / "by_fp" / f"fp={fp}.json"
+    assert FpIndexEntry.model_validate_json(remote_entry.read_text()).run_id == (
+        "r_first"
+    )
+
+    write_fp_index(retry, fp, "r_retry")
+    write_fp_index(retry, other, "r_other")
+    push_fp_index(retry, fp, remote=remote)  # must not raise
+    assert FpIndexEntry.model_validate_json(remote_entry.read_text()).run_id == (
+        "r_first"
+    )
+    assert not (remote_entry.parent / f"fp={other}.json").exists()
+    assert by_fp_path(retry, fp).is_file()
+
+    push_fp_index(retry, other, remote=remote)
+    pushed = remote_entry.parent / f"fp={other}.json"
+    assert FpIndexEntry.model_validate_json(pushed.read_text()).run_id == "r_other"
 
 
 def test_freshness_notify_and_naive_created(
