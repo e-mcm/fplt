@@ -296,8 +296,8 @@ def test_stored_component_depth_matches_live_parts(tmp_path) -> None:
         "opponent_team_key",
         "team_eg",
         "opp_eg",
-        "goal_weight",
-        "assist_weight",
+        "goal_share",
+        "assist_share",
         "xmins",
     ]
     assert (
@@ -406,3 +406,159 @@ def _league_with_double_and_blank(root: DataStore) -> DataStore:
         ),
     )
     return root
+
+
+def test_stored_depth_projects_xmins_like_live_parts(tmp_path) -> None:
+    """Regression: report xMins ignored the simulated P(play) / P(60).
+
+    With the stored minutes PMF and the run's predictions, the stored and
+    live paths must both rescale the PMF to the final probabilities.
+    """
+    from fplt.models.predictions import empty_predictions
+    from fplt.models.spec import load_model_specs
+    from fplt.optimise.component_tables import (
+        depth_rows_from_component_tables,
+        load_run_component_tables,
+    )
+    from fplt.optimise.explain import build_player_depth
+    from fplt.scoring.rules import Rules
+
+    store = build_league(DataStore(tmp_path))
+    view = PITData(store).view(GWKey(_SEASON, 2))
+    parts = _parts(home=2, away=1)
+    as_of = GWKey(_SEASON, 2)
+    spec = load_model_specs()["rolling_mean_v1"]
+
+    def _builder(run_id: str):
+        return build_run_component_tables(
+            view,
+            parts=parts,
+            horizon=[as_of],
+            run_id=run_id,
+            as_of=as_of,
+            deadline_utc=store.deadline(as_of),
+        )
+
+    write_predict_run(
+        tmp_path,
+        spec=spec,
+        as_of=as_of,
+        deadline_utc=store.deadline(as_of),
+        horizon=1,
+        frame=empty_predictions(),
+        purpose="depth-projection",
+        components_for_run_id=_builder,
+    )
+    tables = load_run_component_tables(
+        tmp_path, model_name=spec.name, season=_SEASON, gameweek=2
+    )
+    assert tables is not None
+    assert tables.minutes_pmf is not None
+    fixture_id = int(
+        tables.minutes.filter(pl.col("player_key") == 200)["fixture_id"][0]
+    )
+    preds = pl.DataFrame(
+        {
+            "player_key": [200],
+            "fixture_id": [fixture_id],
+            "position": ["FWD"],
+            "target_gw": [2],
+            "xpts": [4.0],
+            "p_played": [0.5],
+            "p_60": [0.4],
+            "p_goal": [0.3],
+            "p_assist": [0.1],
+            "p_cs": [0.2],
+            "p_haul": [0.1],
+        }
+    )
+    stored = depth_rows_from_component_tables(
+        minutes=tables.minutes,
+        scoreline=tables.scoreline,
+        involvement=tables.involvement,
+        player_keys=[200],
+        target_gw=2,
+        minutes_pmf=tables.minutes_pmf,
+        predictions=preds,
+    )
+    live = build_player_depth(
+        view,
+        player_key=200,
+        target_gw=2,
+        predictions=preds,
+        rules=Rules.for_season(_SEASON),
+        parts=parts,
+    ).depth
+    # All-90 PMF: the cameo mass borrows the 15-minute fallback shape.
+    expected = 0.1 * 15 + 0.4 * 90
+    assert float(stored["xmins"][0]) == pytest.approx(expected)
+    assert float(live["xmins"][0]) == pytest.approx(expected)
+    without = depth_rows_from_component_tables(
+        minutes=tables.minutes,
+        scoreline=tables.scoreline,
+        involvement=tables.involvement,
+        player_keys=[200],
+        target_gw=2,
+    )
+    assert float(without["xmins"][0]) == pytest.approx(90.0)
+    # Runs written before #523 have no minutes_pmf table: load still works.
+    run_id = str(tables.minutes["run_id"][0])
+    (run_dir(tmp_path, run_id) / "predictions/components/minutes_pmf.parquet").unlink()
+    older = load_run_component_tables(
+        tmp_path, model_name=spec.name, season=_SEASON, gameweek=2
+    )
+    assert older is not None
+    assert older.minutes_pmf is None
+
+
+def _stored_minutes(xmins: list[float]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "player_key": [1, 2][: len(xmins)],
+            "fixture_id": [10, 10][: len(xmins)],
+            "xmins": xmins,
+        }
+    )
+
+
+def _pmf_rows(rows: list[tuple[int, int, float]], gw: int = 2) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "player_key": [r[0] for r in rows],
+            "fixture_id": [10] * len(rows),
+            "target_gw": [gw] * len(rows),
+            "minutes_bin": [r[1] for r in rows],
+            "probability": [r[2] for r in rows],
+        }
+    )
+
+
+def test_stored_xmins_fallbacks_and_coalesce() -> None:
+    """Old runs, off-grid bins and rows without a PMF keep the stored xMins."""
+    from fplt.optimise.component_tables import _stored_xmins
+
+    mins = _stored_minutes([62.3, 40.0])
+    final = pl.DataFrame(
+        {
+            "player_key": [1, 2],
+            "fixture_id": [10, 10],
+            "p_played": [1.0, 1.0],
+            "p_60": [1.0, 1.0],
+        }
+    )
+    keep = mins.to_dicts()
+    assert _stored_xmins(mins, None, target_gw=2, final=final).to_dicts() == keep
+    assert (
+        _stored_xmins(
+            mins, _pmf_rows([(1, 90, 1.0)]), target_gw=2, final=None
+        ).to_dicts()
+        == keep
+    )
+    other_gw = _pmf_rows([(1, 90, 1.0)], gw=3)
+    assert _stored_xmins(mins, other_gw, target_gw=2, final=final).to_dicts() == keep
+    off_grid = _pmf_rows([(1, 88, 1.0)])
+    assert _stored_xmins(mins, off_grid, target_gw=2, final=final).to_dicts() == keep
+    # Player 1 has a PMF (60/30 split) and is projected; player 2 has none.
+    pmf = _pmf_rows([(1, 30, 0.5), (1, 75, 0.5)])
+    out = _stored_xmins(mins, pmf, target_gw=2, final=final).sort("player_key")
+    assert out["xmins"].to_list() == pytest.approx([75.0, 40.0])

@@ -632,6 +632,7 @@ def run_explain(
                 if vs_player_key is not None
                 else [player_key]
             ),
+            predictions=preds,
         )
         parts = None
         if stored_depth is None:
@@ -847,6 +848,109 @@ def minutes_summary_from_pmf(dist: MinutesDist) -> pl.DataFrame:
     )
 
 
+def final_minutes_probs(
+    predictions: pl.DataFrame | None, target_gw: int
+) -> pl.DataFrame | None:
+    """Pick the simulated ``p_played`` / ``p_60`` per player–fixture.
+
+    Args:
+        predictions: ``PredictionSchema``-shaped rows, or ``None``.
+        target_gw: Gameweek to keep.
+
+    Returns:
+        ``player_key``, ``fixture_id``, ``p_played``, ``p_60`` with nulls
+        dropped, or ``None`` when nothing usable is present.
+    """
+    wanted = {"player_key", "fixture_id", "target_gw", "p_played", "p_60"}
+    if predictions is None or not wanted <= set(predictions.columns):
+        return None
+    final = (
+        predictions.filter(pl.col("target_gw") == target_gw)
+        .select("player_key", "fixture_id", "p_played", "p_60")
+        .drop_nulls()
+        .unique(subset=["player_key", "fixture_id"], keep="first")
+    )
+    return None if final.is_empty() else final
+
+
+def projected_xmins(dist: MinutesDist, final: pl.DataFrame | None) -> pl.DataFrame:
+    """Expected minutes after rescaling the PMF to the simulated probabilities.
+
+    The simulator projects drawn minutes onto ~11 starters per team, so the
+    final ``p_played`` / ``p_60`` of a nailed starter sit well above the raw
+    component PMF's. Rescaling the ``0`` / ``1–59`` / ``60+`` masses to the
+    final probabilities (within-group shape kept, as ``rescale_minutes``)
+    makes xMins agree with the P(play) / P(60) the report shows. Rows
+    without a final prediction keep the component PMF.
+
+    Args:
+        dist: Component minutes PMF.
+        final: Output of ``final_minutes_probs`` or ``None``.
+
+    Returns:
+        ``player_key``, ``fixture_id``, ``xmins``.
+    """
+    from fplt.models.components.minutes.isotonic import (
+        played_and_long,
+        rescale_minutes,
+    )
+
+    if final is None or dist.pmf.shape[0] == 0:
+        return xmins_from_minutes_pmf(dist)
+    own_played, own_long = played_and_long(dist)
+    targets = dist.keys.select("player_key", "fixture_id").join(
+        final, on=["player_key", "fixture_id"], how="left", maintain_order="left"
+    )
+    played = targets["p_played"].fill_null(np.nan).to_numpy()
+    long = targets["p_60"].fill_null(np.nan).to_numpy()
+    played = np.where(np.isnan(played), own_played, played)
+    long = np.where(np.isnan(long), own_long, long)
+    return xmins_from_minutes_pmf(rescale_minutes(dist, played, long))
+
+
+def effective_shares(xmins: pl.DataFrame, weights: pl.DataFrame) -> pl.DataFrame:
+    """Turn squad-wide involvement weights into expected on-pitch shares.
+
+    The simulator picks each team goal's scorer in proportion to
+    ``goal_weight · minutes / 90`` among players on the pitch, but the raw
+    weights sum to 1 over the whole squad (fringe players included). The
+    share of team goals a player can expect is approximately
+    ``w · xmins / Σ_team w · xmins`` in that fixture. The small own-goal
+    bucket is ignored, so ``team_eg · goal_share`` slightly overstates
+    expected goals.
+
+    Args:
+        xmins: ``player_key``, ``fixture_id``, ``xmins``.
+        weights: ``player_key``, ``fixture_id``, ``team_key``,
+            ``goal_weight``, ``assist_weight``.
+
+    Returns:
+        ``player_key``, ``fixture_id``, ``goal_share``, ``assist_share``;
+        null shares when the team's total rate is zero.
+    """
+    team = ["fixture_id", "team_key"]
+    rated = weights.join(
+        xmins.select("player_key", "fixture_id", "xmins"),
+        on=["player_key", "fixture_id"],
+        how="inner",
+    ).with_columns(
+        (pl.col("goal_weight") * pl.col("xmins")).alias("_g"),
+        (pl.col("assist_weight") * pl.col("xmins")).alias("_a"),
+    )
+    return rated.select(
+        "player_key",
+        "fixture_id",
+        *(
+            pl.when(pl.col(rate).sum().over(team) > 0)
+            .then(pl.col(rate) / pl.col(rate).sum().over(team))
+            .otherwise(None)
+            .cast(pl.Float64)
+            .alias(name)
+            for rate, name in (("_g", "goal_share"), ("_a", "assist_share"))
+        ),
+    )
+
+
 def build_player_depth(
     view: PITView,
     *,
@@ -897,6 +1001,7 @@ def build_player_depth(
             target_gw=target_gw,
             parts=parts,
             season=season_label,
+            predictions=predictions,
         )
     return PlayerDepthExplain(depth=depth, board=board)
 
@@ -951,6 +1056,7 @@ def build_transfer_pair_depth(
             target_gw=target_gw,
             parts=parts,
             season=season_label,
+            predictions=predictions,
         )
         in_depth = _player_depth_rows(
             view,
@@ -958,6 +1064,7 @@ def build_transfer_pair_depth(
             target_gw=target_gw,
             parts=parts,
             season=season_label,
+            predictions=predictions,
         )
     return TransferPairDepth(
         player_out=player_out,
@@ -975,6 +1082,7 @@ def _depth_from_stored_components(
     season: str,
     gameweek: int,
     player_keys: Sequence[int],
+    predictions: pl.DataFrame | None = None,
 ) -> pl.DataFrame | None:
     """Load depth rows from a predict run's component tables when present."""
     from fplt.optimise.component_tables import (
@@ -993,6 +1101,8 @@ def _depth_from_stored_components(
         involvement=tables.involvement,
         player_keys=list(player_keys),
         target_gw=gameweek,
+        minutes_pmf=tables.minutes_pmf,
+        predictions=predictions,
     )
 
 
@@ -1003,6 +1113,7 @@ def load_plan_stored_depth(
     season: str,
     gameweek: int,
     player_keys: Sequence[int],
+    predictions: pl.DataFrame | None = None,
 ) -> pl.DataFrame | None:
     """Rebuild plan-report depth rows from stored predict-run components.
 
@@ -1015,6 +1126,8 @@ def load_plan_stored_depth(
         season: Season label.
         gameweek: Act-on gameweek.
         player_keys: Players to cover (kept and sold).
+        predictions: The run's prediction rows; xMins and shares then follow
+            the simulated P(play) / P(60).
 
     Returns:
         ``PlayerDepthSchema`` rows, or ``None`` when no usable stored tables.
@@ -1026,6 +1139,7 @@ def load_plan_stored_depth(
             season=season,
             gameweek=gameweek,
             player_keys=player_keys,
+            predictions=predictions,
         )
     except Exception as exc:  # noqa: BLE001 — depth is best-effort
         logger.warning("stored component depth failed for %s: %s", model_name, exc)
@@ -1067,9 +1181,11 @@ def format_player_depth(
         "### Player depth",
         "",
         (
-            "Fixture context from PIT; E[goals] / involvement / xMins from "
+            "Fixture context from PIT; E[goals] / shares / xMins from "
             "layered components when available (null for opaque models). "
-            "xMins = Σ bin·P(bin) from the minutes PMF."
+            "xMins = minutes-PMF mean rescaled to the simulated P(play) / "
+            "P(60). Goal / assist share = expected share of team goals / "
+            "assists (weight × xMins over the team in that fixture)."
         ),
         "",
         _format_depth_table(explain.depth, names),
@@ -1105,6 +1221,13 @@ def format_transfer_pair_depth(
         format_forecast_board(explain.board, names),
     ]
     return "\n".join(part.rstrip() for part in lines if part) + "\n"
+
+
+_DEPTH_COLUMNS_NOTE = (
+    "Goal / assist share = expected share of the team's goals / assists "
+    "(involvement weight × xMins over the team in that fixture). xMins = "
+    "minutes-PMF mean rescaled to the simulated P(play) / P(60)."
+)
 
 
 def _plan_why_markdown(
@@ -1155,6 +1278,8 @@ def _plan_why_markdown(
         "",
         f"Act-on week transfers and XI. Fixture labels from PIT; {source}",
         "",
+        _DEPTH_COLUMNS_NOTE,
+        "",
     ]
     for row in transfers:
         pair = build_transfer_pair_depth(
@@ -1182,6 +1307,7 @@ def _plan_why_markdown(
                 target_gw=gameweek,
                 parts=parts,
                 season=season,
+                predictions=predictions,
             )
         blocks.append("#### Starting XI depth")
         blocks.append("")
@@ -1216,8 +1342,13 @@ def _player_depth_rows(
     target_gw: int,
     parts: LayeredExplainParts | None,
     season: str,
+    predictions: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Build ``PlayerDepthSchema`` rows for the given players / gameweek."""
+    """Build ``PlayerDepthSchema`` rows for the given players / gameweek.
+
+    ``predictions`` supplies the simulated P(play) / P(60) that xMins and the
+    shares are made consistent with (see ``projected_xmins``).
+    """
     keys = [int(key) for key in player_keys]
     empty = _empty_player_depth()
     if not keys:
@@ -1236,8 +1367,8 @@ def _player_depth_rows(
                 "opponent_team_key": None,
                 "team_eg": None,
                 "opp_eg": None,
-                "goal_weight": None,
-                "assist_weight": None,
+                "goal_share": None,
+                "assist_share": None,
                 "xmins": None,
             }
             for key in keys
@@ -1266,8 +1397,8 @@ def _player_depth_rows(
             pl.lit(target_gw).cast(pl.Int64).alias("target_gw"),
             pl.lit(None).cast(pl.Float64).alias("team_eg"),
             pl.lit(None).cast(pl.Float64).alias("opp_eg"),
-            pl.lit(None).cast(pl.Float64).alias("goal_weight"),
-            pl.lit(None).cast(pl.Float64).alias("assist_weight"),
+            pl.lit(None).cast(pl.Float64).alias("goal_share"),
+            pl.lit(None).cast(pl.Float64).alias("assist_share"),
             pl.lit(None).cast(pl.Float64).alias("xmins"),
         )
         .select(list(PLAYER_DEPTH_COLUMNS))
@@ -1288,24 +1419,35 @@ def _player_depth_rows(
     # Minutes (soft squad) and involvement (team shares) normalise within a
     # fixture's squads, so predict over every player in the asked fixtures and
     # filter afterwards. Predicting the asked players alone made each player
-    # the whole team: goal_w / assist_w came out 1.0 and xMins inflated.
-    squads = universe.join(
+    # the whole team: shares came out 1.0 and xMins inflated.
+    squad_rows = universe.join(
         fixture_rows.select("fixture_id"), on="fixture_id", how="semi"
-    ).select("player_key", "fixture_id")
+    ).join(players, on=["season", "player_key"], how="inner")
+    squads = squad_rows.select("player_key", "fixture_id")
     try:
         score_dist = parts.score.predict(view, fixture_rows)
         eg = score_dist.expected_goals()
         minutes_dist = parts.minutes.predict(view, squads)
-        xmins = xmins_from_minutes_pmf(minutes_dist)
+        xmins = projected_xmins(
+            minutes_dist, final_minutes_probs(predictions, target_gw)
+        )
         weights = parts.involvement.predict(view, squads)
     except Exception as exc:  # noqa: BLE001 — depth is best-effort
         logger.warning("player depth components failed: %s", exc)
         return _checked_player_depth(base)
+    shares = effective_shares(
+        xmins,
+        weights.select("player_key", "fixture_id", "goal_weight", "assist_weight").join(
+            squad_rows.select("player_key", "fixture_id", "team_key"),
+            on=["player_key", "fixture_id"],
+            how="inner",
+        ),
+    )
 
     enriched = (
-        base.drop("team_eg", "opp_eg", "goal_weight", "assist_weight", "xmins")
+        base.drop("team_eg", "opp_eg", "goal_share", "assist_share", "xmins")
         .join(eg, on="fixture_id", how="left")
-        .join(weights, on=["player_key", "fixture_id"], how="left")
+        .join(shares, on=["player_key", "fixture_id"], how="left")
         .join(xmins, on=["player_key", "fixture_id"], how="left")
         .with_columns(
             pl.when(pl.col("is_home"))
@@ -1332,7 +1474,7 @@ def _format_depth_table(
         return "_No fixture rows_\n"
     lines = [
         "| Name | GW | Fix | H/A | Team | Opp | E[G] | Opp E[G] | "
-        "goal_w | assist_w | xMins |",
+        "Goal share | Assist share | xMins |",
         "| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     ordered = sorted(
@@ -1360,8 +1502,8 @@ def _format_depth_table(
                     ),
                     _num(row["team_eg"]),
                     _num(row["opp_eg"]),
-                    _num(row["goal_weight"]),
-                    _num(row["assist_weight"]),
+                    _num(row["goal_share"]),
+                    _num(row["assist_share"]),
                     _num(row["xmins"]),
                 ]
             )

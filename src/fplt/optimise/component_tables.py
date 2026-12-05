@@ -15,9 +15,15 @@ import numpy as np
 import polars as pl
 
 from fplt.data.pit import PITView
-from fplt.models.distributions import MinutesDist, ScorelineDist
+from fplt.models.distributions import MINUTE_BINS, MinutesDist, ScorelineDist
 from fplt.models.universe import player_fixtures
-from fplt.optimise.explain import LayeredExplainParts, minutes_summary_from_pmf
+from fplt.optimise.explain import (
+    LayeredExplainParts,
+    effective_shares,
+    final_minutes_probs,
+    minutes_summary_from_pmf,
+    projected_xmins,
+)
 from fplt.schemas.explain import PLAYER_DEPTH_COLUMNS, PlayerDepthSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.run_components import (
@@ -257,16 +263,45 @@ def depth_rows_from_component_tables(
     involvement: pl.DataFrame,
     player_keys: list[int],
     target_gw: int,
+    minutes_pmf: pl.DataFrame | None = None,
+    predictions: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Rebuild explain ``PlayerDepthSchema`` rows from stored component tables."""
+    """Rebuild explain ``PlayerDepthSchema`` rows from stored component tables.
+
+    xMins and the shares are computed over every player in the gameweek
+    (shares renormalise within a team's fixture) and only then filtered to
+    ``player_keys``.
+
+    Args:
+        minutes: ``ComponentMinutesSchema`` rows.
+        scoreline: ``ComponentScorelineSchema`` rows.
+        involvement: ``ComponentInvolvementSchema`` rows.
+        player_keys: Players to return.
+        target_gw: Gameweek to return.
+        minutes_pmf: Optional ``ComponentMinutesPmfSchema`` rows. With
+            ``predictions`` they let xMins follow the simulated P(play) /
+            P(60); without them xMins is the component PMF mean.
+        predictions: Optional ``PredictionSchema`` rows from the same run.
+
+    Returns:
+        ``PlayerDepthSchema`` rows.
+    """
     keys = [int(key) for key in player_keys]
     if not keys:
         return _ok(PlayerDepthSchema, pl.DataFrame(schema=PLAYER_DEPTH_COLUMNS))
-    mins = minutes.filter(
-        pl.col("player_key").is_in(keys) & (pl.col("target_gw") == target_gw)
+    mins = minutes.filter(pl.col("target_gw") == target_gw)
+    inv = involvement.filter(pl.col("target_gw") == target_gw)
+    xmins = _stored_xmins(
+        mins,
+        minutes_pmf,
+        target_gw=target_gw,
+        final=final_minutes_probs(predictions, target_gw),
     )
-    inv = involvement.filter(
-        pl.col("player_key").is_in(keys) & (pl.col("target_gw") == target_gw)
+    shares = effective_shares(
+        xmins,
+        inv.select(
+            "player_key", "fixture_id", "team_key", "goal_weight", "assist_weight"
+        ),
     )
     score = scoreline.filter(pl.col("target_gw") == target_gw).select(
         "fixture_id",
@@ -278,14 +313,49 @@ def depth_rows_from_component_tables(
     )
     return _ok(
         PlayerDepthSchema,
-        mins.select("player_key", "fixture_id", "team_key", "xmins", "target_gw")
-        .join(
-            inv.select("player_key", "fixture_id", "goal_weight", "assist_weight"),
-            on=["player_key", "fixture_id"],
-            how="left",
-        )
+        mins.filter(pl.col("player_key").is_in(keys))
+        .select("player_key", "fixture_id", "team_key", "target_gw")
+        .join(xmins, on=["player_key", "fixture_id"], how="left")
+        .join(shares, on=["player_key", "fixture_id"], how="left")
         .join(score, on=["fixture_id", "team_key"], how="left")
         .select(list(PLAYER_DEPTH_COLUMNS)),
+    )
+
+
+def _stored_xmins(
+    mins: pl.DataFrame,
+    minutes_pmf: pl.DataFrame | None,
+    *,
+    target_gw: int,
+    final: pl.DataFrame | None,
+) -> pl.DataFrame:
+    """Project stored xMins onto the simulated probabilities when possible.
+
+    Rows without a stored PMF (older runs, or bins off ``MINUTE_BINS``) keep
+    the stored component ``xmins``.
+    """
+    stored = mins.select("player_key", "fixture_id", "xmins")
+    if minutes_pmf is None or minutes_pmf.is_empty() or final is None:
+        return stored
+    rows = minutes_pmf.filter(pl.col("target_gw") == target_gw)
+    bins = [int(value) for value in MINUTE_BINS]
+    if rows.is_empty() or not set(rows["minutes_bin"].to_list()) <= set(bins):
+        return stored
+    wide = rows.with_columns(pl.col("minutes_bin").cast(pl.Utf8)).pivot(
+        on="minutes_bin",
+        index=["player_key", "fixture_id"],
+        values="probability",
+        aggregate_function="sum",
+    )
+    missing = [str(b) for b in bins if str(b) not in wide.columns]
+    wide = wide.with_columns(pl.lit(0.0).alias(name) for name in missing)
+    grid = wide.select(str(b) for b in bins).fill_null(0.0).to_numpy()
+    dist = MinutesDist(wide.select("player_key", "fixture_id"), MINUTE_BINS, grid)
+    projected = projected_xmins(dist, final).rename({"xmins": "_projected"})
+    return stored.join(projected, on=["player_key", "fixture_id"], how="left").select(
+        "player_key",
+        "fixture_id",
+        pl.coalesce("_projected", "xmins").alias("xmins"),
     )
 
 
@@ -315,10 +385,17 @@ def load_run_component_tables(
         involvement = store.load("involvement", run=run_id).collect()
     except FileNotFoundError:
         return None
+    try:
+        minutes_pmf = _ok(
+            ComponentMinutesPmfSchema, store.load("minutes_pmf", run=run_id).collect()
+        )
+    except FileNotFoundError:
+        minutes_pmf = None  # runs before #523 stored only the summary
     return RunComponentTables(
         minutes=_ok(ComponentMinutesSchema, minutes),
         scoreline=_ok(ComponentScorelineSchema, scoreline),
         involvement=_ok(ComponentInvolvementSchema, involvement),
+        minutes_pmf=minutes_pmf,
     )
 
 
