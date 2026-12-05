@@ -1,0 +1,101 @@
+# Model review "next arms" #2: A1a's anchored mean without the density damage.
+# anchored_mean_ab (dc_layered_anchored_v1) improved points accuracy on
+# 2024-25 (RMSE^2 4.500 -> 4.336, Spearman 0.618 -> 0.655) but mean log score
+# went 1.49 -> 2.95: multiplying appearance-sim points moved the PMF off the
+# integer outcomes. dc_layered_anchored_tilt_v1 reaches the same anchor by
+# exponentially tilting the simulated scenarios inside each minutes stratum,
+# so the PMF stays on the simulated integers. Opt-in; production unchanged.
+name: anchored_shape_ab
+kind: model
+question: >
+  Does anchoring the layered simulation's per-player-fixture mean to
+  lgbm_direct_v2 by reweighting the simulated scenarios
+  (dc_layered_anchored_tilt_v1) beat production dc_layered_v4_native on
+  player-fixture RMSE without worse haul or goal log loss?
+description: >
+  Shape-preserving A1a: exponential tilting of the simulated scenarios (per
+  minutes stratum) instead of rescaling points. Forecast claim only.
+
+change:
+  lever: model_fork
+  orientation: opt_in
+  slot: null
+  control_kind: dc_layered
+  treatment_kind: dc_layered_anchored_tilt
+  tables: []
+  features: [context@1, rolling_form@2, opponent_strength@1]
+  allow_multi_lever: false
+  diff:
+    - "kind: dc_layered → dc_layered_anchored_tilt"
+    - "components.anchor: (none) → lgbm_direct_v2"
+    - "params.anchor_strength: (none) → 1.0 (clips [0.5, 2.0], floor 0.2)"
+    - "params.anchor_max_tilt: (none) → 0.5"
+  notes: >
+    Control dc_layered_v4_native (production). Treatment
+    dc_layered_anchored_tilt_v1 = dc_layered_anchored_v1 (same components,
+    anchor and anchor_* settings) with kind dc_layered_anchored_tilt. The
+    anchor mean is reached by reweighting scenarios (design 5.6), so
+    p_played / p_60 are identical by construction under paired seeds, while
+    p_goal / p_assist / p_cs / p_haul / xpts_sd move with the weights.
+    mean_log_score (prediction stage) is the metric this arm exists to
+    repair, but it has no per-GW gate series, so it is reported, not gated:
+    the write-up must quote it next to A1a's 1.49 -> 2.95. A1a itself is not
+    an arm: stage 2 picks the best RMSE keep among arms, and A1a matches the
+    anchor exactly, so it would be selected on RMSE despite its broken PMF.
+    Native MC predict materialises sample planes (return_samples=True), so
+    it is slower than the control. No PRODUCTION flip; a flip needs a
+    dc_layered_v5+ ModelSpec.
+
+control: dc_layered_v4_native
+treatment: dc_layered_anchored_tilt_v1
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1-38 (off the standing 2025-26 holdout, which
+    fplt exp run re-tests at stage 2). Confirmation = the 2025-26 holdout.
+    Same windows as anchored_mean_ab, so the two anchoring transforms are
+    read on the same GWs. Do not retune anchor_strength, the clips or
+    anchor_max_tilt on the confirmation season.
+
+suites:
+  prediction: true
+  components: false
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse, spearman, brier_haul, log_haul]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7). RMSE is the headline for a
+# mean-seeking lever (eval-protocol 2.2) and is what A1a improved. Default
+# min_effect (0) and alpha (0.05).
+# Guardrails (non-inferiority vs production): mean_log_score has no per-GW
+# gate series, so the distribution is guarded through the event log losses
+# the tilt can move:
+# - log_haul 0.002: the haul tail is where a broken PMF shows first (A1a put
+#   mass on non-integer bins). 0.002 is about 1% of production's 2024-25
+#   log_haul (0.160).
+# - log_goal 0.001: unlike A1a the tilt changes p_goal; 0.001 is about 1% of
+#   production's log_goal (about 0.12).
+gate:
+  metric: rmse
+  guardrails:
+    - {metric: log_haul, max_worsening: 0.002}
+    - {metric: log_goal, max_worsening: 0.001}
+
+# Stage-1 screen on the gate's metric (player MSE is monotone in RMSE). The
+# slot default would screen on minutes Brier, which this arm leaves unchanged.
+screen_metric: prediction/mse_mean
+
+report:
+  title: "Shape-preserving anchored mean (scenario tilting) vs dc_layered_v4_native"
