@@ -1,5 +1,7 @@
 # History rating prior promote — tune (no PRODUCTION flip)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-213  
 **Control:** `dc_layered_v2` (unchanged; still production)  
 **Treatment:** `dc_layered_history_v1` (`market_prior_source: history`, strength **1.0**)  

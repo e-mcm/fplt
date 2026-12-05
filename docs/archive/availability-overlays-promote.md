@@ -1,5 +1,7 @@
 # Availability overlays — promote-eval call
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23  
 **Task:** FDB-208  
 **Path:** ModelSpec · RMSE headline · minutes Brier secondary  

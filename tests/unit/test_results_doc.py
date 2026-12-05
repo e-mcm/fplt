@@ -170,3 +170,21 @@ def test_script_writes_then_checks(
     assert doc.read_text(encoding="utf-8").endswith("Outro.\n")
     assert render_script.main(["--doc", str(doc), "--check"]) == 0
     assert "up to date" in capsys.readouterr().out
+
+
+def test_every_committed_store_doc_exists() -> None:
+    """Regression: two migrated calls linked write-ups that never existed.
+
+    ``dynamic_covariate_ratings`` named ``dynamic-covariate-ratings-promote.md``
+    and ``dc_layered_v4_native`` named ``native-mc-l6-equivalence.md``; both
+    rendered as ``(missing)`` on ``docs/results.md``.
+    """
+    docs_root = Path(__file__).resolve().parents[2] / "docs"
+    missing = [
+        (record.id, record.written.store_doc)
+        for record in load_experiment_register().entries
+        if record.written is not None
+        and record.written.store_doc
+        and not (docs_root / record.written.store_doc).is_file()
+    ]
+    assert missing == []

@@ -1,5 +1,7 @@
 # Promote result: `lineup_reopt` (Scenario XI / EV)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Call: keep** — treatment ≥ control on both seasons; **default already `True`** ([#144](https://github.com/e-mcm/fplt/pull/144)); **no further flip PR**.  
 **Plan:** [promote-plans/lineup-reopt.md](./promote-plans/lineup-reopt.md) · **Pipeline:** [promote-pipeline-unified.md](./promote-pipeline-unified.md)  
 **Artifacts:** Project store `internal/lineup-reopt-promote/` (see [promote-archives.md](./promote-archives.md)) · board tip `af1d32b` · tooling merge [`91173d7`](https://github.com/e-mcm/fplt/commit/91173d7b5f197c90c3b98dd1a1c0eb1a64df73e8) ([#162](https://github.com/e-mcm/fplt/pull/162))

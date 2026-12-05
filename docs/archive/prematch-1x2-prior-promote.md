@@ -1,5 +1,7 @@
 # Prematch de-vig 1X2 prior promote (FDB-216 / FDB-219)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23  
 **Control:** `dc_layered_v2` (unchanged; still production)  
 **Treatment:** `dc_layered_1x2_prematch_v1` / `dixon_coles_1x2_prematch_v1`  

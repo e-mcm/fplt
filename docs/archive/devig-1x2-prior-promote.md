@@ -1,5 +1,7 @@
 # De-vig 1X2 prior promote — stop (no runnable prematch arm)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-207  
 **Control:** `dc_layered_v2` (unchanged; still production)  
 **Plan:** [promote-plans/devig-1x2-prior.md](./promote-plans/devig-1x2-prior.md)  

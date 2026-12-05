@@ -1,5 +1,7 @@
 # Promote / board archives (not in git)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 Bulky board outputs — parquet ledgers, run logs, chip windows, rollups — live in the **Project Agent Store**, not this repository.
 
 - **Store id:** `bc-8a102b3d-bfb7-40d0-ac50-e35a866b399f`

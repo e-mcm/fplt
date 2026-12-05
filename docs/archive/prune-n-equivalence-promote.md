@@ -1,5 +1,7 @@
 # Promote result: prune-N real-ledger equivalence (`DEFAULT_TARGET_POOL=130`)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Call: keep** — week-1 actions match the full-pool reference on **≥95%** of states with mean objective gap **&lt;0.1**; **N≈130 already live**; **no retune / flip PR**.  
 **Plan:** [promote-plans/prune-n-equivalence.md](./promote-plans/prune-n-equivalence.md) · **Prior synthetic:** Project store `docs/candidate-pruning-recommendations.md` (see [promote-archives.md](./promote-archives.md)) · FDB-159  
 **Artifacts:** Project store `internal/prune-n-equivalence/` (see [promote-archives.md](./promote-archives.md)) · tip `af1d32b` · model `dc_layered_v2` (`b12aad1575ff0d34`)

@@ -1,5 +1,7 @@
 # Defcon-rate provisional keep — protocol confirmation (FDB-255)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-255  
 **Protocol:** [`eval-protocol.md`](./eval-protocol.md) §1–§2  
 **Prior keep:** [`defcon-rate-promote.md`](./defcon-rate-promote.md) (FDB-211, nested windows → provisional)  

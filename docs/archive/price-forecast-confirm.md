@@ -1,5 +1,7 @@
 # Confirm: within-horizon `mean_gw_delta` price forecast
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Task:** FDB-256  
 **Verdict: confirm keep** — provisional cleared.  
 **Lever:** live default `DEFAULT_LIVE_PRICE_FORECAST_METHOD = mean_gw_delta` (flip [#165](https://github.com/e-mcm/fplt/pull/165)).  

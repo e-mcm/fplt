@@ -1,5 +1,7 @@
 # Price dynamics / 50% sell-on — promote board aborted
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Status:** **Aborted** (2026-11-23). Out of scope for decision-policy promote.
 
 As-of FPL 50% sell-on ([#124](https://github.com/e-mcm/fplt/pull/124)) is a **bug fix** (correct selling prices vs frozen-at-purchase), not a forecast/policy lever to keep/drop via season-points A/B.
