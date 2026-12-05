@@ -16,7 +16,10 @@ puts those two probabilities into the layered simulator's minutes slot:
    base's within-group shape (``rescale_minutes``). So the cameo and full-game
    minutes that involvement, defcon and ``other`` see keep production's shape.
 
-The heads see no availability flags. Rows the base gates to exactly 0 minutes
+Listing ``crowd_transfers@1`` in ``features`` adds crowd ownership and net
+transfers (``fplt.features.crowd``) to both heads, in training too (each
+training row gets its own gameweek's shares). The heads see no availability
+flags. Rows the base gates to exactly 0 minutes
 (injured / suspended) stay at 0, and the base's own probabilities are kept
 for players with fewer than ``min_history`` visible appearances (debutants,
 whose zero-filled form reads as an unused squad player), for rows without a
@@ -33,6 +36,7 @@ import numpy as np
 import polars as pl
 
 from fplt.data.pit import PITView
+from fplt.features.crowd import CROWD_COLUMNS, attach_crowd, crowd_shares
 from fplt.features.form import FEATURE_COLUMNS, training_frame
 from fplt.features.registry import build_feature_matrix
 from fplt.models.component_params import LGBMMinutesParams, parse_component_params
@@ -52,6 +56,7 @@ from fplt.types import GWKey
 
 _BASE_SLOT = "base"
 _PROBS = ("p_played", "p_60")
+_CROWD_FEATURE = "crowd_transfers@1"
 _SCORED_SCHEMA: dict[str, pl.DataType] = {
     "player_key": pl.Int64(),
     "fixture_id": pl.Int64(),
@@ -79,6 +84,10 @@ class LGBMMinutes:
         if not spec.features:
             raise ValueError("lgbm_minutes needs features")
         self._features = list(spec.features)
+        # Extra head inputs beyond the rolling-form columns, opted into by
+        # listing the feature (nulls stay NaN: LightGBM routes them itself).
+        self._crowd = _CROWD_FEATURE in self._features
+        self._columns = [*FEATURE_COLUMNS, *(CROWD_COLUMNS if self._crowd else [])]
         self._base: Any = get_component(spec.components[_BASE_SLOT].kind)(
             spec.components[_BASE_SLOT]
         )
@@ -96,9 +105,13 @@ class LGBMMinutes:
         self._base.fit(view)
         self._heads = {}
         self._memo_key, self._memo = None, {}
-        train = training_frame(view, unique=_unique_appearances(self._features))
+        train = training_frame(
+            view, unique=_unique_appearances(self._features), with_keys=self._crowd
+        )
+        if self._crowd and not train.is_empty():
+            train = attach_crowd(train, crowd_shares(view))
         if train.height >= 2:
-            matrix = train.select(FEATURE_COLUMNS).to_numpy()
+            matrix = train.select(self._columns).to_numpy().astype(np.float64)
             minutes = train["minutes"].to_numpy().astype(np.float64)
             weights = calendar_sample_weights(
                 train["kickoff_time"].to_numpy(),
@@ -108,7 +121,7 @@ class LGBMMinutes:
             labels = {"p_played": minutes > 0.0, "p_60": minutes >= 60.0}
             for name, label in labels.items():
                 self._heads[name] = _fit_binary_head(
-                    matrix, label.astype(np.float64), weights, self.spec
+                    matrix, label.astype(np.float64), weights, self.spec, self._columns
                 )
         self._fitted = True
 
@@ -181,9 +194,10 @@ class LGBMMinutes:
         if matrix.is_empty():
             return pl.DataFrame(schema=_SCORED_SCHEMA)
         values = (
-            matrix.select(FEATURE_COLUMNS)
+            matrix.select(self._columns)
             .with_columns(pl.col(column).fill_null(0.0) for column in FEATURE_COLUMNS)
             .to_numpy()
+            .astype(np.float64)
         )
         scored = matrix.select(
             pl.col("player_key").cast(pl.Int64),

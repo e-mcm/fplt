@@ -119,6 +119,7 @@ def build_feature_matrix(
         ``player_fixtures`` rows with each feature's value columns attached.
     """
     import fplt.features.availability as availability_rows
+    import fplt.features.crowd  # noqa: F401  # pyright: ignore[reportUnusedImport] — registers crowd_transfers
     import fplt.features.form as form_features
     import fplt.features.understat as understat_rows
 
@@ -165,6 +166,7 @@ def materialise_feature(view: PITView, name: str, version: int, root: Path) -> P
         FileExistsError: This deadline was already materialised.
     """
     import fplt.features.availability as availability_rows
+    import fplt.features.crowd  # noqa: F401  # pyright: ignore[reportUnusedImport] — registers crowd_transfers
     import fplt.features.form as form_features
     import fplt.features.understat as understat_rows
 

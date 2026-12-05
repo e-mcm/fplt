@@ -257,6 +257,7 @@ def _fit_binary_head(
     labels: np.ndarray,
     weights: np.ndarray,
     spec: ModelSpec,
+    feature_names: list[str] | None = None,
 ) -> tuple[lgb.Booster | None, float]:
     """Train one binary head, or fall back to the empirical prior.
 
@@ -265,6 +266,7 @@ def _fit_binary_head(
         labels: Binary 0/1 labels.
         weights: Sample weights aligned with ``matrix``.
         spec: ModelSpec supplying shared LightGBM hyperparameters.
+        feature_names: ``matrix`` column names; defaults to ``FEATURE_COLUMNS``.
 
     Returns:
         ``(booster_or_none, prior)``. When both classes are present the booster
@@ -278,7 +280,7 @@ def _fit_binary_head(
         matrix,
         label=labels,
         weight=weights,
-        feature_name=list(FEATURE_COLUMNS),
+        feature_name=list(feature_names or FEATURE_COLUMNS),
     )
     booster = lgb.train(  # pyright: ignore[reportUnknownMemberType]
         _binary_params(spec),

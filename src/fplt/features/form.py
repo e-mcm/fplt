@@ -359,15 +359,20 @@ def opponent_strength(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     )
 
 
-def training_frame(view: PITView, *, unique: bool = False) -> pl.DataFrame:
+def training_frame(
+    view: PITView, *, unique: bool = False, with_keys: bool = False
+) -> pl.DataFrame:
     """One row per visible staged row. Rolling columns exclude that row.
 
     Also carries ``kickoff_time`` so trainers can apply ``TrainWindow.time_decay``,
     and ``minutes`` so optional probability heads can label P(≥60) / P(played).
     ``unique=False`` keeps v1: snapshot copies of an appearance are separate
     rows. ``unique=True`` gives one row per appearance (``rolling_form@2``).
+    ``with_keys`` also returns ``season``, ``gw`` and ``player_key`` so a
+    trainer can join more features; the other columns and rows are unchanged.
     """
     stats = shifted_form(view.table("player_fixture_stats").collect(), unique=unique)
+    keys = ["season", "gw", "player_key"] if with_keys else []
     empty = pl.DataFrame(
         schema={column: pl.Float64() for column in FEATURE_COLUMNS}
         | {
@@ -375,6 +380,11 @@ def training_frame(view: PITView, *, unique: bool = False) -> pl.DataFrame:
             "minutes": pl.Float64(),
             "kickoff_time": pl.Datetime(time_unit="us", time_zone="UTC"),
         }
+        | (
+            {"season": pl.String(), "gw": pl.Int64(), "player_key": pl.Int64()}
+            if with_keys
+            else {}
+        )
     )
     if stats.is_empty():
         return empty
@@ -424,5 +434,5 @@ def training_frame(view: PITView, *, unique: bool = False) -> pl.DataFrame:
         )
     )
     return joined.select(
-        [*FEATURE_COLUMNS, "total_points", "minutes", "kickoff_time"]
+        [*FEATURE_COLUMNS, "total_points", "minutes", "kickoff_time", *keys]
     ).drop_nulls(subset=FEATURE_COLUMNS[:4])

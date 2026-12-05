@@ -525,7 +525,7 @@ def rolling_points(view: PITView, window: int = 5) -> pl.LazyFrame:
 ### 6.2 Initial feature set
 
 Team-level: Dixon-Coles attack/defence ratings (as a feature for other models), rolling goals for/against, rest days, home/away.
-Player-level: rolling minutes, starts share, rolling points, per-90 goal and assist involvement, status/chance (this + next) at deadline, `availability@1` (news flags + gate), price, position, penalty-taker flag, opponent strength. `understat_share` v1 is each mapped player's xG and xA per 90, and their share of team xG and xA, from matches visible at the deadline.
+Player-level: rolling minutes, starts share, rolling points, per-90 goal and assist involvement, status/chance (this + next) at deadline, `availability@1` (news flags + gate), price, position, penalty-taker flag, opponent strength. `understat_share` v1 is each mapped player's xG and xA per 90, and their share of team xG and xA, from matches visible at the deadline. `crowd_transfers@1` (`fplt.features.crowd`) is crowd ownership and net transfers from `player_transfers`, each as a fraction of all managers (`sum(selected) / 15` per season and GW), from the latest row visible at or before the fixture's GW; `lgbm_minutes` adds both columns to its heads, in training too, when the spec lists the feature.
 
 ---
 

@@ -185,6 +185,7 @@ class FpIndexEntry(BaseModel):
 def ensure_features_registered() -> None:
     """Import feature modules so ``@feature`` registrations are visible."""
     import fplt.features.availability as availability_rows
+    import fplt.features.crowd  # noqa: F401  # pyright: ignore[reportUnusedImport] — registers crowd_transfers
     import fplt.features.form as form_features
     import fplt.features.understat as understat_rows
 
