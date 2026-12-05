@@ -1,0 +1,112 @@
+name: experiment-command
+
+# Loop 8 (#448, docs/proposals/experiment-loop.md §4.1): owner (or admin)
+# comments `/run-experiment <slug|all>` on a proposal issue or PR → dispatch
+# experiment.yml for matching proposal specs on main, then reply with the run
+# link(s). Untrusted comment fields pass only through env (never ${{ }} inside
+# run: lines). Non-owners without admin are ignored (log only, no reply).
+# Logic: fplt.loop.run_command / `fplt loop run-command`.
+
+on:
+  # zizmor: ignore[dangerous-triggers] owner/admin-gated /run-experiment; body via env only (#448)
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: experiment-command-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: contains(github.event.comment.body, '/run-experiment')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps (locked fplt-mc wheel, never built)
+        run: uv sync --frozen
+
+      - name: Plan (/run-experiment authorize + resolve)
+        id: plan
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          AUTHOR_ASSOCIATION: ${{ github.event.comment.author_association }}
+          ACTOR: ${{ github.event.comment.user.login }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run fplt loop run-command \
+            --body "$COMMENT_BODY" \
+            --association "$AUTHOR_ASSOCIATION" \
+            --actor "$ACTOR" \
+            --repo "$GITHUB_REPOSITORY" \
+            --repo-root "$GITHUB_WORKSPACE" \
+            | tee "$RUNNER_TEMP/plan.txt"
+          allowed="$(sed -n 's/^allowed=//p' "$RUNNER_TEMP/plan.txt" | head -n 1)"
+          echo "allowed=${allowed}" >> "$GITHUB_OUTPUT"
+          if [ "$allowed" != "true" ]; then
+            echo "not authorized or not a command; ignoring (no reply)"
+          fi
+
+      - name: Dispatch experiment.yml and reply
+        if: steps.plan.outputs.allowed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/urls.txt"
+          while read -r spec; do
+            echo "dispatching experiment.yml spec=${spec} ref=main"
+            gh workflow run experiment.yml -f spec="$spec" -f ref=main
+            url=""
+            for _ in 1 2 3 4 5 6; do
+              sleep 2
+              # Newest workflow_dispatch run for this workflow; best-effort match.
+              url="$(gh run list --workflow=experiment.yml --event=workflow_dispatch \
+                --limit=5 --json databaseId,url,displayTitle,createdAt \
+                --jq '.[0].url' 2>/dev/null || true)"
+              if [ -n "$url" ]; then
+                break
+              fi
+            done
+            if [ -n "$url" ]; then
+              echo "$url" >> "$RUNNER_TEMP/urls.txt"
+              echo "run_url=${url}"
+            else
+              echo "run URL not ready yet for ${spec}"
+              echo "" >> "$RUNNER_TEMP/urls.txt"
+            fi
+          done < <(sed -n 's/^dispatch=//p' "$RUNNER_TEMP/plan.txt")
+
+          {
+            echo "Dispatched \`experiment.yml\` on \`main\`:"
+            paste -d '\t' \
+              <(sed -n 's/^dispatch=//p' "$RUNNER_TEMP/plan.txt") \
+              "$RUNNER_TEMP/urls.txt" \
+              | while IFS=$'\t' read -r spec url; do
+                  if [ -n "$url" ]; then
+                    echo "- \`${spec}\` → ${url}"
+                  else
+                    echo "- \`${spec}\` (run URL pending in Actions)"
+                  fi
+                done
+          } > "$RUNNER_TEMP/reply.md"
+
+          gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" \
+            -F body=@"$RUNNER_TEMP/reply.md" > /dev/null
