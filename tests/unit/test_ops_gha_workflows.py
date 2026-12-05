@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -290,3 +294,85 @@ def test_football_data_dispatch_backfills_a_season_under_todays_stamp() -> None:
     assert 'CAPTURED_AT="$(date -u +%Y-%m-%d)"' in run
     assert '--season "$SEASON_INPUT"' in run
     assert "${{" not in run  # inputs reach the shell via env only
+
+
+def _release_ci_step_script() -> str:
+    steps = _load("release.yml")["jobs"]["release"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Require CI green on candidate")
+    return step["run"]
+
+
+def _run_release_ci_step(
+    tmp_path: Path, *, statuses: list[dict], ci_conclusion: str | None
+) -> tuple[int, str]:
+    """Run the release CI-gate script with a stub ``gh`` that evaluates ``--jq``."""
+
+    status_doc = {
+        "state": "pending" if not statuses else statuses[0]["state"],
+        "total_count": len(statuses),
+        "statuses": statuses,
+    }
+    runs = (
+        [] if ci_conclusion is None else [{"name": "CI", "conclusion": ci_conclusion}]
+    )
+    (tmp_path / "status.json").write_text(json.dumps(status_doc))
+    (tmp_path / "runs.json").write_text(json.dumps({"workflow_runs": runs}))
+    stub = tmp_path / "gh"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        "import json, subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        "url = args[1]\n"
+        "jq = args[args.index('--jq') + 1]\n"
+        "name = 'status.json' if '/status' in url else 'runs.json'\n"
+        f"doc = open({str(tmp_path)!r} + '/' + name).read()\n"
+        "out = subprocess.run(\n"
+        "    ['jq', '-r', jq], input=doc, capture_output=True, text=True, check=True\n"
+        ")\n"
+        "sys.stdout.write(out.stdout)\n"
+    )
+    stub.chmod(0o755)
+    output = tmp_path / "out"
+    bash = shutil.which("bash")
+    assert bash is not None
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "CANDIDATE_SHA": "abc123",
+        "REPOSITORY": "o/r",
+        "GITHUB_OUTPUT": str(output),
+    }
+    proc = subprocess.run(  # noqa: S603 - fixed bash, local stub only
+        [bash, "-c", _release_ci_step_script()],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode, output.read_text() if output.exists() else ""
+
+
+def test_release_ci_gate_passes_with_no_legacy_statuses_and_green_ci(
+    tmp_path: Path,
+) -> None:
+    """Regression: zero commit statuses read as pending and blocked every release."""
+    code, out = _run_release_ci_step(tmp_path, statuses=[], ci_conclusion="success")
+    assert code == 0
+    assert "ci_status=success" in out
+
+
+def test_release_ci_gate_refuses_red_or_missing_ci(tmp_path: Path) -> None:
+    code, out = _run_release_ci_step(tmp_path, statuses=[], ci_conclusion="failure")
+    assert code == 1
+    assert "ci_status=failure" in out
+    code, out = _run_release_ci_step(tmp_path, statuses=[], ci_conclusion=None)
+    assert code == 1
+    assert "ci_status=unknown" in out
+
+
+def test_release_ci_gate_respects_real_pending_status(tmp_path: Path) -> None:
+    pending = [{"context": "ext", "state": "pending"}]
+    code, out = _run_release_ci_step(
+        tmp_path, statuses=pending, ci_conclusion="success"
+    )
+    assert code == 1
+    assert "ci_status=pending" in out
