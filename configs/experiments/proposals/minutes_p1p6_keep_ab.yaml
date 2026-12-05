@@ -1,0 +1,41 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: minutes_p1p6_keep_ab
+hypothesis: Do the P1–P6 minutes toggles (calibrated chance flags, return ramp, horizon
+  availability recovery) improve minutes Brier and player-fixture RMSE versus the
+  pre-toggle empirical_minutes_v2 baseline?
+gap_ids:
+- migrated.eval.minutes_p1p6_keep_ab
+base: dc_layered_minutes_pre_p1p6_v1
+intervention:
+  component_swap:
+    slot: minutes
+    to: empirical_minutes_v2
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25:1-20
+rerun_reason: Migrated from EvalSpec minutes_p1p6_keep_ab (#463).

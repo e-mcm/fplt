@@ -11,6 +11,7 @@ from fplt.backtest.experiment_register import load_experiment_register
 from fplt.backtest.results_doc import (
     BEGIN_MARKER,
     END_MARKER,
+    _eval_spec_link,
     default_results_doc_path,
     render_results_tables,
     splice_generated,
@@ -100,6 +101,25 @@ def _register(tmp_docs: Path) -> ExperimentRegister:
                 {"id": "fresh", "hypothesis": "h", "spec": "f.yaml"},
             ]
         }
+    )
+
+
+def test_eval_spec_link_prefers_live_proposal(tmp_path: Path) -> None:
+    """Migrated A/Bs (#463) link to proposals/ when the EvalSpec YAML is gone."""
+    proposals = tmp_path / "configs" / "experiments" / "proposals"
+    proposals.mkdir(parents=True)
+    (proposals / "moved_ab.yaml").write_text("hypothesis: x\n", encoding="utf-8")
+    evals = tmp_path / "configs" / "evals"
+    evals.mkdir(parents=True)
+    (evals / "kept_ab.yaml").write_text("name: kept_ab\n", encoding="utf-8")
+    assert _eval_spec_link("moved_ab", repo_root=tmp_path) == (
+        "[`moved_ab`](../configs/experiments/proposals/moved_ab.yaml)"
+    )
+    assert _eval_spec_link("kept_ab", repo_root=tmp_path) == (
+        "[`kept_ab`](../configs/evals/kept_ab.yaml)"
+    )
+    assert _eval_spec_link("missing_ab", repo_root=tmp_path) == (
+        "[`missing_ab`](../configs/evals/missing_ab.yaml)"
     )
 
 

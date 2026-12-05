@@ -1,0 +1,40 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: minutes_appearance_order_ab
+hypothesis: Does ordering the start / 60+ logistic training rows by first-seen time
+  (match order) instead of the tied capture stamp improve minutes Brier and player-fixture
+  RMSE on recaptured live GWs?
+gap_ids:
+- migrated.eval.minutes_appearance_order_ab
+base: dc_layered_v4
+intervention:
+  patch:
+    model.components.minutes.kind: empirical_minutes_v3
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2026-27:11-12
+rerun_reason: Migrated from EvalSpec minutes_appearance_order_ab (#463).

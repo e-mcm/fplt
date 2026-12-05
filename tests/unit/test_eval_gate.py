@@ -41,6 +41,7 @@ from fplt.backtest.promote_eval import (
     plan_promote_eval,
 )
 from fplt.models.spec import ModelSpec
+from tests.unit.eval_fixtures import load_fixture_eval
 
 # --- per-GW event losses ----------------------------------------------------
 
@@ -149,14 +150,14 @@ def test_gate_spec_rejects_bad_payloads(payload: dict[str, Any], match: str) -> 
 
 
 def _spec_payload(**overrides: Any) -> dict[str, Any]:
-    spec = load_eval_spec("penalty_bonus_0_ab")
+    spec = load_fixture_eval("penalty_bonus_0_ab")
     data = spec.model_dump(mode="json")
     data.update(overrides)
     return data
 
 
 def test_eval_spec_gate_round_trip_and_hash_stability() -> None:
-    spec = load_eval_spec("penalty_bonus_0_ab")
+    spec = load_fixture_eval("penalty_bonus_0_ab")
     assert spec.gate is None
     assert "gate" not in spec.model_dump(mode="json")
     gated = EvalSpec.model_validate(
@@ -331,7 +332,7 @@ def test_gate_verdict_rules() -> None:
     assert gate_verdict(spec, forced, applied) == "inconclusive"
     assert gate_verdict(spec, PreflightResult(ok=True), {}) == "inconclusive"
     assert gate_verdict(spec, PreflightResult(ok=True), None) == "inconclusive"
-    ungated = load_eval_spec("penalty_bonus_0_ab")
+    ungated = load_fixture_eval("penalty_bonus_0_ab")
     assert gate_verdict(ungated, PreflightResult(ok=True), applied) == "inconclusive"
 
 

@@ -1,0 +1,40 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: fpl_availability_gate_ab
+hypothesis: Does the FPL status/chance/news availability gate improve minutes Brier
+  and player-fixture RMSE versus an ungated empirical minutes baseline?
+gap_ids:
+- migrated.eval.fpl_availability_gate_ab
+base: dc_layered_noavail_v1
+intervention:
+  component_swap:
+    slot: minutes
+    to: empirical_minutes_v2
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2026-27:1-10
+rerun_reason: Migrated from EvalSpec fpl_availability_gate_ab (#463).

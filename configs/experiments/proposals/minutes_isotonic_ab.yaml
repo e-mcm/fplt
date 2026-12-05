@@ -1,0 +1,41 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: minutes_isotonic_ab
+hypothesis: Does isotonic recalibration of the minutes component's P(played) and P(60+),
+  fitted on the prior season's out-of-sample predictions, improve Brier on played
+  and on 60+, and then player-fixture RMSE?
+gap_ids:
+- migrated.eval.minutes_isotonic_ab
+base: dc_layered_v4
+intervention:
+  component_swap:
+    slot: minutes
+    to: isotonic_minutes_v1
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25
+rerun_reason: Migrated from EvalSpec minutes_isotonic_ab (#463).

@@ -1,0 +1,43 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: penalty_bonus_0_ab
+hypothesis: FPL xG and goals already include penalties, so the +0.3/90 taker bump
+  double-counts them. Does penalty_bonus=0.0 beat 0.3 on goal-share MAE and player-fixture
+  RMSE?
+gap_ids:
+- migrated.eval.penalty_bonus_0_ab
+base: dc_layered_pen_fallback_v1
+intervention:
+  patch:
+    model.components.involvement.params.penalty_bonus: 0.0
+measures:
+- stage: component:involvement
+  metrics:
+  - mae_goal_share
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: prediction
+    metric: log_goal
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  - stage: component:involvement
+    metric: mae_goal_share
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25
+rerun_reason: Migrated from EvalSpec penalty_bonus_0_ab (#463).

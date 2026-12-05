@@ -84,14 +84,19 @@ def test_committed_registry_loads_and_links_audits() -> None:
 
 
 def test_registry_eval_specs_exist_when_named() -> None:
-    """Every named EvalSpec still has a YAML under configs/evals/."""
+    """Every named eval_spec still has a live YAML (EvalSpec or migrated proposal)."""
     registry = load_results_registry()
     evals = Path("configs/evals")
+    proposals = Path("configs/experiments/proposals")
     for entry in registry.entries:
         if entry.eval_spec is None:
             continue
-        path = evals / f"{entry.eval_spec}.yaml"
-        assert path.is_file(), f"missing EvalSpec for {entry.id}: {path}"
+        eval_path = evals / f"{entry.eval_spec}.yaml"
+        proposal_path = proposals / f"{entry.eval_spec}.yaml"
+        assert eval_path.is_file() or proposal_path.is_file(), (
+            f"missing EvalSpec/ProposalSpec for {entry.id}: "
+            f"{eval_path} or {proposal_path}"
+        )
 
 
 def test_missing_audit_raises(tmp_path: Path) -> None:

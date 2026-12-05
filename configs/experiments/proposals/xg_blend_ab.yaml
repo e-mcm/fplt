@@ -1,0 +1,38 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: xg_blend_ab
+hypothesis: Does xg_blend=1.0 (pure Opta/Understat when both exist) beat production
+  xg_blend=0.7 on goal-share MAE and player RMSE (MID/FWD slice)?
+gap_ids:
+- migrated.eval.xg_blend_ab
+base: dc_layered_v4
+intervention:
+  component_swap:
+    slot: involvement
+    to: involvement_xg_blend_1_v1
+measures:
+- stage: component:involvement
+  metrics:
+  - mae_goal_share
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:involvement
+    metric: mae_goal_share
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25:1-20
+rerun_reason: Migrated from EvalSpec xg_blend_ab (#463).

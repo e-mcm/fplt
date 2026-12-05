@@ -1,0 +1,40 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: match_conditioned_other_ab
+hypothesis: Do additive other-points offsets conditioned on simulated team goals,
+  clean sheet, and player scored beat minutes-bucket other on haul Brier, haul log
+  loss, top-decile haul calibration and the captain-regret proxy, without a worse
+  player-fixture RMSE?
+gap_ids:
+- migrated.eval.match_conditioned_other_ab
+base: dc_layered_v4
+intervention:
+  component_swap:
+    slot: other
+    to: other_match_conditioned_v1
+measures:
+- stage: prediction
+  metrics:
+  - brier_haul
+  - log_haul
+  - captain_regret
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: brier_haul
+    window: holdout
+  gates:
+  - stage: prediction
+    metric: brier_haul
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25
+rerun_reason: Migrated from EvalSpec match_conditioned_other_ab (#463).

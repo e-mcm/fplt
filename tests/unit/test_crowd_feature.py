@@ -10,7 +10,6 @@ import polars as pl
 import pytest
 
 import fplt.models.components.minutes  # noqa: F401 — registers components
-from fplt.backtest.eval_spec import load_eval_spec
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import changed_slots
 from fplt.data.pit import PITData, PITView
@@ -24,6 +23,7 @@ from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.features import CrowdTransfersFeatureSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
+from tests.unit.eval_fixtures import load_fixture_eval
 from tests.unit.test_lgbm_minutes import _FAST, _HISTORY, _STATUS
 from tests.unit.test_minutes_v2 import _SEASON, _kick, _spec, _store, _utc
 
@@ -202,8 +202,8 @@ def test_crowd_model_spec_adds_only_the_feature_to_production() -> None:
 
 
 def test_crowd_eval_spec_is_one_feature_lever_with_the_hist_gate() -> None:
-    spec = load_eval_spec("crowd_transfers_ab")
-    hist = load_eval_spec("lgbm_minutes_hist_ab")
+    spec = load_fixture_eval("crowd_transfers_ab")
+    hist = load_fixture_eval("lgbm_minutes_hist_ab")
     assert (spec.control, spec.treatment) == (
         "dc_layered_lgbm_minutes_v2",
         "dc_layered_lgbm_crowd_v1",

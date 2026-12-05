@@ -45,6 +45,7 @@ from fplt.models.distributions import MINUTE_BINS
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import spec_hash
 from fplt.types import GWKey
+from tests.unit.eval_fixtures import load_fixture_eval
 
 _SEASON = "2024-25"
 _START = datetime(2024, 8, 1, tzinfo=UTC)
@@ -659,7 +660,7 @@ def test_relative_gate_forks_change_only_the_gate(control: str, treatment: str) 
 
 def test_gate_eval_spec_is_one_minutes_lever_on_hist_windows() -> None:
     spec = load_eval_spec("minutes_gate_relative_ab")
-    hist = load_eval_spec("lgbm_minutes_hist_ab")
+    hist = load_fixture_eval("lgbm_minutes_hist_ab")
     assert (spec.control, spec.treatment) == (
         "dc_layered_lgbm_minutes_v2",
         "dc_layered_lgbm_minutes_v3",

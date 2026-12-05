@@ -1,0 +1,42 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: lgbm_minutes_hist_ab
+hypothesis: Does feeding LightGBM P(played) and P(>=60) (lgbm_probs_v2's heads and
+  features) into the minutes slot of production, keeping production's within-bucket
+  minutes shape, improve player-fixture RMSE on 2025-26 without worsening played /
+  60+ log-loss or 60+ Brier?
+gap_ids:
+- migrated.eval.lgbm_minutes_hist_ab
+base: dc_layered_defcon_minutes_v1
+intervention:
+  component_swap:
+    slot: minutes
+    to: lgbm_minutes_v1
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: confirm
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2022-23..2023-24
+  confirm: 2024-25:1-38
+rerun_reason: Migrated from EvalSpec lgbm_minutes_hist_ab (#463).
