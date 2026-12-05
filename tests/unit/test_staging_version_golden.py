@@ -15,6 +15,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.data.staging import stage_bootstrap, stage_event_live
+from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.store.builds import STAGING_VERSION
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "staging_golden"
@@ -34,6 +35,35 @@ _GOLDEN: dict[int, str] = {
     # 4: football_data fixtures.csv odds (prematch_captured) and available_at in
     # the match_odds key; fixture output unchanged, only the version moves.
     4: "d6f0b6d935d2a3acdf2d4c8abbe966cb1b94135f2a0c10edeb4336e361fee669",
+    # 5: vaastav player_transfers staged; fixture output unchanged.
+    5: "5955372800c1a842db8790a1cb3986f8029868ca58d07f88a2e46567f4faddc8",
+}
+
+# The staged table set each STAGING_VERSION covers. A new staged table needs a
+# bump so the next incremental curate restages all of raw/ into it (#697
+# added player_transfers without one; only the weekly full run would have
+# built it, and its parity check would have failed). Record only the current
+# version: the set is what the code stages now.
+_STAGED_TABLES: dict[int, frozenset[str]] = {
+    5: frozenset(
+        {
+            "competition_fixtures",
+            "fixture_outcomes",
+            "fixtures",
+            "gameweeks",
+            "match_odds",
+            "player_fixture_outcomes",
+            "player_fixture_stats",
+            "player_injuries",
+            "player_status",
+            "player_transfers",
+            "players",
+            "predicted_lineups",
+            "teams",
+            "understat_player_matches",
+            "understat_team_matches",
+        }
+    ),
 }
 
 
@@ -83,4 +113,15 @@ def test_staging_version_golden_hash() -> None:
         f"got {digest!r}, expected {expected!r}. "
         "If the change is intentional, bump STAGING_VERSION in "
         "fplt.store.builds and add the new digest to _GOLDEN."
+    )
+
+
+def test_new_staged_table_needs_a_staging_version_bump() -> None:
+    """Regression: a new staged table without a bump never reaches history."""
+    assert STAGING_VERSION in _STAGED_TABLES, (
+        f"record _STAGED_TABLES[{STAGING_VERSION}] = {sorted(STAGED_SCHEMAS)}"
+    )
+    assert set(STAGED_SCHEMAS) == _STAGED_TABLES[STAGING_VERSION], (
+        "STAGED_SCHEMAS changed: bump STAGING_VERSION in fplt.store.builds and "
+        "record the new table set (and golden digest) for it"
     )
