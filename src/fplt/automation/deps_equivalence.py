@@ -120,12 +120,16 @@ class DepsEquivalenceGate:
     treatment_ref: str | None = None
 
 
-def check_prod_freeze() -> FreezeCheck:
+def check_prod_freeze(data_dir: Path | None = None) -> FreezeCheck:
     """Respect the ops-04 freeze window when present; otherwise soft-skip.
 
     Looks for ``fplt.ops.freeze.in_prod_freeze``. When that helper is missing,
     returns ``soft_skip`` so Renovate / equivalence can still land before
     ops-04. When present and true, returns ``frozen`` (merge must wait).
+
+    Args:
+        data_dir: Staged data root the freeze window is read from. ``None``
+            lets the hook use ``Settings.data_dir``.
 
     Returns:
         A :class:`FreezeCheck` describing the freeze state.
@@ -148,7 +152,7 @@ def check_prod_freeze() -> FreezeCheck:
                 "fplt.ops.freeze imported but in_prod_freeze is missing; soft-skip"
             ),
         )
-    raw: object = hook()
+    raw: object = hook() if data_dir is None else hook(data_dir=data_dir)
     frozen: bool
     detail: str
     if isinstance(raw, bool):
@@ -442,7 +446,7 @@ def run_deps_equivalence(
     Returns:
         :class:`DepsEquivalenceGate` for the workflow exit code / comment.
     """
-    freeze = check_prod_freeze()
+    freeze = check_prod_freeze(data_dir)
     if freeze.state == "frozen":
         return DepsEquivalenceGate(
             gate="fail",
