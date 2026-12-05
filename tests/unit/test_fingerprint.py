@@ -13,6 +13,7 @@ from fplt.schemas.manifests import BuildManifest, BuildTableEntry
 from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.store.fingerprint import (
     PLANNER_AND_OUTCOME_TABLES,
+    component_input_tables,
     fit_fingerprint,
     fp_index_exists,
     last_completed_gw,
@@ -255,3 +256,25 @@ def test_ensure_features_registered_ok() -> None:
     from fplt.store.fingerprint import ensure_features_registered
 
     ensure_features_registered()
+
+
+def test_component_input_tables_declared_kind_uses_required_tables() -> None:
+    spec = load_model_specs()["dc_layered_v4"]
+    score = spec.components["score"]
+    assert component_input_tables(score) == required_tables(score)
+    assert "match_odds" in component_input_tables(score)
+    minutes = spec.components["minutes"]
+    assert component_input_tables(minutes) != component_input_tables(score)
+
+
+def test_component_input_tables_undeclared_kind_hashes_every_table() -> None:
+    """An undeclared kind may read anything, so every staged table counts."""
+    undeclared = ModelSpec(name="x", kind="odds_poisson", params={})
+    assert component_input_tables(undeclared) == set(STAGED_SCHEMAS)
+    wrapper = ModelSpec(
+        name="iso",
+        kind="isotonic_minutes",
+        params={},
+        components={"base": undeclared},
+    )
+    assert component_input_tables(wrapper) == set(STAGED_SCHEMAS)

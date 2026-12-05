@@ -207,7 +207,7 @@ def test_stage2_fit_reuses_every_stage1_component_fit(
     data_dir, result = stage1
     manifest = load_experiment_manifest(data_dir, result.experiment_id)
     address = FitCacheAddress.from_manifest(manifest)
-    assert address.build_id == "build_decide"
+    assert address == FitCacheAddress(lockfile_hash=manifest.lockfile_hash)
     control = result.arm_models["control"]
     production = control.model_copy(update={"params": {**control.params, "n_sims": 80}})
     model = cached_fit_predictor(production, data_dir=data_dir, address=address)
@@ -227,7 +227,7 @@ def test_cached_fit_predictor_scope_and_delegation(
     stage1: tuple[Path, ExpRunResult], tmp_path: Path
 ) -> None:
     data_dir, result = stage1
-    address = FitCacheAddress(lockfile_hash="b" * 64, build_id="other")
+    address = FitCacheAddress(lockfile_hash="b" * 64)
     plain = ModelSpec(name="rm", kind="rolling_mean", params={})
     assert cached_fit_predictor(plain, data_dir=data_dir, address=address) is None
     control = result.arm_models["control"]
@@ -251,14 +251,16 @@ def test_cached_fit_predictor_scope_and_delegation(
     assert isinstance(loaded, CompositePredictor)
 
 
-def test_fit_cache_address_defaults_build_to_local(
+def test_fit_cache_address_ignores_build_id(
     stage1: tuple[Path, ExpRunResult],
 ) -> None:
+    """Content-keyed cache: the manifest build never changes the address."""
     data_dir, result = stage1
     manifest = load_experiment_manifest(data_dir, result.experiment_id)
     unpinned = manifest.model_copy(update={"build_id": None})
-    address = FitCacheAddress.from_manifest(unpinned)
-    assert address == FitCacheAddress(
-        lockfile_hash=manifest.lockfile_hash,
-        build_id="local",
+    rebuilt = manifest.model_copy(update={"build_id": "a_newer_build"})
+    assert (
+        FitCacheAddress.from_manifest(unpinned)
+        == FitCacheAddress.from_manifest(rebuilt)
+        == FitCacheAddress(lockfile_hash=manifest.lockfile_hash)
     )
