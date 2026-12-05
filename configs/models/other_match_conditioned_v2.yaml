@@ -1,0 +1,17 @@
+# Match-conditioned other (FDB-266) on the production defcon wire after
+# #678: other_match_conditioned_v1 plus defcon_minutes_source: empirical, so
+# the baseline's defcon λ uses the PIT mean minutes per position × bucket
+# like other_player_defcon_rate_v2. The kind already takes the param (its
+# params extend other_player's and pass through to the baseline). Do not
+# edit v1 in place.
+name: other_match_conditioned_v2
+kind: other_match_conditioned
+params:
+  window: 10
+  shrinkage: 5
+  bps_bonus_weight: 0.5
+  defcon_mode: rate
+  defcon_minutes_source: empirical
+  match_shrinkage: 20
+refit: every_gw
+seed: 0

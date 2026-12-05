@@ -1,0 +1,45 @@
+# Model-review combination arm (A2c + A3a): production
+# dc_layered_defcon_minutes_v1 (since #678) with both single-lever
+# treatments applied at once.
+# - minutes: bench_minutes_v1 (as dc_layered_bench_minutes_v1; hard_starters
+#   stays on, which beat the nohard ablation in minutes_bench_ab).
+# - other: other_match_conditioned_v2 = other_match_conditioned_v1's params
+#   plus production's defcon_minutes_source: empirical, so swapping the
+#   other kind does not drop the empirical defcon minutes.
+# The two levers fix different parts of the distribution (appearances /
+# 60+ vs haul tail), so their effects should add. Eval-only (EvalSpec
+# bench_minutes_match_other_ab); a flip needs a new production spec.
+name: dc_layered_bench_match_other_v1
+extends: dc_layered_defcon_minutes_v1
+overrides:
+  components:
+    minutes:
+      name: bench_minutes_v1
+      kind: bench_minutes
+      params:
+        windows: [3, 5, 10]
+        shrinkage: 5
+        doubtful_chance: 0.5
+        soft_squad: true
+        target_starters: 11.0
+        soft_squad_strength: 0.5
+        logistic_blend: 0.5
+        l2: 1.0
+        return_ramp_games: 2.0
+        availability_recovery_games: 3.0
+        calibrate_chance_flags: true
+        chance_cal_min_count: 20
+        bench_window: 10
+        bench_shrinkage: 5.0
+        team_sub_window: 10
+        sub_budget_strength: 0.5
+    other:
+      name: other_match_conditioned_v2
+      kind: other_match_conditioned
+      params:
+        window: 10
+        shrinkage: 5
+        bps_bonus_weight: 0.5
+        defcon_mode: rate
+        defcon_minutes_source: empirical
+        match_shrinkage: 20

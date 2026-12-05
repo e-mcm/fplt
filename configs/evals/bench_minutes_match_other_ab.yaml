@@ -1,0 +1,116 @@
+# Model review "next arms" #1: bench-appearance minutes (A2c) plus
+# match-conditioned other (A3a) on production dc_layered_defcon_minutes_v1.
+# On 2024-25 the single levers moved different parts of the points
+# distribution: minutes_bench_ab improved P(played) / P(60+) calibration and
+# RMSE (Brier played 0.132 -> 0.122, RMSE^2 4.500 -> 4.455);
+# match_conditioned_other_ab improved the haul tail (log_haul 0.160 -> 0.134,
+# PIT 80% 0.787 -> 0.812) at a small RMSE cost (RMSE^2 4.500 -> 4.510).
+name: bench_minutes_match_other_ab
+kind: component
+question: >
+  Does production with both bench-appearance minutes (bench_minutes_v1,
+  hard_starters kept) and match-conditioned other (other_match_conditioned_v1)
+  beat production dc_layered_defcon_minutes_v1 on player-fixture RMSE,
+  without
+  worse haul log loss or 60+ log loss?
+description: >
+  Combination arm of the two model-review levers that fix different parts of
+  the distribution (A2c minutes + A3a other). Forecast claim only. Opt-in.
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: minutes
+  control_kind: empirical_minutes_v2
+  treatment_kind: bench_minutes
+  tables: [player_fixture_stats, players, fixtures]
+  features: []
+  # Two slots change at once (minutes and other) on purpose: this arm tests
+  # whether the two single-lever gains add. The single-lever arms below
+  # isolate each lever on the same window.
+  allow_multi_lever: true
+  diff:
+    - "components.minutes.kind: empirical_minutes_v2 → bench_minutes"
+    - "components.other.kind: other_player → other_match_conditioned"
+    - "components.other.name: other_player_defcon_rate_v2 → other_match_conditioned_v2 (keeps defcon_minutes_source: empirical)"
+  notes: >
+    Multi-lever on purpose (allow_multi_lever): the treatment applies both
+    levers at once, so a keep credits the pair, not either lever alone.
+    change.slot names minutes because the components suite and the stage-1
+    component readout score one slot; the other slot is read through the
+    prediction metrics (log_haul, brier_haul, captain_regret).
+    Control dc_layered_defcon_minutes_v1 (production since #678).
+    Treatment dc_layered_bench_match_other_v1 = production with
+    bench_minutes_v1 (same params as dc_layered_bench_minutes_v1,
+    hard_starters on) and other_match_conditioned_v2 (the params of
+    dc_layered_match_other_v1's other_match_conditioned_v1 plus production's
+    defcon_minutes_source: empirical, which the kind already accepts; without
+    it the swap would silently return defcon to the fixed 75/45 minutes).
+    Extra arms are the registered single-lever treatments
+    dc_layered_bench_minutes_v1 and dc_layered_match_other_v1. They are
+    descriptive (2x2 readout, SPA/MCS) and sit on an older base:
+    dc_layered_v4 (python MC, whose gap to native is within the L6
+    tolerance, about 1e-3 xPts) with fixed defcon minutes. Their deltas vs
+    control therefore include the defcon-minutes lever (about +0.007 RMSE on
+    2025-26 GW1-19 in defcon_bucket_minutes_ab), so compare the combo with
+    them only loosely. No PRODUCTION flip; a flip needs a new production
+    ModelSpec.
+
+control: dc_layered_defcon_minutes_v1
+treatment: dc_layered_bench_match_other_v1
+arms:
+  - dc_layered_bench_minutes_v1
+  - dc_layered_match_other_v1
+
+window:
+  seasons: ["2024-25"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2024-25 GW1-38 (off the standing 2025-26 holdout, which
+    fplt exp run re-tests at stage 2 for the selected arm only).
+    Confirmation = the 2025-26 holdout. The bench and match-conditioned
+    params are frozen at the single-lever values; do not retune them on
+    either window.
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    components_any: [brier_played, brier_60]
+    prediction_any: [rmse, brier_haul, log_haul, captain_regret]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7). RMSE is the headline for a
+# mean-seeking forecast lever (eval-protocol 2.2) and is the one metric both
+# single levers moved in opposite directions, so it is the real question of
+# the combination. Default min_effect (0) and alpha (0.05).
+# Guardrails (non-inferiority vs production, interval above -max_worsening):
+# - log_haul 0.002: the haul tail is what match-conditioned other bought
+#   (0.160 -> 0.134 alone). 0.002 is about 1% of production's log_haul and
+#   under a tenth of that gain, so it fails only if the combination trades
+#   the tail away for RMSE.
+# - log_60 0.001: the bench lever moves the 60+ mass; 0.001 is the margin of
+#   the default minutes screen guardrail (loop.stage1_guardrail_max_worsening),
+#   added after minutes_isotonic_ab won Brier with a clearly worse log_60.
+gate:
+  metric: rmse
+  guardrails:
+    - {metric: log_haul, max_worsening: 0.002}
+    - {metric: log_60, max_worsening: 0.001}
+
+# Stage-1 screen on the gate's metric (player MSE is monotone in RMSE), so
+# fplt exp run asks the gate's question at stage 1 rather than a slot default.
+screen_metric: prediction/mse_mean
+
+report:
+  title: "Bench-appearance minutes plus match-conditioned other (combination arm)"
