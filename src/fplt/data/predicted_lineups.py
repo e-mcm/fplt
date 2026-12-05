@@ -414,25 +414,49 @@ def ingest_predicted_lineups(
     raw_root: Path,
     *,
     seasons: list[str] | None = None,
+    until: datetime | None = None,
+    skipped: list[tuple[Path, str]] | None = None,
 ) -> int:
     """Stage all raw Touchline (+ API-Football lineups) snapshots.
 
     Args:
-        store: Destination store.
+        store: Destination store. Stage ``players`` / ``teams`` / ``fixtures``
+            first: Touchline ids map to keys through them.
         raw_root: ``$FPLT_DATA_DIR/raw``.
         seasons: Optional season filter.
+        until: Stage only captures with ``captured_at <= until`` (curate's full
+            rebuild bounds at the pointer's ``raw_cutoff`` for parity).
+        skipped: When given, a Touchline file that fails to parse is appended
+            as ``(path, reason)`` and skipped instead of raising, so one bad
+            capture of this experimental feed cannot stop a curated build.
 
     Returns:
-        Number of raw files consumed.
+        Number of raw files consumed (skipped files not counted).
+
+    Raises:
+        ValueError: A Touchline file is not a JSON object (``skipped`` unset).
     """
     count = 0
     for path, season, captured in iter_touchline_raw(raw_root, seasons):
-        loaded = read_json_gz(path)
-        if not isinstance(loaded, dict):
-            raise ValueError(f"{path} must contain a JSON object")
-        stage_touchline_payload(store, cast(dict[str, Any], loaded), season, captured)
+        if until is not None and captured > until:
+            continue
+        try:
+            loaded = read_json_gz(path)
+            if not isinstance(loaded, dict):
+                raise ValueError(f"{path} must contain a JSON object")
+            stage_touchline_payload(
+                store, cast(dict[str, Any], loaded), season, captured
+            )
+        except (ValueError, TypeError, KeyError, OSError, EOFError) as exc:
+            # Bad JSON / gzip (truncated upload) or an unexpected payload shape.
+            if skipped is None:
+                raise
+            skipped.append((path, str(exc)))
+            continue
         count += 1
     for path, season, captured in iter_api_football_lineups_raw(raw_root, seasons):
+        if until is not None and captured > until:
+            continue
         loaded = read_json_gz(path)
         # API-Football staging needs maps; skip silently when maps are empty
         # so Package B can land maps later without breaking this ingest.
