@@ -290,6 +290,15 @@ def test_resolve_verdict_from_summary_json(tmp_path: Path) -> None:
     assert resolve_promote_eval_verdict(run_id, data_dir=tmp_path) == "keep"
 
 
+def test_resolve_verdict_from_experiment_tree(tmp_path: Path) -> None:
+    """Prefer ``experiments/exp=<id>/results/verdict.json`` (#463)."""
+    run_id = "exp_keep_1"
+    verdict = tmp_path / "experiments" / f"exp={run_id}" / "results" / "verdict.json"
+    verdict.parent.mkdir(parents=True)
+    verdict.write_text('{"verdict": "keep"}\n', encoding="utf-8")
+    assert resolve_promote_eval_verdict(run_id, data_dir=tmp_path) == "keep"
+
+
 def test_resolve_verdict_missing(tmp_path: Path) -> None:
     assert resolve_promote_eval_verdict("missing-run", data_dir=tmp_path) is None
 

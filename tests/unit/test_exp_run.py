@@ -14,6 +14,14 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import fplt.models.composite  # noqa: F401 — registers dc_layered
+from fplt.backtest.eval_spec import (
+    ChangeSpec,
+    EvalSpec,
+    GatesSpec,
+    SuitesSpec,
+    WindowSpec,
+    load_eval_spec,
+)
 from fplt.backtest.exp_run import (
     _assemble_stage1_by_gw,
     _assemble_stage1_metrics,
@@ -21,19 +29,12 @@ from fplt.backtest.exp_run import (
     _screened_label,
     _write_stage1_results,
     eval_window_label,
+    run_eval_spec,
     run_experiment,
     stage1_component_slot,
     stage1_scores_from_arm_metrics,
     treatment_patches_from_eval,
     validate_eval_spec,
-)
-from fplt.backtest.promote_eval import (
-    ChangeSpec,
-    EvalSpec,
-    GatesSpec,
-    SuitesSpec,
-    WindowSpec,
-    load_eval_spec,
 )
 from fplt.cli import main
 from fplt.data.store import DataStore
@@ -902,3 +903,47 @@ def test_cli_exp_run_validate_only(
         main(["exp", "run", "missing", "--evals-dir", str(evals), "--validate-only"])
     assert excinfo.value.code == 1
     assert "spec invalid" in capsys.readouterr().err
+
+
+def test_run_eval_spec_routes_improvement_and_equivalence(tmp_path: Path) -> None:
+    """``run_eval_spec`` loads stems, runs exp run, and routes env boards."""
+    from unittest.mock import MagicMock, patch
+
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    path = _write_eval(evals, name="route_me")
+    loaded = load_eval_spec("route_me", directory=evals)
+    fake_exp = MagicMock(name="exp")
+    with patch(
+        "fplt.backtest.exp_run.run_experiment", return_value=fake_exp
+    ) as run_exp:
+        out = run_eval_spec(tmp_path / "data", loaded, batch_label="t")
+        assert out is fake_exp
+        run_exp.assert_called_once()
+        out_stem = run_eval_spec(
+            tmp_path / "data", "route_me", evals_dir=evals, batch_label="t"
+        )
+        assert out_stem is fake_exp
+        out_path = run_eval_spec(
+            tmp_path / "data", path, evals_dir=evals, batch_label="t"
+        )
+        assert out_path is fake_exp
+
+    env = load_eval_spec("runtime_deps_equivalence")
+    fake_pe = MagicMock(name="promote", verdict="keep")
+    with patch(
+        "fplt.backtest.promote_eval.execute_promote_eval", return_value=fake_pe
+    ) as execute:
+        out_eq = run_eval_spec(
+            tmp_path / "data",
+            env,
+            output_dir=tmp_path / "out",
+            allow_dirty=True,
+            argv=["test"],
+        )
+        assert out_eq is fake_pe
+        execute.assert_called_once()
+        kwargs = execute.call_args.kwargs
+        assert kwargs["allow_dirty"] is True
+        assert kwargs["output_dir"] == tmp_path / "out"
+        assert kwargs["argv"] == ["test"]
