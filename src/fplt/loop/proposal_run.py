@@ -29,6 +29,7 @@ from fplt.backtest.exp_run import (
     ScreenMetric,
     execute_stage1,
     screen_candidates_for,
+    screen_metric_from_gates,
 )
 from fplt.backtest.experiment_speed import production_n_sims_from_params
 from fplt.loop.config import load_loop_config
@@ -106,13 +107,7 @@ def stage1_screen_metric(proposal: ProposalSpec) -> ScreenMetric | None:
     stage ``components``) or ``prediction`` wins. ``None`` (no stage-1 gate)
     keeps the slot's default (``exp_run.screen_candidates_for``).
     """
-    for gate in proposal.gates.gates:
-        stage = gate.stage.strip()
-        if stage.startswith("component:"):
-            return "components", gate.metric
-        if stage == "prediction":
-            return "prediction", gate.metric
-    return None
+    return screen_metric_from_gates(proposal.gates.gates)
 
 
 def is_score_only(proposal: ProposalSpec, slot: str) -> bool:

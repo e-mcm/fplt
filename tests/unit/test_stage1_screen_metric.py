@@ -16,6 +16,7 @@ from fplt.backtest.component_experiment import (
     _score_measures,
     measure_to_arm_metrics,
 )
+from fplt.backtest.decision_engine import GateSpec
 from fplt.backtest.eval_gate import GATE_METRICS, EvalGateSpec
 from fplt.backtest.exp_run import (
     GATE_SCREEN_METRICS,
@@ -32,7 +33,9 @@ from fplt.backtest.exp_run import (
     screen_candidates_for,
     screen_candidates_with_gate,
     screen_guardrails_for,
+    screen_metric_from_gates,
     screen_stop_reason,
+    stage1_metric_key,
     stage1_scores_from_arm_metrics,
 )
 from fplt.backtest.metrics import event_score_rows, overall_summary
@@ -347,6 +350,38 @@ def test_involvement_lever_never_screens_on_mean_rps() -> None:
             None,
             SLOT_SCREEN_CANDIDATES["other"],
         )
+
+
+def test_screen_metric_from_gates_picks_first_stage1_gate() -> None:
+    assert screen_metric_from_gates([]) is None
+    assert (
+        screen_metric_from_gates([GateSpec(stage="season", metric="season_points")])
+        is None
+    )
+    assert screen_metric_from_gates(
+        [
+            GateSpec(stage="season", metric="season_points"),
+            GateSpec(stage=" component:score ", metric="scoreline_logloss"),
+            GateSpec(stage="prediction", metric="mean_rps"),
+        ]
+    ) == ("components", "scoreline_logloss")
+    assert screen_metric_from_gates(
+        [GateSpec(stage="prediction", metric="mean_log_score")]
+    ) == ("prediction", "mean_log_score")
+
+
+def test_stage1_metric_key_prefers_declared_then_candidates() -> None:
+    metrics = _arm_metrics(
+        {
+            ("components", "rps"): {"control": 0.22, "treatment": 0.21},
+            ("components", "scoreline_logloss"): {"control": 2.1, "treatment": 2.0},
+        }
+    )
+    declared = ("components", "scoreline_logloss")
+    assert stage1_metric_key(metrics, declared) == "components/scoreline_logloss"
+    assert stage1_metric_key(pl.DataFrame(), declared) == "components/scoreline_logloss"
+    assert stage1_metric_key(metrics) == "components/rps"
+    assert stage1_metric_key(pl.DataFrame()) is None
 
 
 def test_stage1_scores_use_the_slot_candidates() -> None:
