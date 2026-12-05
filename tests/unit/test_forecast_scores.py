@@ -1162,3 +1162,61 @@ def test_pmf_event_probs_always_in_unit_interval(scale: float, ulps: int) -> Non
     probs = pmf_event_probs(pmf)
     assert 0.0 <= probs["p_haul"] <= 1.0
     assert 0.0 <= probs["p_blank"] <= 1.0
+
+
+def test_rps_skill_is_ratio_of_means_not_mean_of_ratios() -> None:
+    """Regression: per-row 1 - rps / rps_clim exploded to -7255 (2026-27 GW13).
+
+    One row with near-certain climatology (rps_clim ~ 0) dominated the mean.
+    """
+    rows = []
+    for gw, pairs in ((1, [(0.1, 0.2)] * 3 + [(0.05, 0.0001)]), (2, [(0.1, 0.0)])):
+        for i, (rps, clim) in enumerate(pairs):
+            rows.append(
+                {
+                    "model_id": _MODEL,
+                    "season": _SEASON,
+                    "gw": gw,
+                    "player_key": i,
+                    "fixture_id": 100 * gw + i,
+                    "position": "MID",
+                    "price_band": "mid",
+                    "minutes_bucket": "60+",
+                    "y": 1,
+                    "mu_hat": 1.0,
+                    "rps": rps,
+                    "log_score": 0.1,
+                    "rps_clim": clim,
+                    "pit_u": 0.5,
+                    "p_played": 0.9,
+                    "p_ge60": 0.8,
+                    "p_goal": 0.2,
+                    "p_assist": 0.2,
+                    "p_cs": 0.1,
+                    "p_haul": 0.1,
+                    "p_blank": 0.2,
+                    "y_played": 1,
+                    "y_ge60": 1,
+                    "y_goal": 0,
+                    "y_assist": 0,
+                    "y_cs": 0,
+                    "y_haul": 0,
+                    "y_blank": 0,
+                    "selected_lines": "",
+                    "schema_version": 1,
+                }
+            )
+    frame = pl.DataFrame(rows)
+    agg = aggregate_forecast_scores(
+        frame.filter(pl.col("gw") == 1), bootstrap_reps=20, bootstrap_seed=0
+    )
+    skill = agg.filter(
+        (pl.col("metric") == "rps_skill_clim") & (pl.col("slice") == "all")
+    )
+    assert float(skill["value"][0]) == pytest.approx(1.0 - 0.35 / 0.6001)
+    # A GW whose climatology RPS sums to zero scores 0 skill, not inf / NaN.
+    both = aggregate_forecast_scores(frame, bootstrap_reps=20, bootstrap_seed=0)
+    skill = both.filter(
+        (pl.col("metric") == "rps_skill_clim") & (pl.col("slice") == "all")
+    )
+    assert float(skill["value"][0]) == pytest.approx((1.0 - 0.35 / 0.6001) / 2)

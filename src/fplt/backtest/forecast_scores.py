@@ -503,11 +503,12 @@ def _std_metrics(
     ]
     clim = frame.filter(pl.col("rps_clim").is_not_null())
     if not clim.is_empty():
-        skill = clim.with_columns(
-            pl.when(pl.col("rps_clim") > 0)
-            .then(1.0 - pl.col("rps") / pl.col("rps_clim"))
-            .otherwise(0.0)
-            .alias("skill")
+        # Skill is 1 - mean(rps) / mean(rps_clim) per GW (the standard RPSS).
+        # A per-row mean of 1 - rps / rps_clim explodes when climatology is
+        # near-certain for a row (a likely non-starter who scores 0), which
+        # gave -7255 for 2026-27 GW13.
+        skill = pl.when(pl.col("rps_clim").sum() > 0).then(
+            1.0 - pl.col("rps").sum() / pl.col("rps_clim").sum()
         )
         rows.append(
             _boot_row(
@@ -515,7 +516,7 @@ def _std_metrics(
                 season=season,
                 slice_name=slice_name,
                 metric="rps_skill_clim",
-                series=_gw_means(skill, pl.col("skill").mean()),
+                series=_gw_means(clim, skill.fill_null(0.0)),
                 n=int(clim.height),
                 bootstrap_reps=bootstrap_reps,
                 bootstrap_seed=bootstrap_seed,
