@@ -57,8 +57,8 @@ jobs:
       - uses: ./.github/actions/install-rclone
 
       # Raw only: write-once raw/touchline/season=…/captured_at=…/lineups.json.gz.
-      # Staging into predicted_lineups stays `fplt ingest-lineups` (no --fetch)
-      # on a pulled mirror until the feed's accuracy is audited (design §4.1).
+      # `fplt data curate` stages it into predicted_lineups (design §4.1);
+      # production minutes ignore it until the feed's accuracy is audited.
       - name: Capture Touchline Wire predicted lineups
         id: capture
         env:

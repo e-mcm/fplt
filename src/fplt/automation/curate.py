@@ -39,6 +39,7 @@ from fplt.data.football_data import (
 )
 from fplt.data.football_data import ingest_football_data, load_team_names
 from fplt.data.outcomes import stage_outcomes
+from fplt.data.predicted_lineups import ingest_predicted_lineups
 from fplt.data.quarantine import pull_quarantine, quarantined_capture_paths
 from fplt.data.raw import ingest_raw, iter_snapshots
 from fplt.data.remote import Remote, RemoteObject, lsf, lsjson, pull, push_replace
@@ -494,39 +495,60 @@ def _log_source_counts(
 def _side_ingest(
     store: DataStore, raw_root: Path, *, until: datetime | None = None
 ) -> tuple[str, ...]:
-    """Stage vaastav / understat / api-football / football-data from local raw.
+    """Stage vaastav / understat / api-football / touchline / football-data.
 
-    ``until`` bounds the vaastav capture choice and the football_data
-    ``captured_at`` day (a day counts when it starts on or before ``until``).
-    understat / api-football ingest has no capture bound. football_data runs
-    last so its ``fixture_id`` join sees fixtures staged by vaastav and fpl_api.
+    ``until`` bounds the vaastav capture choice, Touchline ``captured_at``
+    stamps and the football_data ``captured_at`` day (a day counts when it
+    starts on or before ``until``). understat / api-football ingest has no
+    capture bound. Touchline predicted XIs stage into ``predicted_lineups``
+    after fpl_api so element / team ids map to keys and each capture links to
+    the fixtures visible then (before this, curate listed and pulled
+    ``raw/touchline`` but never staged it, so builds had no
+    ``predicted_lineups``). football_data runs last so its ``fixture_id`` join
+    sees fixtures staged by vaastav and fpl_api.
 
-    A football_data file naming an unmapped team is skipped, not fatal: the
-    odds step degrades and every other table still builds.
+    A football_data file naming an unmapped team, or a Touchline file that
+    fails to parse, is skipped, not fatal: that table degrades and every other
+    table still builds.
 
     Returns:
-        One line per skipped football_data file (empty when clean).
+        One line per skipped side-ingest file (empty when clean).
     """
     import_available(store, store.root, until=until)
     player_keys, team_keys = load_id_maps(default_id_maps_path())
     ingest_understat(store, raw_root, player_keys, team_keys)
     af_players, af_teams = load_api_football_id_maps(api_football_id_maps_path())
     ingest_api_football(store, raw_root, af_players, af_teams)
+    bad_lineups: list[tuple[Path, str]] = []
+    lineup_files = ingest_predicted_lineups(
+        store, raw_root, until=until, skipped=bad_lineups
+    )
+    logger.info("curate: staged predicted_lineups from %d raw file(s)", lineup_files)
     fd_teams = load_team_names(football_data_team_map_path())
     skipped: list[tuple[Path, str]] = []
     ingest_football_data(store, raw_root, fd_teams, until=until, skipped=skipped)
-    degraded = tuple(
+    lineups_degraded = tuple(
+        f"touchline: unreadable {path.relative_to(raw_root).as_posix()} ({reason})"
+        for path, reason in bad_lineups
+    )
+    if lineups_degraded:
+        logger.error(
+            "curate: skipped %d touchline file(s); predicted_lineups degraded: %s",
+            len(lineups_degraded),
+            "; ".join(lineups_degraded),
+        )
+    odds_degraded = tuple(
         f"football_data: unmapped team {team!r} in "
         f"{path.relative_to(raw_root).as_posix()}"
         for path, team in skipped
     )
-    if degraded:
+    if odds_degraded:
         logger.error(
             "curate: skipped %d football_data file(s); match_odds degraded: %s",
-            len(degraded),
-            "; ".join(degraded),
+            len(odds_degraded),
+            "; ".join(odds_degraded),
         )
-    return degraded
+    return (*lineups_degraded, *odds_degraded)
 
 
 def check_side_ingest(

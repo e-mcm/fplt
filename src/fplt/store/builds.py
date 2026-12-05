@@ -43,7 +43,8 @@ logger = logging.getLogger(__name__)
 # 4: football_data ``fixtures.csv`` → ``match_odds`` ``prematch_captured``;
 #    ``available_at`` joins the ``match_odds`` key.
 # 5: vaastav ``player_transfers`` (crowd transfers / ownership) staged.
-STAGING_VERSION = 5
+# 6: Touchline ``raw/touchline`` → ``predicted_lineups`` staged by curate.
+STAGING_VERSION = 6
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
