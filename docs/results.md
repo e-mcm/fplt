@@ -23,7 +23,7 @@ fails when this page is stale.
 
 ### Written calls
 
-17 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 6 keep, 1 tune.
+18 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 7 keep, 1 tune.
 
 | Experiment | Date | Task | Verdict | EvalSpec / path | Control → treatment | Windows | Doc |
 |---|---|---|---|---|---|---|---|
@@ -44,6 +44,7 @@ fails when this page is stale.
 | `dynamic_covariate_ratings` | 2026-11-23 | FDB-289 | **drop** | [`dynamic_covariate_ratings_ab`](../configs/evals/dynamic_covariate_ratings_ab.yaml) | `dc_layered_v4` → `dc_layered_covariate_v1` | development: 2024-25 GW1–20<br>confirm: 2024-25 GW21–38 | `dynamic-covariate-ratings-promote.md` (missing) |
 | `dc_layered_v4_native` | 2026-11-23 | FDB-292 | **drop** | [`dc_layered_v4_native_ab`](../configs/evals/dc_layered_v4_native_ab.yaml) | `dc_layered_v4` → `dc_layered_v4_native` | primary: 2025-26 GW10–17 | `native-mc-l6-equivalence.md` (missing) |
 | `dc_layered_v4_native_production` | 2026-12-04 | FDB-293 | **keep** (provisional) | [`dc_layered_v4_native_ab`](../configs/evals/dc_layered_v4_native_ab.yaml) | `dc_layered_v4` → `dc_layered_v4_native` | primary: 2025-26 GW10–17 | [archive/native-mc-promote.md](archive/native-mc-promote.md) |
+| `defcon_bucket_minutes_ab` | 2026-12-05 | model-review-A6 | **keep** | [`defcon_bucket_minutes_ab`](../configs/evals/defcon_bucket_minutes_ab.yaml) | `dc_layered_v4_native` → `dc_layered_defcon_minutes_v1` | primary: 2025-26 GW1–19<br>confirm_retest: 2025-26 GW20–38 | [proposals/model-review-2026-12.md](proposals/model-review-2026-12.md) |
 
 ### Provisional calls
 
@@ -53,6 +54,8 @@ fails when this page is stale.
 
 ### Runner lifecycle (idea rows)
 
-No idea rows yet.
+| Idea | Status | Spec | Experiment | Decided | Reason |
+|---|---|---|---|---|---|
+| `defcon_bucket_minutes_ab` | **keep** | `defcon_bucket_minutes_ab` | exp_20261204T194516Z_f4a779 | 2026-12-04 | gate on confirm re-test: rmse interval clears 0 and mean +0.0038426 >= min_effect 0; guardrails pass |
 
 <!-- END GENERATED -->

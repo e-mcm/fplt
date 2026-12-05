@@ -130,8 +130,8 @@ def test_run_ops_catchup_calls_existing_library_steps(
         horizon=1,
         source="auto",
     )
-    assert defaulted.models == ["dc_layered_v4_native"]
-    assert any(c.startswith("catch_up:['dc_layered_v4_native']") for c in calls)
+    assert defaulted.models == ["dc_layered_defcon_minutes_v1"]
+    assert any(c.startswith("catch_up:['dc_layered_defcon_minutes_v1']") for c in calls)
     get_settings.cache_clear()
 
 
