@@ -10,6 +10,11 @@ An EvalSpec with a pre-registered ``gate:`` (frozen into the manifest gates at
 submit) is decided by that gate instead (B2b): ``decide_gate`` on each
 survivor's paired prediction-metric series, the best ``keep`` arm is selected,
 and the same gate is re-applied on the holdout.
+
+Arms with a readout-only manifest role (``baseline``: EvalSpec ``baselines``,
+and every extra arm of a manifest written before the ``dose`` role) are never
+stage-2 candidates, even when an older ``screen.parquet`` marked them
+``stage2_selected``. Only ``treatment`` and ``dose`` arms can be selected.
 """
 
 from __future__ import annotations
@@ -171,15 +176,15 @@ def record_holdout_touch(data_dir: Path, season: str, experiment_id: str) -> int
 def all_arms_untested(screen: pl.DataFrame) -> bool:
     """Return whether stage 1 tested no treatment arm (all too short).
 
-    True when the screen has at least one non-control row and every one of
-    them stopped with ``stage1_insufficient_gws``. Such a stage 1 is no
-    evidence against the lever, so the verdict is ``inconclusive``, never
-    ``revert``.
+    True when the screen has at least one candidate row (neither control nor
+    a ``baseline`` readout arm) and every one of them stopped with
+    ``stage1_insufficient_gws``. Such a stage 1 is no evidence against the
+    lever, so the verdict is ``inconclusive``, never ``revert``.
 
     Args:
         screen: ``TwoStageScreenSchema`` rows.
     """
-    treated = screen.filter(pl.col("stop_reason") != "control")
+    treated = screen.filter(~pl.col("stop_reason").is_in(["control", "baseline"]))
     if treated.is_empty():
         return False
     return bool((treated["stop_reason"] == "stage1_insufficient_gws").all())
@@ -200,7 +205,8 @@ def decide_experiment(
 
     Short-circuits (no holdout touch) when no arm survived stage 1, no
     decision series exist, or the selection window is a clear failure. Only
-    the selected arm is ever scored on the holdout.
+    the selected arm is ever scored on the holdout. Readout-only arms
+    (manifest role ``baseline``) are dropped from the survivors first.
 
     Args:
         data_dir: Local data root (``fplt-lab`` mirror).
@@ -230,7 +236,12 @@ def decide_experiment(
     ctx = _Ctx(data_dir, experiment_id, manifest, source, season, computed_at, cfg)
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
-    survivors = screen.filter(pl.col("stage2_selected"))["arm"].to_list()
+    readout = manifest.readout_only_arms()
+    survivors = [
+        arm
+        for arm in screen.filter(pl.col("stage2_selected"))["arm"].to_list()
+        if arm not in readout
+    ]
     if not survivors:
         if all_arms_untested(screen):
             reason = (

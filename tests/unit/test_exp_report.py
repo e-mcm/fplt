@@ -263,6 +263,8 @@ def test_out_text_edge_rows() -> None:
     assert exp_report._out_text(row, None, "x") == (
         "S1 ok; guardrail metric clearly worse"
     )
+    row["stop_reason"] = "baseline"
+    assert exp_report._out_text(row, None, "x") == "baseline (readout only)"
 
 
 def test_missing_artifacts_still_render(tmp_path: Path) -> None:
@@ -383,6 +385,10 @@ def test_hints_for_each_verdict() -> None:
     assert "incomplete" in exp_report._hint(None, None, arms)
     bare = exp_report.ArmLine("t", "t", "treatment", {}, None, None, None, None, "")
     assert "Best raw effect" not in exp_report._hint("revert", "stage1", (ctrl, bare))
+    # A baseline's raw effect is never offered as the best lead.
+    base = exp_report.ArmLine("b", "b", "baseline", {}, 0.9, None, None, None, "")
+    hint = exp_report._hint("revert", "stage1", (ctrl, bare, base))
+    assert "Best raw effect" not in hint
 
 
 def test_render_report_redacts_secrets(tmp_path: Path) -> None:

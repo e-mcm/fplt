@@ -1180,6 +1180,35 @@ def test_execute_coverage_drop_writes_recommendation(tmp_path: Path) -> None:
     assert frozen["eval_spec_hash"]
 
 
+def test_execute_records_dose_and_baseline_roles(tmp_path: Path) -> None:
+    _seed_pens_store(tmp_path, order=None, source="vaastav")
+    loaded = load_eval_spec("pens_order_involvement_ab")
+    spec = loaded.model_copy(
+        update={
+            "gates": loaded.gates.model_copy(
+                update={"inert": InertSpec(enabled=False)}
+            ),
+            "dose_arms": ["dc_layered_v1"],
+            "baselines": ["dc_layered_v2"],
+        }
+    )
+    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
+        result = execute_promote_eval(
+            spec,
+            data_dir=tmp_path,
+            dry_run=False,
+            to_gw=1,
+            output_dir=tmp_path / "out",
+            argv=["promote-eval", "--execute", "--eval", spec.name],
+        )
+    assert result.experiment_id is not None
+    exp_root = tmp_path / "experiments" / f"exp={result.experiment_id}"
+    frozen = json.loads((exp_root / "manifest.json").read_text(encoding="utf-8"))
+    roles = {arm["arm"]: arm["role"] for arm in frozen["arms"]}
+    assert roles["dc_layered_v1"] == "dose"
+    assert roles["dc_layered_v2"] == "baseline"
+
+
 def test_execute_allow_dirty_inconclusive_skips_compare_on_s0(
     tmp_path: Path,
 ) -> None:
@@ -2636,7 +2665,8 @@ def test_format_plan_and_plan_to_json_branches() -> None:
         lever="component_swap",
         control="c",
         treatment="t",
-        arms=["dose_a"],
+        dose_arms=["dose_a"],
+        baselines=["base_b"],
         seasons=["2024-25"],
         from_gw=1,
         to_gw=5,
@@ -2651,7 +2681,9 @@ def test_format_plan_and_plan_to_json_branches() -> None:
         dry_run=True,
     )
     text = format_plan(plan)
-    assert "arms (dose): dose_a" in text
+    assert "dose arms: dose_a" in text
+    assert "baselines (readout only): base_b" in text
+    assert plan.extra_arms == ["dose_a", "base_b"]
     assert "diff:" in text
     assert "notes: note text" in text
     assert "window.note: thin window" in text
@@ -2660,7 +2692,8 @@ def test_format_plan_and_plan_to_json_branches() -> None:
     assert "(dry-run: no fits executed)" in text
     payload = json.loads(plan_to_json(plan))
     assert payload["eval_name"] == "demo"
-    assert payload["arms"] == ["dose_a"]
+    assert payload["dose_arms"] == ["dose_a"]
+    assert payload["baselines"] == ["base_b"]
     assert payload["dry_run"] is True
 
     bare = PromoteEvalPlan(
@@ -2681,7 +2714,8 @@ def test_format_plan_and_plan_to_json_branches() -> None:
         dry_run=False,
     )
     bare_text = format_plan(bare)
-    assert "arms (dose)" not in bare_text
+    assert "dose arms" not in bare_text
+    assert "baselines" not in bare_text
     assert "notes:" not in bare_text
     assert "window.note:" not in bare_text
     assert "warnings:" not in bare_text
@@ -4023,7 +4057,8 @@ def test_render_recommendation_scoreline_and_calibration() -> None:
         lever=plan.lever,
         control=plan.control,
         treatment=plan.treatment,
-        arms=plan.arms,
+        dose_arms=plan.dose_arms,
+        baselines=plan.baselines,
         seasons=plan.seasons,
         from_gw=plan.from_gw,
         to_gw=plan.to_gw,

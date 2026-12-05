@@ -414,7 +414,7 @@ def test_evalspec_arms_compare_names() -> None:
         },
         "control": "dc_layered_v2",
         "treatment": "dc_layered_odds_v1",
-        "arms": ["dc_layered_history_v1"],
+        "dose_arms": ["dc_layered_history_v1"],
         "window": {"seasons": ["2024-25"], "from_gw": 1, "to_gw": 10},
     }
     spec = EvalSpec.model_validate(payload)
@@ -451,7 +451,7 @@ def test_evalspec_arms_reject_duplicate_of_control() -> None:
                 },
                 "control": "a",
                 "treatment": "b",
-                "arms": ["a"],
+                "dose_arms": ["a"],
             }
         )
 

@@ -404,6 +404,15 @@ class ReportSpec(BaseModel):
     store_doc: str | None = None
 
 
+LEGACY_ARMS_MESSAGE = (
+    "EvalSpec 'arms:' was split: list stage-2 candidates (e.g. doses) under "
+    "'dose_arms:' and comparison-only readout arms under 'baselines:' (never "
+    "selectable at stage 2). Move each entry to one of them."
+)
+"""Error for a non-empty retired ``arms:`` key, which mixed candidates and
+baselines. An empty ``arms: []`` is accepted and ignored (dump round-trip)."""
+
+
 class EvalSpec(BaseModel):
     """One control-vs-treatment promote evaluation."""
 
@@ -432,20 +441,34 @@ class EvalSpec(BaseModel):
             "name and records the patch under ``patched_arms``."
         ),
     )
-    arms: list[str] = Field(
+    dose_arms: list[str] = Field(
         default_factory=list,
         description=(
-            "Optional extra ModelSpec names for a dose / multi-arm readout. "
-            "Control and treatment stay the promote pair; arms share the "
-            "compare window so SPA/MCS can run. Descriptive — not a keep. "
-            "Entries may be patched arms like ``treatment``."
+            "Optional extra candidate ModelSpec names (e.g. doses of one "
+            "knob). They share the compare window, and ``fplt exp run`` "
+            "stage 2 may select one of them in place of ``treatment`` "
+            "(manifest role ``dose``). Entries may be patched arms like "
+            "``treatment``. Left out of the dump when empty."
+        ),
+    )
+    baselines: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Optional comparison-only ModelSpec names. They share the compare "
+            "window and appear in readouts (SPA/MCS, the stage-1 screen, the "
+            "report) but are never selectable at stage 2, never the keep "
+            "candidate and never minted or installed as challenger (manifest "
+            "role ``baseline``). Left out of the dump when empty; with both "
+            "lists empty the dump keeps the legacy ``arms: []`` so the "
+            "eval_spec_hash of such specs does not change."
         ),
     )
     patched_arms: dict[str, SpecPatch] = Field(
         default_factory=dict[str, SpecPatch],
         description=(
             "Patched arm name → ``{base, patch}``. Filled by the loader from "
-            "inline ``treatment`` / ``arms`` patches; materialised in memory "
+            "inline ``treatment`` / ``dose_arms`` / ``baselines`` patches; "
+            "materialised in memory "
             "by ``eval_spec_models``. Minted to a ModelSpec file only on "
             "promotion (``fplt spec mint``)."
         ),
@@ -510,7 +533,19 @@ class EvalSpec(BaseModel):
         for key in ("gate", "screen_metric", "protocol", "confirm_window"):
             if getattr(self, key) is None:
                 data.pop(key, None)
+        for key in ("dose_arms", "baselines"):
+            if not getattr(self, key):
+                data.pop(key, None)
+        if not self.extra_arms:
+            # The pre-split dump carried ``arms: []``; keeping it holds the
+            # eval_spec_hash of every spec without extra arms.
+            data["arms"] = []
         return data
+
+    @property
+    def extra_arms(self) -> list[str]:
+        """Dose arms then baselines: every arm beyond control and treatment."""
+        return [*self.dose_arms, *self.baselines]
 
     @model_validator(mode="after")
     def _confirm_protocol(self) -> EvalSpec:
@@ -551,6 +586,10 @@ class EvalSpec(BaseModel):
         if not isinstance(data, dict):
             return data
         raw = dict(cast(dict[str, Any], data))
+        if "arms" in raw:
+            if raw["arms"] not in ([], None):
+                raise ValueError(LEGACY_ARMS_MESSAGE)
+            del raw["arms"]  # empty legacy key: the dump of a spec with no extras
         patched_obj: object = raw.get("patched_arms") or {}
         if not isinstance(patched_obj, dict):
             return raw  # field validation reports the bad type
@@ -565,9 +604,10 @@ class EvalSpec(BaseModel):
 
         if "treatment" in raw:
             raw["treatment"] = _name(raw["treatment"])
-        arms_obj: object = raw.get("arms")
-        if isinstance(arms_obj, list):
-            raw["arms"] = [_name(ref) for ref in cast(list[Any], arms_obj)]
+        for key in ("dose_arms", "baselines"):
+            arms_obj: object = raw.get(key)
+            if isinstance(arms_obj, list):
+                raw[key] = [_name(ref) for ref in cast(list[Any], arms_obj)]
         if patched:
             raw["patched_arms"] = patched
         return raw
@@ -583,7 +623,7 @@ class EvalSpec(BaseModel):
     @model_validator(mode="after")
     def _patched_arms_consistent(self) -> EvalSpec:
         """Patched names must match their patch and be used by an arm."""
-        used = {self.treatment, *self.arms}
+        used = {self.treatment, *self.extra_arms}
         for name, arm in self.patched_arms.items():
             if name != arm.name:
                 raise ValueError(
@@ -618,8 +658,10 @@ class EvalSpec(BaseModel):
                 raise ValueError(
                     "equivalence kinds require control == treatment ModelSpec name"
                 )
-            if self.arms:
-                raise ValueError("equivalence kinds must leave arms empty")
+            if self.extra_arms:
+                raise ValueError(
+                    "equivalence kinds must leave dose_arms and baselines empty"
+                )
             if self.claim == "squad_points":
                 raise ValueError(
                     "claim=squad_points is incompatible with equivalence kinds "
@@ -627,17 +669,26 @@ class EvalSpec(BaseModel):
                 )
         elif self.control == self.treatment:
             raise ValueError("control and treatment must differ")
-        for arm in self.arms:
-            if arm in {self.control, self.treatment}:
-                raise ValueError(
-                    f"arms entry {arm!r} duplicates control or treatment; "
-                    "omit it from arms"
-                )
+        for key in ("dose_arms", "baselines"):
+            for arm in getattr(self, key):
+                if arm in {self.control, self.treatment}:
+                    raise ValueError(
+                        f"{key} entry {arm!r} duplicates control or treatment; "
+                        f"omit it from {key}"
+                    )
         failures = decisions_claim_failures(self)
         if failures:
             raise ValueError("; ".join(failures))
-        if len(set(self.arms)) != len(self.arms):
-            raise ValueError("arms must be unique")
+        for key in ("dose_arms", "baselines"):
+            values = getattr(self, key)
+            if len(set(values)) != len(values):
+                raise ValueError(f"{key} must be unique")
+        both = sorted(set(self.dose_arms) & set(self.baselines))
+        if both:
+            raise ValueError(
+                f"{both} listed in both dose_arms and baselines; an arm is "
+                "either a stage-2 candidate or a comparison-only baseline"
+            )
         return self
 
 
@@ -733,9 +784,10 @@ def eval_spec_models(
 def compare_arm_names(spec: EvalSpec) -> list[str]:
     """Return ModelSpec names passed to ``compare`` / ``decisions``.
 
-    Control and treatment first, then any dose ``arms`` (feature-eval §9).
+    Control and treatment first, then any ``dose_arms``, then ``baselines``
+    (feature-eval §9).
     """
-    names = [spec.control, spec.treatment, *spec.arms]
+    names = [spec.control, spec.treatment, *spec.extra_arms]
     # Preserve order while dropping accidental duplicates.
     seen: set[str] = set()
     out: list[str] = []
@@ -756,7 +808,8 @@ class PromoteEvalPlan(BaseModel):
     lever: Lever
     control: str
     treatment: str
-    arms: list[str] = Field(default_factory=list)
+    dose_arms: list[str] = Field(default_factory=list)
+    baselines: list[str] = Field(default_factory=list)
     seasons: list[str]
     from_gw: int
     to_gw: int
@@ -769,6 +822,11 @@ class PromoteEvalPlan(BaseModel):
     window_note: str = ""
     warnings: list[str] = Field(default_factory=list)
     dry_run: bool = True
+
+    @property
+    def extra_arms(self) -> list[str]:
+        """Dose arms then baselines (every compared arm beyond the pair)."""
+        return [*self.dose_arms, *self.baselines]
 
 
 @dataclass
@@ -936,7 +994,7 @@ def plan_promote_eval(
     for arm in compare_arm_names(spec):
         if arm not in model_names:
             warnings.append(f"ModelSpec {arm!r} not found under configs/models")
-    if spec.arms:
+    if spec.extra_arms:
         warnings.append(
             "several arms on one window: SPA/MCS are descriptive; "
             "keep needs a fresh confirmation window (§9)"
@@ -961,7 +1019,8 @@ def plan_promote_eval(
         lever=spec.change.lever,
         control=spec.control,
         treatment=spec.treatment,
-        arms=list(spec.arms),
+        dose_arms=list(spec.dose_arms),
+        baselines=list(spec.baselines),
         seasons=season_list,
         from_gw=start,
         to_gw=end,
@@ -983,8 +1042,10 @@ def format_plan(plan: PromoteEvalPlan) -> str:
         f"promote-eval {plan.eval_name}  kind={plan.kind}  lever={plan.lever}",
         f"  control={plan.control}  treatment={plan.treatment}",
     ]
-    if plan.arms:
-        lines.append(f"  arms (dose): {' '.join(plan.arms)}")
+    if plan.dose_arms:
+        lines.append(f"  dose arms: {' '.join(plan.dose_arms)}")
+    if plan.baselines:
+        lines.append(f"  baselines (readout only): {' '.join(plan.baselines)}")
     lines.extend(
         [
             f"  seasons={','.join(plan.seasons)}  gw={plan.from_gw}-{plan.to_gw}  "
@@ -1786,15 +1847,19 @@ def _coverage_inert(
 def _inert_arm_specs(
     plan: PromoteEvalPlan, preflight: PreflightResult, models_dir: Path | None = None
 ) -> tuple[ModelSpec, dict[str, ModelSpec]] | None:
-    """Control spec plus treatment / dose-arm specs for the inert checks."""
+    """Control spec plus treatment / dose-arm specs for the inert checks.
+
+    Baselines are left out: they are not the lever, so they cannot make it
+    non-inert.
+    """
     control = preflight.control_spec
     treatment = preflight.treatment_spec
     if control is None or treatment is None:
         return None
     arms: dict[str, ModelSpec] = {plan.treatment: treatment}
-    if plan.arms:
+    if plan.dose_arms:
         specs = load_model_specs(models_dir)
-        for name in plan.arms:
+        for name in plan.dose_arms:
             if name not in specs:
                 return None
             arms[name] = specs[name]
@@ -1849,7 +1914,7 @@ def _inert_full_window(
     modes = [r.mode for r in runs]
     mode = "walk_forward" if "walk_forward" in modes else (modes[0] if modes else None)
     by_name = {r.model_name: r.run_id for r in runs if r.mode == mode}
-    names = [plan.control, plan.treatment, *plan.arms]
+    names = [plan.control, plan.treatment, *plan.dose_arms]
     if any(by_name.get(name) is None for name in names):
         return None
     from fplt.store import Store
@@ -3973,8 +4038,8 @@ def _run_compare(
 ) -> tuple[CompareResult, dict[str, float], dict[str, int]]:
     wall: dict[str, float] = {}
     rss: dict[str, int] = {}
-    # One compare call scores control, treatment, and any dose arms.
-    compare_models_list = [plan.control, plan.treatment, *plan.arms]
+    # One compare call scores control, treatment, dose arms and baselines.
+    compare_models_list = [plan.control, plan.treatment, *plan.extra_arms]
     started = time.perf_counter()
     before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     result = compare_models(
@@ -4884,7 +4949,9 @@ def record_promote_eval_experiment(
         ("control", "control", control),
         ("treatment", "treatment", treatment),
     ]
-    for extra in plan.arms:
+    for extra in plan.dose_arms:
+        arm_defs.append((extra, "dose", None))
+    for extra in plan.baselines:
         arm_defs.append((extra, "baseline", None))
 
     experiment_arms: list[ExperimentArm] = []

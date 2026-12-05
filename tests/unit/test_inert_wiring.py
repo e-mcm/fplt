@@ -214,7 +214,7 @@ def test_inert_precheck_samples_window_and_arms(
     check = _inert_precheck(spec, plan, preflight, _ON, Path("."))
     assert check is _INERT
     assert seen["control"] == spec.control
-    assert seen["arms"] == sorted([spec.treatment, *spec.arms])
+    assert seen["arms"] == sorted([spec.treatment, *spec.dose_arms])
     assert seen["season"] == plan.seasons[0]
     assert seen["gws"] == [1, 11, 20]  # xg_blend_ab window 2024-25 GW1-20
     assert seen["eval_seed"] == int(specs[spec.control].seed)
@@ -227,7 +227,7 @@ def test_inert_precheck_samples_window_and_arms(
 def test_inert_arm_specs_missing_dose_arm() -> None:
     spec = load_eval_spec("xg_blend_ab")
     plan = plan_promote_eval(spec, dry_run=True).model_copy(
-        update={"arms": ["no_such_spec"]}
+        update={"dose_arms": ["no_such_spec"]}
     )
     specs = load_model_specs()
     preflight = PreflightResult(
@@ -236,8 +236,14 @@ def test_inert_arm_specs_missing_dose_arm() -> None:
         treatment_spec=specs[spec.treatment],
     )
     assert _inert_arm_specs(plan, preflight) is None
-    dosed = plan.model_copy(update={"arms": ["dc_layered_v2"]})
+    dosed = plan.model_copy(update={"dose_arms": ["dc_layered_v2"]})
     resolved = _inert_arm_specs(dosed, preflight)
+    assert resolved is not None
+    assert sorted(resolved[1]) == sorted([spec.treatment, "dc_layered_v2"])
+    # A baseline is not the lever: it is never predicted for the inert check,
+    # even when it names a spec that does not exist.
+    based = dosed.model_copy(update={"baselines": ["no_such_spec"]})
+    resolved = _inert_arm_specs(based, preflight)
     assert resolved is not None
     assert sorted(resolved[1]) == sorted([spec.treatment, "dc_layered_v2"])
 

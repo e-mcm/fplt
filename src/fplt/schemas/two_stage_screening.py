@@ -27,11 +27,12 @@ class TwoStageScreenSchema(pa.DataFrameModel):
     """One row per arm from a two-stage screening batch.
 
     ``stop_stage`` is ``control``, ``stage1``, or ``stage2``. ``stop_reason``
-    records why the arm left the funnel (``control``, ``stage1_fail``,
-    ``stage1_insufficient_gws`` (too few paired GWs to test), ``stage2_cap``,
-    or ``stage2_complete``). Stage-1 fields are the component/forecast
-    margin test before BH-FDR; stage-2 fields are filled
-    only for arms that ran decision-level measures
+    records why the arm left the funnel (``control``, ``baseline`` (a
+    comparison-only arm: raw stage-1 effect / p kept, no q, never selected),
+    ``stage1_fail``, ``stage1_guardrail``, ``stage1_insufficient_gws`` (too few
+    paired GWs to test), ``stage2_cap``, or ``stage2_complete``). Stage-1
+    fields are the component/forecast margin test before BH-FDR; stage-2
+    fields are filled only for arms that ran decision-level measures
     (``docs/proposals/model-improvement-toolkit.md`` §2.6).
     """
 

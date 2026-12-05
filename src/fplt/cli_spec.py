@@ -40,8 +40,8 @@ def add_spec_parser(sub: Any, log_flags: argparse.ArgumentParser) -> None:
         "--arm",
         default="treatment",
         help=(
-            "'treatment' (default) or the patched arm name from arms: "
-            "(a proposal: the treatment arm label)"
+            "'treatment' (default) or a patched arm name from dose_arms: "
+            "(a proposal: the treatment arm label); baselines are never minted"
         ),
     )
     mint.add_argument("--evals-dir", type=Path, help="Override configs/evals")
@@ -123,6 +123,11 @@ def _mint_patch(args: argparse.Namespace) -> SpecPatch:
         return proposal_arm_patch(ref, arm, specs=specs)[1]
     spec = load_eval_ref(ref, evals_dir=args.evals_dir)
     name = spec.treatment if args.arm == "treatment" else str(args.arm)
+    if name in spec.baselines:
+        raise ValueError(
+            f"arm {args.arm!r} of {spec.name!r} is a baseline (readout only); "
+            "baselines are never minted"
+        )
     if name not in spec.patched_arms:
         raise ValueError(
             f"arm {args.arm!r} of {spec.name!r} is not a patched arm "

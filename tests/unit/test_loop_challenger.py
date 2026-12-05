@@ -219,6 +219,31 @@ def test_preferred_arm_from_screen_branches() -> None:
     # Nothing selected falls back to the first treatment.
     none_sel = selected.with_columns(pl.lit(False).alias("stage2_selected"))
     assert preferred_arm_from_screen(none_sel) == "a"
+    # A baseline readout row is never the fallback, even when it sorts first.
+    with_baseline = pl.DataFrame(
+        {
+            "arm": ["control", "a_baseline", "treatment"],
+            "stop_reason": ["control", "baseline", "stage1_fail"],
+            "stage2_selected": [False, False, False],
+        }
+    )
+    assert preferred_arm_from_screen(with_baseline) == "treatment"
+    only_baseline = with_baseline.filter(pl.col("arm") != "treatment")
+    assert preferred_arm_from_screen(only_baseline) is None
+
+
+def test_winning_arm_refuses_a_baseline() -> None:
+    manifest = _manifest()
+    baseline = ExperimentArm(
+        arm="older", role="baseline", spec_hash="d" * 64, spec_label="dc_old_v1"
+    )
+    dose = ExperimentArm(
+        arm="dose", role="dose", spec_hash="e" * 64, spec_label="dc_dose_v1"
+    )
+    with_extras = manifest.model_copy(update={"arms": [*manifest.arms, baseline, dose]})
+    with pytest.raises(ValueError, match="baseline"):
+        winning_treatment_arm(with_extras, preferred_arm="older")
+    assert winning_treatment_arm(with_extras, preferred_arm="dose").arm == "dose"
 
 
 def test_bundle_uses_screen_selected_arm() -> None:

@@ -485,7 +485,7 @@ def test_native_backend_tilts_sample_planes(league: DataStore) -> None:
 def test_anchored_shape_eval_spec_gates_rmse_with_distribution_guardrails() -> None:
     spec = load_eval_spec("anchored_shape_ab")
     assert (spec.control, spec.treatment) == ("dc_layered_defcon_minutes_v1", _RELEASED)
-    assert spec.arms == []
+    assert spec.extra_arms == []
     assert spec.change.allow_multi_lever is False
     window = spec.window
     assert (window.seasons, window.from_gw, window.to_gw) == (["2024-25"], 1, 38)

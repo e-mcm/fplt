@@ -136,6 +136,8 @@ def _out_text(row: dict[str, object] | None, selected: str | None, arm: str) -> 
     stage_reason = row["stop_reason"]
     if stage_reason == "control":
         return "control"
+    if stage_reason == "baseline":
+        return "baseline (readout only)"
     effect, p, q = row["stage1_effect"], row["stage1_p"], row["stage1_q"]
     if stage_reason == "stage1_fail":
         if p is None:
@@ -176,7 +178,7 @@ def _hint(
     overall: str | None, stopped_at: str | None, arms: tuple[ArmLine, ...]
 ) -> str:
     """Short 'what to do next' line."""
-    treated = [a for a in arms if a.role != _CONTROL]
+    treated = [a for a in arms if a.role not in (_CONTROL, "baseline")]
     if overall is None:
         return "No verdict.json: the run is incomplete; check the workflow log."
     if overall == "keep":

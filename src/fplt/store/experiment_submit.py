@@ -529,8 +529,8 @@ def _ab_arm_plans(spec: EvalSpec, model_specs: dict[str, ModelSpec]) -> list[_Ar
         ("control", "control", spec.control),
         ("treatment", "treatment", spec.treatment),
     ]
-    for extra in spec.arms:
-        rows.append((extra, "baseline", extra))
+    rows.extend((extra, "dose", extra) for extra in spec.dose_arms)
+    rows.extend((extra, "baseline", extra) for extra in spec.baselines)
     plans: list[_ArmPlan] = []
     for arm_name, role, model_name in rows:
         model = _require_model(model_name, model_specs)

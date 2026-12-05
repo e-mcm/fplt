@@ -488,10 +488,11 @@ def treatment_patches_from_eval(
         models: ``eval_spec_models(spec)`` (built when omitted and needed).
 
     Returns:
-        ``(patches, labels)`` for treatment / baseline arms (not control).
+        ``(patches, labels)`` for treatment, dose and baseline arms (not
+        control).
     """
-    labels = ["treatment", *list(spec.arms)]
-    names = [spec.treatment, *list(spec.arms)]
+    labels = ["treatment", *spec.extra_arms]
+    names = [spec.treatment, *spec.extra_arms]
     if spec.patched_arms and models is None:
         models = eval_spec_models(spec)
     patches: list[dict[str, Any]] = []
@@ -537,13 +538,13 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
         )
     # Patched arms (B3c) are materialised in memory; a bad patch raises here.
     models = eval_spec_models(spec, models_dir=models_dir)
-    names = (spec.control, spec.treatment, *spec.arms)
+    names = (spec.control, spec.treatment, *spec.extra_arms)
     for name in names:
         if name not in models:
             raise KeyError(f"EvalSpec {spec.name!r}: unknown ModelSpec {name!r}")
     if uses_compare_engine(names, models):
         eval_window_label(spec)
-        compare_arm_labels(spec.control, spec.treatment, spec.arms)
+        compare_arm_labels(spec.control, spec.treatment, spec.extra_arms)
         _require_compare_ready(spec)
         return COMPARE_ENGINE
     component = stage1_component_slot(spec)
@@ -713,7 +714,7 @@ def run_experiment(
     loop = load_loop_config()
     models = eval_spec_models(loaded, models_dir=models_dir)
     compare_engine = uses_compare_engine(
-        (loaded.control, loaded.treatment, *loaded.arms), models
+        (loaded.control, loaded.treatment, *loaded.extra_arms), models
     )
     if compare_engine:
         # Each arm runs at its own n_sims; no reduced stage-1 count applies.
@@ -728,7 +729,8 @@ def run_experiment(
     control_model = models[loaded.control]
     production_n_sims = production_n_sims_from_params(control_model.params)
     changed: set[str] = set()
-    for name in (loaded.treatment, *loaded.arms):
+    # Baselines are not the lever: their slots never steer the screen metric.
+    for name in (loaded.treatment, *loaded.dose_arms):
         changed |= changed_slots(control_model, models[name])
     declared = (
         parse_screen_metric(loaded.screen_metric)
@@ -811,6 +813,7 @@ def run_experiment(
             screen_candidates_for(changed), loaded.gate
         ),
         changed=frozenset(changed),
+        readout_arms=frozenset(loaded.baselines),
     )
 
 
@@ -826,8 +829,9 @@ def stage1_inert_check(
 
     Coverage 0 on ``gates.coverage`` (unless ``allow_low_coverage``) is inert
     without predicting anything. Otherwise the pre-check predicts
-    ``inert_precheck_gws`` GWs of the stage-1 window for control and every
-    treatment arm under the CRN seed and compares the frames.
+    ``inert_precheck_gws`` GWs of the stage-1 window for control, treatment
+    and every dose arm under the CRN seed and compares the frames. Baselines
+    are not the lever, so they are not predicted.
 
     Args:
         data_dir: Local data root.
@@ -861,7 +865,7 @@ def stage1_inert_check(
         return None
     window = parse_component_window(eval_window_label(spec))
     control = models[spec.control]
-    arms = {"treatment": treatment, **{name: models[name] for name in spec.arms}}
+    arms = {"treatment": treatment, **{n: models[n] for n in spec.dose_arms}}
     return run_inert_precheck(
         data_dir,
         control,
@@ -962,6 +966,7 @@ def execute_stage1(
     score_only: bool = False,
     screen_candidates: Sequence[ScreenMetric] | None = None,
     changed: Collection[str] | None = None,
+    readout_arms: Collection[str] = (),
 ) -> ExpRunResult:
     """Run (or resume) the stage-1 screen for an already-submitted experiment.
 
@@ -991,6 +996,8 @@ def execute_stage1(
             the changed slots); ``None`` uses ``STAGE1_METRIC_CANDIDATES``.
         changed: Slots the treatment changes (``changed_slots``), used to flag
             a screen metric that cannot see the lever; ``None`` skips that check.
+        readout_arms: Comparison-only labels (EvalSpec ``baselines``): scored
+            and reported, never selected for stage 2.
 
     Returns:
         Measure tables, skipped arms, cache stats, the screened metric and
@@ -1035,7 +1042,7 @@ def execute_stage1(
             )
         else:
             screen = _screen_from_metrics(
-                arm_metrics, by_gw, screen_metric, screen_candidates
+                arm_metrics, by_gw, screen_metric, screen_candidates, readout_arms
             )
             write_experiment_results(data_dir, exp_id, screen=screen)
         logger.info("exp run %s resume: results already on disk", exp_id)
@@ -1059,7 +1066,7 @@ def execute_stage1(
         arm_metrics = _assemble_stage1_metrics(data_dir, exp_id, arm_names)
         by_gw = _assemble_stage1_by_gw(data_dir, exp_id, arm_names)
         screen = _screen_from_metrics(
-            arm_metrics, by_gw, screen_metric, screen_candidates
+            arm_metrics, by_gw, screen_metric, screen_candidates, readout_arms
         )
         _write_stage1_results(data_dir, exp_id, arm_metrics, screen, by_gw)
         return ExpRunResult(
@@ -1114,7 +1121,9 @@ def execute_stage1(
             arm_metrics=rows if not rows.is_empty() else None,
             arm_metrics_by_gw=gw_rows if not gw_rows.is_empty() else None,
         )
-    screen = _screen_from_metrics(arm_metrics, by_gw, screen_metric, screen_candidates)
+    screen = _screen_from_metrics(
+        arm_metrics, by_gw, screen_metric, screen_candidates, readout_arms
+    )
     # Component experiment already wrote arm_metrics; add screen only.
     write_experiment_results(data_dir, exp_id, screen=screen)
     return ExpRunResult(
@@ -1172,7 +1181,7 @@ def execute_compare_stage1(
         ValueError: An arm scored no rows, or the declared screen metric has
             no values.
     """
-    labels = compare_arm_labels(spec.control, spec.treatment, spec.arms)
+    labels = compare_arm_labels(spec.control, spec.treatment, spec.extra_arms)
     arm_models = {label: models[name] for label, name in labels.items()}
     results_root = experiment_dir(data_dir, exp_id) / "results"
     resumed = (results_root / "arm_metrics.parquet").is_file()
@@ -1208,7 +1217,7 @@ def execute_compare_stage1(
         )
     else:
         screen = _screen_from_metrics(
-            arm_metrics, by_gw, screen_metric, screen_candidates
+            arm_metrics, by_gw, screen_metric, screen_candidates, spec.baselines
         )
     _write_stage1_results(data_dir, exp_id, arm_metrics, screen, by_gw)
     return ExpRunResult(
@@ -1383,6 +1392,7 @@ def _screen_from_metrics(
     by_gw: pl.DataFrame | None = None,
     screen_metric: ScreenMetric | None = None,
     candidates: Sequence[ScreenMetric] | None = None,
+    readout_arms: Collection[str] = (),
 ) -> pl.DataFrame:
     loop = load_loop_config()
     min_gws = loop.stage1_min_gws
@@ -1401,7 +1411,12 @@ def _screen_from_metrics(
             short,
         )
     screen = require_dataframe(
-        run_two_stage_screen(scores, config=ScreeningConfig(), stage2_scores=None)
+        run_two_stage_screen(
+            scores,
+            config=ScreeningConfig(),
+            stage2_scores=None,
+            readout_arms=readout_arms,
+        )
     )
     guards = () if screen_metric is not None else screen_guardrails_for(candidates)
     return apply_screen_guardrails(
