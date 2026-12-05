@@ -2,7 +2,7 @@
 
 Toolkit §2.2 / ``fplt-experiments.md`` §4 and §9 step 4: a component's fitted
 state is addressed by ``(component spec hash, upstream component hashes,
-code fingerprint, lockfile_hash, build_id, deadline)``. Arms that share an
+code fingerprint, lockfile_hash, data digest, deadline)``. Arms that share an
 upstream slot reuse the cached fit instead of refitting (e.g. a minutes arm
 keeps the control's scoreline / involvement / other). Cross-slot dependencies
 are explicit so a changed upstream invalidates downstream keys.
@@ -11,6 +11,11 @@ The code fingerprint (B6a, ``fplt.models.code_fingerprint``) hashes the
 component module's source plus its transitive module-level ``fplt`` imports,
 so a commit that does not touch that code (docs, workflows, another
 component) keeps every cached fit valid. It replaced the repo ``code_sha``.
+
+The data digest (``fplt.data.pit_digest.pit_inputs_digest``) hashes the rows
+of the component's input tables visible at the deadline. It replaced the
+curated ``build_id``, so a new build that leaves a past deadline's rows
+unchanged keeps those fits valid.
 """
 
 from __future__ import annotations
@@ -31,6 +36,10 @@ from fplt.models.spec_identity import canonical_spec_json, spec_hash
 from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
+
+# Bumped when the key payload changes shape, so older entries are never read
+# under a new meaning (v2: ``data_digest`` replaced ``build_id``).
+COMPONENT_CACHE_KEY_VERSION = 2
 
 # Layered ``dc_layered`` slots. Involvement team-normalises internally (no
 # upstream component). Lineup multipliers (planned model-03) would list
@@ -155,13 +164,14 @@ def component_cache_key(
     upstream_hashes: Mapping[str, str],
     code_fingerprint: str,
     lockfile_hash: str,
-    build_id: str,
+    data_digest: str,
     deadline: GWKey,
 ) -> str:
     """Sha256 cache key for one fitted component at one deadline.
 
-    Payload is ``(component spec hash, upstream hashes, code fingerprint,
-    lockfile_hash, build_id, deadline)`` per experiments §4 / toolkit §2.2.
+    Payload is ``(key version, component spec hash, upstream hashes, code
+    fingerprint, lockfile_hash, data digest, deadline)`` per experiments §4 /
+    toolkit §2.2.
 
     Args:
         component_spec_hash: ``spec_hash`` of this slot's ``ModelSpec``.
@@ -169,18 +179,20 @@ def component_cache_key(
         code_fingerprint: ``component_code_fingerprint`` of the slot's kind
             (B6a; replaced the repo ``code_sha``).
         lockfile_hash: Digest of ``uv.lock``.
-        build_id: Curated build id the PITView was made from.
+        data_digest: ``pit_inputs_digest`` of the component's input tables at
+            ``deadline`` (replaced the curated ``build_id``).
         deadline: ``as_of`` gameweek the fit is for.
 
     Returns:
         64-character lowercase hex digest.
     """
     payload = {
+        "v": COMPONENT_CACHE_KEY_VERSION,
         "component_spec_hash": component_spec_hash,
         "upstream": {key: upstream_hashes[key] for key in sorted(upstream_hashes)},
         "code_fingerprint": code_fingerprint,
         "lockfile_hash": lockfile_hash,
-        "build_id": build_id,
+        "data_digest": data_digest,
         "deadline": {"season": deadline.season, "gw": deadline.gw},
     }
     raw = canonical_spec_json(payload)
@@ -320,7 +332,7 @@ def prune_component_cache(
     """Delete cache entries whose ``state.pkl`` is older than ``max_age_days``.
 
     Entries are content-addressed, so an unused one is never read again once
-    its code fingerprint or build moves on. Pruning by age (refreshed on every
+    its code fingerprint or input data moves on. Pruning by age (refreshed on every
     hit) bounds the GHA cache (B6b) without dropping live fits.
 
     Args:
@@ -359,7 +371,7 @@ def fit_or_load_component(
     component_spec: ModelSpec,
     component_hashes: Mapping[str, str],
     lockfile_hash: str,
-    build_id: str,
+    data_digest: str,
     deadline: GWKey,
     fit: Any,
     graph: Mapping[str, Sequence[str]] | None = None,
@@ -374,7 +386,7 @@ def fit_or_load_component(
             fingerprint).
         component_hashes: Full ``slot → spec_hash`` map for upstream lookup.
         lockfile_hash: ``uv.lock`` digest.
-        build_id: Curated build id.
+        data_digest: ``pit_inputs_digest`` of the slot's input tables.
         deadline: Fit deadline.
         fit: Zero-arg callable that returns a fitted component on a miss.
         graph: Optional dependency-graph override.
@@ -395,7 +407,7 @@ def fit_or_load_component(
         upstream_hashes=upstream_component_hashes(slot, component_hashes, graph=graph),
         code_fingerprint=fingerprint,
         lockfile_hash=lockfile_hash,
-        build_id=build_id,
+        data_digest=data_digest,
         deadline=deadline,
     )
     cached = load_component(data_dir, key)
@@ -412,7 +424,7 @@ def fit_or_load_component(
             "slot": slot,
             "component_spec_hash": digest,
             "code_fingerprint": fingerprint,
-            "build_id": build_id,
+            "data_digest": data_digest,
             "deadline": {"season": deadline.season, "gw": deadline.gw},
         },
     )

@@ -1,5 +1,7 @@
 # Promo A/B evals — consolidated (W7–W9 + Wave B + A3)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 One-page read of the promote-eval levers. Numbers copied from the detail docs.
 
 > **Note (2026-12-04):** scoreline 1X2 RPS / log-loss and CS Brier on this page (W7, Wave B) were scored before #602, when every match was scored as an away win against null outcomes. They are void (bug signature: RPS ≈ 0.33–0.37, log-loss ≈ 1.2–1.3, CS Brier ≈ p_CS² ≈ 0.05–0.09). Player RMSE / MAE are unaffected. See [model-review-2026-12.md](../proposals/model-review-2026-12.md) A5.

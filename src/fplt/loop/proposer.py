@@ -19,6 +19,9 @@ from fplt.loop.proposals import iter_local_brief_payloads
 
 PROPOSER_KEY_ENV = "ANTHROPIC_API_KEY"
 PROPOSALS_RELDIR = "configs/experiments/proposals"
+# Under the data dir: proposal files of open proposal PRs, fetched by the
+# workflow so ``fplt exp validate --open-proposals`` can reject repeats.
+OPEN_PROPOSALS_DIRNAME = "open-proposals"
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ def build_proposer_prompt(
     absolute because the agent cannot expand environment variables.
     """
     run_dir = data_dir / "runs" / f"run={target.run_id}"
+    open_dir = data_dir / OPEN_PROPOSALS_DIRNAME
     return (
         f"Write experiment proposals for {target.season} GW{target.gw}.\n\n"
         "Follow docs/agents/experiment-proposer.md exactly. Read the context "
@@ -104,8 +108,10 @@ def build_proposer_prompt(
         "- Only create or edit files under configs/experiments/. Never edit "
         "configs/ops/, configs/models/, source code or tests.\n"
         "- Run `uv run fplt loop ideas sync`, `uv run fplt loop ideas check "
-        "<spec>` and `uv run fplt exp validate <spec>` as the instructions say; "
-        "fix a spec that fails or drop it.\n"
+        "<spec>` and `uv run fplt exp validate <spec> --open-proposals "
+        f"{open_dir}` as the instructions say; fix a spec that fails or drop "
+        "it (`duplicate_content` means the idea is already on the register or "
+        "in an open proposal PR: drop it).\n"
         "- Do not run git, open a PR or call any network service; the workflow "
         "validates your files and opens the PR.\n"
         "- Finish with one line per proposal: `<file>: <hypothesis>`.\n"
@@ -113,6 +119,7 @@ def build_proposer_prompt(
 
 
 __all__ = [
+    "OPEN_PROPOSALS_DIRNAME",
     "PROPOSALS_RELDIR",
     "PROPOSER_KEY_ENV",
     "ProposerTarget",

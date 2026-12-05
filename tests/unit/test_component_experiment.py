@@ -16,12 +16,14 @@ from fplt.backtest.component_eval import SCORE_JOINT_METRICS
 from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     ComponentExperimentResult,
+    FitCacheAddress,
     ParsedWindow,
     _aggregate_component_eval,
     _concat_arm_metrics_by_gw,
     _gw_arm_metrics,
     _score_eval_from_fixtures,
     _score_measures,
+    cached_fit_predictor,
     empty_arm_metrics_by_gw,
     load_base_pipeline,
     measure_to_arm_metrics,
@@ -33,14 +35,17 @@ from fplt.backtest.component_experiment import (
 )
 from fplt.backtest.measure import empty_measure_metrics
 from fplt.cli import _exp, main
+from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.pipeline_spec import live_pipeline_defaults
+from fplt.models.spec import load_model_specs
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.measure import MeasureMetricsSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
 from fplt.types import GWKey
 from tests.builders import build_league
+from tests.unit.test_pit_digest import _post_deadline_capture, _pre_deadline_capture
 
 _LOCK = "a" * 64
 _SHA = "deadbeef"
@@ -1115,3 +1120,32 @@ def test_layered_model_keeps_composite_subclasses() -> None:
     assert type(layered_model(specs["dc_layered_v4"])) is CompositePredictor
     with pytest.raises(ValueError, match="layered arm"):
         layered_model(specs["lgbm_direct_v2"])
+
+
+def test_cached_fit_keys_on_visible_content_not_build(tmp_path: Path) -> None:
+    """B6 follow-up: cache keys follow the rows visible at the deadline.
+
+    A later capture (a new curated build) that only adds rows after the
+    deadline reuses every slot's fit; a changed row before it refits.
+    """
+    base = load_model_specs()["dc_layered_v4"]
+    spec = base.model_copy(
+        update={"params": {**base.params, "n_sims": 40, "mc_backend": "python"}}
+    )
+    address = FitCacheAddress(lockfile_hash="e" * 64)
+    league = tmp_path / "league"
+    store = build_league(DataStore(league))
+
+    def fit_counts() -> tuple[int, int]:
+        model = cached_fit_predictor(spec, data_dir=tmp_path / "cache", address=address)
+        assert model is not None
+        # A fresh store per pass, as a new process on a new build would read.
+        model.fit(PITData(DataStore(league)).view(GWKey("2024-25", 1)))
+        return sum(model.cache.hits.values()), sum(model.cache.misses.values())
+
+    slots = len(LAYERED_COMPONENT_SLOTS)
+    assert fit_counts() == (0, slots)
+    _post_deadline_capture(store)
+    assert fit_counts() == (slots, 0)
+    _pre_deadline_capture(store)
+    assert fit_counts() == (0, slots)

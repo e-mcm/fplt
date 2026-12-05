@@ -1,5 +1,7 @@
 # Promote candidate: H=8 + force_play=off
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Goal:** Flip production defaults to **`DEFAULT_PLAN_HORIZON=8`** and **`force_play=False`**, keeping **`DEFAULT_LIVE_CHIP_ARM=optimised`**.  
 **Evaluate rigorously first; flip PR only after gates pass.** Do not flip from chat or from the 2025-26 board alone.
 

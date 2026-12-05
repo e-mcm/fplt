@@ -1,5 +1,7 @@
 # Native Monte Carlo in production — decision record (FDB-292 / FDB-293)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Written:** 2026-12-04 (reconstructed; model review A0) · **Tasks:** FDB-292 (L6 board), FDB-293 (production flip)  
 **Control:** `dc_layered_v4` (`mc_backend: python`) · **Treatment:** `dc_layered_v4_native` (`mc_backend: native`, `fplt-mc` wheel)  
 **EvalSpec:** `dc_layered_v4_native_ab` · **Audit:** `configs/evals/results/dc_layered_v4_native/primary/{audit.json,l6_gates.json}`  

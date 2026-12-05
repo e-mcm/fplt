@@ -12,6 +12,7 @@ from typing import Any
 import polars as pl
 import pytest
 
+import fplt.models.component_cache as component_cache
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
@@ -106,7 +107,7 @@ def test_upstream_change_invalidates_downstream_cache_key() -> None:
     common = {
         "code_fingerprint": "f" * 64,
         "lockfile_hash": "d" * 64,
-        "build_id": "build_1",
+        "data_digest": "1" * 64,
         "deadline": deadline,
     }
     graph = {
@@ -173,7 +174,7 @@ def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
         component_spec=control.components["score"],
         component_hashes=hashes,
         lockfile_hash="e" * 64,
-        build_id="build_x",
+        data_digest="b" * 64,
         deadline=_AS_OF,
         fit=_fit,
     )
@@ -186,7 +187,7 @@ def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
         component_spec=control.components["score"],
         component_hashes=hashes,
         lockfile_hash="e" * 64,
-        build_id="build_x",
+        data_digest="b" * 64,
         deadline=_AS_OF,
         fit=_fit,
     )
@@ -378,7 +379,7 @@ def test_code_fingerprint_change_misses_cache(tmp_path: Path) -> None:
         "component_spec": control.components["score"],
         "component_hashes": hashes,
         "lockfile_hash": "e" * 64,
-        "build_id": "build_fp",
+        "data_digest": "c" * 64,
         "deadline": _AS_OF,
     }
     _, key_a, hit_a = fit_or_load_component(
@@ -396,7 +397,7 @@ def test_code_fingerprint_change_misses_cache(tmp_path: Path) -> None:
         upstream_hashes={},
         code_fingerprint=component_code_fingerprint(control.components["score"].kind),
         lockfile_hash="e" * 64,
-        build_id="build_fp",
+        data_digest="c" * 64,
         deadline=_AS_OF,
     )
     assert key_default == expected
@@ -459,3 +460,20 @@ def test_cli_exp_cache_key_and_prune(
     with pytest.raises(SystemExit) as excinfo:
         main(["exp", "cache", "--prune-days", "-2"])
     assert excinfo.value.code == 2
+
+
+def test_cache_key_carries_version_and_data_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """v2 keys: a data-digest or key-version change is a different entry."""
+    common: dict[str, Any] = {
+        "component_spec_hash": "1" * 64,
+        "upstream_hashes": {},
+        "code_fingerprint": "f" * 64,
+        "lockfile_hash": "d" * 64,
+        "deadline": _AS_OF,
+    }
+    key = component_cache_key(data_digest="a" * 64, **common)
+    assert component_cache_key(data_digest="b" * 64, **common) != key
+    monkeypatch.setattr(component_cache, "COMPONENT_CACHE_KEY_VERSION", 1)
+    assert component_cache_key(data_digest="a" * 64, **common) != key

@@ -17,7 +17,7 @@ import hashlib
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -64,7 +64,9 @@ class CuratedBuildSource:
 
     data_dir: Path
     build_id: str
-    _tables: Mapping[str, str]
+    # Out of the hash so ``PITView.cache_identity`` stays hashable; build_id
+    # already names the content.
+    _tables: Mapping[str, str] = field(hash=False)
 
     @classmethod
     def load(cls, data_dir: Path, build_id: str) -> CuratedBuildSource:

@@ -6,10 +6,10 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import get_args
+from typing import Any, cast, get_args
 
 from pydantic import ValidationError
 
@@ -32,10 +32,15 @@ from fplt.loop.ideas import (
     resolve_proposal_hashes,
 )
 from fplt.models.pipeline_patch import PatchError, apply_patch, expand_grid
-from fplt.models.pipeline_spec import PipelineSpec, pipeline_hash
-from fplt.models.spec import ModelSpec
+from fplt.models.pipeline_spec import (
+    PipelineSpec,
+    pipeline_hash,
+    resolve_pipeline_model,
+)
+from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.spec_identity import spec_hash
 from fplt.schemas.loop_brief import LoopBrief
-from fplt.schemas.loop_ideas import InterventionSpec, ProposalSpec
+from fplt.schemas.loop_ideas import IdeaRegister, InterventionSpec, ProposalSpec
 
 _PROPOSALS_DIR = (
     Path(__file__).resolve().parents[3] / "configs" / "experiments" / "proposals"
@@ -172,6 +177,8 @@ def validate_proposal(
     holdout_season: str | None = None,
     require_brief: bool = True,
     data_dir: Path | None = None,
+    spec_name: str | None = None,
+    open_proposals: Sequence[Path] = (),
 ) -> ValidationResult:
     """Run all Loop-4 validation rules on a loaded proposal.
 
@@ -189,6 +196,9 @@ def validate_proposal(
     10. no arm resolves to the base pipeline (``inert``, model review B1)
     11. the expected effect is detectable on the primary window (``power``,
         model review B5; needs earlier backtest runs under ``data_dir``)
+    12. no arm repeats the content (normalised lever or patched-arm
+        ``spec_hash``) of a register idea or an open proposal PR
+        (``duplicate_content``, B4; unless ``rerun_reason``)
 
     Args:
         proposal: Validated proposal document.
@@ -201,6 +211,8 @@ def validate_proposal(
         require_brief: When True, missing ``brief`` fails the gap rule.
         data_dir: Local data root with earlier backtest runs for the power
             rule; ``None`` skips it (noted on the result).
+        spec_name: The proposal's file stem, left out of rule 12.
+        open_proposals: Proposal files from open proposal PR branches.
 
     Returns:
         ``ValidationResult`` with zero or more issues and informational notes.
@@ -314,6 +326,7 @@ def validate_proposal(
             )
         )
 
+    register: IdeaRegister | None = None
     try:
         register = load_idea_register(register_path)
         check_proposal(proposal, register, base_loader=base_loader, specs=specs)
@@ -321,6 +334,17 @@ def validate_proposal(
         issues.append(ValidationIssue(rule="duplicate", message=str(exc)))
     except (FileNotFoundError, ValueError, ValidationError) as exc:
         issues.append(ValidationIssue(rule="duplicate", message=str(exc)))
+    if register is not None:
+        issues.extend(
+            duplicate_content_issues(
+                proposal,
+                register=register,
+                spec_name=spec_name,
+                open_proposals=open_proposals,
+                base_loader=base_loader,
+                specs=specs,
+            )
+        )
 
     return ValidationResult(
         ok=not issues,
@@ -334,6 +358,142 @@ def _load_base(base: str) -> PipelineSpec:
     from fplt.backtest.component_experiment import load_base_pipeline
 
     return load_base_pipeline(base)
+
+
+def _lever_value(value: Any) -> Any:
+    """Normalise a lever value so ``1``, ``1.0`` and key order compare equal."""
+    if value is None or isinstance(value, bool | str):
+        return value
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, dict):
+        mapping = cast(dict[Any, Any], value)
+        return {str(k): _lever_value(v) for k, v in mapping.items()}
+    if isinstance(value, list):
+        return [_lever_value(v) for v in cast(list[Any], value)]
+    return str(value)
+
+
+def _levers(patch: Mapping[str, Any], *, model: bool | None = None) -> frozenset[Any]:
+    """Return ``(path, canonical value)`` pairs, optionally model-only / non-model."""
+    out: set[tuple[str, str]] = set()
+    for raw, value in patch.items():
+        path = raw.strip()
+        is_model = path == "model" or path.startswith("model.")
+        if model is None or model == is_model:
+            canonical = json.dumps(_lever_value(value), sort_keys=True)
+            out.add((path, canonical))
+    return frozenset(out)
+
+
+def proposal_content_keys(
+    proposal: ProposalSpec,
+    *,
+    base_loader: BaseLoader | None = None,
+    specs: dict[str, ModelSpec] | None = None,
+) -> set[tuple[Any, ...]]:
+    """Return the content identity of each treatment arm of ``proposal``.
+
+    Two keys per arm: ``("lever", base, levers)`` from the YAML alone (each
+    lever is ``(dotted path, canonical value)``, so slot, param path and value
+    all count), and ``("spec_hash", <arm ModelSpec hash>, non-model levers)``
+    when the arm resolves. The second catches the same model change written
+    another way (a component swap vs the same inline node). A proposal that
+    does not resolve keeps only its lever keys.
+    """
+    keys: set[tuple[Any, ...]] = {
+        ("lever", proposal.base, _levers(patch))
+        for patch in intervention_to_patches(proposal.intervention)
+    }
+    loader = base_loader if base_loader is not None else _load_base
+    try:
+        loaded = specs if specs is not None else load_model_specs()
+        base = loader(proposal.base)
+        intervention = proposal.intervention
+        if intervention.sweep is not None:
+            arms = expand_grid(base, intervention.sweep, specs=loaded)
+        else:
+            arms = [
+                apply_patch(base, patch, specs=loaded)
+                for patch in intervention_to_patches(intervention)
+            ]
+        for arm in arms:
+            model = resolve_pipeline_model(arm.pipeline, specs=loaded)
+            rest = _levers(arm.patch, model=False)
+            keys.add(("spec_hash", spec_hash(model), rest))
+    except (PatchError, KeyError, ValidationError, ValueError):
+        pass
+    return keys
+
+
+def _register_proposal_path(spec: str) -> Path | None:
+    """Return the proposal file a register row's ``spec`` names, if any."""
+    direct = Path(spec)
+    if direct.is_file():
+        return direct
+    stem = default_proposals_dir() / f"{spec}.yaml"
+    return stem if stem.is_file() else None
+
+
+def duplicate_content_issues(
+    proposal: ProposalSpec,
+    *,
+    register: IdeaRegister,
+    spec_name: str | None = None,
+    open_proposals: Sequence[Path] = (),
+    base_loader: BaseLoader | None = None,
+    specs: dict[str, ModelSpec] | None = None,
+) -> list[ValidationIssue]:
+    """Reject a proposal whose content matches an earlier idea (B4 de-dup).
+
+    ``check_proposal`` only compares stored ``pipeline_hashes`` on the same
+    base; seeded register rows store none, and a moved ``production`` base
+    changes every hash. This rule compares ``proposal_content_keys`` with
+    every register idea whose ``spec`` is a proposal file and with every
+    proposal file from an open proposal PR branch. A same-named file (the
+    proposal itself, or its own PR) is skipped; ``rerun_reason`` opts out.
+
+    Args:
+        proposal: Candidate proposal.
+        register: Idea rows of the experiment register.
+        spec_name: The candidate's file stem (excluded from the comparison).
+        open_proposals: Proposal files from open proposal PR branches.
+        base_loader / specs: Overrides for tests.
+
+    Returns:
+        One ``duplicate_content`` issue per matching idea.
+    """
+    if proposal.rerun_reason:
+        return []
+    loaded = specs if specs is not None else load_model_specs()
+    mine = proposal_content_keys(proposal, base_loader=base_loader, specs=loaded)
+    others: list[tuple[str, Path]] = []
+    for entry in register.ideas:
+        path = _register_proposal_path(entry.spec)
+        if path is not None:
+            others.append((f"register idea {entry.idea_id!r}", path))
+    others.extend((f"open proposal {path}", path) for path in open_proposals)
+    issues: list[ValidationIssue] = []
+    for label, path in others:
+        if path.stem == spec_name:
+            continue
+        try:
+            other = load_proposal_spec(path)
+        except (FileNotFoundError, ValueError):
+            continue
+        keys = proposal_content_keys(other, base_loader=base_loader, specs=loaded)
+        shared = sorted({key[0] for key in mine & keys})
+        if shared:
+            issues.append(
+                ValidationIssue(
+                    rule="duplicate_content",
+                    message=(
+                        f"same {' and '.join(shared)} as {label}; set "
+                        "rerun_reason to allow a deliberate re-run"
+                    ),
+                )
+            )
+    return issues
 
 
 def inert_arm_issues(
@@ -583,6 +743,7 @@ def validate_proposal_path(
     specs: dict[str, ModelSpec] | None = None,
     holdout_season: str | None = None,
     require_brief: bool = True,
+    open_proposals: Sequence[Path] = (),
 ) -> ValidationResult:
     """Load a proposal YAML (and optional brief) then validate.
 
@@ -597,6 +758,7 @@ def validate_proposal_path(
         specs: ModelSpec registry override.
         holdout_season: Holdout label override.
         require_brief: Fail gap rule when no brief is available.
+        open_proposals: Proposal files from open proposal PR branches.
 
     Returns:
         ``ValidationResult``.
@@ -623,6 +785,8 @@ def validate_proposal_path(
         holdout_season=holdout_season,
         require_brief=require_brief,
         data_dir=data_dir,
+        spec_name=spec_path.stem,
+        open_proposals=open_proposals,
     )
 
 
@@ -679,11 +843,13 @@ __all__ = [
     "ValidationIssue",
     "ValidationResult",
     "default_proposals_dir",
+    "duplicate_content_issues",
     "intervention_stage",
     "iter_proposal_specs",
     "inert_arm_issues",
     "parse_proposal_filename",
     "proposal_cap_issues",
+    "proposal_content_keys",
     "proposal_power_check",
     "proposal_power_metric",
     "stage1_gate_metric_issues",

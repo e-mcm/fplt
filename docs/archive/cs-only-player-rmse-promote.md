@@ -1,5 +1,7 @@
 # CS-only player RMSE — **keep** (PRODUCTION flipped to `dc_layered_v4`)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-262 / FDB-239  
 **Status:** Written **keep** under [`eval-protocol.md`](./eval-protocol.md) §1–§2.  
 **Production:** `dc_layered_v4` (`market_cs_strength=0.5`) after FDB-267. Frozen pre-CS: `dc_layered_v3`. Opt-out: `dc_layered_nocs_v1`.  

@@ -57,7 +57,9 @@ from fplt.utils.timing import timed_phase
 logger = logging.getLogger(__name__)
 
 _ANCHOR_SLOT = "anchor"
-_LAYERED_KINDS = frozenset({"dc_layered", "dc_layered_anchored"})
+_LAYERED_KINDS = frozenset(
+    {"dc_layered", "dc_layered_anchored", "dc_layered_anchored_tilt"}
+)
 _HAUL_POINTS = 10.0
 _SAMPLE_SCHEMA: dict[str, pl.DataType] = {
     "player_key": pl.Int64(),

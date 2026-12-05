@@ -450,7 +450,7 @@ entries:
   eval_spec: dynamic_covariate_ratings_ab
   control: dc_layered_v4
   treatment: dc_layered_covariate_v1
-  store_doc: dynamic-covariate-ratings-promote.md
+  store_doc: ../configs/evals/results/dynamic_covariate_ratings/confirm/recommendation.md
   windows:
   - role: development
     seasons: [2024-25]
@@ -494,7 +494,7 @@ entries:
   eval_spec: dc_layered_v4_native_ab
   control: dc_layered_v4
   treatment: dc_layered_v4_native
-  store_doc: native-mc-l6-equivalence.md
+  store_doc: archive/native-mc-promote.md
   windows:
   - role: primary
     seasons: [2025-26]

@@ -48,6 +48,7 @@ from fplt.backtest.minutes_measurement import brier_score, log_score
 from fplt.backtest.produce_ledger import uv_lock_sha256
 from fplt.data.outcomes import build_player_fixture_outcomes
 from fplt.data.pit import PITData, PITView
+from fplt.data.pit_digest import pit_inputs_digest
 from fplt.data.store import DataStore
 from fplt.models.code_fingerprint import component_code_fingerprint
 from fplt.models.component_cache import (
@@ -88,6 +89,7 @@ from fplt.store.experiments import (
     submit_experiment,
     write_experiment_results,
 )
+from fplt.store.fingerprint import component_input_tables
 from fplt.store.points_pmf import points_pmf_tables_from_sample
 from fplt.store.runs import detect_host
 from fplt.types import GWKey
@@ -427,7 +429,8 @@ def run_component_experiment(
         window: ``season[..season][:gw-gw]`` string or a ``ParsedWindow``.
         code_sha: Git HEAD; default ``git_sha()``.
         lockfile_hash: ``uv.lock`` digest; default ``uv_lock_sha256()``.
-        build_id: Curated build id stamped into cache keys.
+        build_id: Curated build id recorded on the manifest. Cache keys use
+            the per-deadline input digest instead (``pit_inputs_digest``).
         experiment_id: Optional explicit experiment id (tests).
         submitted_by: Manifest author label.
         host: Host label; default ``detect_host()``.
@@ -538,7 +541,6 @@ def run_component_experiment(
                                     as_of=as_of,
                                     store=store,
                                     lockfile_hash=lock_hash,
-                                    build_id=build_id,
                                     cache=cache,
                                     component_summaries=component_summaries,
                                 )
@@ -552,7 +554,6 @@ def run_component_experiment(
                         view=view,
                         as_of=as_of,
                         lockfile_hash=lock_hash,
-                        build_id=build_id,
                         cache=cache,
                     )
                     control_model = layered_model(control_spec)
@@ -575,7 +576,6 @@ def run_component_experiment(
                             view=view,
                             as_of=as_of,
                             lockfile_hash=lock_hash,
-                            build_id=build_id,
                             cache=cache,
                             precomputed_prefer=control_fitted,
                             reusable=reuse,
@@ -917,7 +917,6 @@ def _fit_layered_cached(
     view: PITView,
     as_of: GWKey,
     lockfile_hash: str,
-    build_id: str,
     cache: CacheStats,
     precomputed_prefer: Mapping[str, Any] | None = None,
     reusable: frozenset[str] | None = None,
@@ -934,6 +933,11 @@ def _fit_layered_cached(
     # Per-component code fingerprint (B6a), not the repo commit.
     fingerprints = {
         slot: component_code_fingerprint(spec.components[slot].kind) for slot in slots
+    }
+    # Content of each slot's input tables visible in ``view``, not the build id.
+    digests = {
+        slot: pit_inputs_digest(view, component_input_tables(spec.components[slot]))
+        for slot in slots
     }
     fitted: dict[str, Any] = {}
     prefer = dict(precomputed_prefer or {})
@@ -957,7 +961,7 @@ def _fit_layered_cached(
                 upstream_hashes=upstream_component_hashes(slot_name, hashes),
                 code_fingerprint=fingerprints[slot_name],
                 lockfile_hash=lockfile_hash,
-                build_id=build_id,
+                data_digest=digests[slot_name],
                 deadline=as_of,
             )
             # Persist under the fit_fp address so a later run hits disk.
@@ -967,7 +971,7 @@ def _fit_layered_cached(
                 component_spec=spec.components[slot_name],
                 component_hashes=hashes,
                 lockfile_hash=lockfile_hash,
-                build_id=build_id,
+                data_digest=digests[slot_name],
                 deadline=as_of,
                 fit=lambda cached=component: cached,
             )
@@ -988,7 +992,7 @@ def _fit_layered_cached(
             component_spec=spec.components[slot],
             component_hashes=hashes,
             lockfile_hash=lockfile_hash,
-            build_id=build_id,
+            data_digest=digests[slot],
             deadline=as_of,
             fit=_fit,
         )
@@ -1004,19 +1008,16 @@ class FitCacheAddress:
     Taken from the experiment manifest, so stage 2 looks fits up under the
     exact keys stage 1 wrote for the same component spec and deadline. Code
     identity is the per-component code fingerprint (B6a), computed from the
-    slot kind, so it is not part of the address.
+    slot kind, and data identity is the input digest of each deadline's view,
+    so neither is part of the address.
     """
 
     lockfile_hash: str
-    build_id: str
 
     @classmethod
     def from_manifest(cls, manifest: ExperimentManifest) -> FitCacheAddress:
-        """Address stage 1 used: manifest lockfile, ``build_id`` or local."""
-        return cls(
-            lockfile_hash=manifest.lockfile_hash,
-            build_id=manifest.build_id or "local",
-        )
+        """Address stage 1 used: the manifest's ``lockfile_hash``."""
+        return cls(lockfile_hash=manifest.lockfile_hash)
 
 
 class CachedFitPredictor:
@@ -1025,11 +1026,12 @@ class CachedFitPredictor:
     Stage 2 (``DecisionSeriesProducer``) walks deadlines stage 1 already
     fitted. Each ``fit(view)`` looks every layered slot up in the component
     cache under the key stage 1 wrote (component ``spec_hash``, address,
-    ``view.as_of``) and fits only the misses, which are cached for the next
-    run. Stage 2's production ``n_sims`` is a top-level param, so it changes
-    no component key. Predictions are not reused: stage 1 screens at reduced
-    ``n_sims`` on the production seed streams, while stage 2 needs production
-    fidelity on the paired (CRN) evaluation seed.
+    input digest of ``view``, ``view.as_of``) and fits only the misses,
+    which are cached for the next run. Stage 2's production ``n_sims`` is a
+    top-level param, so it changes no component key. Predictions are not
+    reused: stage 1 screens at reduced ``n_sims`` on the production seed
+    streams, while stage 2 needs production fidelity on the paired (CRN)
+    evaluation seed.
 
     Attributes:
         spec: The arm ``ModelSpec`` (``dc_layered``).
@@ -1058,7 +1060,6 @@ class CachedFitPredictor:
             view=view,
             as_of=view.as_of,
             lockfile_hash=self._address.lockfile_hash,
-            build_id=self._address.build_id,
             cache=self.cache,
         )
         self._inner.fit(view, precomputed=fitted)
@@ -1104,7 +1105,6 @@ def _score_only_arm(
     as_of: GWKey,
     store: DataStore,
     lockfile_hash: str,
-    build_id: str,
     cache: CacheStats,
     component_summaries: list[pl.DataFrame],
 ) -> pl.DataFrame:
@@ -1120,7 +1120,6 @@ def _score_only_arm(
             view=view,
             as_of=as_of,
             lockfile_hash=lockfile_hash,
-            build_id=build_id,
             cache=cache,
             slots=("score",),
         )

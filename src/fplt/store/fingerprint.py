@@ -166,6 +166,7 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
 # Mean-anchored layered model reads what dc_layered reads; its anchor
 # component's feature inputs come in through the recursive component walk.
 _KIND_INPUT_TABLES["dc_layered_anchored"] = _KIND_INPUT_TABLES["dc_layered"]
+_KIND_INPUT_TABLES["dc_layered_anchored_tilt"] = _KIND_INPUT_TABLES["dc_layered"]
 
 
 class FpIndexEntry(BaseModel):
@@ -224,6 +225,25 @@ def required_tables(spec: ModelSpec) -> set[str]:
                     )
                 tables.add(table)
     return tables
+
+
+def component_input_tables(spec: ModelSpec) -> set[str]:
+    """Return the staged tables a component's fit may read (cache-key inputs).
+
+    ``required_tables(spec)`` when every kind in the spec tree declares its
+    PIT inputs in ``_KIND_INPUT_TABLES``. Otherwise every staged table: an
+    undeclared kind could read anything, and a content-keyed component cache
+    must never hit on a table it did not hash.
+
+    Args:
+        spec: Component ``ModelSpec`` (nested components walked recursively).
+
+    Returns:
+        Set of staged table names.
+    """
+    if all(item.kind in _KIND_INPUT_TABLES for item in _iter_specs(spec)):
+        return required_tables(spec)
+    return set(STAGED_SCHEMAS)
 
 
 def run_fingerprint(

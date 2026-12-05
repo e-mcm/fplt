@@ -1,5 +1,7 @@
 # Unpromoted improvements backlog
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Status:** Inventory for FDB-203 (2026-11-23). Production stays put in this task — plans only.  
 **Pipeline:** [promote-pipeline-unified.md](./promote-pipeline-unified.md) · repo [`docs/feature-eval-pipeline.md`](../feature-eval-pipeline.md) · [force-play-eval-promote.md](./force-play-eval-promote.md).  
 **Exclude:** optimised chips (live), `dc_layered_v2` production, `involvement_xg` soft-keep in v2, pure tooling (ensemble-sensitivity), closed hard drops with no new redesign (H=8+force_off; W7 closing **λ** prior as dropped arm).
