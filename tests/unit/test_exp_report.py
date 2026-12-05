@@ -11,6 +11,7 @@ from typing import Any
 import polars as pl
 import pytest
 
+from fplt.backtest.decision_engine import DecisionSpec, GateSpec, PrimaryMetric
 from fplt.loop import exp_report
 from fplt.loop.exp_report import (
     build_report,
@@ -200,6 +201,185 @@ def test_stage1_revert_text_has_arm_table_and_hint(tmp_path: Path) -> None:
     assert "Best raw effect: hl_45 +0.0005" in text
     assert len(text.encode()) <= exp_report.TEXT_MAX_BYTES
     assert report.missing == ()
+
+
+def _proposal_setup(
+    data: Path,
+    arms: list[str],
+    *,
+    gates: list[GateSpec] | None = None,
+) -> None:
+    """Write a proposal-flavour manifest with an optional frozen DecisionSpec."""
+    decision = DecisionSpec(
+        type="superiority",
+        primary=PrimaryMetric(
+            stage="component:score", metric="scoreline_logloss", window="primary"
+        ),
+        gates=gates or [],
+    )
+    manifest = ExperimentManifest(
+        experiment_id=_EXP,
+        flavour="proposal",
+        question="Does a longer half-life help on scoreline logloss?",
+        proposal_spec="score-protocol-dc-halflife-long",
+        proposal_hash="b" * 64,
+        arms=[
+            ExperimentArm(
+                arm=a,
+                role="control" if a == "control" else "treatment",
+                spec_hash="a" * 64,
+                spec_label=a,
+            )
+            for a in arms
+        ],
+        windows=[
+            ExperimentWindow(role="primary", seasons=["2021-22"], from_gw=1, to_gw=38)
+        ],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="c" * 64,
+        submitted_by="test",
+        host="test",
+        submitted_at=_TS,
+        stage1_n_sims=40,
+        production_n_sims=10000,
+        gates={"decision": decision.model_dump(mode="json")},
+    )
+    write_experiment_manifest(data, manifest)
+
+
+def test_declared_scoreline_logloss_is_the_stage1_metric(tmp_path: Path) -> None:
+    """Score proposals with a stage-1 gate show that metric, not rps (#605)."""
+    _proposal_setup(
+        tmp_path,
+        ["control", "xi_long"],
+        gates=[GateSpec(stage="component:score", metric="scoreline_logloss")],
+    )
+    write_experiment_results(
+        tmp_path,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {
+                    "components/rps": 0.2200,
+                    "components/scoreline_logloss": 2.1000,
+                },
+                "xi_long": {
+                    "components/rps": 0.2100,
+                    "components/scoreline_logloss": 2.0500,
+                },
+            }
+        ),
+        screen=_screen([_CTRL, _fail("xi_long", 0.05, None, None)]),
+    )
+    _verdict(tmp_path, "revert", stopped_at="stage1", reason="no stage-1 survivors")
+    report = build_report(tmp_path, _EXP, spec="score-protocol-dc-halflife-long")
+    assert report.primary == "components/scoreline_logloss"
+    text = render_text(report)
+    assert "stage-1 metric components/scoreline_logloss" in text
+    assert "components/rps d:" in text  # rps still listed as an other metric
+    assert "-0.0500" in text  # scoreline_logloss delta (arm - control)
+    page = render_html(report)
+    assert "stage-1 metric: components/scoreline_logloss" in page
+
+
+def test_proposal_without_stage1_gate_keeps_candidate_fallback(
+    tmp_path: Path,
+) -> None:
+    """No component/prediction gate → same STAGE1_METRIC_CANDIDATES pick as before."""
+    _proposal_setup(
+        tmp_path,
+        ["control", "xi_long"],
+        gates=[GateSpec(stage="season", metric="season_points")],
+    )
+    write_experiment_results(
+        tmp_path,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {
+                    "components/rps": 0.2200,
+                    "components/scoreline_logloss": 2.1000,
+                },
+                "xi_long": {
+                    "components/rps": 0.2100,
+                    "components/scoreline_logloss": 2.0500,
+                },
+            }
+        ),
+        screen=_screen([_CTRL, _fail("xi_long", 0.01, None, None)]),
+    )
+    _verdict(tmp_path, "revert", stopped_at="stage1", reason="no stage-1 survivors")
+    report = build_report(tmp_path, _EXP)
+    assert report.primary == "components/rps"
+    assert "stage-1 metric components/rps" in render_text(report)
+
+
+def test_declared_metric_survives_missing_arm_metrics(tmp_path: Path) -> None:
+    """Header still names the screened metric when arm_metrics is absent (#605)."""
+    _proposal_setup(
+        tmp_path,
+        ["control", "xi_long"],
+        gates=[GateSpec(stage="component:score", metric="scoreline_logloss")],
+    )
+    write_experiment_results(
+        tmp_path, _EXP, screen=_screen([_CTRL, _fail("xi_long", 0.05, None, None)])
+    )
+    report = build_report(tmp_path, _EXP)
+    assert report.primary == "components/scoreline_logloss"
+    assert "arm_metrics.parquet" in report.missing
+    assert "stage-1 metric components/scoreline_logloss" in render_text(report)
+    # Direct branch: None frame + declared metric (diff-cover on _primary_key).
+    assert exp_report._primary_key(None, ("components", "scoreline_logloss")) == (
+        "components/scoreline_logloss"
+    )
+    assert exp_report._primary_key(None) is None
+
+
+def test_unreadable_decision_gates_fall_back_to_candidates(tmp_path: Path) -> None:
+    """Garbage manifest gates skip the declaration and keep the candidate pick."""
+    # Comparison manifests may carry non-DecisionSpec gates; soft-fail them.
+    broken = ExperimentManifest(
+        experiment_id=_EXP,
+        flavour="comparison",
+        question="Does a longer half-life help?",
+        arms=[
+            ExperimentArm(
+                arm=a,
+                role="control" if a == "control" else "treatment",
+                spec_hash="a" * 64,
+                spec_label=a,
+            )
+            for a in ["control", "hl_30"]
+        ],
+        windows=[
+            ExperimentWindow(role="primary", seasons=["2024-25"], from_gw=1, to_gw=2)
+        ],
+        horizon=1,
+        code_sha="abc",
+        lockfile_hash="c" * 64,
+        submitted_by="test",
+        host="test",
+        submitted_at=_TS,
+        stage1_n_sims=2000,
+        production_n_sims=10000,
+        gates={"not_a_decision": True},
+    )
+    write_experiment_manifest(tmp_path, broken)
+    write_experiment_results(
+        tmp_path,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {"components/rps": 0.22},
+                "hl_30": {"components/rps": 0.21},
+            }
+        ),
+        screen=_screen([_CTRL, _fail("hl_30", 0.01, None, None)]),
+    )
+    assert exp_report._declared_screen_metric(broken) is None
+    report = build_report(tmp_path, _EXP)
+    assert report.primary == "components/rps"
 
 
 def test_elimination_rules_with_p_values(tmp_path: Path) -> None:
