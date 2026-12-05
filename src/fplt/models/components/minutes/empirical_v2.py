@@ -40,7 +40,9 @@ from fplt.models.components.minutes.absence import (
 )
 from fplt.models.components.minutes.calibrate import (
     ChanceCalibration,
+    PlayGateMode,
     calibrated_long_factor,
+    drop_stale_this_round,
     effective_chance_pct,
     fit_chance_calibration,
 )
@@ -92,7 +94,10 @@ class EmpiricalMinutesV2:
     horizon steps after the next-round FPL anchor (P3). When
     ``calibrate_chance_flags`` is on (default), snapshot ``player_status``
     replaces face-value chance with fitted play rates (P1) and scales
-    P(≥60|start) for flagged players (P2). Optional ``use_injury_overlay``
+    P(≥60|start) for flagged players (P2); ``play_gate_mode: relative``
+    makes that play gate a ratio to the unflagged play rate, and
+    ``drop_stale_this_round`` ignores a this-round chance of 0 on status
+    ``a`` (both default off). Optional ``use_injury_overlay``
     also applies staged ``player_injuries`` (default off — production stays
     FPL-tags-only until eval); player-level injury tags use the same
     recovery curve. When ``predicted_xi`` is true, near-deadline predicted
@@ -120,6 +125,8 @@ class EmpiricalMinutesV2:
         self._use_availability_gate = params.use_availability_gate
         self._calibrate_chance_flags = params.calibrate_chance_flags
         self._chance_cal_min_count = params.chance_cal_min_count
+        self._play_gate_mode: PlayGateMode = params.play_gate_mode
+        self._drop_stale_this_round = params.drop_stale_this_round
         self._predicted_xi = params.predicted_xi
         self._xi_window_hours = params.predicted_xi_window_hours
         self._xi_strength = params.predicted_xi_strength
@@ -155,7 +162,11 @@ class EmpiricalMinutesV2:
             return
         if self._calibrate_chance_flags:
             self._calibration = fit_chance_calibration(
-                view, stats, min_count=self._chance_cal_min_count
+                view,
+                stats,
+                min_count=self._chance_cal_min_count,
+                play_gate_mode=self._play_gate_mode,
+                drop_stale=self._drop_stale_this_round,
             )
         tagged = annotate_absences(view, stats)
         self._fit_bench(view, tagged)
@@ -216,6 +227,13 @@ class EmpiricalMinutesV2:
                     np.asarray(starters["y_long"].to_numpy(), dtype=np.float64),
                     self._l2,
                 )
+
+    def _availability(self, view: PITView) -> dict[int, PlayerAvailability]:
+        """Latest FPL tags per player, stale this-round zeros cleared if set."""
+        found = availability(view)
+        if not self._drop_stale_this_round:
+            return found
+        return {player: drop_stale_this_round(row) for player, row in found.items()}
 
     def _gate_calibration(self) -> ChanceCalibration | None:
         if self._calibrate_chance_flags and self._use_availability_gate:
@@ -283,7 +301,7 @@ class EmpiricalMinutesV2:
         if keys.is_empty():
             return np.zeros(0, dtype=np.float64)
         context = _predict_context(view, keys)
-        chance_map = availability(view)
+        chance_map = self._availability(view)
         injury_map = injuries(view) if self._use_injury_overlay else {}
         injury_by_fixture = fixture_injuries(view) if self._use_injury_overlay else {}
         cal = self._gate_calibration()
@@ -321,7 +339,7 @@ class EmpiricalMinutesV2:
         if keys.is_empty():
             return MinutesDist(keys, MINUTE_BINS, np.zeros((0, WIDTH)))
         context = _predict_context(view, keys)
-        chance_map = availability(view)
+        chance_map = self._availability(view)
         injury_map = injuries(view) if self._use_injury_overlay else {}
         injury_by_fixture = fixture_injuries(view) if self._use_injury_overlay else {}
         p_start = np.zeros(keys.height, dtype=np.float64)

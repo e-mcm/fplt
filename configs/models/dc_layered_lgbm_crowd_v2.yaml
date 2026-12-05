@@ -1,0 +1,15 @@
+# Challenger dc_layered_lgbm_crowd_v1 with the same relative play gate and
+# stale this-round fix as dc_layered_lgbm_minutes_v3 (see that file for the
+# GW13 evidence). One lever (the base's chance-flag gate). Eval-only; no
+# EvalSpec yet (minutes_gate_relative_ab tests the lever on production).
+name: dc_layered_lgbm_crowd_v2
+extends: dc_layered_lgbm_crowd_v1
+overrides:
+  components:
+    minutes:
+      name: lgbm_minutes_crowd_v2
+      components:
+        base:
+          params:
+            play_gate_mode: relative
+            drop_stale_this_round: true

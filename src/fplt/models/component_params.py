@@ -95,6 +95,8 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi": False,
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
+        "play_gate_mode": "absolute",
+        "drop_stale_this_round": False,
     },
     "empirical_minutes_v3": {
         "windows": [3, 5, 10],
@@ -114,6 +116,8 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi": False,
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
+        "play_gate_mode": "absolute",
+        "drop_stale_this_round": False,
     },
     "bench_minutes": {
         "windows": [3, 5, 10],
@@ -133,6 +137,8 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi": False,
         "predicted_xi_window_hours": 72.0,
         "predicted_xi_strength": 0.75,
+        "play_gate_mode": "absolute",
+        "drop_stale_this_round": False,
         "bench_window": 10,
         "bench_shrinkage": 5.0,
         "team_sub_window": 10,
@@ -315,7 +321,15 @@ class EmpiricalMinutesParams(BaseModel):
 
 
 class EmpiricalMinutesV2Params(BaseModel):
-    """Params for ``empirical_minutes_v2``."""
+    """Params for ``empirical_minutes_v2``.
+
+    ``play_gate_mode`` (``absolute`` default = released behaviour;
+    ``relative`` = calibrated play gate as a ratio to the unflagged play
+    rate) and ``drop_stale_this_round`` (status ``a`` with this-round chance
+    0 falls back to next-round chance) only matter with
+    ``calibrate_chance_flags`` / the availability gate; see
+    ``fplt.models.components.minutes.calibrate``.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -336,6 +350,8 @@ class EmpiricalMinutesV2Params(BaseModel):
     predicted_xi: bool = False
     predicted_xi_window_hours: float = Field(default=72.0, ge=0.0)
     predicted_xi_strength: float = Field(default=0.75, ge=0.0, le=1.0)
+    play_gate_mode: Literal["absolute", "relative"] = "absolute"
+    drop_stale_this_round: bool = False
 
 
 class BenchMinutesParams(EmpiricalMinutesV2Params):

@@ -1,0 +1,97 @@
+# Relative calibrated play gate on production's LightGBM minutes (2026-27 GW13
+# replay vs the official forecast). fit_chance_calibration sets
+# play_gate[bucket] to the raw P(played | chance bucket) over all players;
+# bucket 100 (explicit chance 100) fits ~0.70 because squad / rotation players
+# are in it, and v2 multiplies that into heads that already reflect selection
+# history. GW13: 217 chance-100 rows at gate 0.699, sum p_played 126.9 vs 158
+# played (no-gate v1: 151.3). Counterfactual (chance-100 rows at no-gate
+# values): Brier(played) 0.0915 vs 0.103, sum p 303 vs 307 actual. Second
+# fix: status "a" with this-round chance 0 (stale; Mateta GW13 gate 0.039,
+# played 68) falls back to next-round chance.
+#
+# INERT ON THESE WINDOWS (expected): the calibration reads source=fpl_api
+# deadline snapshots only, which start 2026-11-19 (first calibrated GW is
+# 2026-27 GW13). Every season below is vaastav-only, the gate is exactly 1.0
+# for every row in both arms, so v3 == v2 there and the inert-lever abort is
+# the expected outcome. Windows, gate and guardrails are lgbm_minutes_hist_ab's
+# so the spec is runnable as-is; the real read is the live 2026-27 season
+# (sealed holdout, not a keep window) once enough snapshot-backed GWs finish.
+name: minutes_gate_relative_ab
+kind: config
+question: >
+  Does making production's calibrated FPL play gate relative to the unflagged
+  play rate (and ignoring stale this-round chance 0 on available players)
+  improve player-fixture RMSE without worsening played / 60+ log-loss or
+  60+ Brier?
+description: "Minutes base: play_gate_mode absolute -> relative, drop_stale_this_round. Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  slot: minutes
+  control_kind: lgbm_minutes
+  treatment_kind: lgbm_minutes
+  tables: [player_status]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.minutes.components.base.params.play_gate_mode: absolute → relative"
+    - "components.minutes.components.base.params.drop_stale_this_round: false → true"
+    - "components.minutes.name: lgbm_minutes_v2 → lgbm_minutes_v3"
+  notes: >
+    Control dc_layered_lgbm_minutes_v2 (production). Treatment
+    dc_layered_lgbm_minutes_v3: the same heads, booster settings, features and
+    availability gate, with the base's chance-flag calibration made relative
+    (bucket play rate / unflagged play rate, clipped to [0, 1]) and stale
+    this-round zeros on status "a" bucketed by next-round chance. Both params
+    are one lever (the base's chance-flag gate). Pre-capture seasons carry no
+    fpl_api flags, so both arms gate 1.0 everywhere: expect inert. No
+    PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v2
+treatment: dc_layered_lgbm_minutes_v3
+
+window:
+  seasons: ["2022-23", "2023-24"]
+  from_gw: 1
+  to_gw: 38
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Development = 2022-23 + 2023-24 GW1-38. Confirmation = 2024-25 GW1-38
+    (confirm_window). Both are vaastav-only (no fpl_api flags): the lever is
+    inert there by construction. The standing holdout is not played.
+
+protocol: confirm
+confirm_window:
+  season: "2024-25"
+  from_gw: 1
+  to_gw: 38
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [brier_played, brier_60]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+gate:
+  metric: rmse
+  guardrails:
+    - metric: log_played
+      max_worsening: 0.001
+    - metric: log_60
+      max_worsening: 0.001
+    - metric: brier_60
+      max_worsening: 0.001
+
+report:
+  title: "Relative calibrated play gate in production's minutes (2022-23..2024-25)"
