@@ -246,11 +246,12 @@ def test_production_ops_requires_pipeline_field() -> None:
 
 
 def test_committed_production_lines_slate() -> None:
-    """B12 / #391: primary + h5/h7/h9 + ep_next_h3 baseline candidates."""
+    """B12 / #391: primary + h5/h7/h9 + ep_next_h3 baseline + challenger."""
     ops = load_production_ops()
     assert ops.primary_line().line == "v4_h3"
     assert ops.predict_groups() == {
         "dc_layered_lgbm_minutes_v2": 9,
         "ep_next_v1": 3,
+        "dc_layered_lgbm_crowd_v1": 3,
     }
     assert load_production_pipeline().planner.horizon == 3
