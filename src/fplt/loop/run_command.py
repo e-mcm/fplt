@@ -75,14 +75,12 @@ def parse_run_experiment_command(body: str) -> str | None:
         raise RunCommandError(
             f"{COMMAND} requires a target (<slug|all>); got no argument"
         )
-    cleaned = target.strip()
-    if cleaned != target or any(ch.isspace() for ch in cleaned):
-        raise RunCommandError(f"invalid {COMMAND} target: {target!r}")
-    if not _SLUG_RE.fullmatch(cleaned):
+    # ``\S+`` already excludes whitespace; slug/path charset is the gate.
+    if not _SLUG_RE.fullmatch(target):
         raise RunCommandError(
-            f"invalid {COMMAND} target {cleaned!r}: use a slug, path, or 'all'"
+            f"invalid {COMMAND} target {target!r}: use a slug, path, or 'all'"
         )
-    return cleaned
+    return target
 
 
 def may_run_experiment(
