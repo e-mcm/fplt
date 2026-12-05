@@ -28,13 +28,18 @@ from fplt.analysis.line_comparison import (
     score_ex_chips,
     score_line_weeks,
 )
+from fplt.analysis.this_week import latest_rows
 from fplt.automation.biggest_misses import (
     compute_biggest_misses,
     empty_biggest_misses,
 )
 from fplt.automation.cycle import current_season
 from fplt.automation.notify import notify_recommendation
-from fplt.automation.post_gw_inputs import hydrate_official_history
+from fplt.automation.post_gw_inputs import (
+    GwContext,
+    fetch_gw_context,
+    hydrate_official_history,
+)
 from fplt.automation.post_gw_lines import (
     ForecastGroup,
     candidate_line_decisions,
@@ -56,6 +61,7 @@ from fplt.backtest.forecast_scores import (
     fit_climatology,
 )
 from fplt.backtest.other_points_measurement import minutes_bucket
+from fplt.data.fpl_client import FPLClient
 from fplt.data.overall_rank import OverallRankSnapshot, load_latest_overall_rank
 from fplt.data.raw import iter_snapshots, read_json
 from fplt.data.remote import Remote
@@ -126,6 +132,11 @@ def format_gw_ranges(keys: Sequence[GWKey]) -> str:
 
 
 _PURPOSE = "post_gw"
+# Bump when post_gw's scoring output changes for the same inputs, so checked
+# GWs are re-scored as new write-once runs (the fp otherwise covers inputs
+# only). 2: chip-aware plan EV, RPSS ratio of means, distinct fixtures, live
+# FPL context, named misses.
+POST_GW_ANALYSIS_VERSION = 2
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run
@@ -144,6 +155,7 @@ __all__ = [
     "AnalysisDriver",
     "PostGwResult",
     "bootstrap_event_scores",
+    "bootstrap_payload_event_scores",
     "format_post_gw_ntfy",
     "format_post_gw_summary",
     "has_pending_post_gw",
@@ -259,7 +271,11 @@ def post_gw_fingerprint(
     prod_tag: str | None = None,
     checkpoint: str = _CP,
 ) -> str:
-    """Return fp of outcomes shas + official pointer digests for ``target_gw``."""
+    """Return fp of outcomes shas + official pointer digests for ``target_gw``.
+
+    ``POST_GW_ANALYSIS_VERSION`` is part of the fp so a scoring change re-runs
+    already-scored GWs instead of skipping them on the old ``by_fp`` entry.
+    """
     base = official_checkpoint_dir(
         data_dir, season=target_gw.season, gw=target_gw.gw, checkpoint=checkpoint
     )
@@ -286,6 +302,7 @@ def post_gw_fingerprint(
             },
             "pointers": pointers,
             "checkpoint": checkpoint,
+            "analysis_version": POST_GW_ANALYSIS_VERSION,
         },
     )
 
@@ -512,6 +529,7 @@ def run_post_gw(
         columns=SIGNAL_SCREEN_COLUMNS,
         schema=SignalScreenSchema,
     )
+    names = _player_names(store, key.season)
     summary = format_post_gw_summary(
         scorecard,
         std,
@@ -519,6 +537,8 @@ def run_post_gw(
         misses,
         forecast_agg=forecast_agg,
         line_comparison=line_cmp,
+        names=names,
+        squad_roles=_squad_roles(picks),
     )
     with RunWriter(
         data_dir,
@@ -600,6 +620,7 @@ def run_post_gw(
                     misses,
                     forecast_agg=forecast_agg,
                     line_comparison=line_cmp,
+                    names=names,
                 ),
                 post=post,
             )
@@ -624,6 +645,7 @@ def run_pending_post_gw(
     post: Any | None = None,
     push: bool = True,
     remote: Remote | None = None,
+    fpl: FPLClient | None = None,
 ) -> list[PostGwResult]:
     """Write post_gw runs for every pending checked gameweek.
 
@@ -631,14 +653,25 @@ def run_pending_post_gw(
         remote: Data remote to hydrate T-90m pointers and their runs from
             before the pending check (``hydrate_official_history``). The ops
             tick passes its data remote; ``None`` skips hydration.
+        fpl: FPL client for the scorecard's live context (GW average /
+            highest, entry rank history, overall-rank ladder), fetched once
+            when any GW is pending (``fetch_gw_context``). ``None`` falls back
+            to local raw captures.
     """
     if remote is not None:
         _hydrate_checked(data_dir, store, remote)
     results: list[PostGwResult] = []
     skipped: list[NoDecisionsError] = []
-    for key, fp in pending_post_gw(
+    pending = pending_post_gw(
         data_dir, store, build, ops=ops, prod_tag=prod_tag, remote_by_fp=remote_by_fp
-    ):
+    )
+    context = GwContext()
+    if fpl is not None and pending:
+        cfg = settings if settings is not None else get_settings()
+        context = fetch_gw_context(fpl, entry_id=cfg.entry_id)
+    for key, fp in pending:
+        scores = bootstrap_payload_event_scores(context.bootstrap, key.gw)
+        avg, highest = scores if scores is not None else (None, None)
         try:
             results.append(
                 run_post_gw(
@@ -654,6 +687,10 @@ def run_pending_post_gw(
                     line_decisions=line_decisions,
                     post=post,
                     push=push,
+                    rank_snapshot=context.rank_snapshot,
+                    entry_history=context.entry_history,
+                    fpl_average=avg,
+                    fpl_highest=highest,
                 )
             )
         except NoDecisionsError as exc:
@@ -699,8 +736,22 @@ def format_post_gw_summary(
     biggest_misses: pl.DataFrame | None = None,
     forecast_agg: pl.DataFrame | None = None,
     line_comparison: pl.DataFrame | None = None,
+    names: Mapping[int, str] | None = None,
+    squad_roles: Mapping[int, str] | None = None,
 ) -> str:
-    """Render ``summary.md`` with season-to-date first, then this GW."""
+    """Render ``summary.md`` with season-to-date first, then this GW.
+
+    Args:
+        scorecard: ``PostGwScorecardSchema`` rows for the GW.
+        season_to_date: Season rollup rows (first row is shown).
+        attribution: ``PostGwAttributionSchema`` rows.
+        biggest_misses: ``PostGwBiggestMissSchema`` rows.
+        forecast_agg: ``ForecastScoreAggSchema`` rows.
+        line_comparison: ``LineComparisonSchema`` rows.
+        names: ``player_key`` → web name for the misses (falls back to the key).
+        squad_roles: ``player_key`` → ``XI`` / ``bench`` for the primary
+            line's squad, so misses on players we held stand out.
+    """
     if scorecard.is_empty():
         return "_No post_gw scorecard._\n"
     gw, season = int(scorecard["gw"][0]), str(scorecard["season"][0])
@@ -731,6 +782,17 @@ def format_post_gw_summary(
             f"chip {r.get('chip') or '-'}; "
             f"ex-chips {'-' if ex is None else ex})"
         )
+        avg, high, moved = (
+            r.get("fpl_average"),
+            r.get("fpl_highest"),
+            r.get("rank_change"),
+        )
+        if avg is not None or high is not None or moved is not None:
+            lines.append(
+                f"- FPL average {'-' if avg is None else f'{float(avg):.0f}'}; "
+                f"highest {'-' if high is None else f'{float(high):.0f}'}; "
+                f"rank change {'-' if moved is None else f'{float(moved):+,.0f}'}"
+            )
     if not attribution.is_empty():
         lines.extend(["", "## Decision attribution", ""])
         for r in attribution.iter_rows(named=True):
@@ -746,10 +808,14 @@ def format_post_gw_summary(
     misses = biggest_misses if biggest_misses is not None else empty_biggest_misses()
     if not misses.is_empty():
         lines.extend(["", "## Biggest misses", ""])
+        label, roles = names or {}, squad_roles or {}
         for r in misses.iter_rows(named=True):
             flag = " T90" if bool(r["predictable_at_T90"]) else ""
+            player = int(r["player_key"])
+            role = roles.get(player)
+            held = f" **[our {role}]**" if role else ""
             lines.append(
-                f"- #{int(r['rank'])} player {int(r['player_key'])} "
+                f"- #{int(r['rank'])} {label.get(player, f'player {player}')}{held} "
                 f"({r['reason']}{flag}): "
                 f"actual {int(r['actual_pts'])} vs xPts {float(r['xpts']):.1f} "
                 f"(Δ {float(r['signed_error']):+.1f})"
@@ -768,8 +834,9 @@ def format_post_gw_ntfy(
     biggest_misses: pl.DataFrame | None = None,
     forecast_agg: pl.DataFrame | None = None,
     line_comparison: pl.DataFrame | None = None,
+    names: Mapping[int, str] | None = None,
 ) -> str:
-    """Return one ntfy line for a post_gw run."""
+    """Return one ntfy line for a post_gw run (``names``: key → web name)."""
     if scorecard.is_empty():
         return "post_gw: no scorecard"
     r = scorecard.row(0, named=True)
@@ -788,9 +855,10 @@ def format_post_gw_ntfy(
     misses = biggest_misses if biggest_misses is not None else empty_biggest_misses()
     if not misses.is_empty():
         m = misses.row(0, named=True)
+        player = int(m["player_key"])
+        who = (names or {}).get(player, f"player {player}")
         line += (
-            f"; biggest miss: player {int(m['player_key'])} "
-            f"({float(m['signed_error']):+.0f}, {m['reason']})"
+            f"; biggest miss: {who} ({float(m['signed_error']):+.0f}, {m['reason']})"
         )
     agg = forecast_agg if forecast_agg is not None else empty_forecast_score_agg()
     rps = agg.filter((pl.col("metric") == "mean_rps") & (pl.col("slice") == "all"))
@@ -1020,6 +1088,7 @@ def _tables(
 
 
 def _n_fixtures(store: DataStore, key: GWKey) -> int | None:
+    """Distinct fixtures in ``key``'s GW (staged rows are per snapshot)."""
     try:
         fixtures = store.read("fixtures")
     except (OSError, KeyError, ValueError):
@@ -1027,7 +1096,36 @@ def _n_fixtures(store: DataStore, key: GWKey) -> int | None:
     if fixtures.is_empty() or "gw" not in fixtures.columns:
         return None
     part = fixtures.filter((pl.col("season") == key.season) & (pl.col("gw") == key.gw))
-    return int(part.height) if not part.is_empty() else 0
+    # Staged ``fixtures`` keeps one row per capture, so GW13 had ~6000 rows
+    # for its 10 fixtures and every GW was labelled a double.
+    return int(part["fixture_id"].n_unique()) if not part.is_empty() else 0
+
+
+def _player_names(store: DataStore, season: str) -> dict[int, str]:
+    """Latest ``web_name`` per ``player_key`` for ``season`` (empty on error)."""
+    try:
+        players = store.read("players")
+    except (OSError, KeyError, ValueError):
+        return {}
+    latest = latest_rows(players, "player_key", season=season)
+    if latest.is_empty() or "web_name" not in latest.columns:
+        return {}
+    return {
+        int(k): str(v)
+        for k, v in latest.select("player_key", "web_name").iter_rows()
+        if v is not None
+    }
+
+
+def _squad_roles(picks: pl.DataFrame) -> dict[int, str]:
+    """``player_key`` → ``XI`` / ``bench`` for the primary line's kept squad."""
+    if picks.is_empty() or not {"player_key", "in_xi"} <= set(picks.columns):
+        return {}
+    kept = picks.filter(~pl.col("sold")) if "sold" in picks.columns else picks
+    return {
+        int(k): ("XI" if xi else "bench")
+        for k, xi in kept.select("player_key", "in_xi").iter_rows()
+    }
 
 
 def _biggest_misses(
@@ -1346,25 +1444,43 @@ def bootstrap_event_scores(
             payload_raw = read_json(snap.bootstrap_path)
         except (OSError, ValueError, TypeError):
             continue
-        if not isinstance(payload_raw, dict):
-            continue
-        payload = cast(dict[str, Any], payload_raw)
-        events_raw = payload.get("events")
-        if not isinstance(events_raw, list):
-            continue
-        for event_raw in cast(list[object], events_raw):
-            if not isinstance(event_raw, dict):
-                continue
-            event = cast(dict[str, Any], event_raw)
-            try:
-                if int(event.get("id", -1)) != gw:
-                    continue
-            except (TypeError, ValueError):
-                continue
-            return _optional_float(event.get("average_entry_score")), _optional_float(
-                event.get("highest_score")
-            )
+        scores = bootstrap_payload_event_scores(payload_raw, gw)
+        if scores is not None:
+            return scores
     return None, None
+
+
+def bootstrap_payload_event_scores(
+    payload: object, gw: int
+) -> tuple[float | None, float | None] | None:
+    """Read ``(average_entry_score, highest_score)`` for ``gw`` from a payload.
+
+    Args:
+        payload: Parsed ``bootstrap-static`` JSON (local snapshot or live).
+        gw: Gameweek id matching ``events[].id``.
+
+    Returns:
+        The two scores (each ``None`` when blank), or ``None`` when the payload
+        has no event ``gw``.
+    """
+    if not isinstance(payload, dict):
+        return None
+    events_raw = cast(dict[str, Any], payload).get("events")
+    if not isinstance(events_raw, list):
+        return None
+    for event_raw in cast(list[object], events_raw):
+        if not isinstance(event_raw, dict):
+            continue
+        event = cast(dict[str, Any], event_raw)
+        try:
+            if int(event.get("id", -1)) != gw:
+                continue
+        except (TypeError, ValueError):
+            continue
+        return _optional_float(event.get("average_entry_score")), _optional_float(
+            event.get("highest_score")
+        )
+    return None
 
 
 def rank_change_from_history(

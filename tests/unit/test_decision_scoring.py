@@ -33,6 +33,32 @@ def test_plan_ev_doubles_captain_and_subtracts_hit() -> None:
     assert plan_expected_points(picks) == pytest.approx(28.0)
 
 
+def test_plan_ev_prices_the_chip_like_the_realised_score() -> None:
+    """Regression: GW13 plan EV 56 ignored a bench boost worth ~14 xpts.
+
+    The realised score counted the bench under ``bboost`` while the plan EV
+    did not, so "realised minus plan" was inflated by the bench.
+    """
+    picks = _decision_gw(
+        xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 6],
+        captain_index=10,
+        hit=4,
+    ).with_columns(
+        pl.when(pl.col("in_xi")).then(pl.col("xpts")).otherwise(2.5).alias("xpts"),
+        pl.lit(None, dtype=pl.Utf8).alias("chip"),
+    )
+    assert plan_expected_points(picks) == pytest.approx(28.0)  # no chip played
+    boosted = picks.with_columns(pl.lit("bboost").alias("chip"))
+    assert plan_expected_points(boosted) == pytest.approx(28.0 + 4 * 2.5)
+    triple = picks.with_columns(pl.lit("3xc").alias("chip"))
+    assert plan_expected_points(triple) == pytest.approx(28.0 + 6.0)
+    # A sold bench player is not counted; a chipped blank XI still banks the bench.
+    sold = boosted.with_columns((pl.col("player_key") == 15).alias("sold"))
+    assert plan_expected_points(sold) == pytest.approx(28.0 + 3 * 2.5)
+    bench_only = boosted.filter(~pl.col("in_xi"))
+    assert plan_expected_points(bench_only) == pytest.approx(4 * 2.5 - 4)
+
+
 def test_synthetic_gw_known_optimum_and_regret() -> None:
     """Wrong captain → known captaincy regret; hindsight = local optimum."""
     picks = _decision_gw(

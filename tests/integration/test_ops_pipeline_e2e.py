@@ -27,6 +27,7 @@ from fplt.automation.checkpoints import (
 from fplt.automation.history_guard import HistoryGuardError
 from fplt.automation.official_slate import run_official_checkpoint
 from fplt.automation.ops_tick import run_ops_tick
+from fplt.automation.post_gw_inputs import GwContext
 from fplt.data.remote import Remote
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
@@ -152,6 +153,11 @@ def _configure_tick(
     monkeypatch.setattr(
         "fplt.automation.cycle.archive_if_missing",
         lambda *a, **k: None,
+    )
+    # post_gw's live FPL context (bootstrap / history / ladder) is network too.
+    monkeypatch.setattr(
+        "fplt.automation.post_gw.fetch_gw_context",
+        lambda *a, **k: GwContext(),
     )
     settings = Settings(
         data_dir=data,

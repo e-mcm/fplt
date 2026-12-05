@@ -9,6 +9,11 @@ loop reads.
 
 Pulls are read-only and degrade: a failed pull is logged and skipped, and
 post_gw then behaves as before for that GW.
+
+``fetch_gw_context`` does the same for the scorecard's FPL context (GW
+average / highest, the manager's rank history and the overall-rank ladder).
+Ops never pulls ``raw/``, so the local bootstrap / ladder captures post_gw
+used to read were never there and those columns were always empty.
 """
 
 from __future__ import annotations
@@ -16,16 +21,19 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
+from fplt.data.fpl_client import FPLAPIError, FPLClient
+from fplt.data.overall_rank import OverallRankSnapshot, fetch_overall_rank_snapshot
 from fplt.data.remote import Remote, RemoteError, pull
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.runs import run_dir
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["hydrate_official_history"]
+__all__ = ["GwContext", "fetch_gw_context", "hydrate_official_history"]
 
 _CHECKPOINT = "T-90m"
 _RUN_KEYS = ("predict_run_id", "plan_run_id")
@@ -107,3 +115,44 @@ def _pointer_run_ids(
                 if isinstance(value, str) and value:
                     seen.setdefault(value, None)
     return list(seen)
+
+
+@dataclass(frozen=True)
+class GwContext:
+    """Live FPL context for post_gw scorecards (each part ``None`` on failure)."""
+
+    bootstrap: dict[str, Any] | None = None
+    entry_history: dict[str, Any] | None = None
+    rank_snapshot: OverallRankSnapshot | None = None
+
+
+def fetch_gw_context(fpl: FPLClient, *, entry_id: int | None) -> GwContext:
+    """Fetch bootstrap-static, the entry history and the overall-rank ladder.
+
+    Public, read-only endpoints, fetched once per tick that has post_gw work.
+    Each part degrades to ``None`` on an API error so the run still goes ahead.
+
+    Args:
+        fpl: FPL HTTP client (no token needed).
+        entry_id: Manager entry id (``FPLT_ENTRY_ID``); ``None`` skips history.
+
+    Returns:
+        ``GwContext`` with whatever could be fetched.
+    """
+    bootstrap: dict[str, Any] | None = None
+    history: dict[str, Any] | None = None
+    ladder: OverallRankSnapshot | None = None
+    try:
+        bootstrap = fpl.bootstrap_static()
+    except FPLAPIError as exc:
+        logger.warning("post_gw context: bootstrap-static failed (%s)", exc)
+    if entry_id is not None:
+        try:
+            history = fpl.entry_history(entry_id)
+        except FPLAPIError as exc:
+            logger.warning("post_gw context: entry history failed (%s)", exc)
+    try:
+        ladder = fetch_overall_rank_snapshot(fpl)
+    except FPLAPIError as exc:
+        logger.warning("post_gw context: overall-rank ladder failed (%s)", exc)
+    return GwContext(bootstrap=bootstrap, entry_history=history, rank_snapshot=ladder)

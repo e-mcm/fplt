@@ -6,15 +6,22 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import polars as pl
 import pytest
 
 from fplt.automation import post_gw as post_gw_mod
 from fplt.automation.post_gw import NoDecisionsError, run_pending_post_gw, run_post_gw
-from fplt.automation.post_gw_inputs import hydrate_official_history
+from fplt.automation.post_gw_inputs import (
+    GwContext,
+    fetch_gw_context,
+    hydrate_official_history,
+)
+from fplt.data.fpl_client import FPLClient
 from fplt.data.remote import Remote, RemoteError
 from fplt.data.store import DataStore
 from fplt.optimise.decisions import read_decisions
+from fplt.settings import Settings
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
 from tests.unit.test_post_gw import (
@@ -241,3 +248,89 @@ def test_official_model_id_defaults(tmp_path: Path) -> None:
     assert official(tmp_path, key, line="primary", default="d") == "d"
     mixed.drop("model_id").write_parquet(path)
     assert official(tmp_path, key, line="primary", default="d") == "d"
+
+
+_API = "https://fantasy.premierleague.com/api"
+_FPL_FIXTURES = Path(__file__).parents[1] / "fixtures" / "fpl_api"
+
+
+def _fpl(fail: set[str] | None = None) -> FPLClient:
+    """FPL client over a mock transport; ``fail`` names paths that return 503."""
+    bootstrap = json.loads(
+        (_FPL_FIXTURES / "bootstrap_static_total_players.json").read_text("utf-8")
+    )
+    bootstrap["events"] = [
+        {"id": 1, "average_entry_score": 41, "highest_score": 120},
+        {"id": 2, "average_entry_score": 52, "highest_score": 131},
+    ]
+    page = json.loads((_FPL_FIXTURES / "standings_page_200.json").read_text("utf-8"))
+    history = {
+        "current": [
+            {"event": 1, "overall_rank": 900_000},
+            {"event": 2, "overall_rank": 750_000},
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        for name in fail or set():
+            if name in path:
+                return httpx.Response(503, json={})
+        if path.endswith("/bootstrap-static/"):
+            return httpx.Response(200, json=bootstrap)
+        if "/leagues-classic/314/standings/" in path:
+            return httpx.Response(200, json=page)
+        if path.endswith("/entry/7/history/"):
+            return httpx.Response(200, json=history)
+        raise AssertionError(request.url)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url=_API)
+    return FPLClient(http, base_url=_API)
+
+
+def test_fetch_gw_context_reads_public_endpoints_and_degrades() -> None:
+    context = fetch_gw_context(_fpl(), entry_id=7)
+    assert context.bootstrap is not None
+    assert context.entry_history is not None
+    assert context.rank_snapshot is not None
+    assert context.rank_snapshot.total_players == 10_000_000
+    assert fetch_gw_context(_fpl(), entry_id=None).entry_history is None
+    broken = fetch_gw_context(
+        _fpl(fail={"bootstrap-static", "history", "standings"}), entry_id=7
+    )
+    assert broken == GwContext()
+
+
+def test_run_pending_fills_fpl_average_and_rank_change_from_live_context(
+    tmp_path: Path,
+) -> None:
+    """Regression: GW13's scorecard had no FPL average, highest or rank change.
+
+    Ops never pulls ``raw/``, so the local bootstrap / ladder post_gw read did
+    not exist on the runner; the tick now passes its FPL client instead.
+    """
+    _write_gameweeks(tmp_path, checked=[1, 2], n_fixtures_by_gw={1: 10, 2: 10})
+    decisions = pl.concat(
+        [_decisions_for(gw=1, xi_pts=_XI), _decisions_for(gw=2, xi_pts=_XI)]
+    )
+    results = run_pending_post_gw(
+        tmp_path,
+        DataStore(tmp_path),
+        _build(),
+        ops=_ops(),
+        settings=Settings(data_dir=tmp_path, entry_id=7),
+        notify=False,
+        push=False,
+        decisions=decisions,
+        line_decisions={},
+        fpl=_fpl(),
+    )
+    by_gw = {item.key.gw: item for item in results}
+    gw2 = pl.read_parquet(run_dir(tmp_path, by_gw[2].run_id) / "scorecard.parquet")
+    assert gw2["fpl_average"].to_list() == [52.0]
+    assert gw2["fpl_highest"].to_list() == [131.0]
+    assert gw2["rank_change"].to_list() == [150_000.0]
+    assert gw2["points_at_rank"].null_count() == 0
+    gw1 = pl.read_parquet(run_dir(tmp_path, by_gw[1].run_id) / "scorecard.parquet")
+    assert gw1["fpl_average"].to_list() == [41.0]
+    assert gw1["rank_change"].to_list() == [None]  # no GW0 rank to compare

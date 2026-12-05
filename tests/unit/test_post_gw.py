@@ -10,6 +10,7 @@ from urllib.request import Request
 import polars as pl
 import pytest
 
+from fplt.automation import post_gw as post_gw_mod
 from fplt.automation.post_gw import (
     format_post_gw_ntfy,
     format_post_gw_summary,
@@ -22,6 +23,7 @@ from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.store import DataStore
 from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.models.spec import load_model_specs
+from fplt.optimise.decision_scoring import classify_gameweek
 from fplt.schemas.manifests import BuildManifest, BuildTableEntry
 from fplt.settings import Settings
 from fplt.store.fingerprint import fp_index_exists, write_fp_index
@@ -1077,3 +1079,74 @@ def test_no_decisions_error_is_still_a_value_error() -> None:
     assert isinstance(err, ValueError)
     assert "no decisions for model_id=m" in str(err)
     assert err.key == GWKey(_SEASON, 2)
+
+
+def test_n_fixtures_counts_distinct_fixtures_not_snapshot_rows(tmp_path: Path) -> None:
+    """Regression: GW13 (10 fixtures, ~6000 snapshot rows) was labelled double."""
+    store = _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
+    fixtures = store.read("fixtures")
+    later = fixtures.with_columns(
+        (pl.col("available_at") + pl.duration(hours=1)).alias("available_at")
+    )
+    store.write("fixtures", pl.concat([fixtures, later, later]))
+    count = post_gw_mod._n_fixtures(store, GWKey(_SEASON, 1))  # pyright: ignore[reportPrivateUsage]
+    assert count == 10
+    assert classify_gameweek(n_fixtures=count) == "normal"
+    assert post_gw_mod._n_fixtures(store, GWKey(_SEASON, 2)) == 0  # pyright: ignore[reportPrivateUsage]
+
+
+def test_player_names_and_squad_roles(tmp_path: Path) -> None:
+    store = DataStore(tmp_path)
+    names = post_gw_mod._player_names  # pyright: ignore[reportPrivateUsage]
+    roles = post_gw_mod._squad_roles  # pyright: ignore[reportPrivateUsage]
+    assert names(store, _SEASON) == {}  # no players table
+    base = {
+        "season": _SEASON,
+        "element_id": 1,
+        "team_key": 1,
+        "position": "MID",
+        "source": "fpl_api",
+    }
+    store.write(
+        "players",
+        pl.DataFrame(
+            [
+                {**base, "player_key": 7, "web_name": "Old", "available_at": _TS},
+                {
+                    **base,
+                    "player_key": 7,
+                    "web_name": "Barnes",
+                    "available_at": datetime(2026, 9, 1, tzinfo=UTC),
+                },
+                {**base, "player_key": 8, "web_name": "Wirtz", "available_at": _TS},
+            ]
+        ),
+    )
+    assert names(store, _SEASON) == {7: "Barnes", 8: "Wirtz"}
+    assert names(store, "1999-00") == {}
+    picks = pl.DataFrame(
+        {
+            "player_key": [7, 8, 9],
+            "in_xi": [True, False, True],
+            "sold": [False, False, True],
+        }
+    )
+    assert roles(picks) == {7: "XI", 8: "bench"}
+    assert roles(picks.drop("sold")) == {7: "XI", 8: "bench", 9: "XI"}
+    assert roles(pl.DataFrame()) == {}
+
+
+def test_analysis_version_bump_changes_post_gw_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scoring change must re-score checked GWs, not skip on the old fp."""
+    spec = load_model_specs()[_ops().primary_line().spec]
+    kwargs = {"spec": spec, "build": _build(), "target_gw": GWKey(_SEASON, 1)}
+    before = post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs)
+    assert post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs) == before
+    monkeypatch.setattr(
+        post_gw_mod,
+        "POST_GW_ANALYSIS_VERSION",
+        post_gw_mod.POST_GW_ANALYSIS_VERSION + 1,
+    )
+    assert post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs) != before

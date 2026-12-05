@@ -15,7 +15,9 @@ from fplt.automation.ops_tick import (
     format_ops_tick_status,
     run_ops_tick,
 )
+from fplt.automation.post_gw_inputs import GwContext
 from fplt.automation.production import OfficialLine, ProductionOps
+from fplt.data.fpl_client import FPLClient
 from fplt.data.store import DataStore
 from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.schemas.manifests import BuildManifest, BuildTableEntry, CuratedLatestPointer
@@ -192,6 +194,13 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         "fplt.automation.post_gw.maybe_push_run",
         lambda *a, **k: None,
     )
+    context_calls: list[object] = []
+
+    def fake_context(fpl: object, *, entry_id: int | None) -> GwContext:
+        context_calls.append(fpl)
+        return GwContext()
+
+    monkeypatch.setattr("fplt.automation.post_gw.fetch_gw_context", fake_context)
     health_calls: list[list[GWKey]] = []
     monkeypatch.setattr(
         "fplt.automation.ops_tick._post_gw_model_health",
@@ -207,6 +216,9 @@ def test_ops_tick_runs_post_gw_and_skips_second_tick(
         notify=False,
     )
     assert first.post_gw_runs == [GWKey(_SEASON, 1)]
+    # The tick hands post_gw a live FPL client for the scorecard context.
+    assert len(context_calls) == 1
+    assert isinstance(context_calls[0], FPLClient)
     # B7: the model-health step runs once for the newly written post_gw GW.
     assert health_calls == [[GWKey(_SEASON, 1)]]
 
