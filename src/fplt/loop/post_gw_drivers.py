@@ -48,7 +48,7 @@ ORACLE_BOOTSTRAP_REPS = 200
 _CP = "T-90m"
 _COMPONENT_TABLES = ("minutes", "scoreline", "involvement")
 # Optional full-fidelity outputs (#523); older runs lack them (reconstruction).
-_FULL_TABLES = ("scoreline_pmf", "minutes_pmf")
+_FULL_TABLES = ("scoreline_pmf", "minutes_pmf", "other")
 _PANEL_SCHEMA: dict[str, pl.DataType] = {
     "season": pl.Utf8(),
     "gw": pl.Int64(),
@@ -234,7 +234,7 @@ def oracle_inputs(ctx: AnalysisContext) -> dict[str, pl.DataFrame] | None:
 
 
 def error_attribution_driver(ctx: AnalysisContext) -> pl.DataFrame:
-    """Attribute season-to-date points-PMF error to minutes, scoreline and involvement.
+    """Attribute season-to-date points-PMF error to each oracle component.
 
     Args:
         ctx: Post-GW analysis context.
@@ -260,5 +260,6 @@ def error_attribution_driver(ctx: AnalysisContext) -> pl.DataFrame:
             results=inputs["results"],
             scoreline_pmf=inputs.get("scoreline_pmf"),
             minutes_pmf=inputs.get("minutes_pmf"),
+            other=inputs.get("other"),
         )
     return require_dataframe(ErrorAttributionSchema.validate(out))

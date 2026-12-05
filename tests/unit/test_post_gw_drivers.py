@@ -117,6 +117,7 @@ def test_oracle_inputs_includes_full_outputs_when_stored(tmp_path: Path) -> None
     assert inputs is not None
     assert set(inputs["scoreline_pmf"]["as_of_gw"]) == {1, 2}
     assert inputs["minutes_pmf"]["probability"].sum() > 0
+    assert set(inputs["other"]["minutes_bucket"]) == {"0", "1-59", "60+"}
 
 
 def test_oracle_inputs_omit_full_outputs_for_older_runs(tmp_path: Path) -> None:
@@ -132,6 +133,14 @@ def test_attribution_driver_runs_with_full_outputs(tmp_path: Path) -> None:
     out = drv.error_attribution_driver(_ctx(tmp_path, 3, None))
     ErrorAttributionSchema.validate(out)
     assert not out.is_empty()
+    assert "other" in set(out["component"])
+
+
+def test_attribution_driver_skips_other_for_older_runs(tmp_path: Path) -> None:
+    build_world(tmp_path, gws=3)
+    out = drv.error_attribution_driver(_ctx(tmp_path, 3, None))
+    assert not out.is_empty()
+    assert "other" not in set(out["component"])
 
 
 def test_oracle_inputs_caps_gws(
@@ -187,7 +196,7 @@ def test_error_attribution_passes_caps_and_components(
     out = drv.error_attribution_driver(_ctx(tmp_path, 2, None))
     ErrorAttributionSchema.validate(out)
     assert seen["model_id"] == MODEL_ID
-    assert seen["components"] == ("minutes", "scoreline", "involvement")
+    assert seen["components"] == drv.SUPPORTED_COMPONENTS
     assert seen["n_sims"] == drv.ORACLE_N_SIMS
     assert seen["bootstrap_reps"] == drv.ORACLE_BOOTSTRAP_REPS
     assert set(out["component"]) == {"minutes", "scoreline", "involvement"}
