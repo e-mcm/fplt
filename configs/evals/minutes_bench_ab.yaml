@@ -26,8 +26,8 @@ change:
   notes: >
     Control dc_layered_v4. Treatment dc_layered_bench_minutes_v1 (all v2
     params unchanged plus bench_window 10, bench_shrinkage 5,
-    team_sub_window 10, sub_budget_strength 0.5). Ablation arms (descriptive
-    2x2, SPA/MCS): dc_layered_nohard_v1 (control, hard_starters off) and
+    team_sub_window 10, sub_budget_strength 0.5). Ablation baselines
+    (descriptive 2x2, SPA/MCS; never selectable at stage 2): dc_layered_nohard_v1 (control, hard_starters off) and
     dc_layered_bench_minutes_nohard_v1 (treatment, hard_starters off). The
     hard-XI draw demotes surplus starters to 15 minutes and promotes the
     highest-weight non-starters (including would-be cameos) to 90. Primary
@@ -36,7 +36,7 @@ change:
 
 control: dc_layered_v4
 treatment: dc_layered_bench_minutes_v1
-arms:
+baselines:
   - dc_layered_nohard_v1
   - dc_layered_bench_minutes_nohard_v1
 

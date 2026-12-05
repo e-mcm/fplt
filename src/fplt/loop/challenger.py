@@ -70,13 +70,19 @@ def winning_treatment_arm(
         Winning ``ExperimentArm``.
 
     Raises:
-        ValueError: No treatment / preferred arm is present.
+        ValueError: No treatment / preferred arm is present, or the preferred
+            arm is a readout-only ``baseline`` (never a challenger).
     """
     by_name = {arm.arm: arm for arm in manifest.arms}
     if preferred_arm is not None:
         arm = by_name.get(preferred_arm)
         if arm is None:
             raise ValueError(f"preferred arm {preferred_arm!r} missing from manifest")
+        if arm.readout_only:
+            raise ValueError(
+                f"arm {preferred_arm!r} is a baseline (readout only); "
+                "it cannot be installed as challenger"
+            )
         return arm
     treatments = [arm for arm in manifest.arms if arm.role == "treatment"]
     if not treatments:
@@ -85,10 +91,15 @@ def winning_treatment_arm(
 
 
 def preferred_arm_from_screen(screen: pl.DataFrame) -> str | None:
-    """Pick the stage-2 selected treatment arm name from a screen table."""
+    """Pick the stage-2 selected treatment arm name from a screen table.
+
+    ``baseline`` readout rows are never picked, not even as the fallback.
+    """
     if screen.is_empty() or "arm" not in screen.columns:
         return None
     treatments = screen.filter(pl.col("arm") != "control")
+    if "stop_reason" in treatments.columns:
+        treatments = treatments.filter(pl.col("stop_reason") != "baseline")
     if treatments.is_empty():
         return None
     if "stage2_selected" in treatments.columns:

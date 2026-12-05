@@ -30,6 +30,8 @@ from tests.unit.test_exp_run import _league, _skip_structural_checks, _write_eva
 _BLEND = "components.minutes.params.logistic_blend"
 _PATCH = {"base": "dc_layered_v4", "patch": {_BLEND: 0.8}}
 _NAME = patched_spec_name("dc_layered_v4", {_BLEND: 0.8})
+_DOSE09 = {"base": "dc_layered_v4", "patch": {_BLEND: 0.9}}
+_DOSE09_NAME = patched_spec_name("dc_layered_v4", {_BLEND: 0.9})
 
 
 def _patched_eval(folder: Path, name: str = "patched_stage1", **extra: Any) -> Path:
@@ -46,12 +48,14 @@ def test_inline_patch_becomes_deterministic_name(tmp_path: Path) -> None:
     folder.mkdir()
     _patched_eval(
         folder,
-        arms=[{"base": "dc_layered_v4", "patch": {_BLEND: 0.9}}, "dc_layered_v3"],
+        dose_arms=[{"base": "dc_layered_v4", "patch": {_BLEND: 0.9}}],
+        baselines=["dc_layered_v3"],
     )
     spec = load_eval_ref("patched_stage1", evals_dir=folder)
     dose = patched_spec_name("dc_layered_v4", {_BLEND: 0.9})
     assert spec.treatment == _NAME
-    assert spec.arms == [dose, "dc_layered_v3"]
+    assert spec.dose_arms == [dose]
+    assert spec.baselines == ["dc_layered_v3"]
     assert set(spec.patched_arms) == {_NAME, dose}
     # A dump round-trips to the same spec (eval_spec_hash stays stable).
     again = EvalSpec.model_validate(spec.model_dump(mode="json"))
@@ -85,7 +89,9 @@ def _base_payload(tmp_path: Path) -> dict[str, Any]:
             "not treatment or an arm",
         ),
         (
-            lambda p: p.update(control=_NAME, treatment="dc_layered_v2", arms=[_PATCH]),
+            lambda p: p.update(
+                control=_NAME, treatment="dc_layered_v2", dose_arms=[_PATCH]
+            ),
             "control must be a registered ModelSpec",
         ),
     ],
@@ -223,6 +229,13 @@ def test_cli_spec_mint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
         main(["spec", "mint", str(path), "--name", "x_v1", "--arm", "dc_layered_v3"])
     assert excinfo.value.code == 1
     assert "not a patched arm" in capsys.readouterr().err
+    # A baseline is readout only: never minted, patched or not.
+    based = _patched_eval(folder, name="with_baseline", baselines=[_DOSE09])
+    argv = ["spec", "mint", str(based), "--name", "x_v1", "--arm", _DOSE09_NAME]
+    with pytest.raises(SystemExit) as excinfo:
+        main(argv)
+    assert excinfo.value.code == 1
+    assert "baselines are never minted" in capsys.readouterr().err
     with pytest.raises(SystemExit) as excinfo:
         main(["spec"])
     assert excinfo.value.code == 2

@@ -55,7 +55,13 @@ def test_combo_eval_spec_is_a_flagged_multi_lever_with_matching_screen() -> None
     spec = load_eval_spec(_EVAL)
     assert spec.control == _PRODUCTION
     assert spec.treatment == _COMBO
-    assert spec.arms == ["dc_layered_bench_minutes_v1", "dc_layered_match_other_v1"]
+    # Descriptive single-lever arms on an older base: readout only, never
+    # selectable at stage 2 (they were selected while listed under arms:).
+    assert spec.baselines == [
+        "dc_layered_bench_minutes_v1",
+        "dc_layered_match_other_v1",
+    ]
+    assert spec.dose_arms == []
     assert spec.change.allow_multi_lever is True
     assert "Multi-lever on purpose" in spec.change.notes
     # Standard holdout protocol: develop on 2024-25, holdout 2025-26.
@@ -80,6 +86,6 @@ def test_combo_eval_spec_is_a_flagged_multi_lever_with_matching_screen() -> None
 def test_combo_eval_spec_arms_resolve_to_registered_specs() -> None:
     spec = load_eval_spec(_EVAL)
     specs = load_model_specs()
-    for name in (spec.control, spec.treatment, *spec.arms):
+    for name in (spec.control, spec.treatment, *spec.extra_arms):
         assert name in specs, name
     assert spec.patched_arms == {}

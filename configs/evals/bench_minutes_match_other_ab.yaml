@@ -46,9 +46,10 @@ change:
     dc_layered_match_other_v1's other_match_conditioned_v1 plus production's
     defcon_minutes_source: empirical, which the kind already accepts; without
     it the swap would silently return defcon to the fixed 75/45 minutes).
-    Extra arms are the registered single-lever treatments
+    Baselines are the registered single-lever treatments
     dc_layered_bench_minutes_v1 and dc_layered_match_other_v1. They are
-    descriptive (2x2 readout, SPA/MCS) and sit on an older base:
+    descriptive (2x2 readout, SPA/MCS; never selectable at stage 2) and sit
+    on an older base:
     dc_layered_v4 (python MC, whose gap to native is within the L6
     tolerance, about 1e-3 xPts) with fixed defcon minutes. Their deltas vs
     control therefore include the defcon-minutes lever (about +0.007 RMSE on
@@ -58,7 +59,7 @@ change:
 
 control: dc_layered_defcon_minutes_v1
 treatment: dc_layered_bench_match_other_v1
-arms:
+baselines:
   - dc_layered_bench_minutes_v1
   - dc_layered_match_other_v1
 

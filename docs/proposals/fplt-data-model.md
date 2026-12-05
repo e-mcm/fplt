@@ -232,7 +232,7 @@ batches/batch=<batch_id>/events/…
 **`ExperimentManifest`:**
 - `experiment_id`, `flavour`, `question` (one line, required), `batch_id`
 - `eval_spec` name and hash (for `ab`)
-- `arms`: a list of {`arm`, `role` (control | treatment | baseline), `spec_hash`, `spec_label`, `env`}
+- `arms`: a list of {`arm`, `role` (control | treatment | dose | baseline; `dose` arms are stage-2 candidates, `baseline` arms are readout only), `spec_hash`, `spec_label`, `env`}
 - `build_id`, `as_of` deadlines or windows (primary / confirm), `horizon`, `seeds`
 - `metrics` and `gates` declared up front, so the verdict rule is fixed before results exist
 - `code_sha`, `submitted_by`, `host`

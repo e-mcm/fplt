@@ -18,7 +18,18 @@ RunStatus = Literal["running", "succeeded", "failed"]
 SquadMode = Literal["real", "virtual"]
 LineRole = Literal["primary", "candidate", "shadow_predict"]
 ExperimentFlavour = Literal["comparison", "ab", "proposal"]
-ArmRole = Literal["control", "treatment", "baseline"]
+ArmRole = Literal["control", "treatment", "dose", "baseline"]
+"""Arm role on an experiment manifest.
+
+``dose`` (an EvalSpec ``dose_arms`` entry) is a stage-2 candidate like
+``treatment``. ``baseline`` (an EvalSpec ``baselines`` entry, or the third and
+later specs of a comparison) is readout only: never selected at stage 2, never
+the keep candidate or challenger. Manifests written before ``dose`` existed
+tag every EvalSpec extra arm ``baseline``; they still load, and their extras
+are treated as baselines.
+"""
+READOUT_ONLY_ROLES: frozenset[str] = frozenset({"baseline"})
+"""Arm roles that are compared but never selected at stage 2."""
 ExperimentEventKind = Literal[
     "submitted",
     "arm_started",
@@ -304,6 +315,11 @@ class ExperimentArm(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     run_id: str | None = None
 
+    @property
+    def readout_only(self) -> bool:
+        """Whether the arm is compared but never selectable (``baseline``)."""
+        return self.role in READOUT_ONLY_ROLES
+
     @field_validator("env")
     @classmethod
     def _env_keys(cls, value: dict[str, str]) -> dict[str, str]:
@@ -388,6 +404,10 @@ class ExperimentManifest(BaseModel):
     submitted_by: str = Field(min_length=1)
     host: str = Field(min_length=1)
     submitted_at: datetime
+
+    def readout_only_arms(self) -> frozenset[str]:
+        """Return arm names stage 2 must never select (role ``baseline``)."""
+        return frozenset(arm.arm for arm in self.arms if arm.readout_only)
 
     @field_validator("question")
     @classmethod

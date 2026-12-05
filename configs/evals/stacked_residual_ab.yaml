@@ -26,8 +26,8 @@ change:
     - "kind: dc_layered → stacked_gbm (member dc_layered_v4_native)"
     - "xpts: layered simulation mean → LightGBM on OOS layered outputs + lgbm_direct_v2 features"
   notes: >
-    Control dc_layered_v4_native (production). Treatment stacked_gbm_v1. Arm
-    lgbm_direct_v2 (descriptive three-model board; SPA/MCS budget per
+    Control dc_layered_v4_native (production). Treatment stacked_gbm_v1.
+    Baseline lgbm_direct_v2 (descriptive three-model board, never selectable; SPA/MCS budget per
     eval-protocol §3). Training rows are one-step out-of-sample layered
     forecasts from the last 19 finished GWs (nested walk-forward via
     PITView.rewind); the first deadline of a run refits the member 19 times,
@@ -38,7 +38,7 @@ change:
 
 control: dc_layered_v4_native
 treatment: stacked_gbm_v1
-arms: [lgbm_direct_v2]
+baselines: [lgbm_direct_v2]
 
 window:
   seasons: ["2024-25"]

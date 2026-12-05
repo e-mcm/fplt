@@ -9,7 +9,7 @@ the stage it stopped at and why.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -30,6 +30,7 @@ from fplt.utils.frames import require_dataframe
 StopStage = Literal["control", "stage1", "stage2"]
 StopReason = Literal[
     "control",
+    "baseline",
     "stage1_fail",
     "stage1_guardrail",
     "stage1_insufficient_gws",
@@ -218,6 +219,7 @@ def run_two_stage_screen(
     *,
     config: ScreeningConfig,
     stage2_scores: Sequence[ArmStageScore] | None = None,
+    readout_arms: Collection[str] = (),
 ) -> pl.DataFrame:
     """Screen arms in two stages and record stop stage / reason per arm.
 
@@ -227,11 +229,16 @@ def run_two_stage_screen(
     still record ``stage2_complete`` with null stage-2 metrics (caller may
     fill later).
 
+    Readout arms (EvalSpec ``baselines``) keep their raw stage-1 effect and p
+    for the report but sit outside the BH family, never pass and never take a
+    stage-2 slot: they stop at stage 1 with reason ``baseline``.
+
     Args:
         stage1_scores: Treatment-arm stage-1 (component/forecast) scores.
             Must not include the control arm.
         config: Screening margins, FDR level, and stage-2 cap.
         stage2_scores: Optional decision-level scores for selected arms.
+        readout_arms: Comparison-only arm names (never selected).
 
     Returns:
         ``TwoStageScreenSchema`` table, one row per treatment arm plus a
@@ -255,8 +262,12 @@ def run_two_stage_screen(
         raise ValueError(
             f"stage2_scores arms not in stage1_scores: {sorted(unknown_stage2)}"
         )
+    readout = set(readout_arms)
+    scored_readout = sorted(readout & set(stage2_by_arm))
+    if scored_readout:
+        raise ValueError(f"stage2_scores given for readout arms: {scored_readout}")
 
-    arms = sorted(stage1_by_arm)
+    arms = sorted(set(stage1_by_arm) - readout)
     p_values = [stage1_by_arm[a].p_value for a in arms]
     q_values, rejected = benjamini_hochberg(p_values, alpha=config.fdr_alpha)
 
@@ -296,6 +307,23 @@ def run_two_stage_screen(
             "schema_version": SCHEMA_VERSION,
         }
     ]
+    for arm in sorted(readout & set(stage1_by_arm)):
+        score = stage1_by_arm[arm]
+        rows.append(
+            {
+                "arm": arm,
+                "stop_stage": "stage1",
+                "stop_reason": "baseline",
+                "stage1_effect": _finite_or_none(score.effect),
+                "stage1_p": _finite_or_none(score.p_value),
+                "stage1_q": None,
+                "stage1_pass": False,
+                "stage2_selected": False,
+                "stage2_effect": None,
+                "stage2_p": None,
+                "schema_version": SCHEMA_VERSION,
+            }
+        )
     for arm in arms:
         score = stage1_by_arm[arm]
         passed = stage1_pass[arm]

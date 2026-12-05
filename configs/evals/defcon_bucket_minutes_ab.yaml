@@ -24,7 +24,7 @@ change:
     - "components.other.params.defcon_minutes_source: fixed → empirical"
   notes: >
     Control dc_layered_v4_native (production). Treatment
-    dc_layered_defcon_minutes_v1 (other_player_defcon_rate_v2). Arm
+    dc_layered_defcon_minutes_v1 (other_player_defcon_rate_v2). Baseline
     dc_layered_defcon_mean_v1 (shrunk 0/2 mean wire; python MC backend, whose
     gap to native is within L6 tolerance, ~1e-3 xPts) is descriptive only.
     Oracle check (model-review A6): with in-sample 2025-26 rates, P(award | 60+)
@@ -34,7 +34,7 @@ change:
 
 control: dc_layered_v4_native
 treatment: dc_layered_defcon_minutes_v1
-arms: [dc_layered_defcon_mean_v1]
+baselines: [dc_layered_defcon_mean_v1]
 
 window:
   seasons: ["2025-26"]
