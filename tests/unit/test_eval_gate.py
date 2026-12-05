@@ -32,6 +32,7 @@ from fplt.backtest.promote_eval import (
     PreflightResult,
     _gate_paragraph,
     _gate_power_warning,
+    _guardrail_power_warnings,
     _prediction_deltas,
     _window_power,
     execute_promote_eval,
@@ -481,6 +482,64 @@ def test_gate_power_warning_rules() -> None:
     assert _gate_power_warning(small.model_copy(update={"gate": None}), _POWER) is None
 
 
+def test_window_power_metric_override_keeps_gate_alpha(tmp_path: Path) -> None:
+    spec = _example_gated(alpha=0.1)
+    plan = plan_promote_eval(spec, dry_run=True)
+    with patch(
+        "fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER
+    ) as called:
+        _window_power(spec, plan, tmp_path, metric_override="log_60")
+    assert called.call_args.kwargs["metric"] == "log_60"
+    assert called.call_args.kwargs["alpha"] == 0.1
+
+
+def _guarded(*margins: float) -> EvalSpec:
+    rails = [
+        GateGuardrail(metric=m, max_worsening=w)
+        for m, w in zip(("log_60", "log_haul"), margins, strict=False)
+    ]
+    return _example_gated(guardrails=rails)
+
+
+def test_guardrail_power_warnings_flag_unresolvable_margins(tmp_path: Path) -> None:
+    detectable = _POWER.detectable_effect
+    spec = _guarded(detectable / 10, detectable * 2)
+    plan = plan_promote_eval(spec, dry_run=True)
+    with patch(
+        "fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER
+    ) as called:
+        warnings = _guardrail_power_warnings(spec, plan, tmp_path)
+    # One estimate per guardrail metric; only the tight margin warns.
+    assert [c.kwargs["metric"] for c in called.call_args_list] == [
+        "log_60",
+        "log_haul",
+    ]
+    assert len(warnings) == 1
+    assert f"max_worsening {detectable / 10:g} is below" in warnings[0]
+
+
+def test_guardrail_power_warnings_skip_cases(tmp_path: Path) -> None:
+    spec = _guarded(_POWER.detectable_effect / 10)
+    plan = plan_promote_eval(spec, dry_run=True)
+    with patch("fplt.backtest.promote_eval.window_power_estimate", return_value=None):
+        assert _guardrail_power_warnings(spec, plan, tmp_path) == []
+    ungated = spec.model_copy(update={"gate": None})
+    assert _guardrail_power_warnings(ungated, plan, tmp_path) == []
+    equivalence = spec.model_copy(update={"kind": "equivalence"})
+    assert _guardrail_power_warnings(equivalence, plan, tmp_path) == []
+
+
+def test_dry_run_warns_when_guardrail_margin_is_unresolvable(tmp_path: Path) -> None:
+    spec = _guarded(_POWER.detectable_effect / 10)
+    with patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER):
+        result = execute_promote_eval(
+            spec, data_dir=tmp_path, dry_run=True, output_dir=tmp_path / "out"
+        )
+    assert result.exit_code == 0
+    assert "most likely stay unresolved" in result.recommendation
+    assert any("most likely stay unresolved" in w for w in result.preflight.warnings)
+
+
 def test_dry_run_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
     spec = _example_gated(min_effect=_POWER.detectable_effect / 10)
     with patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER):
@@ -505,7 +564,13 @@ def test_preflight_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None
                 update={"inert": InertSpec(enabled=False)}
             ),
             "gate": EvalGateSpec(
-                metric="log_goal", min_effect=_POWER.detectable_effect / 10
+                metric="log_goal",
+                min_effect=_POWER.detectable_effect / 10,
+                guardrails=[
+                    GateGuardrail(
+                        metric="log_60", max_worsening=_POWER.detectable_effect / 10
+                    )
+                ],
             ),
         }
     )
@@ -518,3 +583,4 @@ def test_preflight_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None
         )
     assert result.preflight.power == _POWER
     assert any("gate min_effect" in w for w in result.preflight.warnings)
+    assert any("most likely stay unresolved" in w for w in result.preflight.warnings)
