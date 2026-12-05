@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import patch
 
 import polars as pl
 import pytest
 
-from fplt.backtest.compare import CompareRun
 from fplt.backtest.equivalence import EquivalenceTolerance
 from fplt.backtest.exp_run import (
     _stored_inert,
@@ -26,14 +23,9 @@ from fplt.backtest.promote_eval import (
     GatesSpec,
     PreflightResult,
     _coverage_inert,
-    _inert_arm_specs,
-    _inert_full_window,
-    _inert_precheck,
     _verdict_paragraph,
-    execute_promote_eval,
     load_eval_spec,
     measure_eval_coverage,
-    plan_promote_eval,
 )
 from fplt.backtest.results_registry import PromoteResult
 from fplt.cli import main
@@ -98,86 +90,6 @@ class _FakeCompare:
 # --- promote-eval ---------------------------------------------------------
 
 
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_promote_eval_coverage_zero_is_inert(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=None, source="vaastav")
-    spec = load_eval_spec("pens_order_involvement_ab")
-    out = tmp_path / "out"
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch("fplt.backtest.promote_eval.compare_models") as compare,
-    ):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=out
-        )
-    compare.assert_not_called()
-    assert result.verdict == "inert"
-    assert result.exit_code == 1
-    assert result.preflight.inert is not None
-    assert result.preflight.inert.source == "coverage"
-    rec = (out / "recommendation.md").read_text(encoding="utf-8")
-    assert "**inert**" in rec
-    assert "Inert lever: input coverage penalties_order_non_null is 0" in rec
-    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert summary["verdict"] == "inert"
-    assert summary["inert"]["source"] == "coverage"
-    audit = json.loads((out / "audit.json").read_text(encoding="utf-8"))
-    assert audit["inert"]["inert"] is True
-    assert result.experiment_id is not None
-    verdict = json.loads(
-        (
-            experiment_dir(tmp_path, result.experiment_id) / "results" / "verdict.json"
-        ).read_text(encoding="utf-8")
-    )
-    assert verdict["overall"] == "inert"
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_promote_eval_precheck_inert_stops_before_compare(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=1)
-    spec = load_eval_spec("pens_order_involvement_ab")
-    out = tmp_path / "out"
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch("fplt.backtest.promote_eval.run_inert_precheck", return_value=_INERT),
-        patch("fplt.backtest.promote_eval.compare_models") as compare,
-        patch("fplt.backtest.promote_eval._run_components") as components,
-    ):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=out
-        )
-    compare.assert_not_called()
-    components.assert_not_called()
-    assert result.verdict == "inert"
-    assert result.exit_code == 1
-    assert "Inert lever: identical" in result.recommendation
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_promote_eval_full_window_inert_after_compare(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=1)
-    spec = load_eval_spec("pens_order_involvement_ab")
-    out = tmp_path / "out"
-    full = InertCheck(inert=True, source="full_window", reason="same on window")
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch(
-            "fplt.backtest.promote_eval._run_components",
-            return_value=(None, None, None),
-        ),
-        patch("fplt.backtest.promote_eval.compare_models", return_value=_FakeCompare()),
-        patch("fplt.backtest.promote_eval._inert_full_window", return_value=full),
-        patch("fplt.backtest.promote_eval._prediction_deltas") as deltas,
-    ):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=out
-        )
-    deltas.assert_not_called()  # no statistics on an inert window
-    assert result.verdict == "inert"
-    assert result.compare is not None
-    assert "(compare output:" in result.recommendation
-
-
 def test_coverage_inert_rules() -> None:
     spec = load_eval_spec("pens_order_involvement_ab")
     zero = CoverageResult("penalties_order_non_null", 0, 5, 0.0, 0.01, False)
@@ -195,106 +107,6 @@ def test_coverage_inert_rules() -> None:
     assert (
         _coverage_inert(lenient, PreflightResult(ok=True, coverage=zero), _ON) is None
     )
-
-
-def test_inert_precheck_samples_window_and_arms(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    spec = load_fixture_eval("xg_blend_ab")
-    plan = plan_promote_eval(spec, dry_run=True)
-    specs = load_model_specs()
-    preflight = PreflightResult(
-        ok=True,
-        control_spec=specs[spec.control],
-        treatment_spec=specs[spec.treatment],
-    )
-    seen: dict[str, Any] = {}
-
-    def fake(data_dir: Path, control: Any, arms: Any, **kw: Any) -> InertCheck:
-        seen.update(kw, control=control.name, arms=sorted(arms))
-        return _INERT
-
-    monkeypatch.setattr("fplt.backtest.promote_eval.run_inert_precheck", fake)
-    check = _inert_precheck(spec, plan, preflight, _ON, Path("."))
-    assert check is _INERT
-    assert seen["control"] == spec.control
-    assert seen["arms"] == sorted([spec.treatment, *spec.dose_arms])
-    assert seen["season"] == plan.seasons[0]
-    assert seen["gws"] == [1, 11, 20]  # xg_blend_ab window 2024-25 GW1-20
-    assert seen["eval_seed"] == int(specs[spec.control].seed)
-
-    off = InertSettings(enabled=True, tolerance=_TOL, precheck_gws=0)
-    assert _inert_precheck(spec, plan, preflight, off, Path(".")) is None
-    assert _inert_precheck(spec, plan, PreflightResult(ok=True), _ON, Path(".")) is None
-
-
-def test_inert_arm_specs_missing_dose_arm() -> None:
-    spec = load_fixture_eval("xg_blend_ab")
-    plan = plan_promote_eval(spec, dry_run=True).model_copy(
-        update={"dose_arms": ["no_such_spec"]}
-    )
-    specs = load_model_specs()
-    preflight = PreflightResult(
-        ok=True,
-        control_spec=specs[spec.control],
-        treatment_spec=specs[spec.treatment],
-    )
-    assert _inert_arm_specs(plan, preflight) is None
-    dosed = plan.model_copy(update={"dose_arms": ["dc_layered_v2"]})
-    resolved = _inert_arm_specs(dosed, preflight)
-    assert resolved is not None
-    assert sorted(resolved[1]) == sorted([spec.treatment, "dc_layered_v2"])
-    # A baseline is not the lever: it is never predicted for the inert check,
-    # even when it names a spec that does not exist.
-    based = dosed.model_copy(update={"baselines": ["no_such_spec"]})
-    resolved = _inert_arm_specs(based, preflight)
-    assert resolved is not None
-    assert sorted(resolved[1]) == sorted([spec.treatment, "dc_layered_v2"])
-
-
-def test_inert_full_window_reads_each_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    spec = load_eval_spec("pens_order_involvement_ab")
-    plan = plan_promote_eval(spec, dry_run=True)
-    specs = load_model_specs()
-    frames = {"c": _preds(1.0), "t": _preds(1.0), "f": _preds(9.0)}
-    monkeypatch.setattr(
-        "fplt.store.Store.ledger", lambda self, runs=None, **_: frames[runs[0]]
-    )
-
-    class _Cmp:
-        def __init__(self, runs: list[CompareRun]) -> None:
-            self.runs = runs
-
-    def run(name: str, mode: str, rid: str | None) -> CompareRun:
-        return CompareRun(
-            model_name=name,
-            mode=mode,
-            spec=specs[name],
-            run_id=rid,  # type: ignore[arg-type]
-        )
-
-    same = _Cmp(
-        [
-            run(spec.control, "walk_forward", "c"),
-            run(spec.treatment, "walk_forward", "t"),
-            run(spec.treatment, "fixed", "f"),
-        ]
-    )
-    check = _inert_full_window(same, plan, _ON, Path("."))  # type: ignore[arg-type]
-    assert check is not None
-    assert check.inert
-    assert check.source == "full_window"
-    fixed_only = _Cmp(
-        [run(spec.control, "fixed", "c"), run(spec.treatment, "fixed", "f")]
-    )
-    moved = _inert_full_window(fixed_only, plan, _ON, Path("."))  # type: ignore[arg-type]
-    assert moved is not None
-    assert not moved.inert
-    missing = _Cmp([run(spec.control, "walk_forward", "c")])
-    assert _inert_full_window(missing, plan, _ON, Path(".")) is None  # type: ignore[arg-type]
-    off = InertSettings(enabled=False, tolerance=_TOL, precheck_gws=3)
-    assert _inert_full_window(same, plan, off, Path(".")) is None  # type: ignore[arg-type]
-    assert _inert_full_window(_Cmp([]), plan, _ON, Path(".")) is None  # type: ignore[arg-type]
 
 
 def test_gates_inert_serialises_only_when_set() -> None:

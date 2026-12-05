@@ -1,0 +1,59 @@
+# Migrated from configs/evals (#463 PR3). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: example_data_odds_prior
+hypothesis: 'Scaffold: does consuming staged match_odds via market_prior_strength
+  move scorelines once odds are visible at the deadline?'
+gap_ids:
+- migrated.eval.example_data_odds_prior
+base: dc_layered_v4
+intervention:
+  patch:
+    model.components.score:
+      name: dixon_coles_odds_v1
+      kind: dixon_coles
+      params:
+        xi: 0.0065
+        home_advantage: 1.3
+        rho: -0.1
+        fit_rho: true
+        fit_home_advantage: true
+        new_team_prior_strength: 3.0
+        promoted_prior_strength: 8.0
+        market_cs_strength: 0.5
+        market_prior_strength: 1.0
+      components: {}
+      features: []
+      train_window:
+        seasons_back: 4
+        time_decay: null
+      refit: every_gw
+      refit_every: 1
+      seed: 0
+measures:
+- stage: component:score
+  metrics:
+  - rps
+  - logloss
+- stage: prediction
+  metrics:
+  - spearman
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: spearman
+    window: holdout
+  gates:
+  - stage: component:score
+    metric: rps
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25:1-20
+rerun_reason: Migrated from EvalSpec example_data_odds_prior (#463).
