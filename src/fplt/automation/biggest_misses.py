@@ -1,7 +1,16 @@
 """Biggest post-GW prediction misses with reason tags (#394 / Spec PR6).
 
 Top 15 by ``|actual − xpts|``. ``predictable_at_T90`` uses only
-``player_status`` / ``predicted_lineups`` with ``available_at`` ≤ T−90m.
+``player_status`` / ``predicted_lineups`` with ``available_at`` ≤ T−90m, and is
+true only when that information contradicted the forecast: an over-call on a
+player flagged out / doubtful / predicted bench, or an under-call on a player
+the T−90m predicted XI had starting while the forecast gave him
+``p_60 < 0.5``. An ordinary ``status=a`` is not evidence (almost every player
+has it); counting it flagged 14 of GW13 2026-27's 15 misses, nearly all
+``other``.
+
+``minutes_undercall`` tags a player who played 60+ minutes after a forecast of
+``p_60 < 0.5`` so those misses route to the minutes component in the brief.
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ TOP_N = 15
 MISS_REASONS = (
     "benched",
     "subbed_early",
+    "minutes_undercall",
     "red_card",
     "injury",
     "penalty",
@@ -36,6 +46,8 @@ MISS_REASONS = (
     "blank",
     "other",
 )
+# Forecast P(60+) below this, then 60+ minutes played = a minutes miss.
+_UNDERCALL_P60 = 0.5
 _SCHEMA = {
     "model_id": pl.Utf8(),
     "season": pl.Utf8(),
@@ -76,8 +88,13 @@ def tag_miss_reason(
     injury_out: bool,
     n_player_fixtures: int,
     n_team_fixtures: int,
+    p_60: float | None = None,
 ) -> str:
-    """Return one reason tag (red_card → … → other)."""
+    """Return one reason tag (red_card → … → other).
+
+    ``p_60`` is the forecast's P(60+ minutes); a player who played 60+ after
+    ``p_60 < 0.5`` is ``minutes_undercall`` (``None`` never tags it).
+    """
     if red_cards > 0:
         return "red_card"
     if penalties_missed > 0:
@@ -90,6 +107,8 @@ def tag_miss_reason(
         return "benched"
     if starts > 0 and minutes < 60:
         return "subbed_early"
+    if minutes >= 60 and p_60 is not None and p_60 < _UNDERCALL_P60:
+        return "minutes_undercall"
     if n_player_fixtures > 1:
         return "dgw"
     return "other"
@@ -122,7 +141,16 @@ def compute_biggest_misses(
         (pl.col("model_id") == model_id)
         & (pl.col(season_col) == key.season)
         & (pl.col(gw_col) == key.gw)
-    ).select("player_key", "fixture_id", "xpts")
+    ).select(
+        "player_key",
+        "fixture_id",
+        "xpts",
+        (
+            pl.col("p_60").cast(pl.Float64)
+            if "p_60" in predictions.columns
+            else pl.lit(None, dtype=pl.Float64).alias("p_60")
+        ),
+    )
     actual = outcomes.filter(
         (pl.col("season") == key.season) & (pl.col("gw") == key.gw)
     ).select("player_key", "fixture_id", "team_key", "pts", "minutes")
@@ -172,6 +200,7 @@ def compute_biggest_misses(
         status = None if row.get("status") is None else str(row["status"])
         actual_pts = int(row["pts"])
         xpts = float(row["xpts"])
+        p_60 = None if row.get("p_60") is None else float(row["p_60"])
         rows.append(
             {
                 "model_id": model_id,
@@ -192,6 +221,7 @@ def compute_biggest_misses(
                     injury_out=bool(row["injury_out"]),
                     n_player_fixtures=int(row["n_player_fixtures"] or 1),
                     n_team_fixtures=int(row["n_team_fixtures"] or 0),
+                    p_60=p_60,
                 ),
                 "predictable_at_T90": _predictable(
                     actual_pts=actual_pts,
@@ -201,6 +231,7 @@ def compute_biggest_misses(
                         None if row.get("chance") is None else float(row["chance"])
                     ),
                     role=None if row.get("role") is None else str(row["role"]),
+                    p_60=p_60,
                 ),
             }
         )
@@ -330,10 +361,16 @@ def _predictable(
     status: str | None,
     chance: float | None,
     role: str | None,
+    p_60: float | None = None,
 ) -> bool:
-    """True when T−90m availability / lineup pointed opposite the miss."""
-    if status is None and chance is None and role is None:
-        return False
+    """True when T−90m availability / lineup contradicted the forecast.
+
+    Over-call: the player was flagged unavailable / doubtful (< 50%) or the
+    predicted XI had him benched / out. Under-call: the predicted XI had him
+    starting while the forecast gave ``p_60 < 0.5`` (``None`` = unknown, the
+    start signal alone counts). A plain ``status=a`` is the default for nearly
+    every player, so it is not evidence either way.
+    """
     over = float(actual_pts) < xpts
     under = float(actual_pts) > xpts
     neg = (
@@ -341,5 +378,5 @@ def _predictable(
         or (chance is not None and chance < 50.0)
         or (role in {ROLE_BENCH, ROLE_OUT})
     )
-    pos = (role == ROLE_START) or (status == "a" and (chance is None or chance >= 75.0))
+    pos = role == ROLE_START and (p_60 is None or p_60 < _UNDERCALL_P60)
     return bool((over and neg) or (under and pos))

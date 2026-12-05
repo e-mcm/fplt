@@ -138,7 +138,8 @@ _PURPOSE = "post_gw"
 # GWs are re-scored as new write-once runs (the fp otherwise covers inputs
 # only). 2: chip-aware plan EV, RPSS ratio of means, distinct fixtures, live
 # FPL context, named misses. 3: the manager's actual team as line ``actual``.
-POST_GW_ANALYSIS_VERSION = 3
+# 4: predictable_at_T90 needs contradicting T-90m info; ``minutes_undercall``.
+POST_GW_ANALYSIS_VERSION = 4
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run

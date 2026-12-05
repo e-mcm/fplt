@@ -41,6 +41,8 @@ _MZ_TARGETS: dict[str, float] = {
 }
 _CALIBRATION_METRICS: frozenset[str] = frozenset({*_PIT_TARGETS, *_MZ_TARGETS})
 _ORACLE_COMPONENTS = ("minutes", "scoreline", "involvement", "other")
+# Miss reasons that point at the minutes component.
+_MINUTES_REASONS = frozenset({"benched", "injury", "subbed_early", "minutes_undercall"})
 
 
 def build_brief(
@@ -552,9 +554,7 @@ def _miss_cluster_gaps(
         # Normal approx CI so every cluster carries interval evidence.
         se = float(np.std(errors, ddof=1) / math.sqrt(errors.size))
         ci_lo, ci_hi = mean - 1.96 * se, mean + 1.96 * se
-        component = (
-            "minutes" if reason_s in {"benched", "injury", "subbed_early"} else "other"
-        )
+        component = "minutes" if reason_s in _MINUTES_REASONS else "other"
         gap = _make_gap(
             gap_id=f"{component}.predictable_misses.{reason_s}",
             kind="predictable_misses",
