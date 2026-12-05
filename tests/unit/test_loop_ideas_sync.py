@@ -378,3 +378,47 @@ def test_cli_sync_pull_remote_error_exits(
         _loop(_sync_args(reg, tmp_path / "u.jsonl", pull=True))
     assert exited.value.code == 1
     assert "FPLT_LAB_BUCKET is not set" in capsys.readouterr().err
+
+
+def test_rerun_verdict_supersedes_and_old_rows_replay_as_history(
+    tmp_path: Path,
+) -> None:
+    """Regression: an EvalSpec re-run publishes only its verdict row.
+
+    anchored_shape_ab ran twice (the first holdout verdict was voided by a
+    framework fix); the re-run's inconclusive -> inconclusive was rejected, so
+    the register kept citing the voided experiment.
+    """
+    reg = _register(tmp_path / "r.yaml", a="running", b="running")
+    ups = _jsonl(
+        tmp_path / "u.jsonl",
+        _row("a", "inconclusive", "2026-01-01T00:00:00+00:00", exp="e1"),
+        _row("a", "inconclusive", "2026-01-02T00:00:00+00:00", exp="e2", reason="r2"),
+        _row("b", "inconclusive", "2026-01-01T00:00:00+00:00", exp="e1"),
+        _row("b", "keep", "2026-01-03T00:00:00+00:00", exp="e3"),
+    )
+    result = sync_register(ups, reg)
+    assert result.rejected == []
+    assert result.applied == ["a", "b", "a", "b"]
+    ideas = {e.idea_id: e for e in load_idea_register(reg).ideas}
+    assert (ideas["a"].status, ideas["a"].experiment_id) == ("inconclusive", "e2")
+    assert ideas["a"].reason == "r2"
+    assert (ideas["b"].status, ideas["b"].experiment_id) == ("keep", "e3")
+    # Full replay: the superseded run's rows are history, not conflicts.
+    again = sync_register(ups, reg)
+    assert (again.applied, again.rejected) == ([], [])
+    assert sorted(again.skipped) == ["a", "a", "b", "b"]
+
+
+def test_decided_experiment_lifecycle_rows_replay_as_skipped(tmp_path: Path) -> None:
+    """queued/running rows of an already-decided run are skipped, not rejected."""
+    reg = _register(tmp_path / "r.yaml", a="proposed")
+    ups = _jsonl(
+        tmp_path / "u.jsonl",
+        _row("a", "queued", "2026-01-01T00:00:00+00:00"),
+        _row("a", "running", "2026-01-01T00:00:01+00:00"),
+        _row("a", "keep", "2026-01-01T00:00:02+00:00"),
+    )
+    assert sync_register(ups, reg).applied == ["a", "a", "a"]
+    again = sync_register(ups, reg)
+    assert (again.applied, again.skipped, again.rejected) == ([], ["a"] * 3, [])

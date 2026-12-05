@@ -6,8 +6,8 @@
 # Governance resolves `promote-eval-run: <id>` to `written.verdict`.
 # Migrated from configs/evals/results/registry.yaml by scripts/migrate_registers.py.
 schema_version: 2
-description: Experiment register. Written calls link verdict ↔ EvalSpec ↔ audit.json ↔ window ↔ data
-  hashes (seeded from Project store / docs/archive/*-promote.md, 2026-11-23). Not a second PRODUCTION_MODELS.
+description: Experiment register. Written calls link verdict ↔ EvalSpec ↔ audit.json ↔ window ↔ data hashes
+  (seeded from Project store / docs/archive/*-promote.md, 2026-11-23). Not a second PRODUCTION_MODELS.
 entries:
 - id: defcon_rate
   status: keep
@@ -626,7 +626,51 @@ entries:
       treatment_spec_sha256: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
       note: Disjoint confirmation; RMSE gate +0.00384, HAC CI [0.00102, 0.00666].
     notes: 'Owner-approved production flip 2026-12-05: configs/ops/production.yaml models and lines move
-      from dc_layered_v4_native to dc_layered_defcon_minutes_v1 (same native MC backend). Revert only by
-      an explicit flip PR.
+      from dc_layered_v4_native to dc_layered_defcon_minutes_v1 (same native MC backend). Revert only
+      by an explicit flip PR.
 
       '
+- id: defcon_rate_ab
+  hypothesis: Does a Poisson P(award)|minutes,position,rate defensive-contribution prior beat the shrunk
+    0/2 mean wire on RMSE for 2025-26?
+  spec: defcon_rate_ab
+  status: revert
+  base: dc_layered_defcon_mean_v1
+  experiment_id: exp_20261204T201725Z_17a1e1
+  decided_at: '2026-12-04T20:22:08.355857Z'
+- id: anchored_shape_ab
+  hypothesis: Does anchoring the layered simulation's per-player-fixture mean to lgbm_direct_v2 by reweighting
+    the simulated scenarios (dc_layered_anchored_tilt_v1) beat production dc_layered_defcon_minutes_v1
+    on player-fixture RMSE without worse haul or goal log loss?
+  spec: configs/evals/anchored_shape_ab.yaml
+  status: inconclusive
+  base: dc_layered_defcon_minutes_v1
+  experiment_id: exp_20261205T043305Z_d5ca37
+  decided_at: '2026-12-05T04:58:01.603653Z'
+- id: bench_minutes_match_other_ab
+  hypothesis: Does production with both bench-appearance minutes (bench_minutes_v1, hard_starters kept)
+    and match-conditioned other (other_match_conditioned_v1) beat production dc_layered_defcon_minutes_v1
+    on player-fixture RMSE, without worse haul log loss or 60+ log loss?
+  spec: configs/evals/bench_minutes_match_other_ab.yaml
+  status: inconclusive
+  base: dc_layered_defcon_minutes_v1
+  experiment_id: exp_20261205T045909Z_518e50
+  decided_at: '2026-12-05T05:27:02.853826Z'
+- id: lgbm_minutes_ab
+  hypothesis: Does feeding LightGBM P(played) and P(>=60) (lgbm_probs_v2's heads and features) into the
+    minutes slot of production, keeping production's within-bucket minutes shape, improve player-fixture
+    RMSE on 2025-26 without worsening played / 60+ log-loss or 60+ Brier?
+  spec: configs/evals/lgbm_minutes_ab.yaml
+  status: inconclusive
+  base: dc_layered_defcon_minutes_v1
+  experiment_id: exp_20261205T041754Z_52c5e1
+  decided_at: '2026-12-05T04:31:53.877996Z'
+- id: lgbm_minutes_hist_ab
+  hypothesis: Does feeding LightGBM P(played) and P(>=60) (lgbm_probs_v2's heads and features) into the
+    minutes slot of production, keeping production's within-bucket minutes shape, improve player-fixture
+    RMSE on 2025-26 without worsening played / 60+ log-loss or 60+ Brier?
+  spec: lgbm_minutes_hist_ab
+  status: keep
+  base: dc_layered_defcon_minutes_v1
+  experiment_id: exp_20261205T063810Z_af072e
+  decided_at: '2026-12-05T07:01:33.132375Z'

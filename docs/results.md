@@ -57,5 +57,10 @@ fails when this page is stale.
 | Idea | Status | Spec | Experiment | Decided | Reason |
 |---|---|---|---|---|---|
 | `defcon_bucket_minutes_ab` | **keep** | `defcon_bucket_minutes_ab` | exp_20261204T194516Z_f4a779 | 2026-12-04 | gate on confirm re-test: rmse interval clears 0 and mean +0.0038426 >= min_effect 0; guardrails pass |
+| `defcon_rate_ab` | **revert** | `defcon_rate_ab` | exp_20261204T201725Z_17a1e1 | 2026-12-04 | — |
+| `anchored_shape_ab` | **inconclusive** | `configs/evals/anchored_shape_ab.yaml` | exp_20261205T043305Z_d5ca37 | 2026-12-05 | — |
+| `bench_minutes_match_other_ab` | **inconclusive** | `configs/evals/bench_minutes_match_other_ab.yaml` | exp_20261205T045909Z_518e50 | 2026-12-05 | — |
+| `lgbm_minutes_ab` | **inconclusive** | `configs/evals/lgbm_minutes_ab.yaml` | exp_20261205T041754Z_52c5e1 | 2026-12-05 | — |
+| `lgbm_minutes_hist_ab` | **keep** | `lgbm_minutes_hist_ab` | exp_20261205T063810Z_af072e | 2026-12-05 | — |
 
 <!-- END GENERATED -->
