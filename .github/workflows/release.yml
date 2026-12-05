@@ -78,7 +78,10 @@ jobs:
           SHA="$CANDIDATE_SHA"
           # Combined commit status (legacy) plus check-runs conclusion.
           api="repos/${REPOSITORY}/commits/${SHA}/status"
-          state="$(gh api "$api" --jq '.state')"
+          # GitHub reports state=pending when a commit has no legacy statuses
+          # at all (this repo uses check runs only), so ignore the combined
+          # state unless at least one status exists.
+          state="$(gh api "$api" --jq 'if .total_count == 0 then "none" else .state end')"
           echo "commit status state=$state"
           if [ "$state" = "success" ]; then
             echo "ci_status=success" >> "$GITHUB_OUTPUT"
