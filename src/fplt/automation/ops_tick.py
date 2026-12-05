@@ -81,6 +81,7 @@ from fplt.automation.runbook import (
     OPS_02_OFFICIAL_SLATE_MISSING,
 )
 from fplt.automation.status import publish_ops_status, record_last_error
+from fplt.data.fpl_client import FPLClient
 from fplt.data.remote import Remote
 from fplt.data.snapshots import RawSource
 from fplt.data.store import DataStore
@@ -418,7 +419,7 @@ def run_ops_tick(
 
                 # #393: write-once post_gw analysis when data_checked flips.
                 try:
-                    with timed_phase("post_gw"):
+                    with timed_phase("post_gw"), FPLClient(api_token=None) as fpl:
                         post_results = run_pending_post_gw(
                             root,
                             store,
@@ -429,6 +430,7 @@ def run_ops_tick(
                             notify=notify_live,
                             remote_by_fp=ctx.remote_by_fp,
                             remote=Remote.from_settings(cfg),
+                            fpl=fpl,
                         )
                     post_gw_keys = [
                         item.key for item in post_results if not item.skipped

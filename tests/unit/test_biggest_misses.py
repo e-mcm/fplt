@@ -928,6 +928,25 @@ def test_summary_and_ntfy_include_miss() -> None:
     assert "benched" in body
     line = format_post_gw_ntfy(scorecard, std, misses)
     assert "biggest miss: player 7 (-9, benched)" in line
+    assert "FPL average" not in body  # no FPL context: no context line
+
+    # Regression: GW13 listed misses by player_key with no sign we held them.
+    body = format_post_gw_summary(
+        scorecard.with_columns(
+            pl.lit(52.0).alias("fpl_average"),
+            pl.lit(131.0).alias("fpl_highest"),
+            pl.lit(150_000.0).alias("rank_change"),
+        ),
+        std,
+        pl.DataFrame(),
+        misses,
+        names={7: "Barnes"},
+        squad_roles={7: "XI"},
+    )
+    assert "#1 Barnes **[our XI]** (benched T90)" in body
+    assert "- FPL average 52; highest 131; rank change +150,000" in body
+    line = format_post_gw_ntfy(scorecard, std, misses, names={7: "Barnes"})
+    assert "biggest miss: Barnes (-9, benched)" in line
 
 
 @pytest.mark.parametrize(
