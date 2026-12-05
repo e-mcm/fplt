@@ -1,0 +1,95 @@
+# LightGBM P(played) / P(>=60) in the layered simulator's minutes slot.
+# Measured 2026-12-05 (walk-forward, decision pool): lgbm_probs_v2's heads
+# beat production minutes on log-loss for played (0.510 -> 0.424 in 2024-25,
+# 0.507 -> 0.428 in 2025-26) and 60+ (0.519 -> 0.471, 0.522 -> 0.470), and
+# are calibrated within ~0.03 where production under-predicts appearance
+# (mean p 0.65 vs ~0.71 realised) and is over-confident at the top for 60+.
+# Follows the confirm protocol of defcon_bucket_minutes_ab.
+name: lgbm_minutes_ab
+kind: component
+question: >
+  Does feeding LightGBM P(played) and P(>=60) (lgbm_probs_v2's heads and
+  features) into the minutes slot of production, keeping production's
+  within-bucket minutes shape, improve player-fixture RMSE on 2025-26
+  without worsening played / 60+ log-loss or 60+ Brier?
+description: "Minutes slot: empirical_minutes_v2 -> lgbm_minutes (LightGBM played / 60+ heads). Opt-in."
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: minutes
+  control_kind: empirical_minutes_v2
+  treatment_kind: lgbm_minutes
+  tables: [player_fixture_stats, players, fixtures, player_status]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.minutes.kind: empirical_minutes_v2 → lgbm_minutes (base: the same empirical_minutes_v2)"
+  notes: >
+    Control dc_layered_defcon_minutes_v1 (production, native MC). Treatment
+    dc_layered_lgbm_minutes_v1: lgbm_minutes_v1 fits LightGBM binary heads
+    for minutes > 0 and minutes >= 60 on the deduped training_frame with
+    context@1 / rolling_form@2 / opponent_strength@1 (lgbm_probs_v2's
+    features and booster settings), then rescales the production minutes
+    PMF's 0 / 1-59 / 60+ groups to 1 - p_played / p_played - p_60 / p_60
+    (p_60 capped at p_played), keeping its within-group shape and its hard
+    availability zeros. The heads see no availability flags. The 2026-12-05
+    measurement used 2025-26 GW1-38 for the minutes probabilities only (not
+    RMSE, and not this stack); no dose was tuned on it. No PRODUCTION flip.
+
+control: dc_layered_defcon_minutes_v1
+treatment: dc_layered_lgbm_minutes_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Same protocol as defcon_bucket_minutes_ab. Development = 2025-26 GW1-19
+    (default map). Confirmation = 2025-26 GW20-38 (confirm_window;
+    promote-eval: --from-gw 20 --to-gw 38). Disjoint. Sealed = 2026-27
+    finished GWs (live partial season, eval-protocol 1.1 2026-27+ row).
+
+# Confirm protocol (B2): fplt exp run screens and selects on the development
+# window and re-tests the selected arm on the disjoint confirmation window
+# instead of the standing holdout. 2026-27 stays sealed.
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 38
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [brier_played, brier_60]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (model review B2/B5): RMSE is the eval-protocol
+# headline; the minutes events the lever targets are non-inferiority
+# guardrails on the same paired per-GW series. No screen_metric: the gate
+# implies the prediction/mse_mean screen and keeps the minutes-slot
+# components/log_60 screen guardrail (a declared screen_metric drops it).
+gate:
+  metric: rmse
+  guardrails:
+    - metric: log_played
+      max_worsening: 0.001
+    - metric: log_60
+      max_worsening: 0.001
+    - metric: brier_60
+      max_worsening: 0.001
+
+report:
+  title: "LightGBM played / 60+ heads in the minutes slot (2025-26)"
