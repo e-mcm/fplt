@@ -145,6 +145,16 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "calibrate_played": True,
         "calibrate_60": True,
     },
+    "lgbm_minutes": {
+        "num_boost_round": 100,
+        "learning_rate": 0.05,
+        "num_leaves": 63,
+        "min_child_samples": 20,
+        "feature_fraction": 0.8,
+        "bagging_fraction": 0.8,
+        "bagging_freq": 5,
+        "min_history": 1,
+    },
     "other_player": {
         "window": 10,
         "shrinkage": 5.0,
@@ -361,6 +371,28 @@ class IsotonicMinutesParams(BaseModel):
     calibrate_60: bool = True
 
 
+class LGBMMinutesParams(BaseModel):
+    """Params for ``lgbm_minutes``: LightGBM P(played) / P(≥60) heads.
+
+    The same booster settings as ``lgbm_direct`` (defaults are
+    ``lgbm_probs_v2``'s), shared by both binary heads. The wrapped
+    ``components.base`` minutes component supplies the within-bucket shape,
+    and its probabilities for players with fewer than ``min_history`` visible
+    appearances (0 = always use the heads).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    num_boost_round: int = Field(default=100, ge=1)
+    learning_rate: float = Field(default=0.05, gt=0.0)
+    num_leaves: int = Field(default=63, ge=2)
+    min_child_samples: int = Field(default=20, ge=1)
+    feature_fraction: float = Field(default=0.8, gt=0.0, le=1.0)
+    bagging_fraction: float = Field(default=0.8, gt=0.0, le=1.0)
+    bagging_freq: int = Field(default=5, ge=0)
+    min_history: int = Field(default=1, ge=0)
+
+
 class OtherPlayerParams(BaseModel):
     """Params for ``other_player``."""
 
@@ -491,6 +523,7 @@ PARAMS_BY_KIND: dict[str, type[BaseModel]] = {
     "empirical_minutes_v3": EmpiricalMinutesV2Params,
     "bench_minutes": BenchMinutesParams,
     "isotonic_minutes": IsotonicMinutesParams,
+    "lgbm_minutes": LGBMMinutesParams,
     "other_player": OtherPlayerParams,
     "other_match_conditioned": OtherMatchConditionedParams,
     "other_priors": OtherPriorsParams,

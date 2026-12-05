@@ -297,17 +297,41 @@ def recalibrate_minutes(
         return dist
     if dist.pmf.shape[0] == 0:
         return dist
-    bins = np.asarray(dist.bins)
-    cameo = (bins > 0) & (bins < _LONG_MINUTES)
-    long_bins = bins >= _LONG_MINUTES
     p_played, p_long = played_and_long(dist)
     new_played = (
         calibration.played(p_played) if calibration.played is not None else p_played
     )
     new_long = calibration.long(p_long) if calibration.long is not None else p_long
-    hard_zero = p_played <= 0.0
-    new_played = np.where(hard_zero, 0.0, new_played)
-    new_long = np.minimum(np.where(hard_zero, 0.0, new_long), new_played)
+    return rescale_minutes(dist, new_played, new_long)
+
+
+def rescale_minutes(
+    dist: MinutesDist, played: np.ndarray, long: np.ndarray
+) -> MinutesDist:
+    """Move ``dist``'s mass so P(played) / P(≥60) equal ``played`` / ``long``.
+
+    Bin groups ``0``, ``1–59`` and ``60+`` are rescaled to the new masses with
+    their within-group shape kept. A group that must gain mass but has none
+    borrows the default shape (15 for cameos, 90 for 60+). Targets are clipped
+    to ``[0, 1]``, ``long`` is capped at ``played``, and rows with P(played)
+    exactly 0 in ``dist`` (hard availability gate) stay at 0 minutes.
+
+    Args:
+        dist: Minutes distribution that supplies the within-group shapes.
+        played: Target P(minutes > 0) per row, shape ``(P,)``.
+        long: Target P(minutes ≥ 60) per row, shape ``(P,)``.
+
+    Returns:
+        A new ``MinutesDist`` (``dist`` itself when it has no rows).
+    """
+    if dist.pmf.shape[0] == 0:
+        return dist
+    bins = np.asarray(dist.bins)
+    cameo = (bins > 0) & (bins < _LONG_MINUTES)
+    long_bins = bins >= _LONG_MINUTES
+    hard_zero = played_and_long(dist)[0] <= 0.0
+    new_played = np.where(hard_zero, 0.0, np.clip(played, 0.0, 1.0))
+    new_long = np.minimum(np.where(hard_zero, 0.0, np.clip(long, 0.0, 1.0)), new_played)
     pmf = np.zeros_like(dist.pmf)
     pmf[:, int(np.flatnonzero(bins == 0)[0])] = 1.0 - new_played
     pmf[:, cameo] = _rescale(

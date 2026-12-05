@@ -1,0 +1,40 @@
+# LightGBM P(played) / P(>=60) minutes component (2026-12-05 measurement:
+# lgbm_probs_v2's heads beat production minutes by ~0.08 log-loss on played
+# and ~0.05 on 60+ in 2024-25 and 2025-26). Same booster settings and features
+# as lgbm_probs_v2; the production minutes component (empirical_minutes_v2 at
+# dc_layered_v4 params) wrapped at components.base supplies the within-bucket
+# minutes shape and the hard availability zeros. Eval-only.
+name: lgbm_minutes_v1
+kind: lgbm_minutes
+params:
+  num_boost_round: 100
+  learning_rate: 0.05
+  num_leaves: 63
+  min_child_samples: 20
+  feature_fraction: 0.8
+  bagging_fraction: 0.8
+  bagging_freq: 5
+  min_history: 1
+features:
+  - context@1
+  - rolling_form@2
+  - opponent_strength@1
+components:
+  base:
+    name: empirical_minutes_v2
+    kind: empirical_minutes_v2
+    params:
+      windows: [3, 5, 10]
+      shrinkage: 5
+      doubtful_chance: 0.5
+      soft_squad: true
+      target_starters: 11.0
+      soft_squad_strength: 0.5
+      logistic_blend: 0.5
+      l2: 1.0
+      return_ramp_games: 2.0
+      availability_recovery_games: 3.0
+      calibrate_chance_flags: true
+      chance_cal_min_count: 20
+refit: every_gw
+seed: 0

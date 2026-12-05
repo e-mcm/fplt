@@ -189,6 +189,7 @@ def test_contract_specs_keep_every_registered_predictor() -> None:
     assert "rolling_mean_v1" in got
     if native_ok:
         assert "dc_layered_v4_native" in got
+        assert "dc_layered_lgbm_minutes_v1" in got
 
 
 def test_contract_n_sims_cap_preserves_low_and_nested() -> None:

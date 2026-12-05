@@ -128,6 +128,11 @@ _KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
     ),
     # Wrapper (A2b): its base minutes component adds its own tables.
     "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
+    # LightGBM heads train on training_frame; spec features add their inputs
+    # and the base minutes component its own tables.
+    "lgbm_minutes": frozenset(
+        {"players", "fixtures", "player_status", "player_fixture_stats"}
+    ),
     "involvement_xg": frozenset(
         {
             "players",
