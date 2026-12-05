@@ -21,6 +21,7 @@ from fplt.backtest.power import (
     detectable_effect,
     detectable_effect_control_only,
     format_power,
+    guardrail_margin_warning,
     min_effect_warning,
     prior_window_losses,
     window_power_estimate,
@@ -112,6 +113,18 @@ def test_min_effect_warning() -> None:
     warning = min_effect_warning(est, est.detectable_effect / 10)
     assert warning is not None
     assert "most likely end inconclusive" in warning
+
+
+def test_guardrail_margin_warning() -> None:
+    est = detectable_effect([0.01, -0.01, 0.02, 0.0], metric="log_60")
+    assert guardrail_margin_warning(est, est.detectable_effect) is None
+    assert guardrail_margin_warning(est, est.detectable_effect * 2) is None
+    warning = guardrail_margin_warning(est, est.detectable_effect / 10)
+    assert warning is not None
+    assert warning.startswith(
+        f"guardrail log_60 max_worsening {est.detectable_effect / 10:g} is below"
+    )
+    assert "most likely stay unresolved" in warning
 
 
 _finite = st.floats(min_value=-1.0, max_value=1.0, allow_nan=False)

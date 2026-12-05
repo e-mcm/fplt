@@ -341,12 +341,44 @@ def min_effect_warning(estimate: PowerEstimate, min_effect: float) -> str | None
     )
 
 
+def guardrail_margin_warning(
+    estimate: PowerEstimate, max_worsening: float
+) -> str | None:
+    """Warn when a guardrail's margin is below what the window resolves.
+
+    A guardrail passes when its interval's lower bound clears
+    ``-max_worsening``. With no true change, that happens with probability
+    ``Φ(max_worsening / se - z_{1-alpha/2})``, so the margin needs to be at
+    least the detectable effect for the guardrail to pass at the target power.
+    Below it, the guardrail mostly stays unresolved (an ``inconclusive``
+    verdict) unless the treatment clearly improves the metric.
+
+    Args:
+        estimate: Window power estimate for the guardrail's metric.
+        max_worsening: The guardrail's margin (same metric units).
+
+    Returns:
+        Warning text, or ``None`` when the margin is resolvable.
+    """
+    if max_worsening >= estimate.detectable_effect:
+        return None
+    return (
+        f"guardrail {estimate.metric} max_worsening {max_worsening:g} is below "
+        f"the detectable Δ{_label(estimate.metric)} "
+        f"{estimate.detectable_effect:.4g} at {estimate.power:.0%} power: with "
+        "no real change it will most likely stay unresolved (inconclusive) "
+        "unless the treatment clearly improves it. Lengthen the window or "
+        "widen the margin before the run."
+    )
+
+
 __all__ = [
     "PowerEstimate",
     "PowerSource",
     "detectable_effect",
     "detectable_effect_control_only",
     "format_power",
+    "guardrail_margin_warning",
     "min_effect_warning",
     "prior_window_losses",
     "window_power_estimate",

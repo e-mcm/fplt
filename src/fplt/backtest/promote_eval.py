@@ -94,6 +94,7 @@ from fplt.backtest.metrics import (
 from fplt.backtest.power import (
     PowerEstimate,
     format_power,
+    guardrail_margin_warning,
     min_effect_warning,
     window_power_estimate,
 )
@@ -1238,6 +1239,8 @@ def preflight_promote_eval(
     gate_warning = _gate_power_warning(spec, power)
     if gate_warning is not None:
         warnings.append(gate_warning)
+    if not failures:
+        warnings.extend(_guardrail_power_warnings(spec, plan, data_dir))
     return PreflightResult(
         ok=not failures and not leak,
         failures=failures,
@@ -1262,19 +1265,28 @@ def preflight_promote_eval(
 
 
 def _window_power(
-    spec: EvalSpec, plan: PromoteEvalPlan, data_dir: Path
+    spec: EvalSpec,
+    plan: PromoteEvalPlan,
+    data_dir: Path,
+    *,
+    metric_override: str | None = None,
 ) -> PowerEstimate | None:
     """Detectable effect for the plan's window from earlier runs (B5).
 
     ΔRMSE at ``loop.power_alpha`` by default; a pre-registered ``gate`` sets
     the metric and alpha so the estimate is in the gate's units.
+    ``metric_override`` estimates another metric (a guardrail's) at the same
+    alpha.
     Equivalence kinds (control == treatment) have no effect to detect. An
     unreadable catalog or ledger logs a WARNING and returns ``None``.
     """
     if is_equivalence_kind(spec.kind):
         return None
     loop = load_loop_config()
-    metric = cast(MetricName, spec.gate.metric) if spec.gate else "rmse"
+    if metric_override is not None:
+        metric = cast(MetricName, metric_override)
+    else:
+        metric = cast(MetricName, spec.gate.metric) if spec.gate else "rmse"
     alpha = spec.gate.alpha if spec.gate else loop.power_alpha
     try:
         estimate = window_power_estimate(
@@ -1296,6 +1308,31 @@ def _window_power(
     if estimate is not None:
         logger.info("promote-eval %s: %s", spec.name, estimate.describe())
     return estimate
+
+
+def _guardrail_power_warnings(
+    spec: EvalSpec, plan: PromoteEvalPlan, data_dir: Path
+) -> list[str]:
+    """Warn for each gate guardrail whose margin the window cannot resolve.
+
+    Each guardrail's metric gets its own window power estimate (earlier runs
+    only, nothing fitted); a margin below that detectable effect means the
+    guardrail most likely ends unresolved. Guardrails without an estimate are
+    skipped. Added after ``lgbm_minutes_ab`` and ``anchored_shape_ab`` won RMSE
+    clearly and improved every guardrail on average, yet ended inconclusive on
+    0.001 / 0.002 margins against intervals about ±0.004 wide.
+    """
+    if spec.gate is None or is_equivalence_kind(spec.kind):
+        return []
+    warnings: list[str] = []
+    for guardrail in spec.gate.guardrails:
+        estimate = _window_power(spec, plan, data_dir, metric_override=guardrail.metric)
+        if estimate is None:
+            continue
+        warning = guardrail_margin_warning(estimate, guardrail.max_worsening)
+        if warning is not None:
+            warnings.append(warning)
+    return warnings
 
 
 def _gate_power_warning(spec: EvalSpec, power: PowerEstimate | None) -> str | None:
@@ -1359,6 +1396,7 @@ def execute_promote_eval(
         gate_warning = _gate_power_warning(spec, power)
         if gate_warning is not None:
             holdout.append(gate_warning)
+        holdout.extend(_guardrail_power_warnings(spec, plan, data_dir))
         text = (
             format_plan(plan)
             + format_structural_failures(structural)

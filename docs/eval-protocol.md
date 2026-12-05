@@ -173,6 +173,12 @@ The gate uses the paired per-target-GW series `d_t = control − treatment`, on 
 - **`drop`**: both intervals lie below `min_effect`, so the effect is confidently smaller than the one worth having. A guardrail that clearly fails (its interval lies below `−max_worsening`) is also `drop`. Promote-eval exits 1.
 - **`inconclusive`**: anything else. That includes fewer than `min_gws` paired GWs, an unresolved guardrail, a dirty tree with `--allow-dirty`, or `allow_low_coverage`.
 
+**Guardrail margins need power too.** A guardrail passes only when its interval clears `−max_worsening`. If the treatment does not change the metric at all, that happens with probability `Φ(max_worsening / se − z)`. So a margin smaller than the window's detectable effect for that metric mostly ends `inconclusive`, even when the treatment improves the metric slightly. `promote-eval` preflight and `--dry-run` warn when that is the case, using a power estimate per guardrail metric from earlier runs (`power.guardrail_margin_warning`). Two runs on 2026-12-05 showed this:
+- `lgbm_minutes_ab` on 19 GWs: log_60 HAC SE ≈ 0.010, so it detects about 0.027.
+- `anchored_shape_ab` on 38 GWs: log_haul SE ≈ 0.0027 detects about 0.0076, and log_goal SE ≈ 0.002 detects about 0.0056.
+
+Both won RMSE clearly but were held at 0.001 / 0.002 margins. Either size margins to the window, or lengthen the window.
+
 Component levers should gate on the target they move, such as `log_goal` for an involvement lever or `brier_60` for minutes. A target metric has far more power than player RMSE (model review B5). Pydantic validates the block: the metric must have a per-GW series, the direction must match it, and guardrails must be unique and must not repeat the primary metric. A gate also needs `suites.prediction` and is not allowed on equivalence kinds. Structural preflight rejects a window with fewer GWs than the gate needs. The decision is written to `summary.json` (`deltas.gate`) and to `recommendation.md`.
 
 **`fplt exp run` stage 2 (B2b).** `submit_batch` freezes the block into the experiment manifest (`gates["gate"]`), and stage 2 decides with it instead of the default holdout season-points superiority. Every stage-1 survivor is scored with one-step walk-forward predictions on the selection window: one shared CRN seed per season, the decision pool, and the same paired series as promote-eval. Then:
@@ -181,7 +187,7 @@ Component levers should gate on the target they move, such as `log_goal` for an 
 - when every survivor is `drop`, the run reverts at stage 2;
 - otherwise, or when no holdout series exists, the run is `inconclusive`.
 
-EvalSpec manifests carry no holdout window, so for now a gated EvalSpec stops `inconclusive` at the holdout after a selection `keep` (the default path behaves the same). Each gate readout is written to `verdict.json` `gates[]` (`stage: gate:selection | gate:holdout`, `arm`, `status`, plus the `GateDecision` numbers).
+Without `protocol: confirm`, the re-test runs on the standing holdout season (GW1–38). With it, the re-test runs on `confirm_window`. Each gate readout is written to `verdict.json` `gates[]` (`stage: gate:selection | gate:holdout`, `arm`, `status`, plus the `GateDecision` numbers).
 
 ## 3. SPA / MCS budget
 
