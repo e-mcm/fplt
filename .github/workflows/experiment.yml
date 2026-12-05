@@ -39,6 +39,7 @@ jobs:
     outputs:
       experiment_id: ${{ steps.run.outputs.experiment_id }}
       mint_name: ${{ steps.keep.outputs.mint_name }}
+      mint_arm: ${{ steps.keep.outputs.mint_arm }}
     steps:
       - name: Record job start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -149,9 +150,10 @@ jobs:
           minutes="$(( ($(date +%s) - JOB_STARTED_AT + 59) / 60 ))"
           uv run fplt exp publish "$EXPERIMENT_ID" --spec "$SPEC" --minutes "$minutes" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
 
-      # B4 step 5: a keep on a patched treatment arm hands its mint name to the
-      # challenger job. A planning error never fails a finished experiment.
-      - name: Plan challenger mint (keep on a patched arm only)
+      # B4 step 5: a keep on a patched EvalSpec treatment or a proposal's winning
+      # arm (verdict selected_arm) hands its mint name and arm to the challenger
+      # job. A planning error never fails a finished experiment.
+      - name: Plan challenger mint (keep on a patched or proposal arm only)
         id: keep
         continue-on-error: true
         env:
@@ -162,7 +164,9 @@ jobs:
           set -euo pipefail
           uv run fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID" | tee "$RUNNER_TEMP/keep.out"
           name="$(sed -n 's/^mint=//p' "$RUNNER_TEMP/keep.out")"
+          arm="$(sed -n 's/^arm=//p' "$RUNNER_TEMP/keep.out")"
           echo "mint_name=${name}" >> "$GITHUB_OUTPUT"
+          echo "mint_arm=${arm}" >> "$GITHUB_OUTPUT"
 
       # Summary + ::error annotations from timing artifacts and the tee'd console
       # (fplt.automation.ci_report). Never fails the job.
@@ -207,12 +211,13 @@ jobs:
         env:
           SPEC: ${{ inputs.spec }}
           NAME: ${{ needs.run.outputs.mint_name }}
+          ARM: ${{ needs.run.outputs.mint_arm }}
           EXPERIMENT_ID: ${{ needs.run.outputs.experiment_id }}
         run: |
           set -euo pipefail
-          uv run fplt spec mint "$SPEC" --name "$NAME"
+          uv run fplt spec mint "$SPEC" --arm "$ARM" --name "$NAME"
           uv run fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID" \
-            --verdict keep --body-out "$RUNNER_TEMP/body.md" | tee "$RUNNER_TEMP/plan.out"
+            --verdict keep --arm "$ARM" --body-out "$RUNNER_TEMP/body.md" | tee "$RUNNER_TEMP/plan.out"
 
       # The commit goes through the contents API on a new branch, so the
       # checkout never holds a write token (zizmor artipacked).

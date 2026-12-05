@@ -75,6 +75,7 @@ def test_alerts_job_notifies_on_failure_only() -> None:
 def test_run_job_plans_challenger_mint_after_publish() -> None:
     job = _run_job()
     assert job["outputs"]["mint_name"] == "${{ steps.keep.outputs.mint_name }}"
+    assert job["outputs"]["mint_arm"] == "${{ steps.keep.outputs.mint_arm }}"
     names = [s.get("name", "") for s in job["steps"]]
     publish = next(i for i, n in enumerate(names) if n.startswith("Publish"))
     keep = next(i for i, s in enumerate(job["steps"]) if s.get("id") == "keep")
@@ -83,6 +84,7 @@ def test_run_job_plans_challenger_mint_after_publish() -> None:
     assert step["continue-on-error"] is True  # never fails a finished run
     assert 'fplt spec challenger "$SPEC" --experiment "$EXPERIMENT_ID"' in step["run"]
     assert "s/^mint=//p" in step["run"]
+    assert "s/^arm=//p" in step["run"]
 
 
 def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
@@ -102,8 +104,8 @@ def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
         "persist-credentials": False,
     }
     runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
-    mint = runs.index('fplt spec mint "$SPEC" --name "$NAME"')
-    body = runs.index("--verdict keep --body-out")
+    mint = runs.index('fplt spec mint "$SPEC" --arm "$ARM" --name "$NAME"')
+    body = runs.index('--verdict keep --arm "$ARM" --body-out')
     guard = runs.index("mint changed unexpected files")
     pr = runs.index('"repos/${GITHUB_REPOSITORY}/pulls"')
     ci = runs.index('gh workflow run ci.yml --ref "$branch"')
