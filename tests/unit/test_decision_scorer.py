@@ -114,7 +114,16 @@ def test_windows_from_manifest_splits_selection_and_holdout() -> None:
         DecisionWindow("2024-25", 1, 3),
     ]
     assert holdout == DecisionWindow("2025-26", 1, 3)
-    assert windows_from_manifest(_manifest([_PRIMARY]))[1] is None
+    # No re-test window: the standing holdout season, full season (regression:
+    # plain gated EvalSpecs ended "holdout not played" on every selection keep).
+    assert windows_from_manifest(_manifest([_PRIMARY]))[1] == DecisionWindow(
+        "2025-26", 1, 38
+    )
+    # ...unless that season is already being selected on.
+    on_standing = ExperimentWindow(
+        role="primary", seasons=["2025-26"], from_gw=1, to_gw=19
+    )
+    assert windows_from_manifest(_manifest([on_standing]))[1] is None
     # protocol: confirm (B2): the confirmation window is the re-test window.
     confirm = ExperimentWindow(
         role="confirm_retest", seasons=["2024-25"], from_gw=4, to_gw=6

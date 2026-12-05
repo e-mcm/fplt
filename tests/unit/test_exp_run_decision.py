@@ -107,18 +107,25 @@ def test_decision_simulates_survivors_and_writes_per_unit_once(
     monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
     outcome = decide_and_summarise(data_dir, _with_survivor(result))
     assert outcome is not None
-    # Control + treatment on the one primary season; the holdout is not played
-    # because the frozen manifest has no holdout window.
+    # Control + treatment on the one primary season, then the selected arm and
+    # control re-tested on the standing holdout (the manifest has no re-test
+    # window, so the EvalSpec default applies).
     assert sorted(sim.calls) == [
         ("dc_layered_v2", "2024-25"),
+        ("dc_layered_v2", "2025-26"),
         ("dc_layered_v4", "2024-25"),
+        ("dc_layered_v4", "2025-26"),
     ]
     results = experiment_dir(data_dir, result.experiment_id) / "results"
     rows = PerUnitDiffSchema.validate(pl.read_parquet(results / "per_unit.parquet"))
-    assert rows["treatment_arm"].to_list() == ["treatment"]
-    assert rows["window"].to_list() == ["primary"]
-    assert rows["stage"].to_list() == ["decision"]
-    assert rows["diff"].to_list() == [5.0]
+    # One primary GW plus the 38-GW standing holdout, all from the selected arm.
+    assert set(rows["treatment_arm"].to_list()) == {"treatment"}
+    assert rows["window"].value_counts().sort("window").rows() == [
+        ("holdout", 38),
+        ("primary", 1),
+    ]
+    assert set(rows["stage"].to_list()) == {"decision"}
+    assert set(rows["diff"].to_list()) == {5.0}
     assert (results / "verdict.json").is_file()
     assert (results / "summary.md").is_file()
 
