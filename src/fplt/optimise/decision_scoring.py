@@ -17,7 +17,7 @@ import polars as pl
 from fplt.backtest.live_percentile import equivalent_percentile
 from fplt.data.overall_rank import OverallRankSnapshot
 from fplt.optimise.attainable import component_regret
-from fplt.optimise.realised import score_gameweek
+from fplt.optimise.realised import resolve_chip, score_gameweek
 from fplt.optimise.sanity import check_team_gw_points
 from fplt.schemas.weekly_report import WeeklyDecisionScoreSchema
 
@@ -105,6 +105,11 @@ def plan_expected_points(picks: pl.DataFrame) -> float:
     Uses the plan's ``xpts`` (not actuals). Vice is ignored in the mean —
     same convention as ``fplt.optimise.explain``. Sold rows are excluded.
     An empty XI (true blank week with no picks) scores 0 before the hit.
+    The week's chip (first non-null ``chip`` value, as ``score_gameweek``
+    resolves it) is priced like the realised score: ``bboost`` adds the
+    bench's ``xpts`` and ``3xc`` counts the captain three times. Without
+    this the plan EV under a chip is compared with a chip-inclusive
+    realised score, overstating "realised minus plan".
 
     Args:
         picks: Decision rows for one model × season × gameweek.
@@ -123,12 +128,18 @@ def plan_expected_points(picks: pl.DataFrame) -> float:
     xi = kept.filter(pl.col("in_xi"))
     hit = float(kept["hit"][0]) if kept.height else 0.0
     hit = max(hit, 0.0)
+    chip = resolve_chip(picks, None)
+    bench = (
+        float(kept.filter(~pl.col("in_xi"))["xpts"].sum()) if chip == "bboost" else 0.0
+    )
     if xi.is_empty():
-        return -hit
+        return bench - hit
     base = float(xi["xpts"].sum())
     captain = xi.filter(pl.col("captain"))
     extra = float(captain["xpts"].sum()) if not captain.is_empty() else 0.0
-    return base + extra - hit
+    if chip == "3xc":
+        extra *= 2
+    return base + extra + bench - hit
 
 
 def hit_payback_to_date(decisions: pl.DataFrame, *, as_of_gw: int) -> float:

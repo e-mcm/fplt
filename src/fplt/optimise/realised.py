@@ -66,7 +66,7 @@ def score_gameweek(
     Raises:
         ValueError: The frame is missing required columns or has no XI.
     """
-    return _score_parts(picks, hit=hit, chip=_resolve_chip(picks, chip)).net
+    return _score_parts(picks, hit=hit, chip=resolve_chip(picks, chip)).net
 
 
 def explain_gameweek(
@@ -90,7 +90,7 @@ def explain_gameweek(
     Raises:
         ValueError: The frame is missing required columns or has no XI.
     """
-    parts = _score_parts(picks, hit=hit, chip=_resolve_chip(picks, chip))
+    parts = _score_parts(picks, hit=hit, chip=resolve_chip(picks, chip))
     label = names or {}
 
     def _name(key: int) -> str:
@@ -306,7 +306,7 @@ def summarise_decisions(frame: pl.DataFrame) -> pl.DataFrame:
             & (pl.col("gw") == gameweek)
         )
         hit = float(part["hit"][0]) if part.height else 0.0
-        chip = _resolve_chip(part, None)
+        chip = resolve_chip(part, None)
         net = score_gameweek(part, hit=hit, chip=chip)
         realised.append(
             RealisedGameweek(
@@ -445,7 +445,7 @@ def assert_sane_mean_ppg(
             )
 
 
-def _resolve_chip(picks: pl.DataFrame, chip: str | None) -> str | None:
+def resolve_chip(picks: pl.DataFrame, chip: str | None) -> str | None:
     """Prefer an explicit chip; else the first non-null ``chip`` column value."""
     if chip is not None:
         return chip
