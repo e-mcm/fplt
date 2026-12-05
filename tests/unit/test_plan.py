@@ -218,6 +218,47 @@ def test_covered_horizon_and_plan_run_writes(tmp_path: Path) -> None:
     assert len(reports) >= 2
 
 
+def test_plan_table_keeps_horizon_when_last_step_has_no_picks() -> None:
+    """Regression: a coarsened far step with no picks failed the h9 plan.
+
+    ``plan_table`` read the horizon off the picks' steps; the LP-relaxed last
+    step of a 9-week plan rounded to zero picks, so 8 != 9 raised
+    "gameweeks must have one entry per horizon step" and failed T-90m.
+    """
+    picks = pl.DataFrame(
+        {
+            "step": [0, 1],
+            "player_key": [1, 1],
+            "position": ["MID", "MID"],
+            "team_key": [1, 1],
+            "price": [50, 50],
+            "xpts": [4.0, 3.0],
+            "in_xi": [True, True],
+            "captain": [True, True],
+            "vice": [False, False],
+            "bought": [False, False],
+            "sold": [False, False],
+        }
+    )
+    plan = GameweekPlan(
+        picks=picks,
+        hits=(0.0, 0.0, 0.0),
+        free_transfers=(1, 2, 3),
+        points=7.0,
+        chips=(None, None, None),
+    )
+    frame = plan_table(plan, "model", "2026-27", 14, [14, 15, 16])
+    assert sorted(frame["target_gw"].unique().to_list()) == [14, 15]
+    assert "## GW 16" in render_report(plan, "2026-27", [14, 15, 16])
+    with pytest.raises(ValueError, match="one entry per horizon step"):
+        plan_table(plan, "model", "2026-27", 14, [14, 15])
+    beyond = GameweekPlan(
+        picks=picks, hits=(0.0,), free_transfers=(1,), points=4.0, chips=(None,)
+    )
+    with pytest.raises(ValueError, match="one entry per horizon step"):
+        plan_table(beyond, "model", "2026-27", 14, [14])
+
+
 def test_plan_table_persists_chip_and_legacy_coerces() -> None:
     """Free Hit / chip plans must keep chip on parquet so UI/apply can show it."""
     from fplt.optimise.plan import _chips_for_horizon

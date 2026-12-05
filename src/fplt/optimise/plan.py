@@ -460,8 +460,12 @@ def plan_table(
     Raises:
         ValueError: ``gameweeks`` does not match the horizon.
     """
-    steps = plan.picks["step"].unique().sort().to_list()
-    if len(gameweeks) != (max(steps) + 1 if steps else 0):
+    # The horizon is ``len(plan.hits)`` (one entry per step). It cannot be read
+    # off the picks: a coarsened (LP-relaxed) far step can round to no picks
+    # at all, which dropped the last step of a 9-week plan.
+    horizon = len(plan.hits)
+    steps = [int(step) for step in plan.picks["step"].unique().to_list()]
+    if len(gameweeks) != horizon or any(step >= horizon for step in steps):
         raise ValueError("gameweeks must have one entry per horizon step")
     chips = _chips_for_horizon(plan.chips, len(gameweeks))
     targets = pl.DataFrame(

@@ -499,8 +499,19 @@ def push_fp_index(
     settings: Settings | None = None,
     remote: Remote | None = None,
 ) -> None:
-    """Push ``runs/by_fp/`` (including ``fp=<fp>.json``) when configured."""
-    from fplt.data.remote import push
+    """Push the one ``runs/by_fp/fp=<fp>.json`` entry when configured.
+
+    The index is write-once and the first writer wins. A retried slate (an
+    earlier tick failed after its predict) re-runs the same fingerprint and
+    writes a new local entry with a new run id; that entry is not pushed when
+    the remote already has ``fp``, because the immutable copy would fail the
+    tick. Only this entry is pushed, so other local entries in the same state
+    cannot fail it either.
+    """
+    import shutil
+    import tempfile
+
+    from fplt.data.remote import lsf, push
     from fplt.store.fingerprint import by_fp_path
 
     path = by_fp_path(data_dir, fp)
@@ -510,8 +521,15 @@ def push_fp_index(
     target = remote if remote is not None else Remote.from_settings(cfg)
     if target is None:
         return
-    # Immutable directory push; existing index entries are never overwritten.
-    push(target, path.parent, "runs/by_fp")
+    if path.name in set(lsf(target, "runs/by_fp", recursive=False)):
+        logger.warning(
+            "by_fp: fp=%s already on the remote; keeping the first entry",
+            fp[:12],
+        )
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile(path, Path(tmp) / path.name)
+        push(target, Path(tmp), "runs/by_fp")
 
 
 def _ensure_build_manifest(
