@@ -581,3 +581,52 @@ entries:
       entry keeps its drop verdict for the board.
 
       '
+- id: defcon_bucket_minutes_ab
+  hypothesis: Driving the defcon Poisson rate model's lambda with PIT empirical mean minutes per position
+    x minutes bucket (DEF 60+ ~ 87 min) beats the fixed 60+ = 75 / 1-59 = 45 representatives on player
+    RMSE (model review A6).
+  spec: defcon_bucket_minutes_ab
+  status: keep
+  experiment_id: exp_20261204T194516Z_f4a779
+  decided_at: '2026-12-04T19:57:31Z'
+  reason: 'gate on confirm re-test: rmse interval clears 0 and mean +0.0038426 >= min_effect 0; guardrails
+    pass'
+  written:
+    date: '2026-12-05'
+    task: model-review-A6
+    path: modelspec
+    verdict: keep
+    eval_spec: defcon_bucket_minutes_ab
+    control: dc_layered_v4_native
+    treatment: dc_layered_defcon_minutes_v1
+    store_doc: proposals/model-review-2026-12.md
+    windows:
+    - role: primary
+      seasons:
+      - 2025-26
+      from_gw: 1
+      to_gw: 19
+      audit: results/defcon_bucket_minutes/protocol/audit.json
+      git_sha: 91e8cf40a12734ab09733b97b46c4c4060d47d7c
+      uv_lock_sha256: fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a
+      runner_verdict: keep
+      control_spec_sha256: ff34555e680a022d66c8945fe4943bcd8b87a340ec4145e2aa43b9977dd1a3b2
+      treatment_spec_sha256: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
+      note: Selection window; pre-registered RMSE gate +0.00725, HAC CI [0.00432, 0.01017].
+    - role: confirm_retest
+      seasons:
+      - 2025-26
+      from_gw: 20
+      to_gw: 38
+      audit: results/defcon_bucket_minutes/protocol/audit.json
+      git_sha: 91e8cf40a12734ab09733b97b46c4c4060d47d7c
+      uv_lock_sha256: fdc4e25ab01bfa0205f2e3f9f6eea0788530c045e0d45f71157bb359e78fbd2a
+      runner_verdict: keep
+      control_spec_sha256: ff34555e680a022d66c8945fe4943bcd8b87a340ec4145e2aa43b9977dd1a3b2
+      treatment_spec_sha256: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
+      note: Disjoint confirmation; RMSE gate +0.00384, HAC CI [0.00102, 0.00666].
+    notes: 'Owner-approved production flip 2026-12-05: configs/ops/production.yaml models and lines move
+      from dc_layered_v4_native to dc_layered_defcon_minutes_v1 (same native MC backend). Revert only by
+      an explicit flip PR.
+
+      '

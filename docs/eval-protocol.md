@@ -119,10 +119,10 @@ Same shape via chip / horizon boards ([`archive/promote-pipeline-unified.md`](ar
 | Keep | Status | Notes |
 |---|---|---|
 | Defcon-rate → production `dc_layered_v3` (now on `dc_layered_v4`) | **Provisional** (FDB-255 confirm **fail**) | Protocol disjoint GW1–19 / GW20–38 failed interim RMSE keep ([`archive/defcon-rate-confirm.md`](archive/defcon-rate-confirm.md)). Leave production rate until an explicit flip PR. Re-tested 2026-12-04 under the confirm protocol (`exp_20261204T201725Z_17a1e1`): stage-1 revert on `prediction/mse_mean` (rate −0.0025 vs the mean wire, q 0.66). Still unconfirmed. Compose renamed in FDB-226 (frozen mean-wire `dc_layered_v2`); CS bump FDB-267. |
-| Empirical defcon minutes → `dc_layered_defcon_minutes_v1` (over production `dc_layered_v4_native`) | **Keep (gate), not promoted** (model review A6) | `defcon_bucket_minutes_ab`, confirm protocol on 2025-26 (`exp_20261204T194516Z_f4a779`): pre-registered RMSE gate passes on GW1–19 (+0.0072, HAC CI [0.0043, 0.0102]) and on the disjoint GW20–38 (+0.0038, [0.0010, 0.0067]). Production changes only through promote-eval and an explicit flip PR. |
+| Empirical defcon minutes → production `dc_layered_defcon_minutes_v1` (over `dc_layered_v4_native`) | **Keep → production** (model review A6; owner-approved flip 2026-12-05) | `defcon_bucket_minutes_ab`, confirm protocol on 2025-26 (`exp_20261204T194516Z_f4a779`): pre-registered RMSE gate passes on GW1–19 (+0.0072, HAC CI [0.0043, 0.0102]) and on the disjoint GW20–38 (+0.0038, [0.0010, 0.0067]). Register `defcon_bucket_minutes_ab`; flip PR cites `promote-eval-run: defcon_bucket_minutes_ab`. Revert to `dc_layered_v4_native` only by an explicit flip PR. |
 | Within-horizon `mean_gw_delta` price forecast (live default) | **Confirmed** (FDB-256) | Independent confirmation season 2024-25 logged under §2.3 — [`archive/price-forecast-confirm.md`](archive/price-forecast-confirm.md). Live default stays. |
 | CS-only `market_cs_strength=0.5` → production `dc_layered_v4` | **Keep** (FDB-262 / FDB-267) | Player/RMSE + CS Brier on 2024-25 GW1–20 / GW21–38 ([`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md)). Opt-out `dc_layered_nocs_v1`; frozen pre-CS `dc_layered_v3`. |
-| Native MC → production `dc_layered_v4_native` | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
+| Native MC → production `dc_layered_v4_native` (parent of production `dc_layered_defcon_minutes_v1` since 2026-12-05) | **Provisional** (FDB-293 over FDB-292 L6 **fail**) | Strict L6 failed on one gate: FWD signed ΔxPts +7.8e-4, CI excludes 0. Mean \|ΔxPts\| 0.008 and haul Brier pass ([`archive/native-mc-promote.md`](archive/native-mc-promote.md), reconstructed 2026-12-04). Retained pending human re-approval; revert to `dc_layered_v4` only by an explicit flip PR. |
 
 **CS Brier in the CS-only row.** The CS Brier deltas quoted in [`archive/cs-only-player-rmse-promote.md`](archive/cs-only-player-rmse-promote.md) predate the #602 components-scorer fix, which scored every match as an away win (CS Brier became `p_CS²`). Treat them as void. The keep stands on its pre-registered player RMSE gate (confirm HAC CI [0.00056, 0.00387]), which the bug did not touch. Re-score CS Brier with the fixed scorer before citing it again.
 
@@ -210,7 +210,7 @@ Boards that claim live-comparable season points **report against this config**. 
 | `lineup_reopt` | `true` |
 | `price_forecast` | `mean_gw_delta` (`DEFAULT_LIVE_PRICE_FORECAST_METHOD`) |
 | `bench_weight` | `0` (`configs/squad_state.yaml`) |
-| `model` | `dc_layered_v4` (`configs/ops/production.yaml`) |
+| `model` | `dc_layered_defcon_minutes_v1` (`configs/ops/production.yaml`) |
 | HiGHS (boards) | §5 — deterministic; live planner may keep the 600s / gap `1e-3` production knobs |
 
 Chip-board **control** A/Bs may omit `--price-forecast` on purpose; say so. The reference row for “what live would score” includes `mean_gw_delta`.
