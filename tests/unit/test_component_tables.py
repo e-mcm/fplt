@@ -562,3 +562,40 @@ def test_stored_xmins_fallbacks_and_coalesce() -> None:
     pmf = _pmf_rows([(1, 30, 0.5), (1, 75, 0.5)])
     out = _stored_xmins(mins, pmf, target_gw=2, final=final).sort("player_key")
     assert out["xmins"].to_list() == pytest.approx([75.0, 40.0])
+
+
+def test_live_depth_share_failure_degrades_to_fixture_labels(tmp_path, caplog) -> None:
+    """A malformed involvement frame must not fail the plan report.
+
+    Plan explain only catches ``ValueError`` / ``KeyError``; a polars column
+    error from the share step has to stay inside depth's best-effort guard.
+    """
+    from fplt.optimise.explain import build_player_depth
+    from fplt.scoring.rules import Rules
+
+    class _BadInvolvement:
+        def predict(self, _view, asked):
+            return asked.select("player_key", "fixture_id")  # no weights
+
+    store = build_league(DataStore(tmp_path))
+    view = PITData(store).view(GWKey(_SEASON, 2))
+    parts = LayeredExplainParts(
+        score=_Score(), minutes=_Minutes(), involvement=_BadInvolvement()
+    )
+    preds = pl.DataFrame(
+        {"player_key": [200], "position": ["FWD"], "target_gw": [2], "xpts": [4.0]}
+    )
+    with caplog.at_level("WARNING"):
+        depth = build_player_depth(
+            view,
+            player_key=200,
+            target_gw=2,
+            predictions=preds,
+            rules=Rules.for_season(_SEASON),
+            parts=parts,
+        ).depth
+    row = depth.row(0, named=True)
+    assert row["fixture_id"] is not None
+    assert row["goal_share"] is None
+    assert row["xmins"] is None
+    assert "player depth components failed" in caplog.text

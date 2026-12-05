@@ -1432,17 +1432,19 @@ def _player_depth_rows(
             minutes_dist, final_minutes_probs(predictions, target_gw)
         )
         weights = parts.involvement.predict(view, squads)
+        shares = effective_shares(
+            xmins,
+            weights.select(
+                "player_key", "fixture_id", "goal_weight", "assist_weight"
+            ).join(
+                squad_rows.select("player_key", "fixture_id", "team_key"),
+                on=["player_key", "fixture_id"],
+                how="inner",
+            ),
+        )
     except Exception as exc:  # noqa: BLE001 — depth is best-effort
         logger.warning("player depth components failed: %s", exc)
         return _checked_player_depth(base)
-    shares = effective_shares(
-        xmins,
-        weights.select("player_key", "fixture_id", "goal_weight", "assist_weight").join(
-            squad_rows.select("player_key", "fixture_id", "team_key"),
-            on=["player_key", "fixture_id"],
-            how="inner",
-        ),
-    )
 
     enriched = (
         base.drop("team_eg", "opp_eg", "goal_share", "assist_share", "xmins")
