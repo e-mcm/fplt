@@ -69,6 +69,7 @@ from fplt.backtest.promote_eval import (
 from fplt.cli import main
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
+from tests.unit.eval_fixtures import load_fixture_eval
 
 _START = datetime(2025, 8, 1, tzinfo=UTC)
 _DEADLINE_GW1 = datetime(2025, 8, 15, 17, tzinfo=UTC)
@@ -556,7 +557,7 @@ def test_components_command_names_involvement_slot_specs() -> None:
 
 
 def test_involvement_xg_vs_shares_eval_loads() -> None:
-    spec = load_eval_spec("involvement_xg_vs_shares_ab")
+    spec = load_fixture_eval("involvement_xg_vs_shares_ab")
     assert spec.kind == "component"
     assert spec.change.lever == "component_swap"
     assert spec.control == "dc_layered_shares_v2"
@@ -573,7 +574,7 @@ def test_involvement_xg_vs_shares_eval_loads() -> None:
 
 
 def test_xg_blend_and_set_piece_evals_load() -> None:
-    blend = load_eval_spec("xg_blend_ab")
+    blend = load_fixture_eval("xg_blend_ab")
     assert blend.control == "dc_layered_v4"
     assert blend.treatment == "dc_layered_xg_blend_1_v1"
     assert blend.change.lever == "hyperparam"
@@ -581,7 +582,7 @@ def test_xg_blend_and_set_piece_evals_load() -> None:
     set_piece = load_eval_spec("set_piece_involvement_ab")
     assert set_piece.treatment == "dc_layered_setpieces_v1"
     assert set_piece.gates.coverage.metric == "set_piece_order_non_null"
-    event = load_eval_spec("penalty_event_involvement_ab")
+    event = load_fixture_eval("penalty_event_involvement_ab")
     assert event.treatment == "dc_layered_penalty_event_v1"
     assert event.change.diff[0].startswith(
         "components.involvement.params.use_penalty_event"
@@ -598,7 +599,7 @@ def test_penalty_bonus_dose_evals_isolate_the_dose() -> None:
         ("penalty_bonus_0_ab", "dc_layered_pen_dose_0_v1", 0.0),
         ("penalty_bonus_01_ab", "dc_layered_pen_dose_01_v1", 0.1),
     ):
-        spec = load_eval_spec(stem)
+        spec = load_fixture_eval(stem)
         assert spec.control == "dc_layered_pen_fallback_v1"
         assert spec.treatment == model
         assert spec.change.lever == "hyperparam"
@@ -1716,7 +1717,7 @@ def test_prematch_read_rejects_closing_proxy_flag(tmp_path: Path) -> None:
 
 
 def test_cs_only_eval_spec_loads_from_configs() -> None:
-    spec = load_eval_spec("cs_only_market_lambda_ab")
+    spec = load_fixture_eval("cs_only_market_lambda_ab")
     assert spec.control == "dc_layered_nocs_v1"
     assert spec.treatment == "dc_layered_v4"
     assert spec.change.orientation == "opt_out"
@@ -1729,7 +1730,7 @@ def test_cs_only_eval_spec_loads_from_configs() -> None:
 
 def test_cs_only_player_rmse_eval_spec_loads_from_configs() -> None:
     """FDB-239: prediction+components CS-only revisit under protocol windows."""
-    spec = load_eval_spec("cs_only_player_rmse_ab")
+    spec = load_fixture_eval("cs_only_player_rmse_ab")
     assert spec.kind == "data"
     assert spec.control == "dc_layered_nocs_v1"
     assert spec.treatment == "dc_layered_v4"
@@ -1759,7 +1760,7 @@ def test_cs_only_player_rmse_eval_spec_loads_from_configs() -> None:
 
 def test_dynamic_covariate_ratings_eval_spec_loads_from_configs() -> None:
     """FDB-243: opt-in rest/congestion/form covariates; production unchanged."""
-    spec = load_eval_spec("dynamic_covariate_ratings_ab")
+    spec = load_fixture_eval("dynamic_covariate_ratings_ab")
     assert spec.kind == "config"
     assert spec.control == "dc_layered_v4"
     assert spec.treatment == "dc_layered_covariate_v1"
@@ -1837,7 +1838,7 @@ def _seed_overlay_base(root: Path, *, status_source: str = "fpl_api") -> DataSto
 
 
 def test_overlay_eval_specs_register_coverage_and_window_note() -> None:
-    injury = load_eval_spec("minutes_injury_overlay_ab")
+    injury = load_fixture_eval("minutes_injury_overlay_ab")
     assert injury.gates.coverage.metric == "injury_overlay_mapped"
     assert injury.gates.min_coverage == 0.01
     assert "thin/S1" in injury.window.note or "thin" in injury.window.note.lower()
@@ -1847,7 +1848,7 @@ def test_overlay_eval_specs_register_coverage_and_window_note() -> None:
     assert xi.gates.min_coverage == 0.01
     assert "keep" in xi.window.note.lower()
 
-    avail = load_eval_spec("fpl_availability_gate_ab")
+    avail = load_fixture_eval("fpl_availability_gate_ab")
     assert avail.gates.coverage.metric == "fpl_api_status_share"
     assert avail.gates.min_coverage == 0.01
 
@@ -1874,7 +1875,7 @@ def test_overlay_eval_specs_register_coverage_and_window_note() -> None:
 
 def test_minutes_p1p6_keep_eval_loads() -> None:
     """FDB-257 package keep EvalSpec: opt-out, fpl_api coverage, no squad claim yet."""
-    spec = load_eval_spec("minutes_p1p6_keep_ab")
+    spec = load_fixture_eval("minutes_p1p6_keep_ab")
     assert spec.kind == "config"
     assert spec.change.lever == "hyperparam"
     assert spec.change.orientation == "opt_out"
@@ -3688,7 +3689,7 @@ def test_prediction_deltas_haul_gap_regret_and_haul_intervals(
 def test_haul_interval_metrics_follow_keep_if() -> None:
     plain = EvalSpec.model_validate(_base_payload())
     assert haul_interval_metrics(plain) == ()
-    spec = load_eval_spec("match_conditioned_other_ab")
+    spec = load_fixture_eval("match_conditioned_other_ab")
     assert haul_interval_metrics(spec) == ("brier_haul", "log_haul", "captain_regret")
 
 

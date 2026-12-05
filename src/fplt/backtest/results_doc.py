@@ -54,13 +54,28 @@ def _doc_link(store_doc: str | None, docs_root: Path) -> str:
     return f"[{store_doc}]({store_doc})"
 
 
+def _eval_spec_link(eval_spec: str, *, repo_root: Path | None = None) -> str:
+    """Link a written ``eval_spec`` to its YAML (EvalSpec or migrated proposal).
+
+    Migrated single-slot A/Bs (#463) live under ``configs/experiments/proposals/``
+    after the EvalSpec file is removed; prefer the live path so results tables
+    do not point at deleted configs.
+    """
+    root = _REPO_ROOT if repo_root is None else repo_root
+    eval_rel = f"configs/evals/{eval_spec}.yaml"
+    proposal_rel = f"configs/experiments/proposals/{eval_spec}.yaml"
+    if (root / eval_rel).is_file():
+        rel = eval_rel
+    elif (root / proposal_rel).is_file():
+        rel = proposal_rel
+    else:
+        rel = eval_rel
+    return f"[`{eval_spec}`](../{rel})"
+
+
 def _written_row(record_id: str, call: WrittenCall, docs_root: Path) -> str:
     verdict = f"**{call.verdict}**" + (" (provisional)" if call.provisional else "")
-    spec = (
-        f"[`{call.eval_spec}`](../configs/evals/{call.eval_spec}.yaml)"
-        if call.eval_spec
-        else call.path
-    )
+    spec = _eval_spec_link(call.eval_spec) if call.eval_spec else call.path
     arms = (
         f"`{call.control}` → `{call.treatment}`"
         if call.control and call.treatment

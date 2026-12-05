@@ -1,0 +1,39 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: involvement_xg_vs_shares_ab
+hypothesis: Does blending FPL-native expected_goals / expected_assists (involvement_xg_v1)
+  beat goal/assist shares on xPts and goal-share MAE?
+gap_ids:
+- migrated.eval.involvement_xg_vs_shares_ab
+base: dc_layered_shares_v2
+intervention:
+  component_swap:
+    slot: involvement
+    to: involvement_xg_v1
+measures:
+- stage: component:involvement
+  metrics:
+  - mae_goal_share
+- stage: prediction
+  metrics:
+  - mae
+  - spearman
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: mae
+    window: holdout
+  gates:
+  - stage: component:involvement
+    metric: mae_goal_share
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25:1-20
+rerun_reason: Migrated from EvalSpec involvement_xg_vs_shares_ab (#463).

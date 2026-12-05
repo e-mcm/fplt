@@ -1,0 +1,40 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: cs_only_player_rmse_ab
+hypothesis: Does borrowing the market's zero-goal (clean-sheet) margin from prematch_scheduled
+  odds at strength 0.5 improve player-fixture RMSE (and keep CS Brier better / RPS
+  not worse) vs vanilla DC under strict PIT?
+gap_ids:
+- migrated.eval.cs_only_player_rmse_ab
+base: dc_layered_nocs_v1
+intervention:
+  component_swap:
+    slot: score
+    to: dixon_coles_cs_v1
+measures:
+- stage: component:score
+  metrics:
+  - brier_cs_home
+  - brier_cs_away
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:score
+    metric: brier_cs_home
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2024-25:1-20
+rerun_reason: Migrated from EvalSpec cs_only_player_rmse_ab (#463).

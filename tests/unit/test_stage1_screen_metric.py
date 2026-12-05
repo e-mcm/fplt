@@ -18,7 +18,7 @@ from fplt.backtest.component_experiment import (
 )
 from fplt.backtest.decision_engine import GateSpec
 from fplt.backtest.eval_gate import GATE_METRICS, EvalGateSpec
-from fplt.backtest.eval_spec import EvalSpec, load_eval_spec, parse_screen_metric
+from fplt.backtest.eval_spec import EvalSpec, parse_screen_metric
 from fplt.backtest.exp_run import (
     GATE_SCREEN_METRICS,
     PLAYER_RMSE_SCREEN,
@@ -48,6 +48,7 @@ from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.store.experiments import hash_eval_spec_payload
 from fplt.types import GWKey
 from tests.builders import build_league
+from tests.unit.eval_fixtures import load_fixture_eval
 
 
 def _ledger(**overrides: object) -> pl.DataFrame:
@@ -541,13 +542,13 @@ def test_parse_screen_metric_rejects_bad_shapes(raw: str, match: str) -> None:
 
 def test_penalty_specs_declare_goal_log_loss_screen() -> None:
     for name in ("penalty_bonus_0_ab", "penalty_bonus_01_ab"):
-        spec = load_eval_spec(name)
+        spec = load_fixture_eval(name)
         assert spec.screen_metric == "prediction/log_goal"
         assert spec.model_dump(mode="json")["screen_metric"] == "prediction/log_goal"
 
 
 def test_unset_screen_metric_keeps_the_eval_spec_hash() -> None:
-    spec = load_eval_spec("penalty_bonus_0_ab")
+    spec = load_fixture_eval("penalty_bonus_0_ab")
     unset = spec.model_copy(update={"screen_metric": None})
     dumped = unset.model_dump(mode="json")
     assert "screen_metric" not in dumped

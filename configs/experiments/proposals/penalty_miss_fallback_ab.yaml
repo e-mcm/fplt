@@ -1,0 +1,39 @@
+# Migrated from configs/evals (#463 PR2). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: penalty_miss_fallback_ab
+hypothesis: Does restricting the penalties_missed fallback to team-seasons with no
+  penalties_order (so listed non-takers lose the +penalty_bonus) improve goal-share
+  MAE and MID/FWD player-fixture RMSE on snapshot-backed GWs?
+gap_ids:
+- migrated.eval.penalty_miss_fallback_ab
+base: dc_layered_v4
+intervention:
+  component_swap:
+    slot: involvement
+    to: involvement_xg_v2
+measures:
+- stage: component:involvement
+  metrics:
+  - mae_goal_share
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:involvement
+    metric: mae_goal_share
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2026-27:11-12
+rerun_reason: Migrated from EvalSpec penalty_miss_fallback_ab (#463).

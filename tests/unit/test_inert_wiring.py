@@ -45,6 +45,7 @@ from fplt.models.spec import load_model_specs
 from fplt.schemas.loop_ideas import IdeaEntry
 from fplt.schemas.manifests import ExperimentVerdict
 from fplt.store.experiments import experiment_dir, write_experiment_results
+from tests.unit.eval_fixtures import load_fixture_eval
 from tests.unit.test_exp_run import _league, _write_eval
 from tests.unit.test_promote_eval import _seed_pens_store
 
@@ -199,7 +200,7 @@ def test_coverage_inert_rules() -> None:
 def test_inert_precheck_samples_window_and_arms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    spec = load_eval_spec("xg_blend_ab")
+    spec = load_fixture_eval("xg_blend_ab")
     plan = plan_promote_eval(spec, dry_run=True)
     specs = load_model_specs()
     preflight = PreflightResult(
@@ -228,7 +229,7 @@ def test_inert_precheck_samples_window_and_arms(
 
 
 def test_inert_arm_specs_missing_dose_arm() -> None:
-    spec = load_eval_spec("xg_blend_ab")
+    spec = load_fixture_eval("xg_blend_ab")
     plan = plan_promote_eval(spec, dry_run=True).model_copy(
         update={"dose_arms": ["no_such_spec"]}
     )
@@ -314,7 +315,7 @@ def test_measure_eval_coverage(tmp_path: Path) -> None:
     coverage = measure_eval_coverage(spec, data_dir=tmp_path, treatment=treatment)
     assert coverage is not None
     assert coverage.numerator == 0
-    plain = load_eval_spec("xg_blend_ab")
+    plain = load_fixture_eval("xg_blend_ab")
     assert plain.gates.coverage.metric is None
     assert measure_eval_coverage(plain, data_dir=tmp_path, treatment=treatment) is None
 

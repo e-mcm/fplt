@@ -27,6 +27,7 @@ from fplt.loop.config import load_loop_config
 from fplt.schemas.manifests import ExperimentWindow
 from fplt.store.experiment_submit import eval_spec_windows
 from fplt.store.experiments import list_experiment_ids
+from tests.unit.eval_fixtures import load_fixture_eval
 
 # Committed EvalSpecs that fail today. Reported in the PR rather than edited,
 # because fixing them changes the question they pre-registered. Remove an
@@ -36,8 +37,6 @@ KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
     "forecast_combine_equal_ab": "overlaps",
     "pens_order_involvement_ab": "overlaps",
     "set_piece_involvement_ab": "overlaps",
-    "minutes_appearance_order_ab": "paired GWs",
-    "penalty_miss_fallback_ab": "paired GWs",
 }
 
 
@@ -187,14 +186,14 @@ def test_known_failures_are_committed_specs() -> None:
 
 def test_penalty_bonus_specs_develop_off_the_holdout() -> None:
     for stem in ("penalty_bonus_0_ab", "penalty_bonus_01_ab"):
-        window = load_eval_spec(stem).window
+        window = load_fixture_eval(stem).window
         assert (window.seasons, window.from_gw, window.to_gw) == (["2024-25"], 1, 38)
         assert "2025-26 holdout" in window.note
         assert "2026-27 GW11+" in window.note
 
 
 def test_match_conditioned_other_develops_off_the_holdout() -> None:
-    spec = load_eval_spec("match_conditioned_other_ab")
+    spec = load_fixture_eval("match_conditioned_other_ab")
     window = spec.window
     assert (window.seasons, window.from_gw, window.to_gw) == (["2024-25"], 1, 38)
     assert "2025-26 holdout" in window.note
