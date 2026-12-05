@@ -1,9 +1,10 @@
-"""Legacy promote-eval runner (retired for A/B; use ``fplt exp run``).
+"""Equivalence-only promote-eval harness (A/B execute retired; use ``fplt exp run``).
 
 EvalSpec schema and shared helpers live in ``fplt.backtest.eval_spec``. This
-module still holds the old plan/preflight/execute path used only by the
-environment equivalence board (``fplt deps-equivalence``) until that path is
-folded into ``exp run`` fully. The ``fplt promote-eval`` CLI is removed (#463).
+module keeps plan/preflight plus the worktree equivalence path for
+``fplt deps-equivalence`` / ``run_eval_spec`` until that path folds into
+experiment storage (#463). Improvement EvalSpecs execute only through
+``fplt exp run``. The ``fplt promote-eval`` CLI is removed.
 """
 
 from __future__ import annotations
@@ -26,13 +27,9 @@ from typing import Any, cast
 
 import polars as pl
 
-from fplt.backtest.compare import CompareResult, compare_models
-from fplt.backtest.component_eval import ComponentEvalResult, run_component_eval
-from fplt.backtest.decision_pool import (
-    HEADLINE_METRIC,
-    POOL_FILTER_DESCRIPTION,
-    filter_decision_pool,
-)
+from fplt.backtest.compare import CompareResult
+from fplt.backtest.component_eval import ComponentEvalResult
+from fplt.backtest.decision_pool import HEADLINE_METRIC, POOL_FILTER_DESCRIPTION
 from fplt.backtest.equivalence import (
     EquivalenceDiff,
     add_worktree,
@@ -45,7 +42,7 @@ from fplt.backtest.equivalence import (
     resolve_git_sha,
     sync_frozen,
 )
-from fplt.backtest.eval_gate import EvalGateSpec, decide_gate, gate_series
+from fplt.backtest.eval_gate import EvalGateSpec
 from fplt.backtest.eval_spec import (
     _RAW_DE_VIG_ARM,
     _SLOT_CLI_FLAGS,
@@ -80,7 +77,6 @@ from fplt.backtest.eval_spec import (
     format_structural_failures,
     format_structural_warnings,
     git_is_dirty,
-    haul_interval_metrics,
     is_effectively_on,
     is_n_sims_lever,
     is_scoreline_lever,
@@ -95,25 +91,10 @@ from fplt.backtest.inert import (
     InertCheck,
     InertSettings,
     inert_from_coverage,
-    inert_from_frames,
     resolve_inert_settings,
-    run_inert_precheck,
-    sample_gws,
 )
-from fplt.backtest.intervals import (
-    MetricName,
-    equivalence_drop_from_intervals,
-    interval_to_dict,
-    intervals_for_pair,
-    multi_arm_selection,
-    per_gw_losses,
-    per_gw_wins_from_losses,
-)
-from fplt.backtest.ledger import read_predictions
-from fplt.backtest.metrics import (
-    format_calibration_markdown,
-    top_decile_calibration_gap,
-)
+from fplt.backtest.intervals import MetricName
+from fplt.backtest.metrics import format_calibration_markdown
 from fplt.backtest.power import (
     PowerEstimate,
     format_power,
@@ -121,11 +102,7 @@ from fplt.backtest.power import (
     min_effect_warning,
     window_power_estimate,
 )
-from fplt.backtest.produce_ledger import (
-    StaleLedgerCacheError,
-    repo_root,
-    uv_lock_sha256,
-)
+from fplt.backtest.produce_ledger import repo_root, uv_lock_sha256
 from fplt.data.store import DataStore
 from fplt.loop.config import load_loop_config
 from fplt.models.spec import (
@@ -731,7 +708,7 @@ def _execute_promote_eval_body(
     models_dir: Path | None,
     argv: list[str] | None,
 ) -> PromoteEvalResult:
-    """Run preflight / suites / artifacts for one non-dry-run promote-eval."""
+    """Run preflight / equivalence for one non-dry-run promote-eval."""
     out = output_dir
     preflight = preflight_promote_eval(
         spec,
@@ -850,152 +827,23 @@ def _execute_promote_eval_body(
             recommendation=recommendation,
         )
 
-    if is_equivalence_kind(spec.kind) and tier != "S0":
-        return _execute_equivalence(
+    if not is_equivalence_kind(spec.kind):
+        raise RuntimeError(_PROMOTE_EVAL_RETIRED)
+    if tier == "S0":
+        recommendation = "S0 smoke: equivalence produce skipped (preflight only).\n"
+        _write_recommendation(out, recommendation)
+        _write_audit(
+            out,
             spec,
             plan,
             preflight,
             data_dir=data_dir,
-            output_dir=out,
-            models_dir=models_dir,
-            allow_dirty=allow_dirty,
             argv=argv,
+            wall_clock={},
+            peak_rss={},
+            folds=[],
+            verdict="inconclusive",
         )
-
-    compare_result: CompareResult | None = None
-    deltas: dict[str, Any] | None = None
-    wall_clock: dict[str, float] = {}
-    peak_rss: dict[str, int] = {}
-    folds: list[dict[str, Any]] = []
-    components_result: ComponentEvalResult | None = None
-    per_match: pl.DataFrame | None = None
-    component_deltas: dict[str, Any] | None = None
-    run_prediction = plan.suites.prediction and tier != "S0"
-    run_components = plan.suites.components and tier != "S0"
-    if run_prediction or run_components:
-        precheck = _inert_precheck(
-            spec, plan, preflight, inert_settings, data_dir, models_dir=models_dir
-        )
-        if precheck is not None and precheck.inert:
-            return _inert_result(
-                spec,
-                plan,
-                replace(preflight, inert=precheck),
-                data_dir=data_dir,
-                output_dir=out,
-                allow_dirty=allow_dirty,
-                argv=argv,
-            )
-    if run_components:
-        components_result, per_match, component_deltas = _run_components(
-            spec,
-            plan,
-            preflight,
-            data_dir=data_dir,
-            output_dir=out / "components",
-            models_dir=models_dir,
-        )
-        if per_match is not None and not per_match.is_empty():
-            per_match.write_parquet(out / "per_match.parquet")
-    if run_prediction:
-        try:
-            # Promote-eval CRN: share fixture noise across arms (feature-eval §9).
-            paired_seed = (
-                int(preflight.control_spec.seed)
-                if preflight.control_spec is not None
-                else 0
-            )
-            compare_result, wall_clock, peak_rss = _run_compare(
-                plan,
-                data_dir=data_dir,
-                output_dir=out / "compare",
-                eval_seed=paired_seed,
-            )
-        except StaleLedgerCacheError as exc:
-            # Cached ledger whose stored key ≠ the key just computed (§8).
-            msg = f"stale ledger cache: {exc}"
-            stale_preflight = PreflightResult(
-                ok=False,
-                failures=[msg],
-                warnings=list(preflight.warnings),
-                coverage=preflight.coverage,
-                leak=preflight.leak,
-                force_inconclusive=preflight.force_inconclusive,
-                git_dirty=preflight.git_dirty,
-                git_sha=preflight.git_sha,
-                control_spec=preflight.control_spec,
-                treatment_spec=preflight.treatment_spec,
-                effective_flags=dict(preflight.effective_flags),
-                pit_caveat=preflight.pit_caveat,
-            )
-            recommendation = f"preflight failed: {msg}\n"
-            _write_audit(
-                out,
-                spec,
-                plan,
-                stale_preflight,
-                data_dir=data_dir,
-                argv=argv,
-                wall_clock={},
-                peak_rss={},
-                folds=[],
-                verdict="drop",
-            )
-            return PromoteEvalResult(
-                eval_name=spec.name,
-                verdict="drop",
-                exit_code=2,
-                output_dir=out,
-                plan=plan,
-                preflight=stale_preflight,
-                recommendation=recommendation,
-            )
-        full_window = _inert_full_window(compare_result, plan, inert_settings, data_dir)
-        if full_window is not None and full_window.inert:
-            return _inert_result(
-                spec,
-                plan,
-                replace(preflight, inert=full_window),
-                data_dir=data_dir,
-                output_dir=out,
-                allow_dirty=allow_dirty,
-                argv=argv,
-                compare=compare_result,
-                wall_clock=wall_clock,
-                peak_rss=peak_rss,
-            )
-        deltas = _prediction_deltas(
-            compare_result,
-            plan.control,
-            plan.treatment,
-            data_dir=data_dir,
-            position_specific=_lever_is_position_specific(spec),
-            haul_metrics=haul_interval_metrics(spec),
-            gate=spec.gate,
-        )
-        folds = _folds_from_compare(compare_result, data_dir)
-        summary = compare_result.summary
-        compare_result.summary.write_parquet(out / "summary.parquet")
-        (out / "summary.json").write_text(
-            json.dumps(
-                {
-                    "eval_name": spec.name,
-                    "verdict": gate_verdict(spec, preflight, deltas),
-                    "summary": summary.to_dicts(),
-                    "deltas": deltas,
-                    "component_deltas": component_deltas,
-                    "power": None
-                    if preflight.power is None
-                    else preflight.power.to_dict(),
-                },
-                indent=2,
-                default=str,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-    else:
-        summary = None
         _write_summary_json(
             out,
             spec,
@@ -1003,50 +851,25 @@ def _execute_promote_eval_body(
             preflight,
             verdict="inconclusive",
             deltas=None,
-            component_deltas=component_deltas,
         )
-
-    verdict = gate_verdict(spec, preflight, deltas)
-    recommendation = render_recommendation(
-        spec,
-        plan,
-        preflight,
-        verdict=verdict,
-        allow_dirty=allow_dirty,
-        compare=compare_result,
-        deltas=deltas,
-        components_ran=run_components,
-        component_deltas=component_deltas,
-        decisions_ran=False,
-        prediction_ran=run_prediction,
-        per_match=per_match,
-    )
-    _write_recommendation(out, recommendation)
-    _write_audit(
-        out,
+        return PromoteEvalResult(
+            eval_name=spec.name,
+            verdict="inconclusive",
+            exit_code=0,
+            output_dir=out,
+            plan=plan,
+            preflight=preflight,
+            recommendation=recommendation,
+        )
+    return _execute_equivalence(
         spec,
         plan,
         preflight,
         data_dir=data_dir,
-        argv=argv,
-        wall_clock=wall_clock,
-        peak_rss=peak_rss,
-        folds=folds,
-        verdict=verdict,
-    )
-    _write_spec_diff(out, preflight)
-    return PromoteEvalResult(
-        eval_name=spec.name,
-        verdict=verdict,
-        exit_code=1 if verdict == "drop" else 0,
         output_dir=out,
-        plan=plan,
-        preflight=preflight,
-        recommendation=recommendation,
-        compare=compare_result,
-        summary=summary,
-        components=components_result,
-        per_match=per_match,
+        models_dir=models_dir,
+        allow_dirty=allow_dirty,
+        argv=argv,
     )
 
 
@@ -1062,87 +885,6 @@ def _coverage_inert(
     if not settings.enabled or cov is None or spec.gates.allow_low_coverage:
         return None
     return inert_from_coverage(cov.metric, cov.numerator, cov.denominator)
-
-
-def _inert_arm_specs(
-    plan: PromoteEvalPlan, preflight: PreflightResult, models_dir: Path | None = None
-) -> tuple[ModelSpec, dict[str, ModelSpec]] | None:
-    """Control spec plus treatment / dose-arm specs for the inert checks.
-
-    Baselines are left out: they are not the lever, so they cannot make it
-    non-inert.
-    """
-    control = preflight.control_spec
-    treatment = preflight.treatment_spec
-    if control is None or treatment is None:
-        return None
-    arms: dict[str, ModelSpec] = {plan.treatment: treatment}
-    if plan.dose_arms:
-        specs = load_model_specs(models_dir)
-        for name in plan.dose_arms:
-            if name not in specs:
-                return None
-            arms[name] = specs[name]
-    return control, arms
-
-
-def _inert_precheck(
-    spec: EvalSpec,
-    plan: PromoteEvalPlan,
-    preflight: PreflightResult,
-    settings: InertSettings,
-    data_dir: Path,
-    *,
-    models_dir: Path | None = None,
-) -> InertCheck | None:
-    """Predict a few sampled GWs per arm and check identity (``None`` = skipped)."""
-    if not settings.enabled or settings.precheck_gws <= 0:
-        return None
-    resolved = _inert_arm_specs(plan, preflight, models_dir)
-    if resolved is None:
-        return None
-    control, arms = resolved
-    gws = sample_gws(plan.from_gw, plan.to_gw, settings.precheck_gws)
-    check = run_inert_precheck(
-        data_dir,
-        control,
-        arms,
-        season=plan.seasons[0],
-        gws=gws,
-        seasons_back=plan.seasons_back,
-        eval_seed=int(control.seed),
-        tolerance=settings.tolerance,
-    )
-    logger.info("promote-eval %s inert pre-check: %s", spec.name, check.reason)
-    return check
-
-
-def _inert_full_window(
-    compare: CompareResult,
-    plan: PromoteEvalPlan,
-    settings: InertSettings,
-    data_dir: Path,
-) -> InertCheck | None:
-    """Check identity on the compare's own runs before any statistics.
-
-    Reads each arm's run from the ledger view (``runs=[run_id]``), preferring
-    walk-forward. Multi-season windows check the first season's runs.
-    """
-    if not settings.enabled:
-        return None
-    runs = list(getattr(compare, "runs", []) or [])
-    modes = [r.mode for r in runs]
-    mode = "walk_forward" if "walk_forward" in modes else (modes[0] if modes else None)
-    by_name = {r.model_name: r.run_id for r in runs if r.mode == mode}
-    names = [plan.control, plan.treatment, *plan.dose_arms]
-    if any(by_name.get(name) is None for name in names):
-        return None
-    from fplt.store import Store
-
-    store = Store(data_dir)
-    frames = {name: store.ledger(runs=[str(by_name[name])]) for name in names}
-    control = frames.pop(plan.control)
-    return inert_from_frames(control, frames, settings.tolerance, source="full_window")
 
 
 def _inert_result(
@@ -1855,30 +1597,6 @@ def _gate_paragraph(gate: EvalGateSpec, verdict: Verdict, applied: Any) -> str:
     )
 
 
-def gate_verdict(spec: EvalSpec, preflight: PreflightResult, deltas: Any) -> Verdict:
-    """Return the promote-eval verdict implied by ``spec.gate``.
-
-    No gate, a gate that could not be applied, or ``force_inconclusive``
-    (dirty tree, ``allow_low_coverage``) give ``inconclusive``.
-
-    Args:
-        spec: Loaded EvalSpec.
-        preflight: Preflight outcome.
-        deltas: ``_prediction_deltas`` output (``gate`` entry when applied).
-
-    Returns:
-        ``keep`` / ``drop`` / ``inconclusive``.
-    """
-    if spec.gate is None or preflight.force_inconclusive:
-        return "inconclusive"
-    if not isinstance(deltas, dict):
-        return "inconclusive"
-    applied = cast(dict[str, Any], deltas).get("gate")
-    if not isinstance(applied, dict):
-        return "inconclusive"
-    return cast(Verdict, cast(dict[str, Any], applied)["verdict"])
-
-
 def _coverage_is_drop(spec: EvalSpec, preflight: PreflightResult) -> bool:
     cov = preflight.coverage
     if cov is None or cov.passed:
@@ -1907,299 +1625,8 @@ def _n_sims(spec: ModelSpec | None) -> int | None:
     return int(value) if value is not None else None
 
 
-def _run_compare(
-    plan: PromoteEvalPlan,
-    *,
-    data_dir: Path,
-    output_dir: Path,
-    eval_seed: int | None = None,
-) -> tuple[CompareResult, dict[str, float], dict[str, int]]:
-    wall: dict[str, float] = {}
-    rss: dict[str, int] = {}
-    # One compare call scores control, treatment, dose arms and baselines.
-    compare_models_list = [plan.control, plan.treatment, *plan.extra_arms]
-    started = time.perf_counter()
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    result = compare_models(
-        data_dir,
-        plan.seasons[0],
-        models=compare_models_list,
-        test_from_gw=plan.from_gw,
-        test_to_gw=plan.to_gw,
-        fit_gw=plan.from_gw if plan.modes == ["walk_forward"] else None,
-        seasons_back=plan.seasons_back,
-        modes=list(plan.modes),  # type: ignore[arg-type]
-        steps=plan.suites.steps,
-        output_dir=output_dir,
-        eval_seed=eval_seed,
-    )
-    # Multi-season: run remaining seasons and concat summaries.
-    summaries = [result.summary]
-    details = [result.detail]
-    calibrations = [_calibration_frame(result)]
-    for season in plan.seasons[1:]:
-        season_out = output_dir / season
-        part = compare_models(
-            data_dir,
-            season,
-            models=compare_models_list,
-            test_from_gw=plan.from_gw,
-            test_to_gw=plan.to_gw,
-            seasons_back=plan.seasons_back,
-            modes=list(plan.modes),  # type: ignore[arg-type]
-            steps=plan.suites.steps,
-            output_dir=season_out,
-            eval_seed=eval_seed,
-        )
-        summaries.append(part.summary)
-        details.append(part.detail)
-        calibrations.append(_calibration_frame(part))
-    elapsed = time.perf_counter() - started
-    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    wall["both"] = elapsed
-    rss["both"] = max(after - before, 0)
-    if len(summaries) > 1:
-        result = CompareResult(
-            season=",".join(plan.seasons),
-            test_from_gw=result.test_from_gw,
-            test_to_gw=result.test_to_gw,
-            fit_gw=result.fit_gw,
-            seasons_back=result.seasons_back,
-            modes=result.modes,
-            runs=result.runs,
-            summary=pl.concat(summaries, how="vertical_relaxed"),
-            detail=pl.concat(details, how="vertical_relaxed"),
-            output_dir=output_dir,
-            calibration=pl.concat(calibrations, how="vertical_relaxed"),
-            time_decay=result.time_decay,
-            skipped_openfpl=result.skipped_openfpl,
-        )
-    return result, wall, rss
-
-
-def _calibration_frame(compare: object) -> pl.DataFrame:
-    """Return compare.calibration or an empty frame for older fakes."""
-    frame = getattr(compare, "calibration", None)
-    return frame if isinstance(frame, pl.DataFrame) else pl.DataFrame()
-
-
-def _prediction_deltas(
-    compare: CompareResult,
-    control: str,
-    treatment: str,
-    *,
-    data_dir: Path,
-    position_specific: bool = False,
-    haul_metrics: tuple[MetricName, ...] = (),
-    gate: EvalGateSpec | None = None,
-) -> dict[str, Any]:
-    summary = compare.summary
-    if summary.is_empty() or "model_name" not in summary.columns:
-        return {}
-    # Prefer walk_forward horizon 1 overall rows.
-    frame = summary
-    if "mode" in frame.columns:
-        wf = frame.filter(pl.col("mode") == "walk_forward")
-        if not wf.is_empty():
-            frame = wf
-    if "horizon" in frame.columns:
-        h1 = frame.filter(pl.col("horizon") == 1)
-        if not h1.is_empty():
-            frame = h1
-    control_rows = frame.filter(pl.col("model_name") == control)
-    treatment_rows = frame.filter(pl.col("model_name") == treatment)
-    if control_rows.is_empty() or treatment_rows.is_empty():
-        return {}
-    c = control_rows.to_dicts()[0]
-    t = treatment_rows.to_dicts()[0]
-    deltas: dict[str, Any] = {}
-    # Lower is better → control - treatment; higher is better → treatment - control.
-    # RMSE first (headline); MAE kept for continuity with older A/Bs.
-    lower_better = (
-        "rmse",
-        "mae",
-        "brier_played",
-        "brier_60",
-        "brier_goal",
-        "brier_assist",
-        "brier_cs",
-        "brier_haul",
-        "log_played",
-        "log_60",
-        "log_goal",
-        "log_assist",
-        "log_cs",
-        "log_haul",
-    )
-    for key in lower_better:
-        if c.get(key) is not None and t.get(key) is not None:
-            deltas[key] = float(c[key]) - float(t[key])
-    for key in ("spearman", "top10_precision"):
-        if c.get(key) is not None and t.get(key) is not None:
-            deltas[key] = float(t[key]) - float(c[key])
-
-    id_by_name = _model_ids_by_name(compare)
-    control_id = id_by_name.get(control)
-    treatment_id = id_by_name.get(treatment)
-    if control_id is None or treatment_id is None:
-        deltas["per_gw_wins"] = {"control": 0, "treatment": 0, "ties": 0}
-        return deltas
-    calibration = _calibration_frame(compare)
-    c_gap = top_decile_calibration_gap(calibration, model_id=control_id)
-    t_gap = top_decile_calibration_gap(calibration, model_id=treatment_id)
-    if c_gap is not None and t_gap is not None:
-        # Absolute P(haul) gap in the top xPts decile; lower is better.
-        deltas["haul_top_decile_gap"] = c_gap - t_gap
-
-    try:
-        ledger = read_predictions(data_dir)
-    except Exception:  # noqa: BLE001 - intervals degrade when ledger missing
-        deltas["per_gw_wins"] = {"control": 0, "treatment": 0, "ties": 0}
-        return deltas
-    model_ids = {control_id, treatment_id}
-    scored = ledger.filter(pl.col("model_id").is_in(sorted(model_ids)))
-    if scored.is_empty():
-        deltas["per_gw_wins"] = {"control": 0, "treatment": 0, "ties": 0}
-        return deltas
-    try:
-        scored = filter_decision_pool(scored, DataStore(data_dir))
-    except Exception:  # noqa: BLE001 - fall back to full ledger on any filter failure
-        logger.warning(
-            "decision pool filter failed; intervals use full scored ledger",
-            exc_info=True,
-        )
-    if scored.is_empty():
-        deltas["per_gw_wins"] = {"control": 0, "treatment": 0, "ties": 0}
-        return deltas
-
-    positions = ("DEF", "MID", "FWD", "GKP") if position_specific else None
-    paired = intervals_for_pair(
-        scored,
-        control_id=control_id,
-        treatment_id=treatment_id,
-        metrics=("rmse", "mae", "spearman", *haul_metrics),
-        positions=positions,
-    )
-    deltas["intervals"] = [interval_to_dict(item) for item in paired]
-    # Equivalence-only signal; improvement runners ignore this for the call.
-    deltas["equivalence_interval_drop"] = equivalence_drop_from_intervals(paired)
-    if gate is not None:
-        series = gate_series(
-            scored,
-            control_id=control_id,
-            treatment_id=treatment_id,
-            metrics=gate.metrics(),
-        )
-        decision = decide_gate(
-            gate,
-            series[gate.metric],
-            {g.metric: series[g.metric] for g in gate.guardrails},
-            min_gws=load_loop_config().stage1_min_gws,
-        )
-        deltas["gate"] = decision.to_dict()
-
-    control_rmse = per_gw_losses(scored, model_id=control_id, metric="rmse")
-    treatment_rmse = per_gw_losses(scored, model_id=treatment_id, metric="rmse")
-    deltas["per_gw_wins"] = per_gw_wins_from_losses(control_rmse, treatment_rmse)
-    control_mae = per_gw_losses(scored, model_id=control_id, metric="mae")
-    treatment_mae = per_gw_losses(scored, model_id=treatment_id, metric="mae")
-    deltas["per_gw_wins_mae"] = per_gw_wins_from_losses(control_mae, treatment_mae)
-    regret = _mean_loss_delta(scored, control_id, treatment_id, "captain_regret")
-    if regret is not None:
-        deltas["captain_regret"] = regret
-
-    # SPA / MCS only when several arms share the window (dose / multi-arm).
-    spa_mcs = _spa_mcs_from_ledger(
-        scored, compare=compare, control=control, id_by_name=id_by_name
-    )
-    if spa_mcs is not None:
-        deltas["spa"] = spa_mcs["spa"]
-        deltas["mcs"] = spa_mcs["mcs"]
-    return deltas
-
-
-def _mean_loss_delta(
-    scored: pl.DataFrame, control_id: str, treatment_id: str, metric: MetricName
-) -> float | None:
-    """Mean per-GW ``control - treatment`` loss on paired GWs (better > 0)."""
-    control = per_gw_losses(scored, model_id=control_id, metric=metric)
-    treatment = per_gw_losses(scored, model_id=treatment_id, metric=metric)
-    paired = control.join(
-        treatment, on=["target_season", "target_gw"], how="inner", suffix="_t"
-    )
-    if paired.is_empty():
-        return None
-    return float((paired["loss"] - paired["loss_t"]).to_numpy().mean())
-
-
-def _spa_mcs_from_ledger(
-    scored: pl.DataFrame,
-    *,
-    compare: CompareResult,
-    control: str,
-    id_by_name: dict[str, str],
-) -> dict[str, Any] | None:
-    """Build SPA/MCS payloads when compare scored more than two arms."""
-    arm_names = sorted({run.model_name for run in compare.runs})
-    if len(arm_names) <= 2 or control not in arm_names:
-        return None
-    keys: pl.DataFrame | None = None
-    per_arm: dict[str, pl.DataFrame] = {}
-    for name in arm_names:
-        mid = id_by_name.get(name)
-        if mid is None:
-            return None
-        losses = per_gw_losses(scored, model_id=mid, metric=HEADLINE_METRIC)
-        if losses.is_empty():
-            return None
-        per_arm[name] = losses
-        gw_keys = losses.select(["target_season", "target_gw"])
-        keys = (
-            gw_keys
-            if keys is None
-            else keys.join(gw_keys, on=["target_season", "target_gw"], how="inner")
-        )
-    if keys is None or keys.is_empty():
-        return None
-    loss_by_arm: dict[str, Any] = {}
-    for name, losses in per_arm.items():
-        aligned = keys.join(
-            losses, on=["target_season", "target_gw"], how="inner"
-        ).sort(["target_season", "target_gw"])
-        loss_by_arm[name] = aligned["loss"].to_numpy()
-    selection = multi_arm_selection(loss_by_arm, control=control)
-    if selection is None:
-        return None
-    spa, mcs = selection
-    return {
-        "spa": {
-            "pvalue_consistent": spa.pvalue_consistent,
-            "pvalue_lower": spa.pvalue_lower,
-            "pvalue_upper": spa.pvalue_upper,
-            "n_gw": spa.n_gw,
-            "n_models": spa.n_models,
-        },
-        "mcs": {
-            "included": list(mcs.included),
-            "excluded": list(mcs.excluded),
-            "size": mcs.size,
-            "n_gw": mcs.n_gw,
-        },
-    }
-
-
-def _model_ids_by_name(compare: CompareResult) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    for run in compare.runs:
-        mapping[run.model_name] = run.spec.model_id
-    return mapping
-
-
-def _lever_is_position_specific(spec: EvalSpec) -> bool:
-    return any("defensive_contribution" in line for line in spec.change.diff)
-
-
 def _format_interval_lines(deltas: dict[str, Any]) -> list[str]:
+    """Format HAC / bootstrap interval rows for recommendation.md."""
     raw_obj = deltas.get("intervals")
     if not isinstance(raw_obj, list) or not raw_obj:
         return ["- HAC / bootstrap intervals: unavailable (no paired gameweeks)"]
@@ -2222,31 +1649,6 @@ def _format_interval_lines(deltas: dict[str, Any]) -> list[str]:
             f"HAC_CI={hac} bootstrap_CI={boot}"
         )
     return lines
-
-
-def _folds_from_compare(compare: CompareResult, data_dir: Path) -> list[dict[str, Any]]:
-    try:
-        ledger = read_predictions(data_dir)
-    except Exception:  # noqa: BLE001 - folds optional when ledger missing
-        return []
-    if ledger.is_empty():
-        return []
-    model_ids = {run.spec.model_id for run in compare.runs}
-    scored = ledger.filter(pl.col("model_id").is_in(sorted(model_ids)))
-    if scored.is_empty():
-        return []
-    folds: list[dict[str, Any]] = []
-    for (season, gw), group in scored.group_by(["as_of_season", "as_of_gw"]):
-        folds.append(
-            {
-                "season": season,
-                "gw": gw,
-                "as_of": f"{season}_gw{int(gw):02d}",
-                "n_train": None,
-                "n_test": group.height,
-            }
-        )
-    return sorted(folds, key=lambda row: (str(row["season"]), int(row["gw"])))
 
 
 def _default_output_dir(data_dir: Path, eval_name: str) -> Path:
@@ -2549,112 +1951,6 @@ def _components_command(
     return " ".join(parts)
 
 
-def _run_components(
-    spec: EvalSpec,
-    plan: PromoteEvalPlan,
-    preflight: PreflightResult,
-    *,
-    data_dir: Path,
-    output_dir: Path,
-    models_dir: Path | None,
-) -> tuple[ComponentEvalResult | None, pl.DataFrame | None, dict[str, Any] | None]:
-    control = preflight.control_spec
-    treatment = preflight.treatment_spec
-    if control is None or treatment is None:
-        specs = load_model_specs(models_dir)
-        control = specs.get(plan.control)
-        treatment = specs.get(plan.treatment)
-    if control is None or treatment is None:
-        logger.warning("skipping components suite: unresolved arm ModelSpecs")
-        return None, None, None
-
-    slot = spec.change.slot
-    names = slot_component_names(control, treatment, slot)
-    score_models: list[str] = []
-    minutes_models: list[str] = []
-    involvement_models: list[str] = []
-    extra_score: list[ModelSpec] = []
-    scoreline = is_scoreline_lever(spec)
-    if names is not None and slot == "score":
-        score_models = [names[0], names[1]]
-    elif names is not None and slot == "minutes":
-        minutes_models = [names[0], names[1]]
-    elif names is not None and slot == "involvement":
-        involvement_models = [names[0], names[1]]
-    if scoreline:
-        extra_score.append(raw_de_vig_spec(coverage_read=spec.gates.coverage.read))
-
-    if (
-        not score_models
-        and not minutes_models
-        and not involvement_models
-        and not extra_score
-    ):
-        logger.warning("skipping components suite: no slot models resolved")
-        return None, None, None
-
-    sims: list[int] | None = None if is_n_sims_lever(spec) else []
-    results: list[ComponentEvalResult] = []
-    for season in plan.seasons:
-        result = run_component_eval(
-            data_dir,
-            season,
-            from_gw=plan.from_gw,
-            to_gw=plan.to_gw,
-            score_models=score_models,
-            minutes_model=minutes_models,
-            involvement_model=involvement_models,
-            layered_model=plan.treatment,
-            sims=sims,
-            output_dir=output_dir / season,
-            write_per_match=scoreline,
-            extra_score_specs=extra_score or None,
-        )
-        results.append(result)
-
-    summary = pl.concat([part.summary for part in results], how="vertical_relaxed")
-    per_match_parts = [
-        part.per_match for part in results if not part.per_match.is_empty()
-    ]
-    per_match = (
-        pl.concat(per_match_parts, how="vertical_relaxed") if per_match_parts else None
-    )
-    deltas = _component_deltas(summary, names) if names is not None else None
-    combined = ComponentEvalResult(
-        summary=summary,
-        sims=results[0].sims,
-        output_dir=output_dir,
-        per_match=per_match if per_match is not None else results[0].per_match,
-    )
-    return combined, per_match, deltas
-
-
-def _component_deltas(summary: pl.DataFrame, names: tuple[str, str]) -> dict[str, Any]:
-    if summary.is_empty():
-        return {}
-    control_name, treatment_name = names
-    deltas: dict[str, Any] = {}
-    metrics = summary["metric"].unique().to_list()
-    for metric in metrics:
-        c = summary.filter(
-            (pl.col("model_name") == control_name) & (pl.col("metric") == metric)
-        )
-        t = summary.filter(
-            (pl.col("model_name") == treatment_name) & (pl.col("metric") == metric)
-        )
-        if c.is_empty() or t.is_empty():
-            continue
-        c_val = c["value"][0]
-        t_val = t["value"][0]
-        if not isinstance(c_val, int | float) or not isinstance(t_val, int | float):
-            continue
-        if isinstance(c_val, bool) or isinstance(t_val, bool):
-            continue
-        # Lower is better for RPS / logloss / Brier / MAE.
-        deltas[f"{metric}_delta"] = float(c_val) - float(t_val)
-    return deltas
-
-
 def _pooled_arm_metric(per_match: pl.DataFrame, arm: str, metric: str) -> float | None:
     part = per_match.filter((pl.col("arm") == arm) & (pl.col("metric") == metric))
     if part.is_empty():
@@ -2939,7 +2235,6 @@ __all__ = [
     "effective_param",
     "execute_promote_eval",
     "format_plan",
-    "gate_verdict",
     "git_is_dirty",
     "is_effectively_on",
     "is_equivalence_kind",

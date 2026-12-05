@@ -6,7 +6,6 @@ import json
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar
 from unittest.mock import patch
 
 import polars as pl
@@ -15,7 +14,6 @@ import yaml
 from pydantic import ValidationError
 
 from fplt.backtest.compare import CompareResult, CompareRun
-from fplt.backtest.component_eval import ComponentEvalResult
 from fplt.backtest.equivalence import EquivalenceDiff, LockfileDiff
 from fplt.backtest.eval_spec import (
     _RAW_DE_VIG_ARM,
@@ -45,19 +43,13 @@ from fplt.backtest.eval_spec import (
     raw_de_vig_spec,
     slot_component_names,
 )
-from fplt.backtest.inert import InertSpec
-from fplt.backtest.intervals import McsResult, PairedInterval, SpaResult
 from fplt.backtest.promote_eval import (
     PreflightResult,
-    _component_deltas,
+    _execute_promote_eval_body,
     _format_interval_lines,
     _is_production_arm,
-    _lever_is_position_specific,
     _n_sims,
     _pooled_arm_metric,
-    _prediction_deltas,
-    _run_components,
-    _spa_mcs_from_ledger,
     _verdict_paragraph,
     execute_promote_eval,
     format_plan,
@@ -66,7 +58,6 @@ from fplt.backtest.promote_eval import (
     preflight_promote_eval,
     render_recommendation,
 )
-from fplt.cli import main
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
 from tests.unit.eval_fixtures import load_fixture_eval
@@ -534,7 +525,7 @@ def test_load_and_plan_dry_run(tmp_path: Path) -> None:
 
 
 def test_components_command_names_score_slot_specs() -> None:
-    spec = load_eval_spec("example_data_odds_prior")
+    spec = load_fixture_eval("example_data_odds_prior")
     plan = plan_promote_eval(spec, dry_run=True, to_gw=2)
     components = [cmd for cmd in plan.commands if "eval-components" in cmd]
     assert len(components) == 1
@@ -640,7 +631,7 @@ def test_n_sims_lever_omits_skip_sims(tmp_path: Path) -> None:
 
 
 def test_scoreline_helpers() -> None:
-    odds = load_eval_spec("example_data_odds_prior")
+    odds = load_fixture_eval("example_data_odds_prior")
     pens = load_eval_spec("pens_order_involvement_ab")
     assert is_scoreline_lever(odds)
     assert not is_scoreline_lever(pens)
@@ -657,113 +648,6 @@ def test_scoreline_helpers() -> None:
     assert market.params["use_closing_proxy"] is False
     proxy = raw_de_vig_spec(coverage_read="closing_proxy_labelled")
     assert proxy.params["use_closing_proxy"] is True
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_scoreline_execute_writes_per_match(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _seed_odds_store(tmp_path, available_at=_KICKOFF_GW1)
-    # Finished result so scoreline metrics have a join target.
-    store = DataStore(tmp_path)
-    fixtures = store.read("fixtures").with_columns(
-        pl.lit(2).alias("team_h_score"),
-        pl.lit(1).alias("team_a_score"),
-        pl.lit(True).alias("finished"),
-    )
-    store.write("fixtures", fixtures)
-    payload = yaml.safe_load(
-        Path("configs/evals/example_data_odds_prior.yaml").read_text(encoding="utf-8")
-    )
-    payload["name"] = "odds_board"
-    payload["suites"] = {
-        "prediction": False,
-        "components": True,
-        "decisions": False,
-        "steps": 1,
-    }
-    payload["gates"]["allow_low_coverage"] = True
-    payload["window"]["to_gw"] = 1
-    _write_eval(tmp_path, "odds_board", payload)
-    spec = load_eval_spec("odds_board", directory=tmp_path)
-    out = tmp_path / "out"
-
-    per_match = pl.DataFrame(
-        {
-            "season": ["2024-25"] * 6,
-            "gw": [1] * 6,
-            "fixture_id": [10] * 6,
-            "arm": [
-                "dixon_coles_cs_v1",
-                "dixon_coles_cs_v1",
-                "dixon_coles_odds_v1",
-                "dixon_coles_odds_v1",
-                "raw_de_vig_1x2",
-                "raw_de_vig_1x2",
-            ],
-            "metric": ["rps", "logloss"] * 3,
-            "value": [0.3, 1.0, 0.29, 0.98, 0.2, 0.9],
-        }
-    )
-    summary = pl.DataFrame(
-        {
-            "component": ["score"] * 3,
-            "metric": ["rps"] * 3,
-            "model_name": [
-                "dixon_coles_cs_v1",
-                "dixon_coles_odds_v1",
-                "raw_de_vig_1x2",
-            ],
-            "slice": ["overall"] * 3,
-            "value": [0.3, 0.29, 0.2],
-            "n": [1, 1, 1],
-        }
-    )
-    fake = ComponentEvalResult(
-        summary=summary,
-        sims=pl.DataFrame(),
-        output_dir=out / "components" / "2024-25",
-        per_match=per_match,
-    )
-
-    def _fake_run(*_args: object, **kwargs: object) -> ComponentEvalResult:
-        assert kwargs.get("sims") == []
-        assert kwargs.get("write_per_match") is True
-        score_models = kwargs.get("score_models")
-        assert score_models == ["dixon_coles_cs_v1", "dixon_coles_odds_v1"]
-        extra = kwargs.get("extra_score_specs")
-        assert isinstance(extra, list)
-        assert len(extra) == 1
-        assert extra[0].name == "raw_de_vig_1x2"
-        assert extra[0].kind == "odds_1x2"
-        assert "odds_poisson" not in str(extra[0].kind)
-        return fake
-
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch("fplt.backtest.promote_eval.run_component_eval", side_effect=_fake_run),
-    ):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            tier="S1",
-            to_gw=1,
-            allow_dirty=False,
-            output_dir=out,
-        )
-    assert result.exit_code == 0
-    assert result.verdict == "inconclusive"
-    assert (out / "per_match.parquet").is_file()
-    board = pl.read_parquet(out / "per_match.parquet")
-    assert set(board["arm"].unique().to_list()) == {
-        "dixon_coles_cs_v1",
-        "dixon_coles_odds_v1",
-        "raw_de_vig_1x2",
-    }
-    assert "odds_poisson_v1" not in board["arm"].to_list()
-    assert "raw_de_vig_1x2" in result.recommendation
-    assert "not odds_poisson_v1" in result.recommendation
 
 
 def test_tier_disables_decisions(tmp_path: Path) -> None:
@@ -788,16 +672,16 @@ def test_tier_disables_decisions(tmp_path: Path) -> None:
 
 
 def test_repo_example_evals_load() -> None:
-    for name in (
+    configs = (
         "example_config_dc_v1_vs_v2",
         "example_component_minutes_v1_vs_v2",
         "example_model_lgbm_vs_rolling",
         "example_model_squad_points",
-        "example_data_odds_prior",
         "example_environment_lock_upgrade",
         "example_refactor_no_behaviour",
         "pens_order_involvement_ab",
-    ):
+    )
+    for name in configs:
         spec = load_eval_spec(name)
         plan = plan_promote_eval(spec, dry_run=True)
         assert plan.eval_name == name
@@ -809,32 +693,11 @@ def test_repo_example_evals_load() -> None:
             assert plan.suites.decisions is True
         else:
             assert spec.claim == "forecasts"
-
-
-@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
-def test_cli_promote_eval_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
-    main(
-        [
-            "promote-eval",
-            "--eval",
-            "example_model_lgbm_vs_rolling",
-            "--dry-run",
-            "--tier",
-            "S1",
-        ]
-    )
-    out = capsys.readouterr().out
-    assert "promote-eval example_model_lgbm_vs_rolling" in out
-    assert "model_fork" in out
-    assert "fplt compare" in out
-    assert "dry-run" in out
-
-
-@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
-def test_cli_promote_eval_missing_eval() -> None:
-    with pytest.raises(SystemExit) as exc:
-        main(["promote-eval", "--eval", "does_not_exist_zz"])
-    assert exc.value.code == 2
+    odds = load_fixture_eval("example_data_odds_prior")
+    plan = plan_promote_eval(odds, dry_run=True)
+    assert plan.eval_name == odds.name
+    assert plan.commands
+    assert odds.claim == "forecasts"
 
 
 def test_preflight_orientation_pens(tmp_path: Path) -> None:
@@ -1147,180 +1010,6 @@ def test_preflight_multi_lever_without_allow(tmp_path: Path) -> None:
     assert any("multi-lever" in f or "param family" in f for f in result.failures)
 
 
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_execute_coverage_drop_writes_recommendation(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=None, source="vaastav")
-    loaded = load_eval_spec("pens_order_involvement_ab")
-    # Coverage 0 is ``inert`` by default (test_inert_wiring.py); with the inert
-    # abort off, a coverage miss is the coverage drop gate.
-    spec = loaded.model_copy(
-        update={
-            "gates": loaded.gates.model_copy(update={"inert": InertSpec(enabled=False)})
-        }
-    )
-    out = tmp_path / "out"
-    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            to_gw=1,
-            output_dir=out,
-            argv=["promote-eval", "--execute", "--eval", "pens_order_involvement_ab"],
-        )
-    assert result.verdict == "drop"
-    assert result.exit_code == 1
-    rec = (out / "recommendation.md").read_text(encoding="utf-8")
-    assert "question:" in rec
-    assert "**drop**" in rec
-    assert "Coverage" in rec
-    audit = json.loads((out / "audit.json").read_text(encoding="utf-8"))
-    assert audit["git_dirty"] is False
-    assert "uv_lock_sha256" in audit
-    assert "config" in audit
-    assert result.experiment_id is not None
-    assert (out / "experiment_id.txt").read_text(encoding="utf-8").strip() == (
-        result.experiment_id
-    )
-    exp_root = tmp_path / "experiments" / f"exp={result.experiment_id}"
-    assert (exp_root / "manifest.json").is_file()
-    assert (exp_root / "results" / "verdict.json").is_file()
-    frozen = json.loads((exp_root / "manifest.json").read_text(encoding="utf-8"))
-    assert frozen["gates"] == spec.gates.model_dump(mode="json")
-    assert frozen["eval_spec_hash"]
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_execute_records_dose_and_baseline_roles(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=None, source="vaastav")
-    loaded = load_eval_spec("pens_order_involvement_ab")
-    spec = loaded.model_copy(
-        update={
-            "gates": loaded.gates.model_copy(
-                update={"inert": InertSpec(enabled=False)}
-            ),
-            "dose_arms": ["dc_layered_v1"],
-            "baselines": ["dc_layered_v2"],
-        }
-    )
-    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            to_gw=1,
-            output_dir=tmp_path / "out",
-            argv=["promote-eval", "--execute", "--eval", spec.name],
-        )
-    assert result.experiment_id is not None
-    exp_root = tmp_path / "experiments" / f"exp={result.experiment_id}"
-    frozen = json.loads((exp_root / "manifest.json").read_text(encoding="utf-8"))
-    roles = {arm["arm"]: arm["role"] for arm in frozen["arms"]}
-    assert roles["dc_layered_v1"] == "dose"
-    assert roles["dc_layered_v2"] == "baseline"
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_execute_allow_dirty_inconclusive_skips_compare_on_s0(
-    tmp_path: Path,
-) -> None:
-    _seed_pens_store(tmp_path, order=1)
-    spec = load_eval_spec("pens_order_involvement_ab")
-    out = tmp_path / "out"
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=True),
-        patch("fplt.backtest.promote_eval.compare_models") as compare,
-    ):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            tier="S0",
-            to_gw=1,
-            allow_dirty=True,
-            output_dir=out,
-        )
-    compare.assert_not_called()
-    assert result.verdict == "inconclusive"
-    assert result.exit_code == 0
-    rec = (out / "recommendation.md").read_text(encoding="utf-8")
-    assert "--allow-dirty" in rec
-    assert "inconclusive" in rec
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_execute_runs_compare_and_stays_inconclusive(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=1)
-    spec = load_eval_spec("pens_order_involvement_ab")
-    out = tmp_path / "out"
-
-    class _FakeCompare:
-        summary = pl.DataFrame(
-            {
-                "model_name": ["dc_layered_nopens_v1", "dc_layered_v4"],
-                "mode": ["walk_forward", "walk_forward"],
-                "horizon": [1, 1],
-                "mae": [1.0, 0.9],
-                "rmse": [1.5, 1.4],
-                "spearman": [0.1, 0.2],
-                "top10_precision": [0.3, 0.4],
-            }
-        )
-        detail = pl.DataFrame(
-            {
-                "model_name": ["dc_layered_nopens_v1", "dc_layered_v4"],
-                "mode": ["walk_forward", "walk_forward"],
-                "horizon": [1, 1],
-                "target_gw": [1, 1],
-                "mae": [1.0, 0.9],
-            }
-        )
-        output_dir = out / "compare"
-        runs: ClassVar[list[Any]] = []
-        season = "2025-26"
-        test_from_gw = 1
-        test_to_gw = 1
-        fit_gw = 1
-        seasons_back = 4
-        modes = ("walk_forward",)
-        time_decay = None
-        skipped_openfpl = None
-        calibration = pl.DataFrame()
-
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch(
-            "fplt.backtest.promote_eval.compare_models",
-            return_value=_FakeCompare(),
-        ) as compare,
-        patch(
-            "fplt.backtest.promote_eval.read_predictions",
-            return_value=pl.DataFrame(),
-        ),
-    ):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            to_gw=1,
-            output_dir=out,
-            argv=["promote-eval", "--execute"],
-        )
-    compare.assert_called_once()
-    assert result.verdict == "inconclusive"
-    assert result.exit_code == 0
-    rec = (out / "recommendation.md").read_text(encoding="utf-8")
-    assert "rmse_delta" in rec
-    assert "mae_delta" in rec
-    assert rec.index("rmse_delta") < rec.index("mae_delta")
-    assert "headline" in rec
-    assert "W9-style" in rec or "decision-relevant" in rec or "player pool" in rec
-    assert "**inconclusive**" in rec
-    assert "decisions: not run" in rec
-    assert (out / "audit.json").is_file()
-    assert (out / "summary.parquet").is_file()
-
-
 def test_render_recommendation_order() -> None:
     spec = load_eval_spec("pens_order_involvement_ab")
     plan = plan_promote_eval(spec, dry_run=True, to_gw=1)
@@ -1393,119 +1082,6 @@ def test_render_recommendation_order() -> None:
     assert positions == sorted(positions)
 
 
-@pytest.mark.skip(reason="promote-eval CLI removed (#463)")
-def test_cli_promote_eval_execute_coverage_drop(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _seed_pens_store(tmp_path, order=None)
-    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
-    get_settings = __import__("fplt.settings", fromlist=["get_settings"]).get_settings
-    get_settings.cache_clear()
-    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
-        with pytest.raises(SystemExit) as exc:
-            main(
-                [
-                    "promote-eval",
-                    "--eval",
-                    "pens_order_involvement_ab",
-                    "--execute",
-                    "--to-gw",
-                    "1",
-                    "--output-dir",
-                    str(tmp_path / "cli-out"),
-                ]
-            )
-    assert exc.value.code == 1
-    out = capsys.readouterr().out
-    assert "**inert**" in out  # coverage 0: the lever cannot move anything
-    get_settings.cache_clear()
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_allow_low_coverage_forces_inconclusive(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=None, source="vaastav")
-    payload = yaml.safe_load(
-        (Path("configs/evals/pens_order_involvement_ab.yaml")).read_text(
-            encoding="utf-8"
-        )
-    )
-    payload["name"] = "pens_low"
-    payload["gates"]["allow_low_coverage"] = True
-    _write_eval(tmp_path, "pens_low", payload)
-    spec = load_eval_spec("pens_low", directory=tmp_path)
-    out = tmp_path / "out"
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch("fplt.backtest.promote_eval.compare_models") as compare,
-    ):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            tier="S0",
-            to_gw=1,
-            output_dir=out,
-        )
-    compare.assert_not_called()
-    assert result.verdict == "inconclusive"
-    assert result.exit_code == 0
-    assert result.preflight.force_inconclusive
-    assert result.preflight.coverage is not None
-    assert not result.preflight.coverage.passed
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_leak_fails_preflight(tmp_path: Path) -> None:
-    _seed_pens_store(tmp_path, order=1)
-    deadline = _DEADLINE_GW1
-    feature_dir = tmp_path / "features" / "context" / "v=1" / "as_of=2025-26_gw01"
-    feature_dir.mkdir(parents=True)
-    pl.DataFrame(
-        {
-            "season": ["2025-26"],
-            "fixture_id": [1],
-            "player_key": [100],
-            "available_at": [deadline + timedelta(hours=2)],
-            "value": [1.0],
-        }
-    ).write_parquet(feature_dir / "part.parquet")
-    payload = _base_payload(
-        name="leak_demo",
-        kind="feature",
-        question="leak?",
-        change={
-            "lever": "feature_version",
-            "orientation": "opt_in",
-            "features": ["context@1"],
-            "allow_multi_lever": True,
-            "diff": ["context@1"],
-        },
-        control="rolling_mean_v1",
-        treatment="lgbm_direct_v1",
-        window={
-            "seasons": ["2025-26"],
-            "from_gw": 1,
-            "to_gw": 1,
-            "modes": ["walk_forward"],
-        },
-        suites={"prediction": True, "components": False},
-    )
-    _write_eval(tmp_path, "leak_demo", payload)
-    spec = load_eval_spec("leak_demo", directory=tmp_path)
-    out = tmp_path / "out"
-    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
-        result = execute_promote_eval(
-            spec,
-            data_dir=tmp_path,
-            dry_run=False,
-            output_dir=out,
-        )
-    assert result.verdict == "drop"
-    assert result.exit_code == 2
-    assert result.preflight.leak
-    assert "leak" in (out / "recommendation.md").read_text(encoding="utf-8").lower()
-
-
 def test_odds_join_passes_when_available_before_deadline(tmp_path: Path) -> None:
     before = datetime(2024, 8, 16, 12, tzinfo=UTC)  # before deadline 17:00
     _seed_odds_store(tmp_path, available_at=before)
@@ -1546,33 +1122,6 @@ def test_odds_join_passes_when_available_before_deadline(tmp_path: Path) -> None
     assert result.coverage is not None
     assert result.coverage.passed
     assert result.coverage.rate == 1.0
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_structural_preflight_fail_exits_2(tmp_path: Path) -> None:
-    payload = _base_payload(
-        name="missing_arm",
-        kind="model",
-        question="missing?",
-        change={
-            "lever": "model_fork",
-            "control_kind": "rolling_mean",
-            "treatment_kind": "lgbm_direct",
-            "diff": ["kind"],
-        },
-        control="rolling_mean_v1",
-        treatment="does_not_exist_model",
-        suites={"prediction": True, "components": False},
-    )
-    _write_eval(tmp_path, "missing_arm", payload)
-    spec = load_eval_spec("missing_arm", directory=tmp_path)
-    out = tmp_path / "out"
-    with patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, output_dir=out
-        )
-    assert result.exit_code == 2
-    assert not (out / "recommendation.md").exists()
 
 
 def test_closing_proxy_read_requires_flag(tmp_path: Path) -> None:
@@ -1794,7 +1343,7 @@ def test_dynamic_covariate_ratings_eval_spec_loads_from_configs() -> None:
 
 
 def test_prematch_1x2_eval_spec_loads_from_configs() -> None:
-    spec = load_eval_spec("prematch_1x2_prior_ab")
+    spec = load_fixture_eval("prematch_1x2_prior_ab")
     assert spec.control == "dc_layered_v4"
     assert spec.treatment == "dc_layered_1x2_prematch_v1"
     assert spec.change.orientation == "opt_in"
@@ -1843,7 +1392,7 @@ def test_overlay_eval_specs_register_coverage_and_window_note() -> None:
     assert injury.gates.min_coverage == 0.01
     assert "thin/S1" in injury.window.note or "thin" in injury.window.note.lower()
 
-    xi = load_eval_spec("predicted_xi_ab")
+    xi = load_fixture_eval("predicted_xi_ab")
     assert xi.gates.coverage.metric == "predicted_lineups_pit"
     assert xi.gates.min_coverage == 0.01
     assert "keep" in xi.window.note.lower()
@@ -2608,28 +2157,12 @@ def test_n_sims_and_production_arm() -> None:
     assert _is_production_arm(equiv, "treatment") is False
 
 
-def test_coverage_pass_and_lever_position_specific() -> None:
+def test_coverage_pass_epsilon() -> None:
+    """``_coverage_pass`` treats rates within 1e-12 of the floor as passing."""
     assert _coverage_pass(0.5, None) is True
     assert _coverage_pass(0.5, 0.5) is True
-    assert _coverage_pass(0.499999999999, 0.5) is True  # float epsilon
+    assert _coverage_pass(0.499999999999, 0.5) is True
     assert _coverage_pass(0.4, 0.5) is False
-
-    pens = load_eval_spec("pens_order_involvement_ab")
-    assert _lever_is_position_specific(pens) is False
-    synthetic = EvalSpec.model_validate(
-        _base_payload(
-            change={
-                "lever": "component_swap",
-                "orientation": "opt_in",
-                "slot": "other",
-                "allow_multi_lever": True,
-                "diff": [
-                    "components.other.params.use_defensive_contribution: false → true"
-                ],
-            }
-        )
-    )
-    assert _lever_is_position_specific(synthetic) is True
 
 
 def test_format_interval_lines() -> None:
@@ -3412,280 +2945,6 @@ def _fake_compare(
     )
 
 
-def test_prediction_deltas_early_exits_and_happy_path(tmp_path: Path) -> None:
-    """_prediction_deltas covers empty / missing-id / ledger / SPA paths."""
-    assert (
-        _prediction_deltas(
-            _fake_compare(summary=pl.DataFrame()),
-            "c",
-            "t",
-            data_dir=tmp_path,
-        )
-        == {}
-    )
-    assert (
-        _prediction_deltas(
-            _fake_compare(summary=pl.DataFrame({"mae": [1.0]})),
-            "c",
-            "t",
-            data_dir=tmp_path,
-        )
-        == {}
-    )
-
-    summary = pl.DataFrame(
-        {
-            "model_name": ["c", "t", "c", "t"],
-            "mode": ["fixed", "fixed", "walk_forward", "walk_forward"],
-            "horizon": [2, 2, 1, 1],
-            "rmse": [2.0, 1.5, 1.2, 1.0],
-            "mae": [1.5, 1.1, 0.9, 0.8],
-            "spearman": [0.1, 0.2, 0.3, 0.4],
-            "top10_precision": [0.2, 0.3, 0.4, 0.5],
-            "brier_goal": [0.2, 0.1, 0.15, 0.1],
-        }
-    )
-    missing_ids = _prediction_deltas(
-        _fake_compare(summary=summary),
-        "c",
-        "t",
-        data_dir=tmp_path,
-    )
-    assert missing_ids["rmse"] == pytest.approx(0.2)
-    assert missing_ids["spearman"] == pytest.approx(0.1)
-    assert missing_ids["per_gw_wins"] == {"control": 0, "treatment": 0, "ties": 0}
-
-    control_spec = ModelSpec(name="c", kind="dc_layered", params={"tag": "c"})
-    treatment_spec = ModelSpec(name="t", kind="dc_layered", params={"tag": "t"})
-    dose_spec = ModelSpec(name="d", kind="dc_layered", params={"tag": "d"})
-    cid, tid, did = (
-        control_spec.model_id,
-        treatment_spec.model_id,
-        dose_spec.model_id,
-    )
-    runs = (
-        CompareRun(model_name="c", mode="walk_forward", spec=control_spec),
-        CompareRun(model_name="t", mode="walk_forward", spec=treatment_spec),
-        CompareRun(model_name="d", mode="walk_forward", spec=dose_spec),
-    )
-    compare = _fake_compare(summary=summary, runs=runs)
-
-    with patch(
-        "fplt.backtest.promote_eval.read_predictions",
-        side_effect=OSError("no ledger"),
-    ):
-        err = _prediction_deltas(compare, "c", "t", data_dir=tmp_path)
-    assert err["per_gw_wins"]["ties"] == 0
-
-    empty_ledger = pl.DataFrame(
-        {
-            "model_id": pl.Series([], dtype=pl.Utf8),
-            "actual_pts": pl.Series([], dtype=pl.Float64),
-        }
-    )
-    with patch(
-        "fplt.backtest.promote_eval.read_predictions",
-        return_value=empty_ledger,
-    ):
-        empty = _prediction_deltas(compare, "c", "t", data_dir=tmp_path)
-    assert empty["per_gw_wins"] == {"control": 0, "treatment": 0, "ties": 0}
-
-    scored = pl.DataFrame(
-        {
-            "model_id": [cid, tid, did] * 2,
-            "actual_pts": [5.0, 6.0, 4.0, 7.0, 5.0, 6.0],
-            "xpts": [4.0, 5.0, 3.0, 6.0, 5.5, 5.0],
-            "target_season": ["2024-25"] * 6,
-            "target_gw": [1, 1, 1, 2, 2, 2],
-            "horizon": [1] * 6,
-            "position": ["MID"] * 6,
-        }
-    )
-    interval = PairedInterval(
-        metric="rmse",
-        n_gw=2,
-        mean=0.1,
-        hac_se=0.01,
-        hac_pvalue=0.2,
-        hac_ci_low=-0.1,
-        hac_ci_high=0.3,
-        bootstrap_ci_low=-0.05,
-        bootstrap_ci_high=0.25,
-        bootstrap_reps=100,
-        bootstrap_seed=0,
-    )
-    spa = SpaResult(
-        pvalue_consistent=0.1,
-        pvalue_lower=0.05,
-        pvalue_upper=0.2,
-        n_gw=2,
-        n_models=3,
-    )
-    mcs = McsResult(included=("t", "d"), excluded=("c",), size=0.9, n_gw=2)
-
-    def _losses(ledger: pl.DataFrame, *, model_id: str, metric: str) -> pl.DataFrame:
-        del ledger, metric
-        base = {cid: 1.0, tid: 0.8, did: 0.9}
-        return pl.DataFrame(
-            {
-                "target_season": ["2024-25", "2024-25"],
-                "target_gw": [1, 2],
-                "loss": [base[model_id], base[model_id] + 0.1],
-            }
-        )
-
-    with (
-        patch(
-            "fplt.backtest.promote_eval.read_predictions",
-            return_value=scored,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.filter_decision_pool",
-            side_effect=RuntimeError("pool boom"),
-        ),
-        patch(
-            "fplt.backtest.promote_eval.intervals_for_pair",
-            return_value=[interval],
-        ),
-        patch(
-            "fplt.backtest.promote_eval.equivalence_drop_from_intervals",
-            return_value=False,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.per_gw_losses",
-            side_effect=_losses,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.multi_arm_selection",
-            return_value=(spa, mcs),
-        ),
-    ):
-        happy = _prediction_deltas(
-            compare, "c", "t", data_dir=tmp_path, position_specific=True
-        )
-    assert "intervals" in happy
-    assert happy["spa"]["pvalue_consistent"] == 0.1
-    assert happy["mcs"]["included"] == ["t", "d"]
-    assert happy["per_gw_wins"]["treatment"] >= 0
-    assert "per_gw_wins_mae" in happy
-
-    with (
-        patch(
-            "fplt.backtest.promote_eval.read_predictions",
-            return_value=scored,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.filter_decision_pool",
-            return_value=scored.clear(),
-        ),
-    ):
-        cleared = _prediction_deltas(compare, "c", "t", data_dir=tmp_path)
-    assert cleared["per_gw_wins"] == {"control": 0, "treatment": 0, "ties": 0}
-
-    only_c = summary.filter(pl.col("model_name") == "c")
-    assert (
-        _prediction_deltas(
-            _fake_compare(summary=only_c, runs=runs),
-            "c",
-            "t",
-            data_dir=tmp_path,
-        )
-        == {}
-    )
-
-
-def test_prediction_deltas_haul_gap_regret_and_haul_intervals(
-    tmp_path: Path,
-) -> None:
-    """A3a: top-decile haul gap, captain regret and opt-in haul intervals."""
-    control_spec = ModelSpec(name="c", kind="dc_layered", params={"tag": "c"})
-    treatment_spec = ModelSpec(name="t", kind="dc_layered", params={"tag": "t"})
-    cid, tid = control_spec.model_id, treatment_spec.model_id
-    runs = (
-        CompareRun(model_name="c", mode="walk_forward", spec=control_spec),
-        CompareRun(model_name="t", mode="walk_forward", spec=treatment_spec),
-    )
-    summary = pl.DataFrame(
-        {
-            "model_name": ["c", "t"],
-            "mode": ["walk_forward", "walk_forward"],
-            "horizon": [1, 1],
-            "rmse": [1.2, 1.1],
-            "brier_haul": [0.05, 0.04],
-            "log_haul": [0.2, 0.18],
-        }
-    )
-    calibration = pl.DataFrame(
-        {
-            "model_id": [cid, tid],
-            "horizon": [1, 1],
-            "target_season": ["2024-25", "2024-25"],
-            "event": ["haul", "haul"],
-            "slice_kind": ["xpts_decile", "xpts_decile"],
-            "slice_value": ["10", "10"],
-            "n": [100, 100],
-            "mean_p": [0.05, 0.08],
-            "mean_y": [0.09, 0.09],
-            "brier": [0.0, 0.0],
-        }
-    )
-    compare = CompareResult(
-        season="2024-25",
-        test_from_gw=1,
-        test_to_gw=2,
-        fit_gw=1,
-        seasons_back=4,
-        modes=("walk_forward",),
-        runs=runs,
-        summary=summary,
-        detail=pl.DataFrame(),
-        output_dir=tmp_path,
-        calibration=calibration,
-    )
-    rows = []
-    for model_id, picks in ((cid, (2, 14)), (tid, (12, 14))):
-        for gw, chosen_pts in zip((1, 2), picks, strict=True):
-            for key, xpts, pts in ((1, 6.0, chosen_pts), (2, 3.0, 12)):
-                rows.append(
-                    {
-                        "model_id": model_id,
-                        "actual_pts": float(pts),
-                        "xpts": xpts,
-                        "p_haul": 0.1,
-                        "target_season": "2024-25",
-                        "target_gw": gw,
-                        "horizon": 1,
-                        "position": "MID",
-                        "player_key": key,
-                    }
-                )
-    scored = pl.DataFrame(rows)
-    with (
-        patch("fplt.backtest.promote_eval.read_predictions", return_value=scored),
-        patch(
-            "fplt.backtest.promote_eval.filter_decision_pool",
-            side_effect=lambda frame, store: frame,
-        ),
-    ):
-        deltas = _prediction_deltas(
-            compare,
-            "c",
-            "t",
-            data_dir=tmp_path,
-            haul_metrics=("brier_haul", "captain_regret"),
-        )
-    assert deltas["brier_haul"] == pytest.approx(0.01)
-    assert deltas["log_haul"] == pytest.approx(0.02)
-    # |0.05 - 0.09| - |0.08 - 0.09| = 0.03 (treatment better > 0).
-    assert deltas["haul_top_decile_gap"] == pytest.approx(0.03)
-    # Control regret GW1 = 12 - 2 = 10, GW2 = 0; treatment 0, 0 → mean 5.
-    assert deltas["captain_regret"] == pytest.approx(5.0)
-    metrics = [item["metric"] for item in deltas["intervals"]]
-    assert metrics == ["rmse", "mae", "spearman", "brier_haul", "captain_regret"]
-    text = "\n".join(_format_interval_lines(deltas))
-    assert "captain_regret:" in text
-
-
 def test_haul_interval_metrics_follow_keep_if() -> None:
     plain = EvalSpec.model_validate(_base_payload())
     assert haul_interval_metrics(plain) == ()
@@ -3693,377 +2952,10 @@ def test_haul_interval_metrics_follow_keep_if() -> None:
     assert haul_interval_metrics(spec) == ("brier_haul", "log_haul", "captain_regret")
 
 
-def test_spa_mcs_from_ledger_branches() -> None:
-    """_spa_mcs_from_ledger returns None on thin compares and payloads on success."""
-    control = ModelSpec(name="c", kind="dc_layered", params={"tag": "c"})
-    treatment = ModelSpec(name="t", kind="dc_layered", params={"tag": "d"})
-    dose = ModelSpec(name="d", kind="dc_layered", params={"tag": "d2"})
-    cid, tid, did = control.model_id, treatment.model_id, dose.model_id
-    two = _fake_compare(
-        summary=pl.DataFrame(),
-        runs=(
-            CompareRun(model_name="c", mode="walk_forward", spec=control),
-            CompareRun(model_name="t", mode="walk_forward", spec=treatment),
-        ),
-    )
-    scored = pl.DataFrame({"model_id": [cid], "xpts": [1.0]})
-    assert (
-        _spa_mcs_from_ledger(
-            scored,
-            compare=two,
-            control="c",
-            id_by_name={"c": cid, "t": tid},
-        )
-        is None
-    )
-
-    three = _fake_compare(
-        summary=pl.DataFrame(),
-        runs=(
-            CompareRun(model_name="c", mode="walk_forward", spec=control),
-            CompareRun(model_name="t", mode="walk_forward", spec=treatment),
-            CompareRun(model_name="d", mode="walk_forward", spec=dose),
-        ),
-    )
-    assert (
-        _spa_mcs_from_ledger(
-            scored,
-            compare=three,
-            control="missing",
-            id_by_name={"c": cid, "t": tid, "d": did},
-        )
-        is None
-    )
-    with patch(
-        "fplt.backtest.promote_eval.per_gw_losses",
-        return_value=pl.DataFrame(
-            {
-                "target_season": ["2024-25"],
-                "target_gw": [1],
-                "loss": [1.0],
-            }
-        ),
-    ):
-        assert (
-            _spa_mcs_from_ledger(
-                scored,
-                compare=three,
-                control="c",
-                id_by_name={"c": cid, "t": tid},
-            )
-            is None
-        )
-
-    empty_loss = pl.DataFrame(
-        schema={
-            "target_season": pl.Utf8(),
-            "target_gw": pl.Int64(),
-            "loss": pl.Float64(),
-        }
-    )
-    with patch(
-        "fplt.backtest.promote_eval.per_gw_losses",
-        return_value=empty_loss,
-    ):
-        assert (
-            _spa_mcs_from_ledger(
-                scored,
-                compare=three,
-                control="c",
-                id_by_name={"c": cid, "t": tid, "d": did},
-            )
-            is None
-        )
-
-    losses = pl.DataFrame(
-        {
-            "target_season": ["2024-25", "2024-25"],
-            "target_gw": [1, 2],
-            "loss": [1.0, 1.1],
-        }
-    )
-    with (
-        patch(
-            "fplt.backtest.promote_eval.per_gw_losses",
-            return_value=losses,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.multi_arm_selection",
-            return_value=None,
-        ),
-    ):
-        assert (
-            _spa_mcs_from_ledger(
-                scored,
-                compare=three,
-                control="c",
-                id_by_name={"c": cid, "t": tid, "d": did},
-            )
-            is None
-        )
-
-    spa = SpaResult(0.2, 0.1, 0.3, 2, 3)
-    mcs = McsResult(("c", "t"), ("d",), 0.75, 2)
-    with (
-        patch(
-            "fplt.backtest.promote_eval.per_gw_losses",
-            return_value=losses,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.multi_arm_selection",
-            return_value=(spa, mcs),
-        ),
-    ):
-        payload = _spa_mcs_from_ledger(
-            scored,
-            compare=three,
-            control="c",
-            id_by_name={"c": cid, "t": tid, "d": did},
-        )
-    assert payload is not None
-    assert payload["spa"]["n_models"] == 3
-    assert payload["mcs"]["excluded"] == ["d"]
-
-
-def test_run_components_error_and_slot_paths(tmp_path: Path) -> None:
-    """_run_components skips unresolved arms and runs mocked slot evals."""
-    spec = EvalSpec.model_validate(_base_payload())
-    plan = PromoteEvalPlan(
-        eval_name=spec.name,
-        kind=spec.kind,
-        lever=spec.change.lever,
-        control=spec.control,
-        treatment=spec.treatment,
-        arms=[],
-        seasons=["2024-25"],
-        from_gw=1,
-        to_gw=1,
-        seasons_back=4,
-        modes=["walk_forward"],
-        suites=spec.suites,
-        commands=[],
-        diff=list(spec.change.diff),
-        notes="",
-        dry_run=True,
-    )
-    bare = PreflightResult(ok=True, git_sha="x")
-    with patch(
-        "fplt.backtest.promote_eval.load_model_specs",
-        return_value={},
-    ):
-        assert _run_components(
-            spec,
-            plan,
-            bare,
-            data_dir=tmp_path,
-            output_dir=tmp_path / "c",
-            models_dir=None,
-        ) == (None, None, None)
-
-    control = ModelSpec(name="c", kind="dc_layered")
-    treatment = ModelSpec(name="t", kind="dc_layered")
-    pf = PreflightResult(
-        ok=True,
-        git_sha="x",
-        control_spec=control,
-        treatment_spec=treatment,
-    )
-    with patch(
-        "fplt.backtest.promote_eval.slot_component_names",
-        return_value=None,
-    ):
-        assert _run_components(
-            spec,
-            plan,
-            pf,
-            data_dir=tmp_path,
-            output_dir=tmp_path / "c",
-            models_dir=None,
-        ) == (None, None, None)
-
-    minutes_control = ModelSpec(
-        name="c",
-        kind="dc_layered",
-        components={"minutes": ModelSpec(name="mins_c", kind="empirical_minutes_v2")},
-    )
-    minutes_treatment = ModelSpec(
-        name="t",
-        kind="dc_layered",
-        components={"minutes": ModelSpec(name="mins_t", kind="lgbm_minutes")},
-    )
-    pf_m = PreflightResult(
-        ok=True,
-        git_sha="x",
-        control_spec=minutes_control,
-        treatment_spec=minutes_treatment,
-    )
-    fake_result = ComponentEvalResult(
-        summary=pl.DataFrame(
-            {
-                "model_name": ["mins_c", "mins_t"],
-                "metric": ["mae", "mae"],
-                "value": [1.0, 0.8],
-            }
-        ),
-        sims=pl.DataFrame(),
-        output_dir=tmp_path / "comp",
-        per_match=pl.DataFrame({"arm": ["mins_c"], "metric": ["mae"], "value": [1.0]}),
-    )
-    with patch(
-        "fplt.backtest.promote_eval.run_component_eval",
-        return_value=fake_result,
-    ) as runner:
-        combined, per_match, deltas = _run_components(
-            spec,
-            plan,
-            pf_m,
-            data_dir=tmp_path,
-            output_dir=tmp_path / "out",
-            models_dir=None,
-        )
-    runner.assert_called()
-    assert combined is not None
-    assert per_match is not None
-    assert deltas == {"mae_delta": pytest.approx(0.2)}
-
-    score_spec = load_eval_spec("example_data_odds_prior")
-    score_plan = plan_promote_eval(score_spec, dry_run=True, to_gw=1)
-    pf_score = PreflightResult(
-        ok=True,
-        git_sha="x",
-        control_spec=ModelSpec(name="c", kind="dc_layered"),
-        treatment_spec=ModelSpec(name="t", kind="dc_layered"),
-    )
-    with (
-        patch(
-            "fplt.backtest.promote_eval.slot_component_names",
-            return_value=None,
-        ),
-        patch(
-            "fplt.backtest.promote_eval.run_component_eval",
-            return_value=ComponentEvalResult(
-                summary=pl.DataFrame(
-                    {
-                        "model_name": ["raw"],
-                        "metric": ["rps"],
-                        "value": [0.2],
-                    }
-                ),
-                sims=pl.DataFrame(),
-                output_dir=tmp_path / "s",
-            ),
-        ) as score_runner,
-    ):
-        combined_s, _, deltas_s = _run_components(
-            score_spec,
-            score_plan,
-            pf_score,
-            data_dir=tmp_path,
-            output_dir=tmp_path / "score",
-            models_dir=None,
-        )
-    assert combined_s is not None
-    assert deltas_s is None
-    kwargs = score_runner.call_args.kwargs
-    assert kwargs["extra_score_specs"] is not None
-    assert kwargs["write_per_match"] is True
-
-    inv_spec = EvalSpec.model_validate(
-        _base_payload(
-            change={
-                "lever": "component_swap",
-                "orientation": "opt_in",
-                "slot": "involvement",
-                "allow_multi_lever": True,
-                "diff": ["components.involvement.kind: a → b"],
-            }
-        )
-    )
-    inv_plan = PromoteEvalPlan(
-        eval_name=inv_spec.name,
-        kind=inv_spec.kind,
-        lever=inv_spec.change.lever,
-        control="c",
-        treatment="t",
-        arms=[],
-        seasons=["2024-25"],
-        from_gw=1,
-        to_gw=1,
-        seasons_back=4,
-        modes=["walk_forward"],
-        suites=inv_spec.suites,
-        commands=[],
-        diff=list(inv_spec.change.diff),
-        notes="",
-        dry_run=True,
-    )
-    pf_inv = PreflightResult(
-        ok=True,
-        git_sha="x",
-        control_spec=ModelSpec(
-            name="c",
-            kind="dc_layered",
-            components={"involvement": ModelSpec(name="inv_c", kind="involvement_xg")},
-        ),
-        treatment_spec=ModelSpec(
-            name="t",
-            kind="dc_layered",
-            components={"involvement": ModelSpec(name="inv_t", kind="involvement_xg")},
-        ),
-    )
-    with patch(
-        "fplt.backtest.promote_eval.run_component_eval",
-        return_value=ComponentEvalResult(
-            summary=pl.DataFrame(),
-            sims=pl.DataFrame(),
-            output_dir=tmp_path / "i",
-        ),
-    ) as inv_runner:
-        _run_components(
-            inv_spec,
-            inv_plan,
-            pf_inv,
-            data_dir=tmp_path,
-            output_dir=tmp_path / "inv",
-            models_dir=None,
-        )
-    assert inv_runner.call_args.kwargs["involvement_model"] == ["inv_c", "inv_t"]
-
-
-def test_component_deltas_and_pooled_arm_metric() -> None:
-    """_component_deltas / _pooled_arm_metric edge cases."""
-    assert _component_deltas(pl.DataFrame(), ("a", "b")) == {}
-    summary = pl.DataFrame(
-        {
-            "model_name": ["a", "b", "a", "b", "a"],
-            "metric": ["rps", "rps", "mae", "mae", "flag"],
-            "value": [0.4, 0.3, 1.0, None, True],
-        }
-    )
-    deltas = _component_deltas(summary, ("a", "b"))
-    assert deltas["rps_delta"] == pytest.approx(0.1)
-    assert "mae_delta" not in deltas
-    assert "flag_delta" not in deltas
-
-    empty = pl.DataFrame(
-        {"arm": pl.Series([], dtype=pl.Utf8), "metric": [], "value": []}
-    )
-    assert _pooled_arm_metric(empty, "x", "rps") is None
-    frame = pl.DataFrame(
-        {
-            "arm": ["raw_de_vig_1x2", "raw_de_vig_1x2", "other"],
-            "metric": ["rps", "rps", "rps"],
-            "value": [0.2, 0.4, 0.9],
-        }
-    )
-    assert _pooled_arm_metric(frame, "raw_de_vig_1x2", "rps") == pytest.approx(0.3)
-    assert _pooled_arm_metric(frame, "missing", "rps") is None
-
-
 def test_render_recommendation_scoreline_and_calibration() -> None:
     """Scoreline + calibration + window_note branches of render_recommendation."""
 
-    spec = load_eval_spec("example_data_odds_prior")
+    spec = load_fixture_eval("example_data_odds_prior")
     plan = plan_promote_eval(spec, dry_run=True, to_gw=1)
     plan = PromoteEvalPlan(
         eval_name=plan.eval_name,
@@ -4154,8 +3046,58 @@ def test_render_recommendation_scoreline_and_calibration() -> None:
     assert "brier_goal_delta" in text
 
 
+def test_pooled_arm_metric_averages_matching_rows() -> None:
+    """``_pooled_arm_metric`` averages one arm/metric and ignores others."""
+    empty = pl.DataFrame(
+        {"arm": pl.Series([], dtype=pl.Utf8), "metric": [], "value": []}
+    )
+    assert _pooled_arm_metric(empty, "x", "rps") is None
+    frame = pl.DataFrame(
+        {
+            "arm": ["raw_de_vig_1x2", "raw_de_vig_1x2", "other"],
+            "metric": ["rps", "rps", "rps"],
+            "value": [0.2, 0.4, 0.9],
+        }
+    )
+    assert _pooled_arm_metric(frame, "raw_de_vig_1x2", "rps") == pytest.approx(0.3)
+    assert _pooled_arm_metric(frame, "missing", "rps") is None
+
+
 def test_execute_ab_runner_retired(tmp_path: Path) -> None:
     """A/B execute is retired; use fplt exp run (#463)."""
     spec = load_eval_spec("example_config_dc_v1_vs_v2")
     with pytest.raises(RuntimeError, match="retired"):
         execute_promote_eval(spec, data_dir=tmp_path, dry_run=False)
+
+
+def test_execute_body_rejects_non_equivalence_after_preflight(
+    tmp_path: Path,
+) -> None:
+    """Defensive body guard: A/B kinds raise even if preflight was clean."""
+    from fplt.models.spec import load_model_specs
+
+    spec = load_eval_spec("example_config_dc_v1_vs_v2")
+    plan = plan_promote_eval(spec, dry_run=False, to_gw=1)
+    specs = load_model_specs()
+    out = tmp_path / "out"
+    out.mkdir()
+    clean = PreflightResult(
+        ok=True,
+        control_spec=specs[spec.control],
+        treatment_spec=specs[spec.treatment],
+    )
+    with patch(
+        "fplt.backtest.promote_eval.preflight_promote_eval",
+        return_value=clean,
+    ):
+        with pytest.raises(RuntimeError, match="retired"):
+            _execute_promote_eval_body(
+                spec,
+                plan,
+                data_dir=tmp_path,
+                output_dir=out,
+                tier=None,
+                allow_dirty=False,
+                models_dir=None,
+                argv=None,
+            )

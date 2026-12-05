@@ -14,7 +14,6 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from fplt.backtest.compare import CompareResult, CompareRun
 from fplt.backtest.eval_gate import (
     GATE_METRICS,
     EvalGateSpec,
@@ -29,18 +28,14 @@ from fplt.backtest.metrics import overall_summary
 from fplt.backtest.power import detectable_effect
 from fplt.backtest.promote_eval import (
     EvalSpec,
-    PreflightResult,
     _gate_paragraph,
     _gate_power_warning,
     _guardrail_power_warnings,
-    _prediction_deltas,
     _window_power,
     execute_promote_eval,
-    gate_verdict,
     load_eval_spec,
     plan_promote_eval,
 )
-from fplt.models.spec import ModelSpec
 from tests.unit.eval_fixtures import load_fixture_eval
 
 # --- per-GW event losses ----------------------------------------------------
@@ -324,18 +319,6 @@ def _gated_spec(**gate: Any) -> EvalSpec:
     return EvalSpec.model_validate(_spec_payload(gate={"metric": "rmse", **gate}))
 
 
-def test_gate_verdict_rules() -> None:
-    spec = _gated_spec()
-    applied = {"gate": {"verdict": "keep", "reason": "r", "n_gw": 30}}
-    assert gate_verdict(spec, PreflightResult(ok=True), applied) == "keep"
-    forced = PreflightResult(ok=True, force_inconclusive=True)
-    assert gate_verdict(spec, forced, applied) == "inconclusive"
-    assert gate_verdict(spec, PreflightResult(ok=True), {}) == "inconclusive"
-    assert gate_verdict(spec, PreflightResult(ok=True), None) == "inconclusive"
-    ungated = load_fixture_eval("penalty_bonus_0_ab")
-    assert gate_verdict(ungated, PreflightResult(ok=True), applied) == "inconclusive"
-
-
 def test_gate_paragraph_text() -> None:
     gate = EvalGateSpec(
         metric="log_goal",
@@ -348,103 +331,6 @@ def test_gate_paragraph_text() -> None:
     assert "Auto-verdict **drop** on 38 paired GWs: too small" in text
     assert "could not be applied" in _gate_paragraph(gate, "inconclusive", None)
 
-
-def _compare(cid: str, tid: str) -> CompareResult:
-    summary = pl.DataFrame(
-        {
-            "model_name": ["c", "t"],
-            "mode": ["walk_forward", "walk_forward"],
-            "horizon": [1, 1],
-            "rmse": [1.2, 1.0],
-        }
-    )
-    del cid, tid
-    return CompareResult(
-        season="2024-25",
-        test_from_gw=1,
-        test_to_gw=12,
-        fit_gw=1,
-        seasons_back=4,
-        modes=("walk_forward",),
-        runs=(
-            CompareRun(model_name="c", mode="walk_forward", spec=_CTRL),
-            CompareRun(model_name="t", mode="walk_forward", spec=_TRT),
-        ),
-        summary=summary,
-        detail=pl.DataFrame(),
-        output_dir=Path("/tmp/compare-out"),
-    )
-
-
-_CTRL = ModelSpec(name="c", kind="dc_layered", params={"tag": "c"})
-_TRT = ModelSpec(name="t", kind="dc_layered", params={"tag": "t"})
-
-
-def test_prediction_deltas_applies_the_gate(tmp_path: Path) -> None:
-    control = _ledger(_CTRL.model_id, gws=12, seed=3)
-    treatment = control.with_columns(
-        pl.lit(_TRT.model_id).alias("model_id"),
-        (pl.col("xpts") * 0.5 + pl.col("actual_pts").cast(pl.Float64) * 0.5).alias(
-            "xpts"
-        ),
-    )
-    gate = EvalGateSpec(metric="rmse", min_effect=0.0)
-    with (
-        patch(
-            "fplt.backtest.promote_eval.read_predictions",
-            return_value=pl.concat([control, treatment]),
-        ),
-        patch(
-            "fplt.backtest.promote_eval.filter_decision_pool",
-            side_effect=lambda frame, store: frame,
-        ),
-    ):
-        deltas = _prediction_deltas(
-            _compare(_CTRL.model_id, _TRT.model_id),
-            "c",
-            "t",
-            data_dir=tmp_path,
-            gate=gate,
-        )
-    assert deltas["gate"]["verdict"] == "keep"
-    assert deltas["gate"]["n_gw"] == 12
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_execute_uses_the_gate_verdict_and_exit_code(tmp_path: Path) -> None:
-    from tests.unit.test_inert_wiring import _FakeCompare
-    from tests.unit.test_promote_eval import _seed_pens_store
-
-    _seed_pens_store(tmp_path, order=1)
-    base = load_eval_spec("pens_order_involvement_ab")
-    spec = EvalSpec.model_validate(
-        {**base.model_dump(mode="json"), "gate": {"metric": "rmse", "min_gws": 2}}
-    )
-    drop = {"gate": {"verdict": "drop", "reason": "guardrail(s) ['mae']", "n_gw": 9}}
-    out = tmp_path / "out"
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch(
-            "fplt.backtest.promote_eval._run_components",
-            return_value=(None, None, None),
-        ),
-        patch("fplt.backtest.promote_eval.compare_models", return_value=_FakeCompare()),
-        patch("fplt.backtest.promote_eval._inert_full_window", return_value=None),
-        patch("fplt.backtest.promote_eval._prediction_deltas", return_value=drop),
-        patch("fplt.backtest.promote_eval._folds_from_compare", return_value=[]),
-    ):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=out
-        )
-    assert result.verdict == "drop"
-    assert result.exit_code == 1
-    assert "Auto-verdict **drop** on 9 paired GWs" in result.recommendation
-    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert summary["verdict"] == "drop"
-    assert summary["deltas"]["gate"]["verdict"] == "drop"
-
-
-# --- power estimate in the gate's units -------------------------------------
 
 _POWER = detectable_effect([0.01, -0.02, 0.03, 0.0], n_gw=38, metric="log_goal")
 
@@ -552,38 +438,3 @@ def test_dry_run_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
     assert "structural preflight warnings:" in result.recommendation
     assert "most likely end inconclusive" in result.recommendation
     assert any("gate min_effect" in w for w in result.preflight.warnings)
-
-
-@pytest.mark.skip(reason="promote-eval A/B runner retired (#463)")
-def test_preflight_warns_when_min_effect_is_undetectable(tmp_path: Path) -> None:
-    from fplt.backtest.inert import InertSpec
-    from tests.unit.test_promote_eval import _seed_pens_store
-
-    _seed_pens_store(tmp_path, order=None, source="vaastav")
-    loaded = load_eval_spec("pens_order_involvement_ab")
-    spec = loaded.model_copy(
-        update={
-            "gates": loaded.gates.model_copy(
-                update={"inert": InertSpec(enabled=False)}
-            ),
-            "gate": EvalGateSpec(
-                metric="log_goal",
-                min_effect=_POWER.detectable_effect / 10,
-                guardrails=[
-                    GateGuardrail(
-                        metric="log_60", max_worsening=_POWER.detectable_effect / 10
-                    )
-                ],
-            ),
-        }
-    )
-    with (
-        patch("fplt.backtest.promote_eval.git_is_dirty", return_value=False),
-        patch("fplt.backtest.promote_eval.window_power_estimate", return_value=_POWER),
-    ):
-        result = execute_promote_eval(
-            spec, data_dir=tmp_path, dry_run=False, to_gw=1, output_dir=tmp_path / "o"
-        )
-    assert result.preflight.power == _POWER
-    assert any("gate min_effect" in w for w in result.preflight.warnings)
-    assert any("most likely stay unresolved" in w for w in result.preflight.warnings)

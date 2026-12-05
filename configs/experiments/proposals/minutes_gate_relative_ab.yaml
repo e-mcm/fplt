@@ -1,0 +1,92 @@
+# Migrated from configs/evals (#463 PR3). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: minutes_gate_relative_ab
+hypothesis: Does making production's calibrated FPL play gate relative to the unflagged
+  play rate (and ignoring stale this-round chance 0 on available players) improve
+  player-fixture RMSE without worsening played / 60+ log-loss or 60+ Brier?
+gap_ids:
+- migrated.eval.minutes_gate_relative_ab
+base: dc_layered_lgbm_minutes_v2
+intervention:
+  patch:
+    model.components.minutes:
+      name: lgbm_minutes_v3
+      kind: lgbm_minutes
+      params:
+        num_boost_round: 100
+        learning_rate: 0.05
+        num_leaves: 63
+        min_child_samples: 20
+        feature_fraction: 0.8
+        bagging_fraction: 0.8
+        bagging_freq: 5
+        min_history: 1
+        apply_availability_gate: true
+      components:
+        base:
+          name: empirical_minutes_v2
+          kind: empirical_minutes_v2
+          params:
+            windows:
+            - 3
+            - 5
+            - 10
+            shrinkage: 5
+            doubtful_chance: 0.5
+            soft_squad: true
+            target_starters: 11.0
+            soft_squad_strength: 0.5
+            logistic_blend: 0.5
+            l2: 1.0
+            return_ramp_games: 2.0
+            availability_recovery_games: 3.0
+            calibrate_chance_flags: true
+            chance_cal_min_count: 20
+            play_gate_mode: relative
+            drop_stale_this_round: true
+          components: {}
+          features: []
+          train_window:
+            seasons_back: 4
+            time_decay: null
+          refit: every_gw
+          refit_every: 1
+          seed: 0
+      features:
+      - context@1
+      - rolling_form@2
+      - opponent_strength@1
+      train_window:
+        seasons_back: 4
+        time_decay: null
+      refit: every_gw
+      refit_every: 1
+      seed: 0
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: confirm
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2022-23..2023-24
+  confirm: 2024-25:1-38
+rerun_reason: Migrated from EvalSpec minutes_gate_relative_ab (#463).

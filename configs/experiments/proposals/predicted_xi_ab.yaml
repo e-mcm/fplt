@@ -1,0 +1,68 @@
+# Migrated from configs/evals (#463 PR3). Mechanical EvalSpec → ProposalSpec.
+# Source EvalSpec: predicted_xi_ab
+hypothesis: Does near-deadline predicted_xi improve player RMSE / minutes Brier versus
+  production dc_layered_v4?
+gap_ids:
+- migrated.eval.predicted_xi_ab
+base: dc_layered_v4
+intervention:
+  patch:
+    model.components.minutes:
+      name: empirical_minutes_v2
+      kind: empirical_minutes_v2
+      params:
+        windows:
+        - 3
+        - 5
+        - 10
+        shrinkage: 5
+        doubtful_chance: 0.5
+        soft_squad: true
+        target_starters: 11.0
+        soft_squad_strength: 0.5
+        logistic_blend: 0.5
+        l2: 1.0
+        return_ramp_games: 2.0
+        availability_recovery_games: 3.0
+        calibrate_chance_flags: true
+        chance_cal_min_count: 20
+        predicted_xi: true
+        predicted_xi_window_hours: 72.0
+        predicted_xi_strength: 0.75
+      components: {}
+      features: []
+      train_window:
+        seasons_back: 4
+        time_decay: null
+      refit: every_gw
+      refit_every: 1
+      seed: 0
+measures:
+- stage: component:minutes
+  metrics:
+  - brier_played
+  - brier_60
+- stage: prediction
+  metrics:
+  - rmse
+  - mae
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+gates:
+  type: superiority
+  primary:
+    stage: prediction
+    metric: rmse
+    window: holdout
+  gates:
+  - stage: component:minutes
+    metric: brier_played
+    rule: diff <= 0
+    short_circuit: true
+    window: primary
+  alpha: 0.05
+est_cost_minutes: 45
+windows:
+  primary: 2026-27:1-10
+rerun_reason: Migrated from EvalSpec predicted_xi_ab (#463).

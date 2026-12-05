@@ -11,7 +11,6 @@ import httpx
 import polars as pl
 import pytest
 
-from fplt.backtest.compare import CompareRun
 from fplt.backtest.eval_spec import (
     EvalSpec,
     PromoteEvalPlan,
@@ -21,7 +20,6 @@ from fplt.backtest.eval_spec import (
 from fplt.backtest.promote_eval import (
     PreflightResult,
     _actuals_for_equivalence,
-    _folds_from_compare,
     _write_audit,
 )
 from fplt.data.fpl_client import FPLAPIError, FPLClient
@@ -30,7 +28,7 @@ from fplt.models.spec import ModelSpec, _package_version
 from fplt.schemas.manifests import AsOfDeadline
 from fplt.store.experiments import arm_reuse_key, find_reusable_arm
 from fplt.store.runs import fplt_mc_version
-from tests.unit.test_promote_eval import _base_payload, _fake_compare
+from tests.unit.test_promote_eval import _base_payload
 
 _TS = datetime(2026, 11, 26, 12, 0, 0, tzinfo=UTC)
 _API = "https://fantasy.premierleague.com/api"
@@ -279,19 +277,6 @@ def test_check_leak_skips_corrupt_feature_parquet(tmp_path: Path) -> None:
         return_value=fixtures,
     ):
         assert _check_leak(spec, _plan(kind="feature"), tmp_path, store) is None
-
-
-def test_folds_from_compare_when_ledger_missing(tmp_path: Path) -> None:
-    spec = ModelSpec(name="m", kind="rolling_mean", params={"window": 5})
-    compare = _fake_compare(
-        summary=pl.DataFrame(),
-        runs=(CompareRun(model_name="m", mode="walk_forward", spec=spec),),
-    )
-    with patch(
-        "fplt.backtest.promote_eval.read_predictions",
-        side_effect=OSError("gone"),
-    ):
-        assert _folds_from_compare(compare, tmp_path) == []
 
 
 def test_write_audit_package_version_fallback(
