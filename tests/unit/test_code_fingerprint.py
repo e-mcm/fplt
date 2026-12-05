@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+import fplt.models.code_fingerprint as fp_module
 import fplt.models.spec as spec_module
 from fplt.models.code_fingerprint import (
     code_fingerprint,
     component_code_fingerprint,
     direct_fplt_imports,
     external_code_fingerprint,
+    model_code_fingerprint,
     module_import_closure,
     module_source_path,
     registered_components_fingerprint,
+    spec_code_fingerprint,
 )
+from fplt.models.spec import ModelSpec
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -206,3 +211,85 @@ def test_external_component_without_source_raises(
             component_code_fingerprint("b6a_nofile")
     finally:
         component_code_fingerprint.cache_clear()
+
+
+def test_real_model_fingerprints_are_stable_and_distinct() -> None:
+    import fplt.models.baselines  # noqa: F401  # pyright: ignore[reportUnusedImport]
+
+    rolling = model_code_fingerprint("rolling_mean")
+    assert rolling == model_code_fingerprint("rolling_mean")
+    assert rolling == code_fingerprint(["fplt.models.baselines.rolling_mean"])
+    assert rolling != model_code_fingerprint("ep_next")
+    with pytest.raises(KeyError):
+        model_code_fingerprint("not_a_model")
+
+
+def test_external_model_without_source_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ghost = type("Ghost", (), {"__module__": "no_such_module_ledger"})
+    monkeypatch.setitem(spec_module._REGISTRY, "ledger_ghost", ghost)
+    model_code_fingerprint.cache_clear()
+    try:
+        with pytest.raises(ModuleNotFoundError, match="model 'ledger_ghost'"):
+            model_code_fingerprint("ledger_ghost")
+    finally:
+        model_code_fingerprint.cache_clear()
+
+
+def test_spec_code_fingerprint_walks_tree_and_both_registries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fps = {"top": "t1", "slot": "s1", "both": "b1"}
+    monkeypatch.setitem(spec_module._REGISTRY, "top", _ExternalMinutes)
+    monkeypatch.setitem(spec_module._REGISTRY, "both", _ExternalMinutes)
+    monkeypatch.setitem(spec_module._COMPONENTS, "slot", _ExternalMinutes)
+    monkeypatch.setitem(spec_module._COMPONENTS, "both", _ExternalMinutes)
+    calls: list[tuple[str, str]] = []
+
+    def fake(role: str) -> Callable[[str], str]:
+        def lookup(kind: str) -> str:
+            calls.append((role, kind))
+            return fps[kind] + role
+
+        return lookup
+
+    monkeypatch.setattr(fp_module, "model_code_fingerprint", fake("model"))
+    monkeypatch.setattr(fp_module, "component_code_fingerprint", fake("component"))
+    leaf = ModelSpec(name="leaf", kind="both")
+    spec = ModelSpec(
+        name="arm",
+        kind="top",
+        components={"a": ModelSpec(name="a", kind="slot", components={"b": leaf})},
+    )
+    first = spec_code_fingerprint(spec)
+    assert len(first) == 64
+    assert sorted(set(calls)) == [
+        ("component", "both"),
+        ("component", "slot"),
+        ("model", "both"),
+        ("model", "top"),
+    ]
+    # Name changes are not code changes.
+    renamed = spec.model_copy(update={"name": "other"})
+    assert spec_code_fingerprint(renamed) == first
+    # A kind used twice in the tree counts once.
+    twice = spec.model_copy(update={"components": {**spec.components, "c": leaf}})
+    assert spec_code_fingerprint(twice) == first
+
+    fps["both"] = "b2"  # a deeply nested kind's code moved
+    assert spec_code_fingerprint(spec) != first
+    fps["both"] = "b1"
+    assert spec_code_fingerprint(spec) == first
+
+    with_mods = spec_code_fingerprint(spec, modules=["fplt.types", "fplt.settings"])
+    assert with_mods != first
+    assert with_mods == spec_code_fingerprint(
+        spec, modules=("fplt.settings", "fplt.types", "fplt.types")
+    )
+
+    unknown = ModelSpec(
+        name="arm", kind="top", components={"x": ModelSpec(name="x", kind="nope")}
+    )
+    with pytest.raises(KeyError, match="'nope'"):
+        spec_code_fingerprint(unknown)

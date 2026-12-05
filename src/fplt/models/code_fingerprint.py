@@ -1,4 +1,4 @@
-"""Per-component code fingerprints for the component output cache (B6a).
+"""Per-kind code fingerprints for the component and ledger caches (B6a).
 
 A cached component fit is only stale when code that can change the fit
 changes. Keying the cache on the repo ``code_sha`` invalidated every fit on any
@@ -26,7 +26,13 @@ from functools import cache
 from pathlib import Path
 
 import fplt
-from fplt.models.spec import get_component, registered_components
+from fplt.models.spec import (
+    ModelSpec,
+    get_component,
+    get_model,
+    registered_components,
+    registered_kinds,
+)
 
 _ROOT_PACKAGE = "fplt"
 
@@ -218,6 +224,19 @@ def _is_fplt_component(component: type) -> bool:
     return module_source_path(component.__module__) is not None
 
 
+def _class_code_fingerprint(cls: type, label: str) -> str:
+    """Fingerprint the module that defines ``cls`` (``fplt`` or external)."""
+    if _is_fplt_component(cls):
+        return code_fingerprint([cls.__module__])
+    try:
+        source_file = inspect.getsourcefile(cls)
+    except (TypeError, OSError):  # not in sys.modules / built-in
+        source_file = None
+    if source_file is None:
+        raise ModuleNotFoundError(f"no source for {label} (module {cls.__module__!r})")
+    return external_code_fingerprint(cls.__module__, Path(source_file))
+
+
 @cache
 def component_code_fingerprint(kind: str) -> str:
     """Code fingerprint of the registered component class for ``kind``.
@@ -237,18 +256,73 @@ def component_code_fingerprint(kind: str) -> str:
         ModuleNotFoundError: The class is outside ``fplt`` and has no
             source file.
     """
-    component = get_component(kind)
-    if _is_fplt_component(component):
-        return code_fingerprint([component.__module__])
-    try:
-        source_file = inspect.getsourcefile(component)
-    except (TypeError, OSError):  # not in sys.modules / built-in
-        source_file = None
-    if source_file is None:
-        raise ModuleNotFoundError(
-            f"no source for component {kind!r} (module {component.__module__!r})"
-        )
-    return external_code_fingerprint(component.__module__, Path(source_file))
+    return _class_code_fingerprint(get_component(kind), f"component {kind!r}")
+
+
+@cache
+def model_code_fingerprint(kind: str) -> str:
+    """Code fingerprint of the registered predictor class for ``kind``.
+
+    The ``register_model`` counterpart of ``component_code_fingerprint``,
+    with the same per-process cache and external-module fallback.
+
+    Args:
+        kind: Registered model kind (``fplt.models.spec.get_model``).
+
+    Returns:
+        ``code_fingerprint`` of the class's defining module.
+
+    Raises:
+        KeyError: ``kind`` is not a registered model.
+        ModuleNotFoundError: The class is outside ``fplt`` and has no
+            source file.
+    """
+    return _class_code_fingerprint(get_model(kind), f"model {kind!r}")
+
+
+def _spec_kinds(spec: ModelSpec) -> set[str]:
+    """Every ``kind`` in ``spec`` and its nested ``components``."""
+    kinds = {spec.kind}
+    for child in spec.components.values():
+        kinds |= _spec_kinds(child)
+    return kinds
+
+
+def spec_code_fingerprint(spec: ModelSpec, *, modules: Iterable[str] = ()) -> str:
+    """Code fingerprint of every kind in a ModelSpec tree, plus ``modules``.
+
+    Each kind is looked up in both registries: layered slots are
+    ``register_component`` kinds, ensemble members are ``register_model``
+    kinds, and a kind registered in both contributes both classes. Used by
+    the ledger cache key (``fplt.backtest.produce_ledger``), so a code-only
+    change to any kind in the tree misses while code outside every closure
+    keeps the entry.
+
+    Args:
+        spec: Resolved ModelSpec (components already expanded).
+        modules: Extra ``fplt`` modules whose import closures also count,
+            e.g. the backtest code that turns fits into ledger rows.
+
+    Returns:
+        64-character lowercase hex digest; independent of ``modules`` order.
+
+    Raises:
+        KeyError: A kind in the tree is in neither registry.
+    """
+    models = set(registered_kinds())
+    components = set(registered_components())
+    lines: list[str] = []
+    for kind in sorted(_spec_kinds(spec)):
+        if kind not in models and kind not in components:
+            raise KeyError(f"no model or component registered for kind {kind!r}")
+        if kind in models:
+            lines.append(f"model:{kind}={model_code_fingerprint(kind)}")
+        if kind in components:
+            lines.append(f"component:{kind}={component_code_fingerprint(kind)}")
+    extra = sorted(set(modules))
+    if extra:
+        lines.append(f"modules={code_fingerprint(extra)}")
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
 def registered_components_fingerprint() -> str:
@@ -281,7 +355,9 @@ __all__ = [
     "code_fingerprint",
     "component_code_fingerprint",
     "direct_fplt_imports",
+    "model_code_fingerprint",
     "module_import_closure",
     "module_source_path",
     "registered_components_fingerprint",
+    "spec_code_fingerprint",
 ]
