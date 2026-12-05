@@ -81,6 +81,7 @@ from fplt.automation.runbook import (
     OPS_02_OFFICIAL_SLATE_MISSING,
 )
 from fplt.automation.status import publish_ops_status, record_last_error
+from fplt.data.remote import Remote
 from fplt.data.snapshots import RawSource
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
@@ -427,6 +428,7 @@ def run_ops_tick(
                             settings=cfg,
                             notify=notify_live,
                             remote_by_fp=ctx.remote_by_fp,
+                            remote=Remote.from_settings(cfg),
                         )
                     post_gw_keys = [
                         item.key for item in post_results if not item.skipped

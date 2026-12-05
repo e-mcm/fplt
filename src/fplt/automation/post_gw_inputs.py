@@ -1,0 +1,109 @@
+"""Hydrate official T-90m pointers and the runs they name for post_gw (#441).
+
+post_gw reads each checked GW's T-90m pointers (primary and candidate
+decisions, official predictions / PMFs, and its own fingerprint) plus the
+predict and plan runs they name. The ops-tick GHA cache keeps ``runs/`` but not
+``official/``, so without this step a tick sees no pointers, finds no
+decisions for the primary model, and never writes the brief the experiment
+loop reads.
+
+Pulls are read-only and degrade: a failed pull is logged and skipped, and
+post_gw then behaves as before for that GW.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
+
+from fplt.data.remote import Remote, RemoteError, pull
+from fplt.store.official import official_checkpoint_dir
+from fplt.store.runs import run_dir
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["hydrate_official_history"]
+
+_CHECKPOINT = "T-90m"
+_RUN_KEYS = ("predict_run_id", "plan_run_id")
+
+
+def hydrate_official_history(
+    data_dir: Path,
+    remote: Remote,
+    *,
+    season: str,
+    gws: Sequence[int],
+    checkpoint: str = _CHECKPOINT,
+) -> list[str]:
+    """Pull ``checkpoint`` pointers for ``gws`` and any runs missing locally.
+
+    One filtered pull copies the pointer files for every GW; then each run a
+    pointer names is pulled only when its local folder is absent (the GHA
+    cache usually holds it already).
+
+    Args:
+        data_dir: Local data root that receives ``official/`` and ``runs/``.
+        remote: Data-bucket remote (official index and official runs).
+        season: Season label.
+        gws: Gameweeks whose pointers are wanted.
+        checkpoint: Official checkpoint id.
+
+    Returns:
+        Run ids pulled by this call, in pull order.
+    """
+    if not gws:
+        return []
+    dest = data_dir / "official" / f"season={season}"
+    include = [f"gw={gw}/checkpoint={checkpoint}/**" for gw in sorted(set(gws))]
+    try:
+        pull(remote, f"official/season={season}", dest, include=include)
+    except RemoteError as exc:
+        logger.warning("post_gw inputs: official pull failed (%s); skipping", exc)
+        return []
+    pulled: list[str] = []
+    for run_id in _pointer_run_ids(data_dir, season, gws, checkpoint):
+        local = run_dir(data_dir, run_id)
+        if local.is_dir():
+            continue
+        try:
+            pull(remote, f"runs/run={run_id}", local)
+        except RemoteError as exc:
+            logger.warning("post_gw inputs: run %s pull failed (%s)", run_id, exc)
+            continue
+        pulled.append(run_id)
+    logger.info(
+        "post_gw inputs: season=%s gws=%s runs_pulled=%d",
+        season,
+        len(set(gws)),
+        len(pulled),
+    )
+    return pulled
+
+
+def _pointer_run_ids(
+    data_dir: Path, season: str, gws: Sequence[int], checkpoint: str
+) -> list[str]:
+    """Distinct run ids named by the line pointers of ``gws``, in GW order."""
+    seen: dict[str, None] = {}
+    for gw in sorted(set(gws)):
+        base = official_checkpoint_dir(
+            data_dir, season=season, gw=gw, checkpoint=checkpoint
+        )
+        for path in sorted(base.glob("line=*.json")):
+            try:
+                raw: object = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                logger.warning("post_gw inputs: unreadable %s (%s)", path, exc)
+                continue
+            if not isinstance(raw, dict):
+                continue
+            pointer = cast(dict[str, object], raw)
+            for key in _RUN_KEYS:
+                value = pointer.get(key)
+                if isinstance(value, str) and value:
+                    seen.setdefault(value, None)
+    return list(seen)

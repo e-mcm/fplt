@@ -18,7 +18,7 @@ import logging
 import os
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -237,13 +237,17 @@ def _rclone_env(settings: Settings) -> dict[str, str]:
     return env
 
 
-def pull(remote: Remote, prefix: str, dest: Path) -> list[Path]:
+def pull(
+    remote: Remote, prefix: str, dest: Path, *, include: Sequence[str] = ()
+) -> list[Path]:
     """Copy new objects under ``prefix`` into ``dest``; never overwrite local files.
 
     Args:
         remote: rclone target (R2 or a local directory in tests).
         prefix: Object prefix under the bucket (e.g. ``raw``).
         dest: Local directory that receives the prefix contents.
+        include: Optional rclone ``--include`` patterns, relative to ``prefix``
+            (e.g. ``gw=13/checkpoint=T-90m/**``). Empty copies everything.
 
     Returns:
         Newly written local paths (diff of the file set before and after).
@@ -265,6 +269,7 @@ def pull(remote: Remote, prefix: str, dest: Path) -> list[Path]:
                 "--fast-list",
                 "--transfers",
                 "16",
+                *(arg for pattern in include for arg in ("--include", pattern)),
             ],
             env=remote.env,
         )

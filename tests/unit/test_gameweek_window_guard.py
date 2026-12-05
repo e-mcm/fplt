@@ -26,7 +26,7 @@ _ALLOWED = {
     ("backtest/inert.py", "sample_gws"): (
         "ints fed to produce_ledger, which filters through PITData.window"
     ),
-    ("automation/post_gw_lines.py", "candidate_line_decisions"): (
+    ("automation/post_gw_lines.py", "line_decision_history"): (
         "reads write-once plan pointers; a missing GW returns None"
     ),
     ("optimise/chip_scheduler.py", "_apply_force_play_packing"): (
