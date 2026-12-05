@@ -317,15 +317,25 @@ def test_strength_targets_are_hit_when_reachable(
 # --- spec and construction ---------------------------------------------------
 
 
-def test_released_spec_is_the_anchored_spec_with_the_tilt_kind() -> None:
+def test_released_spec_is_production_plus_the_a1a_anchor_and_tilt() -> None:
     specs = load_model_specs()
     spec = specs[_RELEASED]
+    production = specs["dc_layered_defcon_minutes_v1"]
     scaled = specs["dc_layered_anchored_v1"]
     assert spec.kind == "dc_layered_anchored_tilt"
-    assert spec.components == scaled.components
-    assert {k: v for k, v in spec.params.items() if k != "anchor_max_tilt"} == (
-        scaled.params
-    )
+    # Layered slots and MC params are production's (empirical defcon minutes).
+    layered = {k: v for k, v in spec.components.items() if k != "anchor"}
+    assert layered == production.components
+    plain = {k: v for k, v in spec.params.items() if not k.startswith("anchor_")}
+    assert plain == production.params
+    # Anchor and target settings are A1a's, so only the transform differs.
+    assert spec.components["anchor"] == specs["lgbm_direct_v2"]
+    assert spec.components["anchor"] == scaled.components["anchor"]
+    anchor_params = {k: v for k, v in spec.params.items() if k.startswith("anchor_")}
+    assert anchor_params == {
+        **{k: v for k, v in scaled.params.items() if k.startswith("anchor_")},
+        "anchor_max_tilt": 0.5,
+    }
     assert get_model("dc_layered_anchored_tilt") is TiltedAnchoredPredictor
     assert issubclass(TiltedAnchoredPredictor, AnchoredLayeredPredictor)
 
@@ -372,9 +382,10 @@ def test_strength_zero_is_the_plain_layered_model(league: DataStore) -> None:
     model, view = _fitted(
         league, _spec(anchor_strength=0.0), _StubAnchor({100: 9.0, 200: 9.0})
     )
-    plain_spec = load_model_specs()["dc_layered_v4"]
+    # Production stack on the python backend, like ``_spec``'s default.
+    plain_spec = load_model_specs()["dc_layered_defcon_minutes_v1"]
     plain_spec = plain_spec.model_copy(
-        update={"params": {**plain_spec.params, "n_sims": 400}}
+        update={"params": {**plain_spec.params, "n_sims": 400, "mc_backend": "python"}}
     )
     plain = CompositePredictor(plain_spec)
     plain.fit(view)
@@ -473,7 +484,7 @@ def test_native_backend_tilts_sample_planes(league: DataStore) -> None:
 
 def test_anchored_shape_eval_spec_gates_rmse_with_distribution_guardrails() -> None:
     spec = load_eval_spec("anchored_shape_ab")
-    assert (spec.control, spec.treatment) == ("dc_layered_v4_native", _RELEASED)
+    assert (spec.control, spec.treatment) == ("dc_layered_defcon_minutes_v1", _RELEASED)
     assert spec.arms == []
     assert spec.change.allow_multi_lever is False
     window = spec.window
