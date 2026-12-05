@@ -1,5 +1,7 @@
 # Defcon rate model promote — **keep (provisional)**
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-211  
 **Status:** **Provisional keep** — FDB-255 protocol reconfirm **failed** interim RMSE keep ([defcon-rate-confirm.md](./defcon-rate-confirm.md)); production `dc_layered_v3` rate wire unchanged (no silent un-flip).  
 **Control (eval):** shrunk 0/2 mean wire (`dc_layered_v2` pre-flip / `dc_layered_defcon_mean_v1` after)  

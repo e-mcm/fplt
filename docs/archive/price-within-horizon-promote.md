@@ -1,5 +1,7 @@
 # Promote result: within-horizon list-price forecast (`mean_gw_delta`)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Call: keep** — treatment ≥ control on both seasons.  
 **Status:** **Confirmed** under eval protocol §2.3 (FDB-256 — [price-forecast-confirm.md](./price-forecast-confirm.md)).  
 **Plan:** [promote-plans/price-within-horizon.md](./promote-plans/price-within-horizon.md) · **Design:** [price-within-horizon-design.md](./price-within-horizon-design.md)  

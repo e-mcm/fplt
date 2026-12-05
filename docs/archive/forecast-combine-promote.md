@@ -1,5 +1,7 @@
 # Forecast combine equal — promote call (**drop**)
 
+> **Canonical verdicts:** [`results.md`](../results.md), generated from the experiment register (`configs/experiments/register.yaml`). This page is the historical write-up; where they differ, the register wins.
+
 **Date:** 2026-11-23 · **Task:** FDB-217 (after FDB-210 / #156, FDB-214 / #157)  
 **Control:** `dc_layered_v2` (unchanged; still production)  
 **Treatment:** `forecast_combine_equal_v1` (equal blend of DC v2 + `lgbm_direct_v1`)  
