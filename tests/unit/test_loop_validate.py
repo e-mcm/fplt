@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from fplt.loop.validate import (
     iter_proposal_specs,
     parse_proposal_filename,
     proposal_cap_issues,
+    proposal_content_keys,
     proposal_power_check,
     proposal_power_metric,
     stage1_gate_metric_issues,
@@ -370,6 +372,7 @@ def test_cli_exp_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
             config=None,
             holdout_season="2025-26",
             allow_missing_brief=False,
+            open_proposals=None,
         )
     )
     assert "ok" in capsys.readouterr().out
@@ -389,6 +392,7 @@ def test_cli_exp_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
                 config=None,
                 holdout_season="2025-26",
                 allow_missing_brief=False,
+                open_proposals=None,
             )
         )
     assert exited.value.code == 1
@@ -503,6 +507,7 @@ def test_cli_scan_empty_and_load_error(
             config=None,
             holdout_season=None,
             allow_missing_brief=True,
+            open_proposals=None,
         )
     )
     assert "no proposal specs" in capsys.readouterr().out
@@ -518,6 +523,7 @@ def test_cli_scan_empty_and_load_error(
                 config=None,
                 holdout_season="2025-26",
                 allow_missing_brief=True,
+                open_proposals=None,
             )
         )
     assert exited.value.code == 1
@@ -770,6 +776,7 @@ def test_cli_enforces_cap_and_prints_power_note(
         config=None,
         holdout_season="2025-26",
         allow_missing_brief=False,
+        open_proposals=None,
     )
     with pytest.raises(SystemExit) as exited:
         run_exp_validate_cli(args)
@@ -780,3 +787,160 @@ def test_cli_enforces_cap_and_prints_power_note(
     specs[3].unlink()
     run_exp_validate_cli(args)
     assert ": ok (" in capsys.readouterr().out
+
+
+# --- B4 content de-dup (duplicate_content) ---------------------------------
+
+_BLEND_PATH = "model.components.minutes.params.logistic_blend"
+
+
+def _register_with(tmp_path: Path, **specs: Path) -> Path:
+    """Write a register with one seeded idea row (no hashes) per ``spec``."""
+    path = tmp_path / "register.yaml"
+    entries = [
+        {"id": idea_id, "hypothesis": "h", "spec": str(spec), "status": "revert"}
+        for idea_id, spec in specs.items()
+    ]
+    entries.append({"id": "ev", "hypothesis": "h", "spec": "no_such_eval_ab"})
+    path.write_text(
+        yaml.safe_dump({"schema_version": 2, "entries": entries}), encoding="utf-8"
+    )
+    return path
+
+
+def _content_issues(result: Any) -> list[str]:
+    return [i.message for i in result.issues if i.rule == "duplicate_content"]
+
+
+def test_register_only_duplicate_is_rejected(tmp_path: Path) -> None:
+    """A seeded register row stores no pipeline_hashes; the lever still matches."""
+    prior = _write(tmp_path / "old" / "2025-26-gw10-blend.yaml", _payload())
+    reg = _register_with(tmp_path, blend_gw10=prior)
+    result = _validate(_payload(), register_path=reg, spec_name="2025-26-gw13-blend")
+    assert not result.ok
+    assert not [i for i in result.issues if i.rule == "duplicate"]
+    assert _content_issues(result) == [
+        "same lever and spec_hash as register idea 'blend_gw10'; set "
+        "rerun_reason to allow a deliberate re-run"
+    ]
+    rerun = _validate(
+        _payload(rerun_reason="new data"), register_path=reg, spec_name="x"
+    )
+    assert _content_issues(rerun) == []
+    # The register row for this very proposal is not a duplicate of itself.
+    itself = _validate(_payload(), register_path=reg, spec_name=prior.stem)
+    assert itself.ok
+
+
+def test_exact_duplicate_open_proposal_is_rejected(tmp_path: Path) -> None:
+    other = _write(tmp_path / "open" / "12" / "2025-26-gw13-other.yaml", _payload())
+    junk = tmp_path / "open" / "12" / "2025-26-gw13-junk.yaml"
+    junk.write_text("not: [valid\n", encoding="utf-8")
+    result = _validate(
+        _payload(),
+        register_path=_empty_register(tmp_path),
+        spec_name="2025-26-gw13-blend",
+        open_proposals=[junk, other],
+    )
+    assert _content_issues(result) == [
+        f"same lever and spec_hash as open proposal {other}; set rerun_reason "
+        "to allow a deliberate re-run"
+    ]
+
+
+def test_same_lever_with_a_different_value_is_allowed(tmp_path: Path) -> None:
+    prior = _write(
+        tmp_path / "old" / "2025-26-gw10-blend.yaml",
+        _payload(intervention={"patch": {_BLEND_PATH: 0.6}}),
+    )
+    result = _validate(
+        _payload(),
+        register_path=_register_with(tmp_path, blend_gw10=prior),
+        spec_name="2025-26-gw13-blend",
+        open_proposals=[prior],
+    )
+    assert result.ok, result.issues
+
+
+def test_same_arm_written_another_way_matches_on_spec_hash(tmp_path: Path) -> None:
+    """An inline minutes node equal to the patched one shares the spec_hash."""
+    specs = load_model_specs()
+    node = specs["dc_layered_v4"].model_dump(mode="json")["components"]["minutes"]
+    node["params"]["logistic_blend"] = 0.8
+    inline = _write(
+        tmp_path / "open" / "2025-26-gw13-inline.yaml",
+        _payload(intervention={"sweep": {"model.components.minutes": [node]}}),
+    )
+    result = _validate(
+        _payload(),
+        register_path=_empty_register(tmp_path),
+        open_proposals=[inline],
+        specs=specs,
+    )
+    assert _content_issues(result) == [
+        f"same spec_hash as open proposal {inline}; set rerun_reason to allow a "
+        "deliberate re-run"
+    ]
+
+
+def test_content_keys_normalise_values_and_survive_unresolvable_arms() -> None:
+    """Unresolvable arms keep lever keys; 1 == 1.0 and key order is ignored."""
+    path = "model.components.minutes.params.not_a_param"
+    one = ProposalSpec.model_validate(
+        _payload(
+            intervention={
+                "patch": {
+                    path: {"a": [1, None], "b": True, "c": "x", "d": date(2025, 1, 1)}
+                }
+            }
+        )
+    )
+    two = ProposalSpec.model_validate(
+        _payload(
+            intervention={
+                "patch": {
+                    f" {path} ": {
+                        "d": "2025-01-01",
+                        "c": "x",
+                        "b": True,
+                        "a": [1.0, None],
+                    }
+                }
+            }
+        )
+    )
+    loader = lambda _: _base_pipeline()  # noqa: E731
+    keys = proposal_content_keys(one, base_loader=loader)
+    assert {key[0] for key in keys} == {"lever"}
+    assert keys == proposal_content_keys(two, base_loader=loader)
+
+
+def test_cli_open_proposals_folder_rejects_a_repeat(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = _write(tmp_path / "2025-26-gw13-blend.yaml", _payload())
+    open_dir = tmp_path / "open-proposals"
+    args = SimpleNamespace(
+        spec=spec,
+        brief=None,
+        data_dir=tmp_path,
+        register=_empty_register(tmp_path),
+        config=None,
+        holdout_season="2025-26",
+        allow_missing_brief=True,
+        open_proposals=open_dir,
+    )
+    run_exp_validate_cli(args)  # missing folder: nothing to compare
+    assert ": ok (" in capsys.readouterr().out
+    _write(open_dir / "7" / "2025-26-gw13-same.yaml", _payload())
+    with pytest.raises(SystemExit) as exited:
+        run_exp_validate_cli(args)
+    assert exited.value.code == 1
+    assert "duplicate_content: same lever and spec_hash as open proposal" in (
+        capsys.readouterr().err
+    )
+
+
+def test_unreadable_register_skips_the_content_rule(tmp_path: Path) -> None:
+    result = _validate(_payload(), register_path=tmp_path / "missing.yaml")
+    assert [i.rule for i in result.issues] == ["duplicate"]
