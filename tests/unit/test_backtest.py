@@ -250,3 +250,23 @@ def test_overall_summary_topk_is_mean_over_gameweeks() -> None:
     assert summary["top10_precision"][0] == pytest.approx(0.9)
     assert "rmse" in summary.columns
     assert list(summary.columns).index("rmse") < list(summary.columns).index("mae")
+
+
+def test_walk_forward_skips_blank_gameweek(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: a deadline with no staged gameweek is skipped, not a KeyError.
+
+    lgbm_minutes_hist_ab crashed in stage 2 on 2022-23 GW7 (every fixture
+    postponed, so no ``gameweeks`` row and no deadline).
+    """
+    store = build_league(DataStore(tmp_path))
+    spec = ModelSpec(name="rolling_mean", kind="rolling_mean", params={"window": 5})
+    as_ofs = [GWKey("2024-25", 1), GWKey("2024-25", 3), GWKey("2024-25", 2)]
+    with caplog.at_level(logging.INFO):
+        frame = walk_forward(
+            RollingMeanPredictor(spec), PITData(store), as_ofs, steps=1
+        )
+    assert "2024-25 gw3" in caplog.text
+    assert "(2/2)" in caplog.text
+    assert sorted(frame["as_of_gw"].unique().to_list()) == [1, 2]

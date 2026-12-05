@@ -8,7 +8,8 @@ content-addressed curated build via ``PITView.from_build`` /
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+import logging
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ from typing import Protocol, cast
 import polars as pl
 
 from fplt.types import GWKey
+
+logger = logging.getLogger(__name__)
 
 
 class TableSource(Protocol):
@@ -162,6 +165,71 @@ class PITView:
         return frame.filter(pl.col("odds_kind") == "closing_proxy")
 
 
+def staged_as_ofs(source: TableSource, as_ofs: Iterable[GWKey]) -> list[GWKey]:
+    """Keep only deadlines that have a staged ``gameweeks`` row, in order.
+
+    A whole gameweek can vanish from history: every 2022-23 GW7 fixture was
+    postponed (rescheduled into later events), so the staged ``gameweeks``
+    table has no GW7 and ``deadline`` raises ``KeyError``. A blank gameweek
+    has no deadline, so it has no PIT cutoff and nothing to predict *from*;
+    skipping it (with a warning) is the only correct behaviour. Every GW
+    window expansion goes through here or ``gameweek_window`` (enforced by
+    ``tests/unit/test_gameweek_window_guard.py``).
+
+    Args:
+        source: Store or curated build exposing the ``gameweeks`` table.
+        as_ofs: Candidate deadlines.
+
+    Returns:
+        ``as_ofs`` minus keys with no staged gameweek, order preserved.
+    """
+    keys = list(as_ofs)
+    if not keys:
+        return []
+    staged = {
+        (str(season), int(gw))
+        for season, gw in source.table("gameweeks")
+        .select("season", "gw")
+        .unique()
+        .collect()
+        .iter_rows()
+    }
+    kept = [key for key in keys if (key.season, key.gw) in staged]
+    missing = [f"{k.season} gw{k.gw}" for k in keys if (k.season, k.gw) not in staged]
+    if missing:
+        logger.warning(
+            "skipping %d deadline(s) with no staged gameweek: %s",
+            len(missing),
+            ", ".join(missing),
+        )
+    return kept
+
+
+def gameweek_window(
+    source: TableSource, seasons: str | Iterable[str], from_gw: int, to_gw: int
+) -> list[GWKey]:
+    """Expand ``from_gw``..``to_gw`` (inclusive) per season into staged deadlines.
+
+    Use this instead of ``[GWKey(s, gw) for gw in range(...)]``: blank
+    gameweeks (no staged row) are skipped with a warning. See
+    ``staged_as_ofs``.
+
+    Args:
+        source: Store or curated build exposing the ``gameweeks`` table.
+        seasons: One season label or several, expanded in the given order.
+        from_gw: First gameweek inclusive.
+        to_gw: Last gameweek inclusive.
+
+    Returns:
+        ``GWKey`` deadlines season by season, blank gameweeks omitted.
+    """
+    labels = [seasons] if isinstance(seasons, str) else list(seasons)
+    return staged_as_ofs(
+        source,
+        (GWKey(season, gw) for season in labels for gw in range(from_gw, to_gw + 1)),
+    )
+
+
 class PITData:
     """Build a view of a store (or curated build) as of a gameweek deadline."""
 
@@ -187,6 +255,16 @@ class PITData:
     def deadline(self, gw: GWKey) -> datetime:
         """Deadline of ``gw`` according to the store."""
         return self._source.deadline(gw)
+
+    def staged(self, as_ofs: Iterable[GWKey]) -> list[GWKey]:
+        """``as_ofs`` minus blank gameweeks (see ``staged_as_ofs``)."""
+        return staged_as_ofs(self._source, as_ofs)
+
+    def window(
+        self, seasons: str | Iterable[str], from_gw: int, to_gw: int
+    ) -> list[GWKey]:
+        """Staged deadlines for a GW range (see ``gameweek_window``)."""
+        return gameweek_window(self._source, seasons, from_gw, to_gw)
 
     def view(self, as_of: GWKey) -> PITView:
         """A view that hides anything published after ``as_of``'s deadline."""

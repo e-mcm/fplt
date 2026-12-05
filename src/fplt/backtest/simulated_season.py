@@ -670,7 +670,7 @@ def run_chip_arm_sim_season(
         update={"owned": [], "bank": 1000, "free_transfers": 1}
     )
     store = DataStore(data_dir)
-    gameweeks = list(range(from_gw, to_gw + 1))
+    gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
     pools = [
         candidates_as_of(PITData(store).view(GWKey(season, gw))).with_columns(
             pl.lit(gw).alias("gw")

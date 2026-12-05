@@ -44,7 +44,6 @@ from fplt.optimise.decisions import (
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.price_forecast import PriceForecastMethod
 from fplt.optimise.realised import summarise_decisions
-from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
 
@@ -392,16 +391,12 @@ def _market_frame(
     """
     pit = PITData(store)
     pools: list[pl.DataFrame] = []
-    for gw in range(from_gw, to_gw + 1):
-        try:
-            pools.append(
-                candidates_as_of(pit.view(GWKey(season, gw))).with_columns(
-                    pl.lit(gw).cast(pl.Int64).alias("gw")
-                )
+    for key in pit.window(season, from_gw, to_gw):
+        pools.append(
+            candidates_as_of(pit.view(key)).with_columns(
+                pl.lit(key.gw).cast(pl.Int64).alias("gw")
             )
-        except KeyError:
-            logger.info("regret board: no staged candidates for %s gw%s", season, gw)
-            continue
+        )
     candidates = pl.concat(pools) if pools else pl.DataFrame()
     if candidates.is_empty():
         return candidates

@@ -36,6 +36,7 @@ from fplt.backtest.ledger import (
 )
 from fplt.backtest.metrics import overall_summary, summarise
 from fplt.data.benchmark_projections import read_benchmark_archive
+from fplt.data.pit import gameweek_window
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.schemas.benchmark_projections import (
@@ -44,7 +45,6 @@ from fplt.schemas.benchmark_projections import (
     SOURCE_OPENFPL,
 )
 from fplt.schemas.ledger import LEDGER_COLUMNS, LedgerSchema
-from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 
 logger = logging.getLogger(__name__)
@@ -160,16 +160,12 @@ def deadlines_frame(
         Columns ``as_of_season``, ``as_of_gw``, ``deadline_time`` (UTC).
     """
     rows: list[dict[str, object]] = []
-    for gw in range(from_gw, to_gw + 1):
-        key = GWKey(season, gw)
-        try:
-            cut = store.deadline(key)
-        except KeyError:
-            continue
+    for key in gameweek_window(store, season, from_gw, to_gw):
+        cut = store.deadline(key)
         rows.append(
             {
                 "as_of_season": season,
-                "as_of_gw": gw,
+                "as_of_gw": key.gw,
                 "deadline_time": _aware(cut),
             }
         )

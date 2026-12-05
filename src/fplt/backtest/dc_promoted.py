@@ -101,8 +101,7 @@ def run_promoted_diagnostic(
     fixture_scores: list[pl.DataFrame] = []
     counts: list[pl.DataFrame] = []
     for season in seasons:
-        for gw in range(1, first_n + 1):
-            as_of = GWKey(season, gw)
+        for as_of in pit.window(season, 1, first_n):
             view = pit.view(as_of).within_seasons(
                 allowed_seasons(as_of, spec.train_window.seasons_back)
             )

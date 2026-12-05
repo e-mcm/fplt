@@ -31,7 +31,6 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
 from fplt.store.runs import write_backtest_run
-from fplt.types import GWKey
 from fplt.utils.timing import (
     TimingSession,
     binds_timing_artifacts,
@@ -207,7 +206,7 @@ def _run_openfpl(
         )
     store = DataStore(data_dir)
     pit = PITData(store)
-    as_ofs = [GWKey(season, gw) for gw in range(from_gw, to_gw + 1)]
+    as_ofs = pit.window(season, from_gw, to_gw)
     model = get_model(spec.kind)(spec)
     frame = walk_forward(model, pit, as_ofs, steps=steps)
     deadlines = [(key, store.deadline(key)) for key in as_ofs]

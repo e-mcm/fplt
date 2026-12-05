@@ -31,7 +31,6 @@ from fplt.data.store import DataStore
 from fplt.models.code_fingerprint import spec_code_fingerprint
 from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec, get_model
-from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed
 from fplt.utils.timing import timing_artifacts
 
@@ -448,9 +447,9 @@ def _predict_window(
 ) -> pl.DataFrame:
     """Fit/predict one mode; keep only as-of rows inside the test window."""
     if mode == "walk_forward":
-        as_ofs = [GWKey(season, gw) for gw in range(test_from_gw, test_to_gw + 1)]
+        as_ofs = pit.window(season, test_from_gw, test_to_gw)
         return walk_forward(model, pit, as_ofs, steps=steps)
-    as_ofs = [GWKey(season, gw) for gw in range(fit_gw, test_to_gw + 1)]
+    as_ofs = pit.window(season, fit_gw, test_to_gw)
     frame = walk_forward(model, pit, as_ofs, steps=steps)
     if frame.is_empty() or fit_gw == test_from_gw:
         return frame

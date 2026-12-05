@@ -18,7 +18,6 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
 from fplt.store.runs import write_backtest_run
-from fplt.types import GWKey
 from fplt.utils.timing import binds_timing_artifacts
 
 Refit = Literal["every_gw", "every_n_gw", "never"]
@@ -83,7 +82,7 @@ def run_backtest(
         raise ValueError(f"unknown model spec {missing[0]!r}")
     store = DataStore(data_dir)
     pit = PITData(store)
-    as_ofs = [GWKey(season, gw) for gw in range(from_gw, to_gw + 1)]
+    as_ofs = pit.window(season, from_gw, to_gw)
     logger.info(
         "backtest season=%s gw=%s..%s models=%s steps=%s refit=%s "
         "seasons_back=%s time_decay=%s",
