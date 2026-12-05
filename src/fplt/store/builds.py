@@ -42,7 +42,8 @@ logger = logging.getLogger(__name__)
 # 3: unchanged ``player_fixture_stats`` snapshot copies collapse at write (D2).
 # 4: football_data ``fixtures.csv`` → ``match_odds`` ``prematch_captured``;
 #    ``available_at`` joins the ``match_odds`` key.
-STAGING_VERSION = 4
+# 5: vaastav ``player_transfers`` (crowd transfers / ownership) staged.
+STAGING_VERSION = 5
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
