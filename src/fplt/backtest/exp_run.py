@@ -690,7 +690,8 @@ def run_experiment(
         spec: EvalSpec, stem, or YAML path.
         batch_label: Batch label for ``submit_batch``.
         stage1_n_sims: Reduced stage-1 sims; default from ``configs/loop.yaml``.
-        build_id: Pin curated build for submit + cache keys.
+        build_id: Pin curated build recorded on the manifest (cache keys use
+            per-deadline input digests, not the build).
         n_sims_override: Absolute sim count (tests); wins over screening rules.
         batch_id: Optional explicit batch id (tests).
         code_sha / lockfile_hash: Fingerprint overrides (tests).
@@ -977,7 +978,8 @@ def execute_stage1(
         labels: Treatment arm labels, one per patch.
         batch_id: Batch id recorded on the result.
         stage1_n_sims / production_n_sims: Frozen screening fidelity.
-        build_id: Pinned build for cache keys when the manifest has none.
+        build_id: Pinned build label when the manifest has none (no longer
+            part of cache keys).
         manifest_build_id: ``build_id`` frozen on the manifest, if any.
         n_sims_override: Absolute sim count (tests); wins over screening rules.
         code_sha / lockfile_hash / submitted_by / host: Fingerprint and labels.

@@ -84,7 +84,7 @@ def upstream_fit_fp(
     upstream_hashes: Mapping[str, str],
     code_fingerprint: str,
     lockfile_hash: str,
-    build_id: str,
+    data_digest: str,
     deadline: GWKey,
 ) -> str:
     """Fit fingerprint for a reusable upstream component (toolkit §4 / #346).
@@ -97,7 +97,7 @@ def upstream_fit_fp(
         upstream_hashes=upstream_hashes,
         code_fingerprint=code_fingerprint,
         lockfile_hash=lockfile_hash,
-        build_id=build_id,
+        data_digest=data_digest,
         deadline=deadline,
     )
 

@@ -226,6 +226,25 @@ def required_tables(spec: ModelSpec) -> set[str]:
     return tables
 
 
+def component_input_tables(spec: ModelSpec) -> set[str]:
+    """Return the staged tables a component's fit may read (cache-key inputs).
+
+    ``required_tables(spec)`` when every kind in the spec tree declares its
+    PIT inputs in ``_KIND_INPUT_TABLES``. Otherwise every staged table: an
+    undeclared kind could read anything, and a content-keyed component cache
+    must never hit on a table it did not hash.
+
+    Args:
+        spec: Component ``ModelSpec`` (nested components walked recursively).
+
+    Returns:
+        Set of staged table names.
+    """
+    if all(item.kind in _KIND_INPUT_TABLES for item in _iter_specs(spec)):
+        return required_tables(spec)
+    return set(STAGED_SCHEMAS)
+
+
 def run_fingerprint(
     *,
     spec: ModelSpec,
