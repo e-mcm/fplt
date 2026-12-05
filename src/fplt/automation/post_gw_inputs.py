@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -124,17 +124,27 @@ class GwContext:
     bootstrap: dict[str, Any] | None = None
     entry_history: dict[str, Any] | None = None
     rank_snapshot: OverallRankSnapshot | None = None
+    entry_picks: dict[int, dict[str, Any]] = field(
+        default_factory=lambda: dict[int, dict[str, Any]]()
+    )
+    entry_transfers: list[dict[str, Any]] | None = None
 
 
-def fetch_gw_context(fpl: FPLClient, *, entry_id: int | None) -> GwContext:
-    """Fetch bootstrap-static, the entry history and the overall-rank ladder.
+def fetch_gw_context(
+    fpl: FPLClient, *, entry_id: int | None, through_gw: int | None = None
+) -> GwContext:
+    """Fetch bootstrap-static, the entry's history / picks / transfers and the ladder.
 
     Public, read-only endpoints, fetched once per tick that has post_gw work.
-    Each part degrades to ``None`` on an API error so the run still goes ahead.
+    Each part degrades to ``None`` (or a missing GW of picks) on an API error
+    so the run still goes ahead.
 
     Args:
         fpl: FPL HTTP client (no token needed).
-        entry_id: Manager entry id (``FPLT_ENTRY_ID``); ``None`` skips history.
+        entry_id: Manager entry id (``FPLT_ENTRY_ID``); ``None`` skips the
+            entry's history, picks and transfers.
+        through_gw: Last GW whose picks are fetched (GW1 onwards, for the
+            season-to-date ``actual`` line); ``None`` fetches no picks.
 
     Returns:
         ``GwContext`` with whatever could be fetched.
@@ -146,13 +156,32 @@ def fetch_gw_context(fpl: FPLClient, *, entry_id: int | None) -> GwContext:
         bootstrap = fpl.bootstrap_static()
     except FPLAPIError as exc:
         logger.warning("post_gw context: bootstrap-static failed (%s)", exc)
+    picks: dict[int, dict[str, Any]] = {}
+    transfers: list[dict[str, Any]] | None = None
     if entry_id is not None:
         try:
             history = fpl.entry_history(entry_id)
         except FPLAPIError as exc:
             logger.warning("post_gw context: entry history failed (%s)", exc)
+        for gw in range(1, (through_gw or 0) + 1):
+            try:
+                picks[gw] = fpl.entry_picks(entry_id, gw)
+            except FPLAPIError as exc:
+                # e.g. GWs before the entry existed; the line skips them.
+                logger.info("post_gw context: picks gw=%s unavailable (%s)", gw, exc)
+        if through_gw:
+            try:
+                transfers = fpl.entry_transfers(entry_id)
+            except FPLAPIError as exc:
+                logger.warning("post_gw context: transfers failed (%s)", exc)
     try:
         ladder = fetch_overall_rank_snapshot(fpl)
     except FPLAPIError as exc:
         logger.warning("post_gw context: overall-rank ladder failed (%s)", exc)
-    return GwContext(bootstrap=bootstrap, entry_history=history, rank_snapshot=ladder)
+    return GwContext(
+        bootstrap=bootstrap,
+        entry_history=history,
+        rank_snapshot=ladder,
+        entry_picks=picks,
+        entry_transfers=transfers,
+    )

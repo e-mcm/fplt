@@ -26,6 +26,9 @@ _ALLOWED = {
     ("backtest/inert.py", "sample_gws"): (
         "ints fed to produce_ledger, which filters through PITData.window"
     ),
+    ("automation/post_gw_inputs.py", "fetch_gw_context"): (
+        "entry picks per GW from the FPL API; a blank GW's 404 is skipped"
+    ),
     ("automation/post_gw_lines.py", "line_decision_history"): (
         "reads write-once plan pointers; a missing GW returns None"
     ),

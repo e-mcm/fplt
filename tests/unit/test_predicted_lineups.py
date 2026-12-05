@@ -439,3 +439,40 @@ def test_ingest_api_football_raw_with_empty_maps(tmp_path: Path) -> None:
     assert count == 1
     # Empty maps → no staged rows, but file still consumed.
     assert store.read("predicted_lineups").is_empty()
+
+
+def test_ingest_until_bounds_touchline_and_api_football(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    raw = tmp_path / "raw"
+    later = datetime(2024, 8, 16, 15, tzinfo=UTC)
+    write_json_gz(touchline_raw_path(raw, "2024-25", _CAPTURE), read_json_gz(_SYNTH))
+    write_json_gz(touchline_raw_path(raw, "2024-25", later), read_json_gz(_SYNTH))
+    write_json_gz(api_football_lineups_raw_path(raw, "2024-25", later), [])
+    assert ingest_predicted_lineups(store, raw, until=_CAPTURE) == 1
+    staged = store.read("predicted_lineups")
+    assert staged["available_at"].unique().to_list() == [_CAPTURE]
+    assert ingest_predicted_lineups(store, raw) == 3
+
+
+def test_ingest_skipped_collects_unreadable_touchline(tmp_path: Path) -> None:
+    store = build_league(DataStore(tmp_path))
+    raw = tmp_path / "raw"
+    good = touchline_raw_path(raw, "2024-25", _CAPTURE)
+    write_json_gz(good, read_json_gz(_SYNTH))
+    not_object = touchline_raw_path(
+        raw, "2024-25", datetime(2024, 8, 16, 13, tzinfo=UTC)
+    )
+    write_json_gz(not_object, [1, 2, 3])
+    truncated = touchline_raw_path(
+        raw, "2024-25", datetime(2024, 8, 16, 14, tzinfo=UTC)
+    )
+    truncated.parent.mkdir(parents=True)
+    truncated.write_bytes(b"\x1f\x8b broken")
+    skipped: list[tuple[Path, str]] = []
+    assert ingest_predicted_lineups(store, raw, skipped=skipped) == 1
+    assert [path for path, _ in skipped] == [not_object, truncated]
+    assert "JSON object" in skipped[0][1]
+    assert not store.read("predicted_lineups").is_empty()
+    # Without ``skipped`` the first bad file raises (``fplt ingest-lineups``).
+    with pytest.raises(ValueError, match="JSON object"):
+        ingest_predicted_lineups(store, raw)

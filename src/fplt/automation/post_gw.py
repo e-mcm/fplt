@@ -35,6 +35,7 @@ from fplt.automation.biggest_misses import (
 )
 from fplt.automation.cycle import current_season
 from fplt.automation.notify import notify_recommendation
+from fplt.automation.post_gw_actual import ACTUAL_LINE, actual_decisions
 from fplt.automation.post_gw_inputs import (
     GwContext,
     fetch_gw_context,
@@ -43,6 +44,7 @@ from fplt.automation.post_gw_inputs import (
 from fplt.automation.post_gw_lines import (
     ForecastGroup,
     candidate_line_decisions,
+    gw_outcomes,
     line_decision_history,
     split_forecast_lines,
 )
@@ -135,8 +137,9 @@ _PURPOSE = "post_gw"
 # Bump when post_gw's scoring output changes for the same inputs, so checked
 # GWs are re-scored as new write-once runs (the fp otherwise covers inputs
 # only). 2: chip-aware plan EV, RPSS ratio of means, distinct fixtures, live
-# FPL context, named misses.
-POST_GW_ANALYSIS_VERSION = 2
+# FPL context, named misses. 3: the manager's actual team as line ``actual``.
+# 4: predictable_at_T90 needs contradicting T-90m info; ``minutes_undercall``.
+POST_GW_ANALYSIS_VERSION = 4
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run
@@ -389,6 +392,8 @@ def run_post_gw(
     fpl_average: float | None = None,
     fpl_highest: float | None = None,
     rank_change: float | None = None,
+    entry_picks: Mapping[int, Mapping[str, Any]] | None = None,
+    entry_transfers: Sequence[Mapping[str, Any]] | None = None,
     error_attribution_driver: AnalysisDriver | None = None,
     signal_screen_driver: AnalysisDriver | None = None,
 ) -> PostGwResult:
@@ -473,6 +478,13 @@ def run_post_gw(
     if line_decisions is None:
         # #496: candidate lines come from their official pointers / plan runs.
         line_decisions = candidate_line_decisions(data_dir, prod, key, store=store)
+    if entry_picks:
+        # The team the manager actually played, scored beside every line.
+        actual = _actual_line(
+            data_dir, store, key, primary.line, entry_picks, entry_transfers
+        )
+        if actual is not None:
+            line_decisions = {**line_decisions, ACTUAL_LINE: actual}
     line_cmp = _line_comparison(
         primary_line=primary.line,
         primary_decisions=model_frame.filter(pl.col("gw") <= key.gw),
@@ -668,7 +680,9 @@ def run_pending_post_gw(
     context = GwContext()
     if fpl is not None and pending:
         cfg = settings if settings is not None else get_settings()
-        context = fetch_gw_context(fpl, entry_id=cfg.entry_id)
+        context = fetch_gw_context(
+            fpl, entry_id=cfg.entry_id, through_gw=max(key.gw for key, _ in pending)
+        )
     for key, fp in pending:
         scores = bootstrap_payload_event_scores(context.bootstrap, key.gw)
         avg, highest = scores if scores is not None else (None, None)
@@ -691,6 +705,12 @@ def run_pending_post_gw(
                     entry_history=context.entry_history,
                     fpl_average=avg,
                     fpl_highest=highest,
+                    entry_picks={
+                        gw: payload
+                        for gw, payload in context.entry_picks.items()
+                        if gw <= key.gw
+                    },
+                    entry_transfers=context.entry_transfers,
                 )
             )
         except NoDecisionsError as exc:
@@ -1099,6 +1119,39 @@ def _n_fixtures(store: DataStore, key: GWKey) -> int | None:
     # Staged ``fixtures`` keeps one row per capture, so GW13 had ~6000 rows
     # for its 10 fixtures and every GW was labelled a double.
     return int(part["fixture_id"].n_unique()) if not part.is_empty() else 0
+
+
+def _actual_line(
+    data_dir: Path,
+    store: DataStore,
+    key: GWKey,
+    line: str,
+    entry_picks: Mapping[int, Mapping[str, Any]],
+    entry_transfers: Sequence[Mapping[str, Any]] | None,
+) -> pl.DataFrame | None:
+    """``actual`` decision rows through ``key.gw`` (``None`` when unusable)."""
+    players = latest_rows(
+        _optional_table(store, "players"), "player_key", season=key.season
+    )
+    if players.is_empty():
+        return None
+    xpts_parts: list[pl.DataFrame] = []
+    for gw in sorted(entry_picks):
+        pred = _official_predictions(data_dir, GWKey(key.season, gw), line=line)
+        if {"player_key", "xpts"} <= set(pred.columns):
+            xpts_parts.append(
+                pred.group_by("player_key")
+                .agg(pl.col("xpts").sum())
+                .with_columns(pl.lit(gw, dtype=pl.Int64).alias("gw"))
+            )
+    return actual_decisions(
+        season=key.season,
+        picks_by_gw=dict(entry_picks),
+        transfers=entry_transfers,
+        players=players,
+        outcomes=gw_outcomes(store, key),
+        xpts=pl.concat(xpts_parts) if xpts_parts else None,
+    )
 
 
 def _player_names(store: DataStore, season: str) -> dict[int, str]:
