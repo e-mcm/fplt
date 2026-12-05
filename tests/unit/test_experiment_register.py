@@ -55,18 +55,23 @@ def _idea(idea_id: str, **extra: Any) -> dict[str, Any]:
 
 
 def test_committed_register_is_the_migrated_v1_registry() -> None:
-    """The committed register is exactly the migration of the v1 files."""
+    """The committed register starts with exactly the migration of the v1 files.
+
+    Records appended after the migration (new written calls, synced ideas)
+    follow the migrated prefix; they must not be blocked by this check.
+    """
     migrated = migrate_registers(_v1(), {"schema_version": 1, "ideas": []})
     committed = load_experiment_register()
-    assert committed.entries == migrated.entries
-    assert len(committed.entries) == len(_v1()["entries"]) == 17
+    assert len(migrated.entries) == len(_v1()["entries"]) == 17
+    assert committed.entries[: len(migrated.entries)] == migrated.entries
 
 
 def test_written_calls_survive_migration_unchanged() -> None:
     """Every v1 entry reads back field for field through the results view."""
     before = ResultsRegistry.model_validate(_v1())
+    v1_ids = {e.id for e in before.entries}
     after = load_results_registry()
-    assert after.entries == before.entries
+    assert [e for e in after.entries if e.id in v1_ids] == before.entries
     assert {e.id for e in provisional_entries(after)} == {
         e.id for e in provisional_entries(before)
     }
@@ -98,8 +103,11 @@ def test_production_gate_on_the_migrated_register(run_id: str, passed: bool) -> 
 
 
 def test_migration_status_follows_the_written_verdict() -> None:
+    v1_ids = {entry["id"] for entry in _v1()["entries"]}
     register = load_experiment_register()
     for record in register.entries:
+        if record.id not in v1_ids:
+            continue  # appended after the migration
         assert record.written is not None
         assert record.status == WRITTEN_TO_STATUS[record.written.verdict]
         assert record.spec is None
@@ -273,9 +281,8 @@ def test_migrate_script_writes_the_committed_register(
     code = migrate_script.main(["--results", str(_V1_RESULTS), "--ideas", str(ideas)])
     assert code == 0
     assert "wrote 17 record(s)" in capsys.readouterr().out
-    assert load_experiment_register(ideas).entries == (
-        load_experiment_register().entries
-    )
+    written = load_experiment_register(ideas).entries
+    assert written == load_experiment_register().entries[: len(written)]
     assert ideas.read_text(encoding="utf-8").startswith("# header\n")
     # Running again on the migrated (v2) file refuses.
     out = tmp_path / "out.yaml"
