@@ -1134,3 +1134,19 @@ def test_player_names_and_squad_roles(tmp_path: Path) -> None:
     assert roles(picks) == {7: "XI", 8: "bench"}
     assert roles(picks.drop("sold")) == {7: "XI", 8: "bench", 9: "XI"}
     assert roles(pl.DataFrame()) == {}
+
+
+def test_analysis_version_bump_changes_post_gw_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scoring change must re-score checked GWs, not skip on the old fp."""
+    spec = load_model_specs()[_ops().primary_line().spec]
+    kwargs = {"spec": spec, "build": _build(), "target_gw": GWKey(_SEASON, 1)}
+    before = post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs)
+    assert post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs) == before
+    monkeypatch.setattr(
+        post_gw_mod,
+        "POST_GW_ANALYSIS_VERSION",
+        post_gw_mod.POST_GW_ANALYSIS_VERSION + 1,
+    )
+    assert post_gw_mod.post_gw_fingerprint(data_dir=tmp_path, **kwargs) != before

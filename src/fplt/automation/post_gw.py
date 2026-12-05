@@ -132,6 +132,11 @@ def format_gw_ranges(keys: Sequence[GWKey]) -> str:
 
 
 _PURPOSE = "post_gw"
+# Bump when post_gw's scoring output changes for the same inputs, so checked
+# GWs are re-scored as new write-once runs (the fp otherwise covers inputs
+# only). 2: chip-aware plan EV, RPSS ratio of means, distinct fixtures, live
+# FPL context, named misses.
+POST_GW_ANALYSIS_VERSION = 2
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run
@@ -266,7 +271,11 @@ def post_gw_fingerprint(
     prod_tag: str | None = None,
     checkpoint: str = _CP,
 ) -> str:
-    """Return fp of outcomes shas + official pointer digests for ``target_gw``."""
+    """Return fp of outcomes shas + official pointer digests for ``target_gw``.
+
+    ``POST_GW_ANALYSIS_VERSION`` is part of the fp so a scoring change re-runs
+    already-scored GWs instead of skipping them on the old ``by_fp`` entry.
+    """
     base = official_checkpoint_dir(
         data_dir, season=target_gw.season, gw=target_gw.gw, checkpoint=checkpoint
     )
@@ -293,6 +302,7 @@ def post_gw_fingerprint(
             },
             "pointers": pointers,
             "checkpoint": checkpoint,
+            "analysis_version": POST_GW_ANALYSIS_VERSION,
         },
     )
 
