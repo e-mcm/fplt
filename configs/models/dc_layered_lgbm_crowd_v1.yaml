@@ -1,0 +1,15 @@
+# Production dc_layered_lgbm_minutes_v2 with the crowd_transfers@1 feature
+# (FPL managers' ownership share and net transfers into the gameweek, from
+# staged player_transfers) added to the LightGBM minutes heads. One lever
+# (components.minutes.features). Eval-only (EvalSpec crowd_transfers_ab).
+name: dc_layered_lgbm_crowd_v1
+extends: dc_layered_lgbm_minutes_v2
+overrides:
+  components:
+    minutes:
+      name: lgbm_minutes_crowd_v1
+      features:
+        - context@1
+        - rolling_form@2
+        - opponent_strength@1
+        - crowd_transfers@1

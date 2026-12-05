@@ -10,6 +10,9 @@ import polars as pl
 import pytest
 
 import fplt.models.components.minutes  # noqa: F401 — registers components
+from fplt.backtest.eval_structure import structural_eval_failures
+from fplt.backtest.exp_run import changed_slots
+from fplt.backtest.promote_eval import load_eval_spec
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.features.crowd import CROWD_COLUMNS, crowd_shares, crowd_transfers_v1
@@ -17,7 +20,7 @@ from fplt.features.form import FEATURE_COLUMNS, training_frame
 from fplt.features.registry import build_feature_matrix, get_feature
 from fplt.models.components.minutes.isotonic import played_and_long
 from fplt.models.components.minutes.lgbm import LGBMMinutes
-from fplt.models.spec import ModelSpec
+from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.features import CrowdTransfersFeatureSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
@@ -180,3 +183,41 @@ def test_crowd_spec_cold_start_returns_the_base(tmp_path: Path) -> None:
     view = _view(store)
     model.fit(view)
     assert model._heads == {}
+
+
+def test_crowd_model_spec_adds_only_the_feature_to_production() -> None:
+    specs = load_model_specs()
+    control, treatment = (
+        specs["dc_layered_lgbm_minutes_v2"],
+        specs["dc_layered_lgbm_crowd_v1"],
+    )
+    assert treatment.params == control.params
+    for slot in ("score", "involvement", "other"):
+        assert treatment.components[slot] == control.components[slot]
+    old, new = control.components["minutes"], treatment.components["minutes"]
+    assert new.features == [*old.features, "crowd_transfers@1"]
+    assert new.params == old.params
+    assert new.components == old.components
+    assert "player_transfers" in required_tables(treatment)
+
+
+def test_crowd_eval_spec_is_one_feature_lever_with_the_hist_gate() -> None:
+    spec = load_eval_spec("crowd_transfers_ab")
+    hist = load_eval_spec("lgbm_minutes_hist_ab")
+    assert (spec.control, spec.treatment) == (
+        "dc_layered_lgbm_minutes_v2",
+        "dc_layered_lgbm_crowd_v1",
+    )
+    assert (spec.kind, spec.change.lever) == ("feature", "feature_version")
+    assert spec.change.features == ["crowd_transfers@1"]
+    assert structural_eval_failures(spec) == []
+    fields = {"note"}
+    assert spec.window.model_dump(exclude=fields) == hist.window.model_dump(
+        exclude=fields
+    )
+    assert spec.confirm_window == hist.confirm_window
+    assert spec.gate == hist.gate
+    specs = load_model_specs()
+    assert changed_slots(specs[spec.control], specs[spec.treatment]) == frozenset(
+        {"minutes"}
+    )
