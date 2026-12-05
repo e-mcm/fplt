@@ -1,6 +1,9 @@
+# Score-slot protocol proposal (formerly 2026-27-gw13-dc-twoscale.yaml;
+# renamed out of the weekly <season>-gw<N>-* pattern so GW13 brief proposals
+# can use the loop.max_proposals slots — #710).
 # Two-timescale Dixon-Coles: do home advantage / rho want a long memory while
-# attack/defence want a short one? The single-xi sweep (2026-27-gw13-dc-halflife)
-# only shortened one memory for everything and was REVERTed at stage 1.
+# attack/defence want a short one? The single-xi sweep (dc-halflife) only
+# shortened one memory for everything and was REVERTed at stage 1.
 #
 # Each arm swaps the whole score node to kind `dixon_coles_twoscale` (sweep on
 # the component-slot path `model.components.score` with inline ModelSpec

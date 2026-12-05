@@ -34,7 +34,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _PATH = "components.involvement.params.penalty_bonus"
 _PATCH = SpecPatch(base="dc_layered_v4", patch={_PATH: 0.05})
 _EXAMPLE = _REPO / "configs" / "evals" / "example_config_dc_v1_vs_v2.yaml"
-_PROPOSAL = _REPO / "configs/experiments/proposals/2026-27-gw13-dc-twoscale.yaml"
+_PROPOSAL = _REPO / "configs/experiments/proposals/score-protocol-dc-twoscale.yaml"
 _BLEND = "model.components.minutes.params.logistic_blend"
 _BLEND_PATCH = SpecPatch(
     base="dc_layered_v4", patch={"components.minutes.params.logistic_blend": 0.8}

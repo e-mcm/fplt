@@ -1,7 +1,8 @@
-# Re-run of 2026-27-gw13-dc-twoscale under the score-slot protocol
-# (docs/eval-protocol.md §1.2): long development window, screened on scoreline
-# log-loss, score-only (no Monte Carlo, no stage 2). The first run screened 1X2
-# RPS on 2023-24 alone.
+# Score-slot protocol re-run (formerly 2026-27-gw13-dc-twoscale-long.yaml;
+# renamed out of the weekly <season>-gw<N>-* pattern so GW13 brief proposals
+# can use the loop.max_proposals slots — #710). docs/eval-protocol.md §1.2:
+# long development window, screened on scoreline log-loss, score-only (no
+# Monte Carlo, no stage 2). The first run screened 1X2 RPS on 2023-24 alone.
 #
 # Each arm swaps the whole score node to kind `dixon_coles_twoscale` (inline
 # ModelSpec mapping on `model.components.score`; a dotted sweep of

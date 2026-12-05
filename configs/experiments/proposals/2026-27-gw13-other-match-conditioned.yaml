@@ -1,0 +1,46 @@
+# GW13 brief gap other.predictable_misses.other (#710). Single-lever swap of
+# production's other_player_defcon_rate_v2 → other_match_conditioned_v2 on the
+# current production base (dc_layered_lgbm_minutes_v2). Keeps empirical defcon
+# minutes. Prior match-conditioned work was on older bases / multi-lever combo
+# (match_conditioned_other_ab, bench_minutes_match_other_ab inconclusive).
+
+hypothesis: "Swapping production other to other_match_conditioned_v2 (goals/CS/scored deltas) improves haul log-loss on predictable other-reason misses without hurting season points."
+gap_ids:
+  - other.predictable_misses.other
+base: production
+
+intervention:
+  component_swap:
+    slot: other
+    to: other_match_conditioned_v2
+
+measures:
+  - stage: prediction
+    metrics: [log_haul, brier_haul]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: prediction
+      metric: log_haul
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 60
+
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null

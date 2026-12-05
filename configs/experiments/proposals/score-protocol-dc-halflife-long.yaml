@@ -1,9 +1,10 @@
-# Re-run of the 2026-27-gw13-dc-halflife sweep (branch exp/gw13-dc-halflife)
-# under the score-slot protocol (docs/eval-protocol.md §1.2): long development
-# window, screened on scoreline log-loss, score-only (no Monte Carlo, no
-# stage 2). The first run screened 1X2 RPS on 2023-24 alone and was REVERTed
-# at stage 1, which a one-season RPS screen could not distinguish from "no
-# power".
+# Score-slot protocol re-run (formerly 2026-27-gw13-dc-halflife-long.yaml;
+# renamed out of the weekly <season>-gw<N>-* pattern so GW13 brief proposals
+# can use the loop.max_proposals slots — #710). Branch exp/gw13-dc-halflife
+# under docs/eval-protocol.md §1.2: long development window, screened on
+# scoreline log-loss, score-only (no Monte Carlo, no stage 2). The first run
+# screened 1X2 RPS on 2023-24 alone and was REVERTed at stage 1, which a
+# one-season RPS screen could not distinguish from "no power".
 #
 # Production xi = 0.0065/day (~107-day half-life). The earlier run only tried
 # shorter memories; the long window may prefer a longer one, so the grid

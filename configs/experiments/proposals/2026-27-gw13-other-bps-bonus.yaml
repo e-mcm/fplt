@@ -1,0 +1,45 @@
+# GW13 brief gap other.predictable_misses.other (#710): mean |error| ≈ 7.7 on
+# predictable-at-T−90m misses tagged reason=other (bonus / BPS / cards /
+# defcon residual, not minutes). Production other_player uses
+# bps_bonus_weight=0.5. Raising the BPS→bonus blend should cut under-predicted
+# bonus on players the status/lineup already flagged as involved.
+
+hypothesis: "Raising other_player bps_bonus_weight above production's 0.5 reduces haul log-loss on predictable other-reason misses without hurting season points."
+gap_ids:
+  - other.predictable_misses.other
+base: production
+
+intervention:
+  sweep:
+    model.components.other.params.bps_bonus_weight: [0.7, 0.85, 1.0]
+
+measures:
+  - stage: prediction
+    metrics: [log_haul, brier_haul]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: prediction
+      metric: log_haul
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 60
+
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null

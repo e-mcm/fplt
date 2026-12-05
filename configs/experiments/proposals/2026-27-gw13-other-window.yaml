@@ -1,0 +1,43 @@
+# GW13 brief gap other.predictable_misses.other (#710). Production other uses
+# window=10. A shorter window tracks recent bonus/BPS/defcon form faster; a
+# longer one stabilises noisy "other" priors. Bracket production on both sides.
+
+hypothesis: "An other_player history window other than production's 10 improves haul log-loss on predictable other-reason misses without hurting season points."
+gap_ids:
+  - other.predictable_misses.other
+base: production
+
+intervention:
+  sweep:
+    model.components.other.params.window: [5, 15, 20]
+
+measures:
+  - stage: prediction
+    metrics: [log_haul, brier_haul]
+  - stage: season
+    metrics: [season_points]
+
+expected_effect:
+  direction: improve
+  rough_size: 0.01
+
+gates:
+  type: superiority
+  primary:
+    stage: season
+    metric: season_points
+    window: holdout
+  gates:
+    - stage: prediction
+      metric: log_haul
+      rule: "diff <= 0"
+      short_circuit: true
+  alpha: 0.05
+
+est_cost_minutes: 60
+
+windows:
+  primary: 2023-24
+  confirm: 2024-25
+
+rerun_reason: null
