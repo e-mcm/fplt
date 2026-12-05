@@ -2,26 +2,48 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import polars as pl
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 import fplt.models.components.minutes  # noqa: F401 — registers the component
+from fplt.backtest.eval_structure import structural_eval_failures
+from fplt.backtest.exp_run import changed_slots
+from fplt.backtest.promote_eval import load_eval_spec
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
+from fplt.models.component_params import (
+    EmpiricalMinutesV2Params,
+    parse_component_params,
+)
+from fplt.models.components.minutes import empirical_v2
 from fplt.models.components.minutes.calibrate import (
     ChanceCalibration,
+    PlayGateMode,
+    _calibration_from_labelled,
     calibrated_long_factor,
     calibrated_play_gate,
+    drop_stale_this_round,
     fit_chance_calibration,
+    is_stale_this_round,
+    relative_play_rate,
     snap_chance_bucket,
 )
-from fplt.models.components.minutes.common import chance
+from fplt.models.components.minutes.common import (
+    PlayerAvailability,
+    chance,
+    gate_for,
+)
 from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV2
 from fplt.models.distributions import MINUTE_BINS
 from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.spec_identity import spec_hash
 from fplt.types import GWKey
 
 _SEASON = "2024-25"
@@ -174,13 +196,17 @@ def _spec(**params: object) -> ModelSpec:
     )
 
 
-def _calibration_store(tmp_path: Path, *, mode: str) -> DataStore:
+def _calibration_store(
+    tmp_path: Path, *, mode: str, companion_this_round: float = 100.0
+) -> DataStore:
     """Nailed starter (#1) then flagged 75%; companion (#2) always 100%.
 
     ``underplay``: flagged GWs are doubtful blanks (absence-tagged so start
     shares stay high; play_gate[75] near 0).
     ``early_sub``: flagged GWs still start but only 45 minutes (long_factor
     drops; play_gate stays near 1).
+    ``companion_this_round`` sets #2's predict-time this-round chance (0 =
+    the stale status ``a`` / this-round 0 / next-round 100 snapshot).
     """
     store = DataStore(tmp_path)
     healthy = 10
@@ -349,7 +375,7 @@ def _calibration_store(tmp_path: Path, *, mode: str) -> DataStore:
             "price": 70,
             "ep_next": None,
             "chance_of_playing": 100.0,
-            "chance_of_playing_this_round": 100.0,
+            "chance_of_playing_this_round": companion_this_round,
             "available_at": deadlines[max_gw - 1] - timedelta(minutes=5),
             "source": "fpl_api",
         }
@@ -370,3 +396,325 @@ def _utc(frame: pl.DataFrame) -> pl.DataFrame:
         if isinstance(dtype, pl.Datetime)
     ]
     return frame.with_columns(columns) if columns else frame
+
+
+# --- play_gate_mode / drop_stale_this_round (2026-27 GW13 replay) -----------
+
+
+def _labelled(
+    rows: Sequence[tuple[str | None, float | None, float | None, int]],
+) -> pl.DataFrame:
+    """Snapshot-labelled appearances: (status, next, this, minutes) per row."""
+    return pl.DataFrame(
+        {
+            "season": [_SEASON] * len(rows),
+            "player_key": list(range(len(rows))),
+            "status": [row[0] for row in rows],
+            "chance_of_playing": [row[1] for row in rows],
+            "chance_of_playing_this_round": [row[2] for row in rows],
+            "minutes": [row[3] for row in rows],
+            "starts": [1 if row[3] >= 60 else 0 for row in rows],
+            "source": ["fpl_api"] * len(rows),
+        },
+        schema_overrides={
+            "status": pl.String,
+            "chance_of_playing": pl.Float64,
+            "chance_of_playing_this_round": pl.Float64,
+        },
+    )
+
+
+def _block(
+    status: str, pct: float | None, n: int, played: int
+) -> list[tuple[str | None, float | None, float | None, int]]:
+    """``n`` rows at one flag, the first ``played`` of them with 90 minutes."""
+    return [(status, pct, pct, 90 if i < played else 0) for i in range(n)]
+
+
+def _fit(
+    frame: pl.DataFrame,
+    *,
+    min_count: int = 20,
+    play_gate_mode: PlayGateMode = "absolute",
+    drop_stale: bool = False,
+) -> ChanceCalibration:
+    return _calibration_from_labelled(
+        frame,
+        min_count=min_count,
+        play_gate_mode=play_gate_mode,
+        drop_stale=drop_stale,
+    )
+
+
+def test_absolute_gate_is_raw_bucket_rate_and_relative_removes_it() -> None:
+    """Regression (GW13): bucket 100 fits the raw ~0.70 squad play rate.
+
+    Absolute multiplies that into heads that already price non-selection;
+    relative divides by the unflagged rate so bucket 100 is 1.0 and the 75%
+    flag keeps its penalty relative to no flag.
+    """
+    frame = _labelled(
+        _block("a", None, 100, 60)  # unflagged: 0.60
+        + _block("a", 100.0, 100, 70)  # explicit 100: 0.70
+        + _block("d", 75.0, 40, 14)  # 75%: 0.35
+    )
+    absolute = _fit(frame)
+    relative = _fit(frame, play_gate_mode="relative")
+    assert absolute.play_gate[100] == pytest.approx(0.70)
+    assert absolute.play_gate[75] == pytest.approx(0.35)
+    assert relative.play_gate[100] == 1.0
+    assert relative.play_gate[75] == pytest.approx(0.35 / 0.60)
+    assert relative.play_gate[75] < relative.play_gate[100]
+    # The ≥60|start factor does not depend on the play-gate mode.
+    assert relative.long_factor == absolute.long_factor
+
+
+def test_relative_gate_below_one_when_bucket_underplays_unflagged() -> None:
+    frame = _labelled(_block("a", None, 50, 40) + _block("a", 100.0, 50, 35))
+    relative = _fit(frame, play_gate_mode="relative")
+    assert relative.play_gate[100] == pytest.approx(0.70 / 0.80)
+
+
+def test_relative_gate_falls_back_to_bucket_100_reference() -> None:
+    frame = _labelled(_block("a", 100.0, 40, 28) + _block("d", 75.0, 40, 14))
+    relative = _fit(frame, play_gate_mode="relative")
+    assert relative.play_gate == {100: 1.0, 75: pytest.approx(0.5)}
+
+
+def test_relative_gate_without_reference_stays_face_value() -> None:
+    no_reference = _labelled(_block("d", 75.0, 40, 14) + _block("i", None, 5, 0))
+    assert _fit(no_reference, play_gate_mode="relative").play_gate == {}
+    zero_rate = _labelled(_block("a", None, 30, 0) + _block("d", 50.0, 30, 6))
+    cal = _fit(zero_rate, play_gate_mode="relative")
+    assert cal.play_gate == {}
+    assert calibrated_play_gate(50.0, 0.5, cal) == 0.5
+
+
+def test_relative_gate_shrinks_sparse_buckets_toward_face() -> None:
+    frame = _labelled(_block("a", None, 100, 50) + _block("d", 25.0, 5, 0))
+    relative = _fit(frame, play_gate_mode="relative", min_count=10)
+    # Five of ten pseudo-rows: half the empirical ratio 0, half face 0.25.
+    assert relative.play_gate[25] == pytest.approx(0.125)
+
+
+def test_unflagged_reference_excludes_doubtful_rows() -> None:
+    frame = _labelled(
+        _block("a", None, 50, 40)
+        + _block("d", None, 50, 0)
+        + _block("a", 100.0, 50, 40)
+    )
+    # Doubtful null-chance rows (gate = doubtful_chance, not 1) are not in
+    # the reference, so bucket 100 matches the 0.80 unflagged rate exactly.
+    assert _fit(frame, play_gate_mode="relative").play_gate[100] == 1.0
+    assert _fit(frame).play_gate[100] == pytest.approx(0.80)
+
+
+def test_unknown_play_gate_mode_raises(tmp_path: Path) -> None:
+    store = _calibration_store(tmp_path, mode="underplay")
+    view = PITData(store).view(GWKey(_SEASON, 21))
+    stats = view.latest(
+        "player_fixture_stats", ["season", "player_key", "fixture_id"]
+    ).collect()
+    bad = cast(PlayGateMode, "ratio")
+    with pytest.raises(ValueError, match="play_gate_mode"):
+        fit_chance_calibration(view, stats, play_gate_mode=bad)
+
+
+def test_relative_play_rate_clips_and_rejects_bad_reference() -> None:
+    assert relative_play_rate(0.9, 0.6) == 1.0
+    assert relative_play_rate(0.3, 0.6) == pytest.approx(0.5)
+    assert relative_play_rate(0.0, 0.6) == 0.0
+    with pytest.raises(ValueError, match="positive"):
+        relative_play_rate(0.5, 0.0)
+
+
+def test_is_stale_this_round_only_for_available_zero() -> None:
+    assert is_stale_this_round("a", 0.0)
+    assert not is_stale_this_round("a", 25.0)
+    assert not is_stale_this_round("a", None)
+    assert not is_stale_this_round("d", 0.0)
+    assert not is_stale_this_round("i", 0.0)
+    assert not is_stale_this_round(None, 0.0)
+
+
+def test_drop_stale_this_round_clears_only_stale_rows() -> None:
+    stale = PlayerAvailability("a", 100.0, 0.0, "", None)
+    flagged = PlayerAvailability("d", 75.0, 0.0, "Knock", None)
+    cleared = drop_stale_this_round(stale)
+    assert cleared.chance_this is None
+    assert cleared.chance_next == 100.0
+    assert drop_stale_this_round(flagged) is flagged
+    # Mateta GW13: the stale zero gated a 68-minute appearance to ~0.
+    assert gate_for(stale, 0.5) == 0.0
+    assert gate_for(cleared, 0.5) == 1.0
+
+
+def test_fit_buckets_stale_this_round_by_next_round_chance() -> None:
+    stale_rows: list[tuple[str | None, float | None, float | None, int]] = [
+        ("a", 100.0, 0.0, 68)
+    ] * 12 + [("a", 100.0, 0.0, 0)] * 5
+    frame = _labelled(stale_rows + _block("a", 100.0, 20, 20))
+    kept = _fit(frame)
+    dropped = _fit(frame, drop_stale=True)
+    assert kept.play_gate[0] == pytest.approx(12 / 17 * 17 / 20)
+    assert 0 not in dropped.play_gate
+    assert dropped.play_gate[100] == pytest.approx(32 / 37)
+    # A genuine this-round zero (status i) is not stale.
+    out = _labelled([("i", 0.0, 0.0, 0)] * 20)
+    assert _fit(out, drop_stale=True).play_gate == {0: 0.0}
+
+
+def test_fit_without_this_round_column_ignores_drop_stale() -> None:
+    frame = _labelled(_block("a", 100.0, 20, 14)).drop("chance_of_playing_this_round")
+    assert _fit(frame, drop_stale=True).play_gate == {100: pytest.approx(0.70)}
+
+
+_STATUS = st.sampled_from(["a", "d", "i", "s", "u", "n", None])
+_PCT = st.one_of(st.none(), st.sampled_from([0.0, 25.0, 50.0, 75.0, 100.0]))
+_ROW = st.tuples(_STATUS, _PCT, _PCT, st.sampled_from([0, 1, 30, 59, 60, 90]))
+
+
+@given(
+    rows=st.lists(_ROW, min_size=1, max_size=60),
+    mode=st.sampled_from(["absolute", "relative"]),
+    drop_stale=st.booleans(),
+    min_count=st.integers(min_value=1, max_value=30),
+)
+@settings(max_examples=60, deadline=None)
+def test_gates_stay_in_unit_interval(
+    rows: list[tuple[str | None, float | None, float | None, int]],
+    mode: PlayGateMode,
+    drop_stale: bool,
+    min_count: int,
+) -> None:
+    cal = _fit(
+        _labelled(rows),
+        play_gate_mode=mode,
+        drop_stale=drop_stale,
+        min_count=min_count,
+    )
+    for value in [*cal.play_gate.values(), *cal.long_factor.values()]:
+        assert 0.0 <= value <= 1.0
+    for status, nxt, this, _ in rows:
+        tags = PlayerAvailability(status, nxt, this, "", None)
+        assert 0.0 <= gate_for(tags, 0.5, calibration=cal) <= 1.0
+
+
+def test_default_mode_matches_released_absolute_fit(tmp_path: Path) -> None:
+    """Default args reproduce the released fit (production output unchanged)."""
+    store = _calibration_store(tmp_path, mode="underplay")
+    view = PITData(store).view(GWKey(_SEASON, 21))
+    stats = view.latest(
+        "player_fixture_stats", ["season", "player_key", "fixture_id"]
+    ).collect()
+    default = fit_chance_calibration(view, stats, min_count=10)
+    explicit = fit_chance_calibration(
+        view, stats, min_count=10, play_gate_mode="absolute", drop_stale=False
+    )
+    assert default == explicit
+    assert default.play_gate[75] < 0.3
+
+
+def test_production_spec_keeps_absolute_gate_and_hash() -> None:
+    specs = load_model_specs()
+    production = specs["dc_layered_lgbm_minutes_v2"]
+    base = production.components["minutes"].components["base"]
+    params = parse_component_params(EmpiricalMinutesV2Params, base.params)
+    assert params.play_gate_mode == "absolute"
+    assert params.drop_stale_this_round is False
+    assert "play_gate_mode" not in base.params
+    assert "drop_stale_this_round" not in base.params
+    # The hash locked before these params existed (#715) still resolves.
+    assert spec_hash(production) == (
+        "92cf75d1cdeaeddc0f233fafbdc017593b4c7b9eb44b5925d5ed9b3f3a64db51"
+    )
+
+
+@pytest.mark.parametrize(
+    ("control", "treatment"),
+    [
+        ("dc_layered_lgbm_minutes_v2", "dc_layered_lgbm_minutes_v3"),
+        ("dc_layered_lgbm_crowd_v1", "dc_layered_lgbm_crowd_v2"),
+    ],
+)
+def test_relative_gate_forks_change_only_the_gate(control: str, treatment: str) -> None:
+    specs = load_model_specs()
+    old, new = specs[control], specs[treatment]
+    assert new.params == old.params
+    for slot in ("score", "involvement", "other"):
+        assert new.components[slot] == old.components[slot]
+    old_m, new_m = old.components["minutes"], new.components["minutes"]
+    assert (new_m.kind, new_m.params, new_m.features) == (
+        old_m.kind,
+        old_m.params,
+        old_m.features,
+    )
+    old_base, new_base = old_m.components["base"], new_m.components["base"]
+    assert new_base.params == {
+        **old_base.params,
+        "play_gate_mode": "relative",
+        "drop_stale_this_round": True,
+    }
+
+
+def test_gate_eval_spec_is_one_minutes_lever_on_hist_windows() -> None:
+    spec = load_eval_spec("minutes_gate_relative_ab")
+    hist = load_eval_spec("lgbm_minutes_hist_ab")
+    assert (spec.control, spec.treatment) == (
+        "dc_layered_lgbm_minutes_v2",
+        "dc_layered_lgbm_minutes_v3",
+    )
+    assert (spec.kind, spec.change.lever) == ("config", "hyperparam")
+    assert structural_eval_failures(spec) == []
+    fields = {"note"}
+    assert spec.window.model_dump(exclude=fields) == hist.window.model_dump(
+        exclude=fields
+    )
+    assert spec.confirm_window == hist.confirm_window
+    assert spec.gate == hist.gate
+    specs = load_model_specs()
+    assert changed_slots(specs[spec.control], specs[spec.treatment]) == frozenset(
+        {"minutes"}
+    )
+
+
+def test_v2_params_flow_into_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_fit(view: object, stats: object, **kwargs: object) -> ChanceCalibration:
+        del view, stats
+        seen.update(kwargs)
+        return ChanceCalibration.identity()
+
+    monkeypatch.setattr(empirical_v2, "fit_chance_calibration", fake_fit)
+    store = _calibration_store(tmp_path, mode="underplay")
+    model = EmpiricalMinutesV2(
+        _spec(play_gate_mode="relative", drop_stale_this_round=True)
+    )
+    model.fit(PITData(store).view(GWKey(_SEASON, 21)))
+    assert seen == {"min_count": 20, "play_gate_mode": "relative", "drop_stale": True}
+
+
+@pytest.mark.parametrize(("drop", "expected"), [(False, 0.0), (True, 1.0)])
+def test_v2_gate_drops_stale_this_round_at_predict(
+    tmp_path: Path, drop: bool, expected: float
+) -> None:
+    """Companion #2 is status a, next 100, this-round 0 at the GW21 deadline."""
+    store = _calibration_store(tmp_path, mode="underplay", companion_this_round=0.0)
+    view = PITData(store).view(GWKey(_SEASON, 21))
+    model = EmpiricalMinutesV2(
+        _spec(
+            calibrate_chance_flags=False,
+            return_ramp_games=0.0,
+            drop_stale_this_round=drop,
+        )
+    )
+    model.fit(view)
+    keys = pl.DataFrame({"player_key": [1, 2], "fixture_id": [21, 21]})
+    gates = model.availability_gates(view, keys)
+    assert gates[0] == pytest.approx(0.75)
+    assert gates[1] == pytest.approx(expected)
+    played = 1.0 - float(model.predict(view, keys).pmf[1, 0])
+    assert (played > 0.9) is drop
