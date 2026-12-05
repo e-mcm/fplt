@@ -743,3 +743,42 @@ entries:
   spec: configs/experiments/proposals/2026-27-gw13-other-window.yaml
   status: proposed
   base: production
+- id: crowd_transfers_ab
+  hypothesis: Does adding crowd_transfers@1 (ownership share and net transfers into the gameweek, from
+    player_transfers) to production's LightGBM minutes heads improve player-fixture RMSE without
+    worsening played / 60+ log-loss or 60+ Brier?
+  spec: crowd_transfers_ab
+  status: keep
+  base: dc_layered_lgbm_minutes_v2
+  experiment_id: exp_20261205T090306Z_49c344
+  written:
+    date: '2026-12-05'
+    task: crowd-challenger-line
+    path: modelspec
+    verdict: keep
+    eval_spec: crowd_transfers_ab
+    control: dc_layered_lgbm_minutes_v2
+    treatment: dc_layered_lgbm_crowd_v1
+    windows:
+    - role: primary
+      seasons:
+      - 2022-23
+      - 2023-24
+      from_gw: 1
+      to_gw: 38
+      runner_verdict: keep
+      note: Selection window; RMSE gate +0.0369, HAC CI [0.0288, 0.0449] over 75 GWs; log_played, log_60
+        and brier_60 guardrails pass.
+    - role: confirm_retest
+      seasons:
+      - 2024-25
+      from_gw: 1
+      to_gw: 38
+      runner_verdict: keep
+      note: Disjoint holdout season; RMSE gate +0.0328, HAC CI [0.0254, 0.0402] over 38 GWs; guardrails
+        pass.
+    notes: 'Owner-approved 2026-12-05 as the planned challenger decision line (challenger_h3, virtual
+      squad) so it is scored on points beside the primary each GW. Production (primary) is unchanged;
+      promoting it is a separate flip PR.
+
+      '

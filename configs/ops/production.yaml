@@ -47,7 +47,7 @@ live: true
 # slate. Horizons are predict-only (do not lengthen decision predicts).
 #
 # #391: at most 6 `role: candidate` virtual lines (validator). Baseline
-# `ep_next_h3`; challenger slot empty until an experiment is approved.
+# `ep_next_h3`; challenger slot `challenger_h3` holds an approved experiment.
 # Candidate additions do not change the primary → no promote-eval gate.
 
 models:
@@ -88,8 +88,10 @@ lines:
   # Baseline shadow decision line (#391 / weekly-lines §1.1): FPL ep_next
   # through our optimiser at h3. Virtual squad; chips independent per line.
   - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, squad_mode: virtual}
-  # Challenger slot (#391): leave empty until an experiment is approved;
-  # at most 6 candidate (virtual) lines total (validator).
+  # Challenger slot (#391 / #453): dc_layered_lgbm_crowd_v1, owner-approved
+  # 2026-12-05 (register crowd_transfers_ab keep). Scored on points beside the
+  # primary; promoting it is a separate flip PR. At most 6 candidate lines.
+  - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v1, horizon: 3, role: candidate, squad_mode: virtual}
   # Prediction-only weekly lines (#389 / weekly-lines §1.2).
   - {line: ep_next_h1, spec: ep_next_v1, horizon: 1, role: shadow_predict}
   - {line: openfpl_h1, spec: openfpl_v1, horizon: 1, role: shadow_predict}

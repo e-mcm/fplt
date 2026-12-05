@@ -23,7 +23,7 @@ fails when this page is stale.
 
 ### Written calls
 
-19 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 8 keep, 1 tune.
+20 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 9 keep, 1 tune.
 
 | Experiment | Date | Task | Verdict | EvalSpec / path | Control → treatment | Windows | Doc |
 |---|---|---|---|---|---|---|---|
@@ -46,6 +46,7 @@ fails when this page is stale.
 | `dc_layered_v4_native_production` | 2026-12-04 | FDB-293 | **keep** (provisional) | [`dc_layered_v4_native_ab`](../configs/evals/dc_layered_v4_native_ab.yaml) | `dc_layered_v4` → `dc_layered_v4_native` | primary: 2025-26 GW10–17 | [archive/native-mc-promote.md](archive/native-mc-promote.md) |
 | `defcon_bucket_minutes_ab` | 2026-12-05 | model-review-A6 | **keep** | [`defcon_bucket_minutes_ab`](../configs/evals/defcon_bucket_minutes_ab.yaml) | `dc_layered_v4_native` → `dc_layered_defcon_minutes_v1` | primary: 2025-26 GW1–19<br>confirm_retest: 2025-26 GW20–38 | [proposals/model-review-2026-12.md](proposals/model-review-2026-12.md) |
 | `lgbm_minutes_hist_ab` | 2026-12-05 | lgbm-minutes-promotion | **keep** | [`lgbm_minutes_hist_ab`](../configs/evals/lgbm_minutes_hist_ab.yaml) | `dc_layered_defcon_minutes_v1` → `dc_layered_lgbm_minutes_v1` | primary: 2022-23, 2023-24 GW1–38<br>confirm_retest: 2024-25 GW1–38 | [proposals/model-review-2026-12.md](proposals/model-review-2026-12.md) |
+| `crowd_transfers_ab` | 2026-12-05 | crowd-challenger-line | **keep** | [`crowd_transfers_ab`](../configs/evals/crowd_transfers_ab.yaml) | `dc_layered_lgbm_minutes_v2` → `dc_layered_lgbm_crowd_v1` | primary: 2022-23, 2023-24 GW1–38<br>confirm_retest: 2024-25 GW1–38 | — |
 
 ### Provisional calls
 
@@ -66,5 +67,6 @@ fails when this page is stale.
 | `2026-27-gw13-other-bps-bonus` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml` | — | — | — |
 | `2026-27-gw13-other-match-conditioned` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml` | — | — | — |
 | `2026-27-gw13-other-window` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-window.yaml` | — | — | — |
+| `crowd_transfers_ab` | **keep** | `crowd_transfers_ab` | exp_20261205T090306Z_49c344 | — | — |
 
 <!-- END GENERATED -->
