@@ -191,7 +191,7 @@ def test_committed_production_slate_still_loads() -> None:
     ops = load_production_ops()
     horizons, lines, checkpoint = ops.official_slate()
     assert checkpoint == "T-90m"
-    assert "dc_layered_v4_native" in horizons
+    assert "dc_layered_defcon_minutes_v1" in horizons
     assert any(line.role == "primary" for line in lines)
 
 
