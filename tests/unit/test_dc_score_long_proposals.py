@@ -24,8 +24,8 @@ from tests.builders import build_league
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DIR = _ROOT / "configs/experiments/proposals"
-_HALFLIFE = _DIR / "2026-27-gw13-dc-halflife-long.yaml"
-_TWOSCALE = _DIR / "2026-27-gw13-dc-twoscale-long.yaml"
+_HALFLIFE = _DIR / "score-protocol-dc-halflife-long.yaml"
+_TWOSCALE = _DIR / "score-protocol-dc-twoscale-long.yaml"
 _PROPOSALS = [_HALFLIFE, _TWOSCALE]
 # Staged seasons only until #606 (design §13.1 amendment) stages 2016-17+.
 _DEV_SEASONS = ("2021-22", "2022-23")

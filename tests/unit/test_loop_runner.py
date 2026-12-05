@@ -416,14 +416,14 @@ def test_publish_twice_does_not_re_emit_intermediate_rows(
 
 
 _REPO = Path(__file__).resolve().parents[2]
-_PROPOSAL = _REPO / "configs/experiments/proposals/2026-27-gw13-dc-twoscale.yaml"
+_PROPOSAL = _REPO / "configs/experiments/proposals/score-protocol-dc-twoscale.yaml"
 _EVAL = "example_config_dc_v1_vs_v2"
 
 
 def test_seed_idea_entry_from_proposal_file() -> None:
     seed = runner.seed_idea_entry(str(_PROPOSAL))
     assert seed is not None
-    assert seed.idea_id == "2026-27-gw13-dc-twoscale"
+    assert seed.idea_id == "score-protocol-dc-twoscale"
     assert seed.status == "proposed"
     assert seed.spec == str(_PROPOSAL)
     assert seed.base == "production"

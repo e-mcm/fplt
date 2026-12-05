@@ -63,5 +63,8 @@ fails when this page is stale.
 | `bench_minutes_match_other_ab` | **inconclusive** | `configs/evals/bench_minutes_match_other_ab.yaml` | exp_20261205T045909Z_518e50 | 2026-12-05 | — |
 | `lgbm_minutes_ab` | **inconclusive** | `configs/evals/lgbm_minutes_ab.yaml` | exp_20261205T041754Z_52c5e1 | 2026-12-05 | — |
 | `lgbm_minutes_hist_ab` | **keep** | `lgbm_minutes_hist_ab` | exp_20261205T063810Z_af072e | 2026-12-05 | — |
+| `2026-27-gw13-other-bps-bonus` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml` | — | — | — |
+| `2026-27-gw13-other-match-conditioned` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml` | — | — | — |
+| `2026-27-gw13-other-window` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-window.yaml` | — | — | — |
 
 <!-- END GENERATED -->

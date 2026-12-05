@@ -22,7 +22,7 @@ from fplt.models.spec_identity import spec_hash
 from tests.builders import build_league
 
 _ROOT = Path(__file__).resolve().parents[2]
-_PROPOSAL = _ROOT / "configs/experiments/proposals/2026-27-gw13-dc-twoscale.yaml"
+_PROPOSAL = _ROOT / "configs/experiments/proposals/score-protocol-dc-twoscale.yaml"
 _SPEC = "dc_layered_v4_twoscale"
 
 

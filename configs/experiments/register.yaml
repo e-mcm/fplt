@@ -718,3 +718,28 @@ entries:
       Revert only by an explicit flip PR.
 
       '
+
+- id: 2026-27-gw13-other-bps-bonus
+  hypothesis: Raising other_player bps_bonus_weight above production's 0.5 reduces haul log-loss on predictable
+    other-reason misses without hurting season points.
+  gap_ids:
+  - other.predictable_misses.other
+  spec: configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml
+  status: proposed
+  base: production
+- id: 2026-27-gw13-other-match-conditioned
+  hypothesis: Swapping production other to other_match_conditioned_v2 (goals/CS/scored deltas) improves
+    haul log-loss on predictable other-reason misses without hurting season points.
+  gap_ids:
+  - other.predictable_misses.other
+  spec: configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml
+  status: proposed
+  base: production
+- id: 2026-27-gw13-other-window
+  hypothesis: An other_player history window other than production's 10 improves haul log-loss on predictable
+    other-reason misses without hurting season points.
+  gap_ids:
+  - other.predictable_misses.other
+  spec: configs/experiments/proposals/2026-27-gw13-other-window.yaml
+  status: proposed
+  base: production

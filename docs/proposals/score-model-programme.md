@@ -5,7 +5,7 @@
 - `docs/design.md` §5.4 (`TeamScoreModel` row), §7.3 (component metrics);
 - `docs/eval-protocol.md` (windows, written keeps, SPA/MCS budget);
 - `fplt-experiments.md` (stages, sweeps, holdout re-test) and `model-improvement-toolkit.md` (component cache, two-stage screening, sweeps);
-- `configs/experiments/proposals/2026-27-gw13-dc-twoscale.yaml` (pending two-timescale sweep).
+- `configs/experiments/proposals/score-protocol-dc-twoscale.yaml` (pending two-timescale sweep; renamed out of weekly `*-gwN-*` naming in #710).
 
 ## 0. Why
 
@@ -163,7 +163,7 @@ These windows and this gate are now standing protocol: `eval-protocol.md` §1.2.
 1. ✅ Scoreline and goal-count log-loss metrics (#589 / #594).
 2. ✅ Analytic gradient (#590 / #598).
 3. ✅ Score-only mode (#591 / #596); multi-season windows (#600); stage-1 screen on the proposal's declared gate metric, auto score-only, stage 2 skipped when not declared (#601); protocol in `eval-protocol.md` §1.2.
-4. Re-run the half-life and two-timescale sweeps under §3: `2026-27-gw13-dc-halflife-long` and `2026-27-gw13-dc-twoscale-long`. The stage-1 paired SEs double as the noise floor (§3.4). Then a two-arm confirmation proposal on 2024-25 for each selected arm.
+4. Re-run the half-life and two-timescale sweeps under §3: `score-protocol-dc-halflife-long` and `score-protocol-dc-twoscale-long`. The stage-1 paired SEs double as the noise floor (§3.4). Then a two-arm confirmation proposal on 2024-25 for each selected arm.
 5. Promoted-team prior plus effective-weight shrink (2.4): diagnostic first, then opt-in param.
 6. xG blended target (2.2): team-xG coverage diagnostic (Opta sums, Understat if present), then opt-in param, then α × ξ sweep on the recent-data window (§3.3 exception).
 7. State-space kind (2.3), with xG as an optional second observation.
