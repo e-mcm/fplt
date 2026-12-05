@@ -12,6 +12,7 @@ import yaml
 from fplt.automation.deps_equivalence import (
     FPLT_MC,
     RUNTIME_DEPS_EVAL,
+    FreezeCheck,
     changed_direct_packages,
     check_prod_freeze,
     format_pr_comment,
@@ -57,6 +58,53 @@ def test_check_prod_freeze_open_when_ops04_present(tmp_path: Path) -> None:
     result = check_prod_freeze()
     assert result.state in ("open", "frozen")
     assert result.state != "soft_skip"
+
+
+def test_check_prod_freeze_reads_given_data_dir(tmp_path: Path) -> None:
+    """Regression: the freeze window comes from the caller's data dir.
+
+    ``run_deps_equivalence`` took ``data_dir`` but checked the freeze against
+    ``Settings.data_dir``, so a local mirror inside a deadline window made the
+    tests (and a run on another data root) report ``frozen``.
+    """
+    fake = MagicMock()
+    fake.in_prod_freeze = MagicMock(return_value=(False, "outside freeze"))
+    with patch(
+        "fplt.automation.deps_equivalence.importlib.import_module",
+        return_value=fake,
+    ):
+        result = check_prod_freeze(tmp_path)
+        default = check_prod_freeze()
+    assert result.state == "open"
+    assert default.state == "open"
+    assert fake.in_prod_freeze.call_args_list[0].kwargs == {"data_dir": tmp_path}
+    assert fake.in_prod_freeze.call_args_list[1].kwargs == {}
+
+
+def test_run_deps_equivalence_checks_freeze_on_its_data_dir(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _write_pyproject(repo / "pyproject.toml", ["polars>=1"])
+    control = tmp_path / "c.lock"
+    treatment = tmp_path / "t.lock"
+    control.write_text(_lock_text(("polars", "1.0.0")), encoding="utf-8")
+    treatment.write_text(_lock_text(("polars", "1.1.0")), encoding="utf-8")
+    data_dir = tmp_path / "data"
+    with patch(
+        "fplt.automation.deps_equivalence.check_prod_freeze",
+        return_value=FreezeCheck(state="open", reason="outside"),
+    ) as check:
+        run_deps_equivalence(
+            repo_root=repo,
+            control_ref="base",
+            treatment_ref="head",
+            data_dir=data_dir,
+            output_dir=tmp_path / "out",
+            control_lock=control,
+            treatment_lock=treatment,
+            live=False,
+        )
+    check.assert_called_once_with(data_dir)
 
 
 def test_check_prod_freeze_honours_hook() -> None:
