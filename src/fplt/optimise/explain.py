@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+from pandera.errors import SchemaError
+from polars.exceptions import PolarsError
 
 from fplt.backtest.ledger import read_predictions
 from fplt.data.pit import PITData, PITView
@@ -51,6 +53,12 @@ from fplt.utils.frames import require_dataframe, require_not_none
 from fplt.utils.prob import unit_interval
 
 logger = logging.getLogger(__name__)
+
+# Data / shape errors from the layered components (missing PIT data, a
+# malformed component frame, a failed schema) degrade live depth to fixture
+# labels so the plan report survives. Anything else (TypeError,
+# AttributeError, ...) is a code bug and propagates.
+_DEPTH_DATA_ERRORS = (OSError, KeyError, ValueError, PolarsError, SchemaError)
 
 _POSITION_ORDER = {"GK": 0, "DEF": 1, "MID": 2, "FWD": 3}
 _PROB_COLS = ("p_played", "p_60", "p_goal", "p_assist", "p_cs", "p_haul")
@@ -1449,8 +1457,14 @@ def _player_depth_rows(
                 validate="1:1",
             ),
         )
-    except Exception as exc:  # noqa: BLE001 — depth is best-effort
-        logger.warning("player depth components failed: %s", exc)
+    except _DEPTH_DATA_ERRORS as exc:
+        logger.warning(
+            "player depth components failed for %s GW%s (%s): %s",
+            season,
+            target_gw,
+            type(exc).__name__,
+            exc,
+        )
         return _checked_player_depth(base)
 
     enriched = (
