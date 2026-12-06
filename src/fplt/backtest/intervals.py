@@ -349,6 +349,7 @@ def loss_differential(
         on=["target_season", "target_gw"],
         how="inner",
         suffix="_t",
+        validate="1:1",
     ).sort(["target_season", "target_gw"])
     if joined.is_empty():
         return np.asarray([], dtype=np.float64)
@@ -654,6 +655,7 @@ def per_gw_wins_from_losses(
         on=["target_season", "target_gw"],
         how="inner",
         suffix="_t",
+        validate="1:1",
     )
     for row in joined.to_dicts():
         c = float(row["loss"])

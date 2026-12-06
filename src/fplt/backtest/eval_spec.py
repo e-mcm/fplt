@@ -1374,7 +1374,7 @@ def _coverage_odds_join(
         .select(["season", "gw", "deadline_time"])
         .collect()
     )
-    targets = fixtures.join(deadlines, on=["season", "gw"], how="left")
+    targets = fixtures.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
 
     fixture_id_rate, team_rate, strict_rate, proxy_rate = _odds_join_rates(
         targets, odds, read=read
@@ -1478,6 +1478,7 @@ def _odds_join_rates(
         .select(["season", "fixture_id", *_ODDS_COLS]),
         on=["season", "fixture_id"],
         how="left",
+        validate="m:1",
     )
     fixture_id_rate = (
         via_id.filter(
@@ -1495,6 +1496,7 @@ def _odds_join_rates(
         .select([*team_keys, *_ODDS_COLS]),
         on=team_keys,
         how="left",
+        validate="m:1",
     )
     team_rate = (
         via_team.filter(
@@ -1556,11 +1558,15 @@ def _join_odds_for_targets(
     with_id = working.filter(pl.col("fixture_id").is_not_null())
     if pit:
         via_id = (
+            # 1:m on purpose: each target fixture pairs with every odds
+            # snapshot; the filter and unique on _row keep the latest one
+            # visible at the deadline.
             indexed.select(["_row", "season", "fixture_id", "deadline_time"])
             .join(
                 with_id.select(["season", "fixture_id", "available_at", *_ODDS_COLS]),
                 on=["season", "fixture_id"],
                 how="left",
+                validate="1:m",
             )
             .filter(
                 pl.col("home_odds").is_null()
@@ -1579,6 +1585,7 @@ def _join_odds_for_targets(
                 .select([*id_keys, *_ODDS_COLS]),
                 on=id_keys,
                 how="left",
+                validate="m:1",
             )
             .select(["_row", *_ODDS_COLS])
         )
@@ -1588,10 +1595,14 @@ def _join_odds_for_targets(
             indexed.select(
                 ["_row", "season", "team_h_key", "team_a_key", "deadline_time"]
             )
+            # m:m on purpose: each target row pairs with every odds snapshot
+            # for its team pair; the filter and unique on _row keep the
+            # latest one visible at the deadline.
             .join(
                 working.select([*team_keys, "available_at", *_ODDS_COLS]),
                 on=team_keys,
                 how="left",
+                validate="m:m",
             )
             .filter(
                 pl.col("home_odds").is_null()
@@ -1610,13 +1621,14 @@ def _join_odds_for_targets(
                 .select([*team_keys, *_ODDS_COLS]),
                 on=team_keys,
                 how="left",
+                validate="m:1",
             )
             .select(["_row", *_ODDS_COLS])
         )
     merged = (
         indexed.select("_row")
-        .join(via_id, on="_row", how="left")
-        .join(via_teams, on="_row", how="left", suffix="_team")
+        .join(via_id, on="_row", how="left", validate="1:1")
+        .join(via_teams, on="_row", how="left", suffix="_team", validate="1:1")
         .sort("_row")
     )
     return merged.select(
@@ -1659,10 +1671,13 @@ def _coverage_penalties_order(
             .collect()
         )
         keyed = stats.select(["season", "gw", "player_key", "fixture_id"]).unique()
-        keyed = keyed.join(deadlines, on=["season", "gw"], how="left")
+        keyed = keyed.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
         status = store.read("player_status")
         # Latest status per player with available_at <= deadline.
         joined = (
+            # m:m on purpose: each player-fixture pairs with every status snapshot
+            # of that player; the filter and unique below keep the latest
+            # one visible at the deadline.
             keyed.join(
                 status.select(
                     [
@@ -1675,6 +1690,7 @@ def _coverage_penalties_order(
                 ),
                 on=["season", "player_key"],
                 how="left",
+                validate="m:m",
             )
             .filter(
                 pl.col("available_at").is_null()
@@ -1740,7 +1756,7 @@ def _coverage_set_piece_order(
             .collect()
         )
         keyed = stats.select(["season", "gw", "player_key", "fixture_id"]).unique()
-        keyed = keyed.join(deadlines, on=["season", "gw"], how="left")
+        keyed = keyed.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
         status = store.read("player_status")
         order_cols = [
             "corners_and_indirect_freekicks_order",
@@ -1749,10 +1765,14 @@ def _coverage_set_piece_order(
         present = [col for col in order_cols if col in status.columns]
         select_cols = ["season", "player_key", "available_at", "source", *present]
         joined = (
+            # m:m on purpose: each player-fixture pairs with every status snapshot
+            # of that player; the filter and unique below keep the latest
+            # one visible at the deadline.
             keyed.join(
                 status.select(select_cols),
                 on=["season", "player_key"],
                 how="left",
+                validate="m:m",
             )
             .filter(
                 pl.col("available_at").is_null()
@@ -1878,7 +1898,7 @@ def _coverage_injury_overlay_mapped(
             extras=extras,
         )
     deadlines = _deadline_frame(store, plan)
-    keyed = scored.join(deadlines, on=["season", "gw"], how="left")
+    keyed = scored.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
     injuries = store.read("player_injuries")
     if injuries.is_empty() or "player_key" not in injuries.columns:
         numerator = 0
@@ -1888,10 +1908,14 @@ def _coverage_injury_overlay_mapped(
             mapped.select("player_key").unique().height if not mapped.is_empty() else 0
         )
         joined = (
+            # m:m on purpose: each player-fixture pairs with every injury row
+            # of that player; the filter and unique below keep those visible
+            # at the deadline.
             keyed.join(
                 mapped.select(["season", "player_key", "available_at"]),
                 on=["season", "player_key"],
                 how="left",
+                validate="m:m",
             )
             .filter(
                 pl.col("available_at").is_not_null()
@@ -1933,7 +1957,7 @@ def _coverage_predicted_lineups_pit(
             extras=extras,
         )
     deadlines = _deadline_frame(store, plan)
-    targets = fixtures.join(deadlines, on=["season", "gw"], how="left")
+    targets = fixtures.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
     lineups = store.read("predicted_lineups")
     if lineups.is_empty():
         numerator = 0
@@ -1942,11 +1966,14 @@ def _coverage_predicted_lineups_pit(
             pl.col("player_key").is_not_null() & pl.col("fixture_id").is_not_null()
         )
         joined = (
+            # 1:m on purpose: each target fixture pairs with all of its lineup
+            # rows; the filter keeps those visible at the deadline.
             targets.select(["season", "fixture_id", "deadline_time"])
             .join(
                 pit.select(["season", "fixture_id", "available_at"]),
                 on=["season", "fixture_id"],
                 how="left",
+                validate="1:m",
             )
             .filter(
                 pl.col("available_at").is_not_null()
@@ -1986,13 +2013,17 @@ def _coverage_fpl_api_status_share(
             extras=extras,
         )
     deadlines = _deadline_frame(store, plan)
-    keyed = scored.join(deadlines, on=["season", "gw"], how="left")
+    keyed = scored.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
     status = store.read("player_status")
     joined = (
+        # m:m on purpose: each player-fixture pairs with every status snapshot
+        # of that player; the filter and unique below keep the latest one
+        # visible at the deadline.
         keyed.join(
             status.select(["season", "player_key", "available_at", "source"]),
             on=["season", "player_key"],
             how="left",
+            validate="m:m",
         )
         .filter(
             pl.col("available_at").is_null()
@@ -2094,12 +2125,20 @@ def _member_prediction_keys(
         .select(["season", "fixture_id", "gw", "team_h_key", "team_a_key"])
     )
     wanted = scored.select(["season", "gw"]).unique()
-    selected = fix.join(wanted, on=["season", "gw"], how="inner")
+    selected = fix.join(wanted, on=["season", "gw"], how="inner", validate="m:1")
+    # m:m on purpose: each fixture pairs with every rostered player of its
+    # home (then away) team, and a team has several fixtures in the window.
     home = selected.join(
-        roster, left_on=["season", "team_h_key"], right_on=["season", "team_key"]
+        roster,
+        left_on=["season", "team_h_key"],
+        right_on=["season", "team_key"],
+        validate="m:m",
     )
     away = selected.join(
-        roster, left_on=["season", "team_a_key"], right_on=["season", "team_key"]
+        roster,
+        left_on=["season", "team_a_key"],
+        right_on=["season", "team_key"],
+        validate="m:m",
     )
     universe = (
         pl.concat([home, away], how="diagonal_relaxed").select(keys).unique(subset=keys)
@@ -2147,7 +2186,7 @@ def _coverage_forecast_combine_member_join(
     keys = ["season", "gw", "player_key", "fixture_id"]
     for name, member_spec in members:
         covered, source = _member_prediction_keys(data_dir, member_spec, scored)
-        on_scored = scored.join(covered, on=keys, how="inner")
+        on_scored = scored.join(covered, on=keys, how="inner", validate="1:1")
         member_rate = on_scored.height / denom
         extras["member_rates"][name] = member_rate
         extras["member_sources"][name] = source
@@ -2157,7 +2196,7 @@ def _coverage_forecast_combine_member_join(
 
     joined = covered_frames[0]
     for frame in covered_frames[1:]:
-        joined = joined.join(frame, on=keys, how="inner")
+        joined = joined.join(frame, on=keys, how="inner", validate="1:1")
     numerator = joined.height
     rate = numerator / denom
     min_cov = spec.gates.min_coverage
@@ -2193,7 +2232,7 @@ def _check_leak(
         .select(["season", "gw", "deadline_time"])
         .collect()
     )
-    targets = fixtures.join(deadlines, on=["season", "gw"], how="left")
+    targets = fixtures.join(deadlines, on=["season", "gw"], how="left", validate="m:1")
     feature_root = data_dir / "features"
     if not feature_root.is_dir():
         return None
@@ -2210,6 +2249,7 @@ def _check_leak(
             targets.select(["season", "fixture_id", "deadline_time"]),
             on=["season", "fixture_id"],
             how="inner",
+            validate="m:1",
         )
         bad = merged.filter(pl.col("available_at") > pl.col("deadline_time"))
         if not bad.is_empty():

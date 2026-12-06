@@ -120,7 +120,7 @@ def skill_curve_from_summary(summary: pl.DataFrame) -> pl.DataFrame:
         pl.col("mae").alias("_mae_h1"),
         pl.col("rmse").alias("_rmse_h1"),
     )
-    joined = slim.join(bases, on="model_id", how="left")
+    joined = slim.join(bases, on="model_id", how="left", validate="m:1")
     with_ratios = joined.with_columns(
         pl.when(pl.col("_mae_h1").is_not_null() & (pl.col("_mae_h1") != 0.0))
         .then(pl.col("mae") / pl.col("_mae_h1"))

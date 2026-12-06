@@ -355,7 +355,9 @@ def _collect_detail(
         dist = model.predict(view, asked.select("player_key", "fixture_id"))
         probs = _minutes_probs(dist)
         actuals = _minutes_actuals(store, as_of)
-        joined = probs.join(actuals, on=["player_key", "fixture_id"], how="inner")
+        joined = probs.join(
+            actuals, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+        )
         joined = joined.filter(pl.col("source") == _SNAPSHOT_SOURCE)
         if joined.is_empty():
             continue

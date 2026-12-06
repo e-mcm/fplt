@@ -140,7 +140,9 @@ def predictions_from_benchmarks(
     positions = _player_positions(
         DataStore(data_dir).read("players") if players is None else players
     )
-    frame = archive.join(positions, on=["target_season", "player_key"], how="left")
+    frame = archive.join(
+        positions, on=["target_season", "player_key"], how="left", validate="m:1"
+    )
     out = align_ledger_columns(
         frame.select(
             pl.concat_str(pl.lit(ARCHIVE_MODEL_PREFIX), pl.col("source")).alias(

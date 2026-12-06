@@ -193,7 +193,9 @@ def build_audit_detail(
         .sort("available_at")
         .unique(subset=["season", "team_key", "fixture_id", "player_key"], keep="last")
     )
-    framed = latest.join(fixtures, on="fixture_id", how="inner").with_columns(
+    framed = latest.join(
+        fixtures, on="fixture_id", how="inner", validate="m:1"
+    ).with_columns(
         ((pl.col("kickoff_time") - pl.col("available_at")).dt.total_hours()).alias(
             "hours_to_ko"
         )
@@ -219,7 +221,10 @@ def build_audit_detail(
     )
     return (
         scored.join(
-            meta, on=["season", "fixture_id", "player_key", "source"], how="left"
+            meta,
+            on=["season", "fixture_id", "player_key", "source"],
+            how="left",
+            validate="1:1",
         )
         .select(list(PREDICTED_XI_AUDIT_DETAIL_COLUMNS))
         .sort(["gw", "fixture_id", "player_key"])
@@ -361,7 +366,10 @@ def _recall_rows(
         return [{"metric": "start_recall", "slice": "all", "value": 0.0, "n": n}]
     predicted_keys = detail.select("season", "fixture_id", "player_key").unique()
     hit = stats.join(
-        predicted_keys, on=["season", "fixture_id", "player_key"], how="inner"
+        predicted_keys,
+        on=["season", "fixture_id", "player_key"],
+        how="inner",
+        validate="1:1",
     ).height
     return [
         {
@@ -395,14 +403,16 @@ def _bench_false_start_rows(
         .filter(pl.col("season") == season)
         .filter(pl.col("role") == ROLE_BENCH)
         .filter(pl.col("fixture_id").is_not_null() & pl.col("player_key").is_not_null())
-        .join(fixtures, on="fixture_id", how="inner")
+        .join(fixtures, on="fixture_id", how="inner", validate="m:1")
         .sort("available_at")
         .unique(subset=["season", "fixture_id", "player_key"], keep="last")
     )
     if benches.is_empty():
         return [{"metric": "bench_started_rate", "slice": "all", "value": None, "n": 0}]
     labels = _official_starter_flags(store, season)
-    joined = benches.join(labels, on=["season", "fixture_id", "player_key"], how="left")
+    joined = benches.join(
+        labels, on=["season", "fixture_id", "player_key"], how="left", validate="1:1"
+    )
     started = joined.with_columns(pl.col("actual_started").fill_null(False))
     n = started.height
     rate = float(started["actual_started"].sum()) / n
@@ -464,7 +474,7 @@ def _coverage_rows(
         .select("fixture_id", "team_key", pl.lit(True).alias("full_xi"))
     )
     covered = team_fixtures.join(
-        starts, on=["fixture_id", "team_key"], how="inner"
+        starts, on=["fixture_id", "team_key"], how="inner", validate="1:1"
     ).height
     return [
         {
@@ -493,7 +503,7 @@ def _official_starters(
     return (
         _official_starter_flags(store, season)
         .filter(pl.col("actual_started"))
-        .join(fixtures, on="fixture_id", how="inner")
+        .join(fixtures, on="fixture_id", how="inner", validate="m:1")
         .select("season", "fixture_id", "player_key")
     )
 
