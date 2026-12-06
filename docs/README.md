@@ -44,6 +44,7 @@ Specs-only plans not yet design-canonical — implement via follow-on issues/PRs
 | [`proposals/weekly-lines-and-post-gw.md`](proposals/weekly-lines-and-post-gw.md) | Weekly model tiers (primary / shadow lines / prediction-only), post-GW analysis, forecast evaluation statistics |
 | [`proposals/post-gw-replay-backfill.md`](proposals/post-gw-replay-backfill.md) | Replay GW1–12 2026-27 forecasts so post-GW season-to-date stats have history; prerequisite dedupe bug; owner decisions |
 | [`proposals/model-review-2026-12.md`](proposals/model-review-2026-12.md) | One-off model + research-framework review (2026-12-04): weaknesses with experiments to test fixes; framework changes for cheaper hypotheses |
+| [`proposals/fail-loud-correctness.md`](proposals/fail-loud-correctness.md) | Fail-loud correctness programme: guards per bug kind (grain, meaning, calculation, workflow, promotion stats), declared model data sources, impossible experiments refused at preflight, T−90m fails on missing data |
 
 ## Archive (`archive/`)
 
