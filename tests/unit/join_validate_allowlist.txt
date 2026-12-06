@@ -63,9 +63,6 @@ backtest/predicted_xi_audit.py::build_audit_detail 2
 backtest/promote_eval.py::_actuals_for_equivalence 1
 backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
-loop/post_gw_drivers.py::oracle_inputs 1
-loop/signal_inputs.py::_group_covariates 11
-loop/signal_inputs.py::build_pit_covariates 1
 models/baselines/ep_next.py::EpNextPredictor.predict 1
 models/baselines/rolling_mean.py::RollingMeanPredictor.predict 1
 models/components/involvement/rates.py::_players_on_ordered_teams 2
