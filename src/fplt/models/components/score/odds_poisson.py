@@ -171,7 +171,7 @@ def join_odds(fixtures: pl.DataFrame, odds: pl.DataFrame) -> pl.DataFrame:
         .unique(subset=id_keys, keep="last")
         .select(*id_keys, *odds_cols)
     )
-    joined = base.join(by_id, on=id_keys, how="left")
+    joined = base.join(by_id, on=id_keys, how="left", validate="m:1")
     missing = joined.filter(pl.col("home_odds").is_null())
     if missing.is_empty() or "kickoff_time" not in base.columns:
         return joined
@@ -197,6 +197,7 @@ def join_odds(fixtures: pl.DataFrame, odds: pl.DataFrame) -> pl.DataFrame:
             by_date,
             on=["season", "team_h_key", "team_a_key", "match_date"],
             how="left",
+            validate="m:1",
         )
         .drop("match_date")
     )

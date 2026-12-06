@@ -293,8 +293,18 @@ class MatchScoreModel:
         )
         lookup = pl.DataFrame({"team_key": teams, "idx": list(range(len(teams)))})
         indexed = played.join(
-            lookup, left_on="team_h_key", right_on="team_key", how="left"
-        ).join(lookup, left_on="team_a_key", right_on="team_key", how="left")
+            lookup,
+            left_on="team_h_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        ).join(
+            lookup,
+            left_on="team_a_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        )
         kick = indexed["kickoff_time"].to_numpy()
         days = (kick.max() - kick) / np.timedelta64(1, "D")
         weights = np.exp(-self._xi * days.astype(np.float64))
@@ -824,6 +834,7 @@ def _align_odds(fixtures: pl.DataFrame, odds: pl.DataFrame) -> pl.DataFrame:
                     with_id.select([*id_keys, *odds_cols]),
                     on=id_keys,
                     how="left",
+                    validate="m:1",
                 )
                 .select(["_row", *odds_cols])
             )
@@ -833,13 +844,15 @@ def _align_odds(fixtures: pl.DataFrame, odds: pl.DataFrame) -> pl.DataFrame:
     team_odds = odds.sort("available_at").unique(subset=keys, keep="last")
     via_teams = (
         indexed.select(["_row", *keys])
-        .join(team_odds.select([*keys, *odds_cols]), on=keys, how="left")
+        .join(
+            team_odds.select([*keys, *odds_cols]), on=keys, how="left", validate="m:1"
+        )
         .select(["_row", *odds_cols])
     )
     merged = (
         empty.select("_row")
-        .join(via_id, on="_row", how="left")
-        .join(via_teams, on="_row", how="left", suffix="_team")
+        .join(via_id, on="_row", how="left", validate="1:1")
+        .join(via_teams, on="_row", how="left", validate="1:1", suffix="_team")
         .sort("_row")
     )
     return merged.select(

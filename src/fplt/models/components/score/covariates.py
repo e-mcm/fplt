@@ -78,7 +78,12 @@ def schedule_rate_multipliers(
             pl.col("team_h_key").alias("team_key"),
         )
         .with_row_index("_row")
-        .join(schedule, on=["season", "fixture_id", "team_key"], how="left")
+        .join(
+            schedule,
+            on=["season", "fixture_id", "team_key"],
+            how="left",
+            validate="m:1",
+        )
         .sort("_row")
     )
     away = (
@@ -88,7 +93,12 @@ def schedule_rate_multipliers(
             pl.col("team_a_key").alias("team_key"),
         )
         .with_row_index("_row")
-        .join(schedule, on=["season", "fixture_id", "team_key"], how="left")
+        .join(
+            schedule,
+            on=["season", "fixture_id", "team_key"],
+            how="left",
+            validate="m:1",
+        )
         .sort("_row")
     )
     return (
@@ -215,7 +225,9 @@ def _with_kickoffs(view: PITView, fixtures: pl.DataFrame) -> pl.DataFrame:
     if calendar.is_empty():
         return fixtures
     if "season" in fixtures.columns:
-        return fixtures.join(calendar, on=["season", "fixture_id"], how="left")
+        return fixtures.join(
+            calendar, on=["season", "fixture_id"], how="left", validate="m:1"
+        )
     return fixtures.join(
         calendar.select("fixture_id", "kickoff_time"),
         on="fixture_id",
