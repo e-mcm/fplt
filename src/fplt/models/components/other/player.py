@@ -190,7 +190,7 @@ class OtherPlayerPriors:
         positions = _positions(view)
         buckets = pl.DataFrame({"minutes_bucket": list(MINUTE_BUCKETS)})
         frame = asked.join(buckets, how="cross").join(
-            positions, on="player_key", how="left"
+            positions, on="player_key", how="left", validate="m:1"
         )
         rows: list[dict[str, object]] = []
         for player, fixture, bucket, position in frame.iter_rows():
@@ -218,9 +218,9 @@ class OtherPlayerPriors:
             .select("season", "player_key", "position")
             .collect()
         )
-        history = stats.join(roster, on=["season", "player_key"], how="inner").sort(
-            ["player_key", "season", "gw", "fixture_id"]
-        )
+        history = stats.join(
+            roster, on=["season", "player_key"], how="inner", validate="m:1"
+        ).sort(["player_key", "season", "gw", "fixture_id"])
         rules_cache: dict[str, Rules] = {}
         rate_samples: list[tuple[str, float, float]] = []
         player_samples: list[tuple[int, str, float, float]] = []
@@ -302,9 +302,9 @@ def _scored_history(view: PITView, *, use_defensive: bool = True) -> pl.DataFram
         .select("season", "player_key", "position")
         .collect()
     )
-    history = stats.join(roster, on=["season", "player_key"], how="inner").sort(
-        ["player_key", "season", "gw", "fixture_id"]
-    )
+    history = stats.join(
+        roster, on=["season", "player_key"], how="inner", validate="m:1"
+    ).sort(["player_key", "season", "gw", "fixture_id"])
     rules_cache: dict[str, Rules] = {}
     rows: list[dict[str, object]] = []
     for row in history.iter_rows(named=True):

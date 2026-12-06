@@ -158,6 +158,7 @@ class LGBMMinutes:
             on=["player_key", "fixture_id"],
             how="left",
             maintain_order="left",
+            validate="m:1",
         )
         played = probs["p_played"].to_numpy()
         long = probs["p_60"].to_numpy()
@@ -196,7 +197,7 @@ class LGBMMinutes:
             .filter(pl.col("season") == view.as_of.season)
             .select("fixture_id", "gw")
             .collect()
-            .join(keys.select("fixture_id").unique(), on="fixture_id")
+            .join(keys.select("fixture_id").unique(), on="fixture_id", validate="1:1")
             .drop_nulls("gw")
         )
         gameweeks = sorted({int(gw) for gw in fixtures["gw"].to_list()})
@@ -244,7 +245,7 @@ class LGBMMinutes:
         )
         enough = pl.col("_seen").fill_null(0) >= self._min_history
         return (
-            scored.join(seen, on="player_key", how="left")
+            scored.join(seen, on="player_key", how="left", validate="m:1")
             .with_columns(
                 pl.when(enough).then(pl.col(name)).alias(name) for name in _PROBS
             )

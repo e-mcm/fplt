@@ -625,9 +625,9 @@ def _training_rows(
         .collect()
     )
     joined = (
-        rolled.join(players, on=["season", "player_key"], how="left")
-        .join(status, on=["season", "player_key"], how="left")
-        .join(context, on=["season", "fixture_id"], how="left")
+        rolled.join(players, on=["season", "player_key"], how="left", validate="m:1")
+        .join(status, on=["season", "player_key"], how="left", validate="m:1")
+        .join(context, on=["season", "fixture_id"], how="left", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key"))
             .cast(pl.Float64)
@@ -664,7 +664,13 @@ def _training_rows(
     ratings = _opponent_ratings(view)
     _ = windows
     return (
-        joined.join(ratings, left_on="opponent_key", right_on="team_key", how="left")
+        joined.join(
+            ratings,
+            left_on="opponent_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        )
         .with_columns(
             pl.col("opp_strength").fill_null(1.0),
             pl.col("was_home").fill_null(0.0),
@@ -792,6 +798,7 @@ def _fixture_context(view: PITView) -> pl.DataFrame:
             ),
             on=["season", "fixture_id", "team_h_key"],
             how="left",
+            validate="1:1",
         )
         .join(
             schedule.rename(
@@ -803,6 +810,7 @@ def _fixture_context(view: PITView) -> pl.DataFrame:
             ),
             on=["season", "fixture_id", "team_a_key"],
             how="left",
+            validate="1:1",
         )
         .select(
             "season",
@@ -821,11 +829,13 @@ def _fixture_context(view: PITView) -> pl.DataFrame:
             dgw_teams.rename({"team_key": "team_h_key", "is_dgw_team": "dgw_home"}),
             on=["season", "gw", "team_h_key"],
             how="left",
+            validate="m:1",
         )
         .join(
             dgw_teams.rename({"team_key": "team_a_key", "is_dgw_team": "dgw_away"}),
             on=["season", "gw", "team_a_key"],
             how="left",
+            validate="m:1",
         )
         .with_columns(
             pl.col("dgw_home").fill_null(0.0),
@@ -880,9 +890,9 @@ def _predict_context(view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
     season = view.as_of.season
     framed = keys.with_columns(pl.lit(season).alias("season"))
     joined = (
-        framed.join(players, on=["season", "player_key"], how="left")
-        .join(status, on=["season", "player_key"], how="left")
-        .join(fixtures, on=["season", "fixture_id"], how="left")
+        framed.join(players, on=["season", "player_key"], how="left", validate="m:1")
+        .join(status, on=["season", "player_key"], how="left", validate="m:1")
+        .join(fixtures, on=["season", "fixture_id"], how="left", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key")).alias("is_home"),
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -902,7 +912,13 @@ def _predict_context(view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
             .otherwise(pl.col("dgw_away"))
             .alias("side_dgw"),
         )
-        .join(ratings, left_on="opponent_key", right_on="team_key", how="left")
+        .join(
+            ratings,
+            left_on="opponent_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        )
         .with_columns(
             pl.col("is_home").cast(pl.Float64).fill_null(0.0).alias("was_home"),
             pl.col("side_rest").fill_null(1.0).alias("rest_days"),

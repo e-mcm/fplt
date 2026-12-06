@@ -65,7 +65,9 @@ def annotate_absences(view: PITView, stats: pl.DataFrame) -> pl.DataFrame:
         .collect()
         .sort(["season", "player_key", "available_at"])
     )
-    with_deadline = stats.join(deadlines, on=["season", "gw"], how="left")
+    with_deadline = stats.join(
+        deadlines, on=["season", "gw"], how="left", validate="m:1"
+    )
     if status.is_empty() or "deadline_time" not in with_deadline.columns:
         return stats.with_columns(
             pl.lit(False).alias("is_absence"),

@@ -156,9 +156,9 @@ class InvolvementXg:
         if asked.is_empty():
             return validated_involvement(pl.DataFrame(schema=INVOLVEMENT_COLUMNS))
         teams = current_teams(view)
-        frame = asked.join(teams, on="player_key", how="left").with_columns(
-            pl.col("team_key").fill_null(-pl.col("player_key"))
-        )
+        frame = asked.join(
+            teams, on="player_key", how="left", validate="m:1"
+        ).with_columns(pl.col("team_key").fill_null(-pl.col("player_key")))
         goal = frame["player_key"].replace_strict(self._goal, default=0.0)
         assist = frame["player_key"].replace_strict(self._assist, default=0.0)
         frame = frame.with_columns(goal.alias("goal_rate"), assist.alias("assist_rate"))
@@ -280,7 +280,7 @@ def _understat_xg_rates(
         .select("player_key", "position")
     )
     keyed = matches.with_columns(pl.col("player_key").cast(pl.Int64)).join(
-        positions, on="player_key", how="left"
+        positions, on="player_key", how="left", validate="m:1"
     )
     prior = _xg_position_rates(keyed, "xg", "xa")
     recent = _latest_matches(keyed, window)

@@ -133,9 +133,9 @@ class InvolvementShares:
         if asked.is_empty():
             return validated_involvement(pl.DataFrame(schema=INVOLVEMENT_COLUMNS))
         teams = current_teams(view)
-        frame = asked.join(teams, on="player_key", how="left").with_columns(
-            pl.col("team_key").fill_null(-pl.col("player_key"))
-        )
+        frame = asked.join(
+            teams, on="player_key", how="left", validate="m:1"
+        ).with_columns(pl.col("team_key").fill_null(-pl.col("player_key")))
         goal = frame["player_key"].replace_strict(self._goal, default=0.0)
         assist = frame["player_key"].replace_strict(self._assist, default=0.0)
         frame = frame.with_columns(goal.alias("goal_rate"), assist.alias("assist_rate"))

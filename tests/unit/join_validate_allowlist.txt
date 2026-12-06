@@ -65,33 +65,11 @@ backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
 models/baselines/ep_next.py::EpNextPredictor.predict 1
 models/baselines/rolling_mean.py::RollingMeanPredictor.predict 1
-models/components/involvement/rates.py::_players_on_ordered_teams 2
-models/components/involvement/rates.py::appearance_history 1
-models/components/involvement/shares.py::InvolvementShares.predict 1
-models/components/involvement/xg.py::InvolvementXg.predict 1
-models/components/involvement/xg.py::_understat_xg_rates 1
-models/components/minutes/absence.py::annotate_absences 1
-models/components/minutes/bench.py::BenchMinutes._fit_team_budgets 1
-models/components/minutes/calibrate.py::_status_at_deadline 1
-models/components/minutes/empirical_v2.py::_fixture_context 4
-models/components/minutes/empirical_v2.py::_predict_context 4
-models/components/minutes/empirical_v2.py::_training_rows 5
-models/components/minutes/lgbm.py::LGBMMinutes._probabilities 1
-models/components/minutes/lgbm.py::LGBMMinutes._score 1
-models/components/minutes/lgbm.py::LGBMMinutes.predict 1
-models/components/minutes/predicted_xi.py::apply_predicted_xi 3
-models/components/other/match_conditioned.py::_match_history 2
-models/components/other/player.py::OtherPlayerPriors._fit_defcon_rates 1
-models/components/other/player.py::OtherPlayerPriors.predict 1
-models/components/other/player.py::_scored_history 1
-models/components/other/priors.py::OtherPointsPriors.fit 1
-models/components/other/priors.py::OtherPointsPriors.predict 1
-models/components/score/covariates.py::_with_kickoffs 2
-models/components/score/covariates.py::schedule_rate_multipliers 2
-models/components/score/dixon_coles.py::MatchScoreModel.fit 2
-models/components/score/dixon_coles.py::_align_odds 4
-models/components/score/odds_poisson.py::join_odds 2
-models/components/score/odds_poisson.py::odds_frame 1
+models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
+models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed (player_key, fixture_id) without season: fixture ids repeat across seasons
+models/components/minutes/predicted_xi.py::apply_predicted_xi 2  # kickoffs / lineups keyed by fixture_id without season: fixture ids repeat across seasons
+models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
+models/components/score/odds_poisson.py::odds_frame 1  # how='anti': polars accepts only validate='m:m'
 models/composite.py::_fixtures 1
 models/composite.py::_sim_players 1
 models/composite.py::_squad 2
