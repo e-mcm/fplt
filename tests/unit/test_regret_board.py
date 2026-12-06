@@ -204,3 +204,62 @@ def test_market_frame_skips_blank_gameweeks(
     assert seen == [1, 2]
     assert frame["gw"].to_list() == [1, 2]
     assert frame["actual_pts"].null_count() == 2
+
+
+def test_market_frame_attaches_staged_actuals_per_player_gw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Candidates keep every row and pick up their own GW's actuals."""
+    from fplt.data.store import DataStore
+    from fplt.optimise import regret_board
+    from tests.builders import build_league
+
+    store = build_league(DataStore(tmp_path))
+    monkeypatch.setattr(
+        regret_board,
+        "candidates_as_of",
+        lambda view: pl.DataFrame({"player_key": [100, 101]}),
+    )
+    actuals = pl.DataFrame(
+        {
+            "gw": [1, 2],
+            "player_key": [100, 100],
+            "actual_pts": [6, 2],
+            "actual_minutes": [90, 30],
+        }
+    )
+    monkeypatch.setattr(regret_board, "actuals_from_staged", lambda *_a: actuals)
+    frame = regret_board._market_frame(store, "2024-25", 1, 3).sort("gw", "player_key")
+    assert frame.select("gw", "player_key", "actual_pts").rows() == [
+        (1, 100, 6),
+        (1, 101, None),
+        (2, 100, 2),
+        (2, 101, None),
+    ]
+
+
+def test_market_frame_rejects_duplicate_actuals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated player-GW actual raises instead of doubling candidates."""
+    from fplt.data.store import DataStore
+    from fplt.optimise import regret_board
+    from tests.builders import build_league
+
+    store = build_league(DataStore(tmp_path))
+    monkeypatch.setattr(
+        regret_board,
+        "candidates_as_of",
+        lambda view: pl.DataFrame({"player_key": [100]}),
+    )
+    actuals = pl.DataFrame(
+        {
+            "gw": [1, 1],
+            "player_key": [100, 100],
+            "actual_pts": [6, 6],
+            "actual_minutes": [90, 90],
+        }
+    )
+    monkeypatch.setattr(regret_board, "actuals_from_staged", lambda *_a: actuals)
+    with pytest.raises(pl.exceptions.ComputeError, match="m:1"):
+        regret_board._market_frame(store, "2024-25", 1, 3)
