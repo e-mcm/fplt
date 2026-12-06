@@ -8,7 +8,7 @@ Nothing here flips production. Each item becomes its own issue, EvalSpec or PR u
 
 ## Status (end of 2026-12-04)
 
-Everything in A and B was built or measured on 2026-12-04. Production changed twice, both by owner approval on 2026-12-05: `dc_layered_defcon_minutes_v1` (A6), then `dc_layered_lgbm_minutes_v2` (LightGBM minutes heads, `lgbm_minutes_hist_ab` keep, plus the availability gate). No other item flipped `configs/ops/production.yaml`. Promotion stays a human call. Every holdout verdict below is **inconclusive** because one 38-GW decision series detects only about ±5 season points (HAC 95% CI half-width); the per-player metrics are where the evidence is. Generated register view: [`results.md`](../results.md).
+Everything in A and B was built or measured on 2026-12-04. Production changed twice by owner approval on 2026-12-05: `dc_layered_defcon_minutes_v1` (A6), then `dc_layered_lgbm_minutes_v2` (LightGBM minutes heads, `lgbm_minutes_hist_ab` keep, plus the availability gate). On 2026-12-06 a third owner-approved flip moved it to `dc_layered_lgbm_minutes_v3` (relative play gate, provisional keep `minutes_gate_relative_ab`). No other item flipped `configs/ops/production.yaml`. Promotion stays a human call. Every holdout verdict below is **inconclusive** because one 38-GW decision series detects only about ±5 season points (HAC 95% CI half-width); the per-player metrics are where the evidence is. Generated register view: [`results.md`](../results.md).
 
 ### Model items (A)
 

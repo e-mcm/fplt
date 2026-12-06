@@ -72,7 +72,8 @@ def test_written_calls_survive_migration_unchanged() -> None:
     v1_ids = {e.id for e in before.entries}
     after = load_results_registry()
     assert [e for e in after.entries if e.id in v1_ids] == before.entries
-    assert {e.id for e in provisional_entries(after)} == {
+    # Calls written after the migration may add provisional entries.
+    assert {e.id for e in provisional_entries(after) if e.id in v1_ids} == {
         e.id for e in provisional_entries(before)
     }
 

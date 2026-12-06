@@ -23,7 +23,7 @@ Direct models are best at the first job. Only a structural simulator does the se
 
 | Model | Models | Output | Learner | Training | Status in `fplt` |
 |---|---|---|---|---|---|
-| Layered model (`dc_layered_*`) | Structure | Per-player distribution **and** joint scenarios | Statistical components plus Monte Carlo | Refit every gameweek | **Production** (`dc_layered_lgbm_minutes_v2` from 2026-12-05) |
+| Layered model (`dc_layered_*`) | Structure | Per-player distribution **and** joint scenarios | Statistical components plus Monte Carlo | Refit every gameweek | **Production** (`dc_layered_lgbm_minutes_v3` from 2026-12-06) |
 | LightGBM (`lgbm_direct_v2`) | Points directly, about 22 features | Mean only | Gradient-boosted trees | Refit every gameweek | Best point model on record |
 | LightGBM probs (`lgbm_probs_v2`) | Points plus separate binary events | Mean plus P(played), P(60+), P(10+ points) | Separate GBM heads | Refit every gameweek | Challenger / shadow line |
 | OpenFPL (`openfpl_v1`) | Points directly, about 228 features | Mean only | XGBoost and random-forest ensembles per position | Frozen (fitted on 2020-21 to 2023-24) | External benchmark, shadow line |

@@ -53,6 +53,7 @@ def test_committed_registry_loads_and_links_audits() -> None:
         "defcon_rate",
         "price_within_horizon",
         "dc_layered_v4_native_production",
+        "minutes_gate_relative_ab",
     }
 
     # FDB-292 board stays drop; FDB-293 production keep is provisional on it.

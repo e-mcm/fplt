@@ -60,9 +60,9 @@ def test_official_slate_from_committed_production() -> None:
     horizons, lines, checkpoint = ops.official_slate()
     assert checkpoint == "T-90m"
     assert horizons == {
-        "dc_layered_lgbm_minutes_v2": 9,
+        "dc_layered_lgbm_minutes_v3": 9,
         "ep_next_v1": 3,
-        "dc_layered_lgbm_crowd_v1": 3,
+        "dc_layered_lgbm_crowd_v2": 3,
     }
     assert [line.line for line in lines] == [
         "v4_h3",

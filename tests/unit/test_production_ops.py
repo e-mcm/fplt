@@ -17,9 +17,9 @@ from fplt.models.pipeline_spec import live_pipeline_defaults
 
 
 def test_committed_production_yaml_defaults() -> None:
-    """Live automation defaults stay dc_layered_lgbm_minutes_v2 at horizon 3."""
+    """Live automation defaults stay dc_layered_lgbm_minutes_v3 at horizon 3."""
     ops = load_production_ops()
-    assert ops.models == ["dc_layered_lgbm_minutes_v2"]
+    assert ops.models == ["dc_layered_lgbm_minutes_v3"]
     assert ops.plan_horizon == 3
     assert ops.live is True  # #439 cut-over: owner-approved go-live flip
     assert ops.min_prior_seasons == 3
@@ -52,9 +52,9 @@ def test_committed_production_yaml_defaults() -> None:
     assert baseline.horizon == 3
     assert baseline.squad_mode == "virtual"
     assert ops.predict_groups() == {
-        "dc_layered_lgbm_minutes_v2": 9,
+        "dc_layered_lgbm_minutes_v3": 9,
         "ep_next_v1": 3,
-        "dc_layered_lgbm_crowd_v1": 3,
+        "dc_layered_lgbm_crowd_v2": 3,
     }
     assert ops.shadow_predict_groups() == {
         "ep_next_v1": 1,
