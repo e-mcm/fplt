@@ -839,7 +839,13 @@ def run_plan(
                 window,
                 not state.owned,
             )
-            _require_usable_points(points, candidates, window, model_name)
+            _require_usable_points(
+                points,
+                candidates,
+                window,
+                model_name,
+                blank=_blank_gameweeks(view, season, window),
+            )
             state = apply_market_prices(
                 state, market_prices_from_candidates(candidates)
             )
@@ -1104,36 +1110,65 @@ def _with_explain_sections(
     return append_explain_sections(report, decision=explain)
 
 
+def _blank_gameweeks(view: PITView, season: str, gameweeks: list[int]) -> set[int]:
+    """Horizon targets with no fixture at all as of ``view`` (league-wide blanks).
+
+    Covers both shapes of a blank: no staged ``gameweeks`` row (vaastav, or an
+    event FPL removed) and an event whose fixtures were all moved out. Uses
+    the latest visible row per fixture, as the prediction universe does.
+    """
+    fixtures = (
+        view.latest("fixtures", by=["season", "fixture_id"])
+        .filter(pl.col("season") == season)
+        .select("gw")
+        .unique()
+        .collect()
+    )
+    scheduled = {int(gw) for gw in fixtures["gw"].to_list()}
+    return {gw for gw in gameweeks if gw not in scheduled}
+
+
 def _require_usable_points(
     points: pl.DataFrame,
     candidates: pl.DataFrame,
     gameweeks: list[int],
     model_name: str,
+    *,
+    blank: set[int] | frozenset[int] = frozenset(),
 ) -> None:
     """Reject a plan whose expected points are missing or all zero.
 
     Args:
         points: ``player_key``, ``step``, ``xpts`` from ``points_from_ledger``.
         candidates: Players who can be picked. Missing rows would score zero.
-        gameweeks: Horizon targets in step order.
+        gameweeks: Horizon targets in step order (``horizon_gameweeks``).
         model_name: Spec name used in the error.
+        blank: Targets with no fixtures (``_blank_gameweeks``). Their step
+            has no predictions by construction and stays in the plan as a
+            zero-points week, so they are exempt from every check.
 
     Raises:
-        ValueError: No rows, a week with no rows, a week of all zeros, or a
-            week covering fewer than half the candidates.
+        ValueError: No rows, a non-blank week with no rows, a week of all
+            zeros, or a week covering fewer than half the candidates.
     """
     if points.is_empty():
         raise ValueError(
             f"{model_name} has no predictions for this deadline; run fplt predict first"
         )
     present = {int(step) for step in points["step"].unique().to_list()}
-    missing = [gameweeks[step] for step in range(len(gameweeks)) if step not in present]
+    missing = [
+        gameweek
+        for step, gameweek in enumerate(gameweeks)
+        if step not in present and gameweek not in blank
+    ]
     if missing:
         label = ", ".join(str(gameweek) for gameweek in missing)
         raise ValueError(f"{model_name} has no predictions for gameweek {label}")
     if candidates.height == 0:
         return
     for step, gameweek in enumerate(gameweeks):
+        if gameweek in blank:
+            continue
         part = points.filter(pl.col("step") == step)
         peak = part.select(pl.col("xpts").abs().max()).item()
         if peak is None or float(peak) == 0.0:

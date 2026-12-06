@@ -1,6 +1,7 @@
 """Transfer plans: hits, banking, and the decision ledger."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from itertools import product
 from pathlib import Path
 
 import polars as pl
@@ -42,6 +43,8 @@ from fplt.optimise.state import (
 from fplt.schemas.ledger import LedgerSchema
 from fplt.schemas.manifests import RunManifest
 from fplt.settings import get_settings
+from fplt.store.plan_runs import read_latest_plan
+from fplt.types import GWKey
 from tests.builders import write_test_plan_run
 
 _WHEN = datetime(2024, 8, 1, tzinfo=UTC)
@@ -880,6 +883,76 @@ def test_run_plan_rejects_missing_or_blank_predictions(tmp_path: Path) -> None:
         run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
 
 
+@pytest.mark.parametrize(
+    "staged_gws",
+    [
+        pytest.param((1, 3), id="blank-has-no-event"),
+        pytest.param((1, 2, 3), id="blank-event-without-fixtures"),
+    ],
+)
+def test_run_plan_spans_a_blank_gameweek(
+    tmp_path: Path, staged_gws: tuple[int, ...]
+) -> None:
+    """Regression: H=3 at GW1 with GW2 blank was rejected as missing predictions.
+
+    A league-wide blank has no fixtures, so the predict run has no GW2 rows.
+    The plan keeps calendar steps [1, 2, 3] (``horizon_gameweeks``) with
+    GW2 as a zero-points week, whether GW2 has no staged deadline (vaastav)
+    or an FPL event with every fixture moved out.
+    """
+    _stage(tmp_path, gameweeks=staged_gws, fixture_gws=(1, 3))
+    _score(tmp_path, target_gws=(1, 3))
+    solved, _path, _report, _run_id = run_plan(
+        tmp_path, "rolling_mean_v1", "2024-25", 1, 3, squad=_state(), chip_arm="off"
+    )
+    # The blank week is still a step: it banks a free transfer, as in the sim.
+    assert solved.free_transfers == (0, 1, 2)
+    table = read_latest_plan(
+        tmp_path,
+        spec_label="rolling_mean_v1",
+        key=GWKey("2024-25", 1),
+        horizon=covered_horizon(1, 3),
+    )
+    assert table.group_by("step", "target_gw").len().sort("step").select(
+        "step", "target_gw"
+    ).rows() == [(0, 1), (1, 2), (2, 3)]
+    for (target_gw,), week in table.group_by("target_gw"):
+        squad = week.filter(~pl.col("sold"))
+        assert squad.height == 15, target_gw
+        assert squad.filter(pl.col("in_xi")).height == 11, target_gw
+        assert squad.filter(pl.col("captain")).height == 1, target_gw
+        assert squad.group_by("team_key").len()["len"].max() <= 3, target_gw
+        counts = dict(squad.group_by("position").len().iter_rows())
+        assert counts == {"GK": 2, "DEF": 5, "MID": 5, "FWD": 3}, target_gw
+    blank = table.filter(pl.col("target_gw") == 2)
+    assert blank["xpts"].abs().sum() == 0.0
+    assert table.filter(pl.col("target_gw") == 3)["xpts"].sum() > 0.0
+
+
+def test_run_plan_still_rejects_missing_predictions_next_to_a_blank(
+    tmp_path: Path,
+) -> None:
+    """Only a GW with no fixtures is exempt: GW3 has fixtures but no rows."""
+    _stage(tmp_path, gameweeks=(1, 3), fixture_gws=(1, 3))
+    _score(tmp_path, target_gws=(1,))
+    with pytest.raises(ValueError, match="no predictions for gameweek 3$"):
+        run_plan(
+            tmp_path, "rolling_mean_v1", "2024-25", 1, 3, squad=_state(), chip_arm="off"
+        )
+
+
+def test_require_usable_points_skips_blank_weeks_only() -> None:
+    candidates = pl.DataFrame({"player_key": [1, 2]})
+    points = pl.DataFrame(
+        {"player_key": [1, 2, 1, 2], "step": [0, 0, 2, 2], "xpts": [1.0, 2.0, 0, 0]}
+    )
+    with pytest.raises(ValueError, match="gameweek 3 are all zero"):
+        _require_usable_points(points, candidates, [1, 2, 3], "m", blank={2})
+    with pytest.raises(ValueError, match="no predictions for gameweek 2$"):
+        _require_usable_points(points, candidates, [1, 2, 3], "m", blank={3})
+    _require_usable_points(points, candidates, [1, 2, 3], "m", blank={2, 3})
+
+
 def _state(**overrides: object) -> SquadState:
     values: dict[str, object] = {
         "bank": 1000,
@@ -1009,7 +1082,12 @@ def test_an_empty_candidate_pool_skips_the_coverage_check() -> None:
     _require_usable_points(points, candidates, [1], "rolling_mean_v1")
 
 
-def _score(root: Path, *, scores: dict[int, float] | None = None) -> None:
+def _score(
+    root: Path,
+    *,
+    scores: dict[int, float] | None = None,
+    target_gws: tuple[int, ...] = (1,),
+) -> None:
     path = ledger_path(root)
     if path.exists():
         path.unlink()
@@ -1018,7 +1096,7 @@ def _score(root: Path, *, scores: dict[int, float] | None = None) -> None:
     if scores is not None:
         pool = pool.filter(pl.col("player_key").is_in(list(scores)))
     records: list[dict[str, object]] = []
-    for row in pool.iter_rows(named=True):
+    for row, target_gw in product(pool.iter_rows(named=True), target_gws):
         key = int(row["player_key"])
         records.append(
             {
@@ -1027,11 +1105,11 @@ def _score(root: Path, *, scores: dict[int, float] | None = None) -> None:
                 "as_of_season": "2024-25",
                 "as_of_gw": 1,
                 "target_season": "2024-25",
-                "target_gw": 1,
-                "horizon": 1,
+                "target_gw": target_gw,
+                "horizon": max(target_gws),
                 "player_key": key,
                 "position": row["position"],
-                "fixture_id": key,
+                "fixture_id": key + 1000 * (target_gw - 1),
                 "xpts": float(row["xpts"] if scores is None else scores[key]),
                 "xpts_sd": None,
                 "p_haul": None,
@@ -1053,7 +1131,14 @@ def _score(root: Path, *, scores: dict[int, float] | None = None) -> None:
     checked.write_parquet(path)
 
 
-def _stage(root: Path) -> None:
+def _stage(
+    root: Path,
+    *,
+    gameweeks: tuple[int, ...] = (1, 2),
+    fixture_gws: tuple[int, ...] | None = None,
+) -> None:
+    """Stage the ``_pool`` world: deadlines for ``gameweeks``, fixtures for
+    ``fixture_gws`` (default: the same GWs)."""
     store = DataStore(root)
     players: list[dict[str, object]] = []
     status: list[dict[str, object]] = []
@@ -1096,16 +1181,16 @@ def _stage(root: Path) -> None:
         "gameweeks",
         pl.DataFrame(
             {
-                "season": ["2024-25", "2024-25"],
-                "gw": [1, 2],
+                "season": ["2024-25"] * len(gameweeks),
+                "gw": list(gameweeks),
                 "deadline_time": [
-                    datetime(2024, 8, 16, 18, tzinfo=UTC),
-                    datetime(2024, 8, 23, 18, tzinfo=UTC),
+                    datetime(2024, 8, 16, 18, tzinfo=UTC) + timedelta(days=7 * (gw - 1))
+                    for gw in gameweeks
                 ],
-                "finished": [False, False],
-                "data_checked": [False, False],
-                "available_at": [_WHEN, _WHEN],
-                "source": ["test", "test"],
+                "finished": [False] * len(gameweeks),
+                "data_checked": [False] * len(gameweeks),
+                "available_at": [_WHEN] * len(gameweeks),
+                "source": ["test"] * len(gameweeks),
             }
         ),
     )
@@ -1113,8 +1198,8 @@ def _stage(root: Path) -> None:
     pairs = [(1, 2), (3, 4), (5, 6)]
     fixture_rows: list[dict[str, object]] = []
     fixture_id = 1
-    for gw in (1, 2):
-        kickoff = datetime(2024, 8, 16 + 7 * (gw - 1), 14, tzinfo=UTC)
+    for gw in gameweeks if fixture_gws is None else fixture_gws:
+        kickoff = datetime(2024, 8, 16, 14, tzinfo=UTC) + timedelta(days=7 * (gw - 1))
         for home, away in pairs:
             fixture_rows.append(
                 {
