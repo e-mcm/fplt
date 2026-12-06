@@ -51,6 +51,7 @@ from fplt.store.experiments import (
     load_experiment_manifest,
 )
 from fplt.store.official import official_checkpoint_dir
+from fplt.store.post_gw_runs import newest_run_rows, succeeded_post_gw_run_ids
 from fplt.store.pull_official import resolved_pointer_path
 from fplt.store.push import load_run_manifest
 from fplt.store.runs import run_dir
@@ -336,17 +337,34 @@ class DashboardStore:
         Returns:
             Combined scorecard rows (possibly empty).
         """
-        catalog = self.post_gw_runs().filter(
-            (pl.col("season") == season) & (pl.col("gw") <= through_gw)
-        )
-        frames: list[pl.DataFrame] = []
-        for run_id in catalog["run_id"].to_list():
-            frame = self.load_table("scorecard", run_id=str(run_id))
-            if not frame.is_empty():
-                frames.append(frame)
-        if not frames:
-            return pl.DataFrame()
-        return pl.concat(frames, how="diagonal_relaxed")
+        return self.post_gw_std_rows("scorecard", season=season, through_gw=through_gw)
+
+    def post_gw_std_rows(
+        self, table: str, *, season: str, through_gw: int
+    ) -> pl.DataFrame:
+        """Concat one table's rows from post_gw runs through ``through_gw``.
+
+        Only the newest succeeded post_gw run per season / GW / model counts,
+        so a GW re-scored after an analysis-version bump is not summed twice.
+
+        Args:
+            table: Run table name (``scorecard``, ``forecast_scores``).
+            season: Season key.
+            through_gw: Inclusive gameweek ceiling.
+
+        Returns:
+            Combined rows (empty frame with no columns when none).
+        """
+        frames: list[tuple[str, pl.DataFrame]] = []
+        for run_id in succeeded_post_gw_run_ids(self.data_dir):
+            frame = self.load_table(table, run_id=run_id)
+            if frame.is_empty():
+                continue
+            part = frame.filter(
+                (pl.col("season") == season) & (pl.col("gw") <= through_gw)
+            )
+            frames.append((run_id, part))
+        return newest_run_rows(frames)
 
     def benchmark_projections(self, *, season: str, gw: int) -> pl.DataFrame:
         """Load deadline ``benchmark_projections`` for ``season`` / ``gw``."""

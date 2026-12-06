@@ -19,6 +19,7 @@ from fplt.schemas.signal_screen import SignalScreenSchema
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.builders import write_test_post_gw_run
 from tests.post_gw_world import LINE, MODEL_ID, SEASON, build_world
 from tests.unit.test_post_gw import _build, _decisions_for, _ops
 
@@ -54,9 +55,13 @@ def test_panel_filters_scope_and_computes_residual(tmp_path: Path) -> None:
 
 def test_panel_merges_prior_runs_and_dedupes(tmp_path: Path) -> None:
     scores = build_world(tmp_path, gws=3, components=False)
-    prior = run_dir(tmp_path, "r_prior")
-    prior.mkdir(parents=True)
-    scores.filter(pl.col("gw") <= 2).write_parquet(prior / "forecast_scores.parquet")
+    write_test_post_gw_run(
+        tmp_path,
+        run_id="r_prior",
+        season=SEASON,
+        gw=2,
+        tables={"forecast_scores": scores.filter(pl.col("gw") <= 2)},
+    )
     this_gw = scores.filter(pl.col("gw") == 3)
     # ctx also repeats a prior row: must not double count.
     ctx_scores = pl.concat([this_gw, scores.filter(pl.col("gw") == 2).head(2)])

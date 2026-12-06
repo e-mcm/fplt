@@ -37,6 +37,7 @@ from fplt.schemas.forecast_scores import (
 )
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.store.catalog import scan_succeeded_runs
+from fplt.store.post_gw_runs import newest_run_rows, succeeded_post_gw_run_ids
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
@@ -241,17 +242,24 @@ def aggregate_point_scores(scores: pl.DataFrame, *, season: str) -> pl.DataFrame
 
 
 def _prior_point_scores(data_dir: Path, key: GWKey) -> pl.DataFrame:
-    """Earlier post_gw point scores for the same season (season-to-date)."""
-    frames: list[pl.DataFrame] = []
-    for path in sorted((data_dir / "runs").glob(f"run=*/{POINT_SCORES_FILE}")):
+    """Earlier post_gw point scores for the same season (season-to-date).
+
+    Only the newest succeeded post_gw run per season / GW / model counts, so a
+    re-scored GW is read once.
+    """
+    frames: list[tuple[str, pl.DataFrame]] = []
+    for run_id in succeeded_post_gw_run_ids(data_dir):
+        path = run_dir(data_dir, run_id) / POINT_SCORES_FILE
+        if not path.is_file():
+            continue
         try:
             frame = pl.read_parquet(path)
         except _DEGRADE:
             continue
         part = frame.filter((pl.col("season") == key.season) & (pl.col("gw") < key.gw))
-        if not part.is_empty():
-            frames.append(part)
-    return pl.concat(frames) if frames else empty_point_scores()
+        frames.append((run_id, part))
+    prior = newest_run_rows(frames)
+    return empty_point_scores() if prior.is_empty() else prior
 
 
 def line_point_eval(

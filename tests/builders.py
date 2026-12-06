@@ -1,6 +1,6 @@
 """Synthetic staged seasons for contract tests. No network and no real FPL dumps."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -212,6 +212,74 @@ def write_test_plan_run(
         report_md=report,
     )
     return plan_run.run_id
+
+
+def write_test_post_gw_run(
+    data_dir: Path,
+    *,
+    run_id: str,
+    season: str,
+    gw: int,
+    tables: Mapping[str, pl.DataFrame],
+    status: str = "succeeded",
+    purpose: str = "post_gw",
+    model_id: str = "m",
+) -> Path:
+    """Write a ``purpose=post_gw`` run holding ``tables`` (``<name>.parquet``).
+
+    Season-to-date readers only count succeeded post_gw runs (newest per
+    season / GW / model), so tests that seed "an earlier post_gw run" need a
+    real manifest and ``_SUCCESS``, not a bare parquet under ``runs/``.
+
+    Args:
+        data_dir: Local data root.
+        run_id: Run id; use ``r_<YYYYMMDDTHHMMSSZ>_...`` so newer sorts later.
+        season: Season of the analysed GW.
+        gw: Analysed gameweek.
+        tables: File name (``.parquet`` appended when missing) to frame.
+        status: ``succeeded``, ``failed`` (no ``_SUCCESS``) or ``running``
+            (manifest left running, no ``_SUCCESS``: an unfinished run).
+        purpose: Manifest purpose.
+        model_id: Manifest model id.
+
+    Returns:
+        The run folder.
+    """
+    from fplt.schemas.manifests import AsOfDeadline
+    from fplt.store.runs import RunWriter
+
+    deadline = datetime(2024, 8, 16, 17, 30, tzinfo=UTC) + timedelta(weeks=gw - 1)
+    with RunWriter(
+        data_dir,
+        kind="official",
+        mode="live",
+        run_type="eval",
+        spec_hash="a" * 64,
+        spec_label="test",
+        model_id=model_id,
+        as_of=[AsOfDeadline(season=season, gw=gw, deadline_utc=deadline)],
+        horizon=1,
+        purpose=purpose,
+        run_id=run_id,
+        code_sha="stub",
+        lockfile_hash="b" * 64,
+        host="test",
+        auto_build_id=False,
+    ) as writer:
+        for name, frame in tables.items():
+            suffix = "" if name.endswith(".parquet") else ".parquet"
+            writer.write_parquet(f"{name}{suffix}", frame)
+        if status == "failed":
+            writer.fail()
+    if status == "running":
+        manifest = writer.manifest.model_copy(
+            update={"status": "running", "finished_at": None}
+        )
+        (writer.path / "manifest.json").write_text(
+            manifest.model_dump_json(), encoding="utf-8"
+        )
+        (writer.path / "_SUCCESS").unlink()
+    return writer.path
 
 
 def build_promoted_league(
