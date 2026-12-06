@@ -12,7 +12,7 @@ import time
 import polars as pl
 
 from fplt.backtest.horizons import DEFAULT_PROJECTION_HORIZON
-from fplt.data.pit import PITData, PITView
+from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec
 from fplt.schemas.ledger import LEDGER_COLUMNS, LedgerSchema
@@ -33,15 +33,10 @@ logger = logging.getLogger(__name__)
 def horizon_for(as_of: GWKey, steps: int) -> list[GWKey]:
     """The next ``steps`` gameweeks, starting at ``as_of`` itself.
 
-    The list stops at gameweek 38. Horizon 1 is ``as_of``.
+    The list stops at gameweek 38. Horizon 1 is ``as_of``. A blank gameweek
+    stays in the list and simply has no fixtures (``horizon_gameweeks``).
     """
-    keys: list[GWKey] = []
-    for offset in range(steps):
-        gw = as_of.gw + offset
-        if gw > 38:
-            break
-        keys.append(GWKey(as_of.season, gw))
-    return keys
+    return [GWKey(as_of.season, gw) for gw in horizon_gameweeks(as_of.gw, steps)]
 
 
 def allowed_seasons(as_of: GWKey, seasons_back: int) -> set[str]:

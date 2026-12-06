@@ -25,6 +25,7 @@ import highspy
 import numpy as np
 import polars as pl
 
+from fplt.data.pit import horizon_gameweeks
 from fplt.optimise.candidate_prune import (
     DEFAULT_KEEP_CHEAPEST as CANDIDATE_KEEP_CHEAPEST,
 )
@@ -550,9 +551,7 @@ def covered_horizon(gameweek: int, horizon: int) -> int:
     Returns:
         The number of steps written into the plan file.
     """
-    if horizon < 1 or gameweek > 38:
-        return 0
-    return sum(1 for offset in range(horizon) if gameweek + offset <= 38)
+    return len(horizon_gameweeks(gameweek, horizon))
 
 
 _POSITION_ORDER = {"GK": 0, "DEF": 1, "MID": 2, "FWD": 3}

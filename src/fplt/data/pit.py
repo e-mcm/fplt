@@ -245,6 +245,30 @@ def gameweek_window(
     )
 
 
+def horizon_gameweeks(gw: int, horizon: int) -> list[int]:
+    """Target gameweeks of a ``horizon``-week forecast or plan made at ``gw``.
+
+    The horizon counts calendar gameweeks from the deadline itself, capped
+    at 38: H=3 at GW3 is ``[3, 4, 5]`` even when GW4 is blank. Predictions
+    (``horizon_for``), the planner's steps (``run_plan``, the season sim),
+    the stored plan ``horizon`` and ``covered_horizon`` all use this, so they
+    agree. A blank target is not dropped: it has no fixtures, so it gets no
+    prediction rows and the planner treats it as a step where everyone
+    scores zero (free transfers still bank, as in the season sim). Targets
+    are never used as deadlines, so a blank target never reaches
+    ``PITData.deadline``; expand *deadlines* with ``gameweek_window``.
+
+    Args:
+        gw: Deadline gameweek the forecast or plan is made at.
+        horizon: Weeks requested, including ``gw``.
+
+    Returns:
+        Target gameweeks in step order; empty when ``horizon < 1`` or
+        ``gw > 38``.
+    """
+    return [gw + offset for offset in range(horizon) if gw + offset <= 38]
+
+
 class PITData:
     """Build a view of a store (or curated build) as of a gameweek deadline."""
 
