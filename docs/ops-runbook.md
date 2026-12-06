@@ -284,7 +284,7 @@ Never paste raw secrets into issues, PR comments, or `set -x` shell traces. Lint
 
 | | |
 |---|---|
-| **Means** | Staged training history at the next deadline is thinner than `min_prior_seasons` in `configs/ops/production.yaml`, or a finished current-season gameweek has no `player_fixture_stats`. Usually `raw/vaastav/` was never captured into R2, or the weekly vaastav job is behind. Ops aborts before catch-up / official pointers. |
+| **Means** | Staged training history at the next deadline is thinner than `min_prior_seasons` in `configs/ops/production.yaml`, or a `data_checked` current-season gameweek has no `player_fixture_stats` (a GW that is `finished` but not yet `data_checked` is not required: its `event/{gw}/live` is only captured once checked). Usually `raw/vaastav/` was never captured into R2, or the weekly vaastav job is behind. Ops aborts before catch-up / official pointers. |
 | **Urgency** | **Urgent** before the first live run and inside T−6h. Otherwise **high** until history is restored. |
 | **Fix** | Confirm `rclone lsf fplt:fplt-data/raw/vaastav/ -R \| head` shows captures, then `gh workflow run vaastav.yml -f full=true` once (owner). Re-run `gh workflow run ops-tick.yml -f force_live=true` after staging sees ≥ `min_prior_seasons` prior seasons. |
 

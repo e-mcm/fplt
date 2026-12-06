@@ -34,7 +34,8 @@ class HistoryGuardResult:
     Attributes:
         ok: True when prior-season and finished-GW checks both pass.
         prior_seasons: Completed seasons before ``season`` visible at cutoff.
-        missing_finished_gws: Current-season finished GWs lacking stats rows.
+        missing_finished_gws: Current-season ``data_checked`` GWs lacking
+            stats rows.
         reason: Failure summary when ``ok`` is False; otherwise ``None``.
     """
 
@@ -80,6 +81,14 @@ def check_training_history(
 ) -> HistoryGuardResult:
     """Check staged history visible at ``cutoff`` for a live refit.
 
+    Two checks: at least ``min_prior_seasons`` completed prior seasons, and
+    ``player_fixture_stats`` for every current-season GW that is
+    ``data_checked`` before ``cutoff``. A GW that is ``finished`` but not yet
+    ``data_checked`` is not required: its results are not final (AGENTS.md
+    §6), and ``scripts/snapshot.py`` only captures ``event/{gw}/live`` (the
+    sole source of current-season stats) once a GW is ``data_checked``.
+    Requiring it blocked every tick in that window.
+
     Returns:
         ``HistoryGuardResult`` describing pass/fail. Does not raise.
     """
@@ -97,7 +106,7 @@ def check_training_history(
 
     finished = gws.filter(
         (pl.col("season") == season)
-        & (pl.col("finished") | pl.col("data_checked"))
+        & pl.col("data_checked")
         & (pl.col("deadline_time") < cutoff)
     ).sort("gw")
     missing = [
@@ -113,7 +122,7 @@ def check_training_history(
             f"need {min_prior_seasons} prior seasons, found {len(prior_list)}{shown}"
         )
     if missing:
-        reasons.append(f"missing player_fixture_stats for finished GWs: {missing}")
+        reasons.append(f"missing player_fixture_stats for data_checked GWs: {missing}")
     return HistoryGuardResult(
         ok=not reasons,
         prior_seasons=prior_list,

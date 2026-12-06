@@ -174,6 +174,63 @@ def test_guard_fails_on_missing_finished_gameweek(tmp_path: Path) -> None:
     assert "missing player_fixture_stats" in (result.reason or "")
 
 
+def test_guard_ignores_finished_but_unchecked_gameweek(tmp_path: Path) -> None:
+    """Regression: a finished, not yet ``data_checked`` GW needs no stats.
+
+    The snapshot only captures ``event/{gw}/live`` (the sole source of
+    current-season stats) once a GW is ``data_checked``, so requiring stats
+    for a merely ``finished`` GW blocked every tick until FPL checked it.
+    """
+    store = _complete_store(tmp_path)
+    gw2_deadline = _CUR_DEADLINE
+    cutoff = _CUR_DEADLINE + timedelta(days=7)
+    _write_gameweeks(
+        store,
+        [
+            ("2021-22", 1, _START + timedelta(days=20), True, True),
+            ("2022-23", 1, _START + timedelta(days=400), True, True),
+            ("2023-24", 1, _START + timedelta(days=780), True, True),
+            ("2024-25", 1, _CUR_DEADLINE - timedelta(days=7), True, True),
+            ("2024-25", 2, gw2_deadline, True, False),
+            ("2024-25", 3, cutoff, False, False),
+        ],
+    )
+    result = require_training_history(
+        store,
+        season="2024-25",
+        as_of=GWKey("2024-25", 3),
+        cutoff=cutoff,
+        min_prior_seasons=3,
+    )
+    assert result.ok
+    assert result.missing_finished_gws == ()
+
+
+def test_guard_still_requires_data_checked_gameweek(tmp_path: Path) -> None:
+    """Once GW2 is ``data_checked`` its missing stats fail the guard."""
+    store = _complete_store(tmp_path)
+    cutoff = _CUR_DEADLINE + timedelta(days=7)
+    _write_gameweeks(
+        store,
+        [
+            ("2021-22", 1, _START + timedelta(days=20), True, True),
+            ("2022-23", 1, _START + timedelta(days=400), True, True),
+            ("2023-24", 1, _START + timedelta(days=780), True, True),
+            ("2024-25", 1, _CUR_DEADLINE - timedelta(days=7), True, True),
+            ("2024-25", 2, _CUR_DEADLINE, True, True),
+            ("2024-25", 3, cutoff, False, False),
+        ],
+    )
+    with pytest.raises(HistoryGuardError, match=r"data_checked GWs: \[2\]"):
+        require_training_history(
+            store,
+            season="2024-25",
+            as_of=GWKey("2024-25", 3),
+            cutoff=cutoff,
+            min_prior_seasons=3,
+        )
+
+
 def test_guard_passes_on_complete_fixture(tmp_path: Path) -> None:
     store = _complete_store(tmp_path)
     result = require_training_history(
