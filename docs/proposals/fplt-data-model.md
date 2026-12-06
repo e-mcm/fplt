@@ -163,6 +163,7 @@ specs/sha=<spec_hash>.json                                   # resolved spec, co
 official/season=<s>/gw=<gw>/checkpoint=<cp>/line=<line>.json  # {"predict_run_id", "plan_run_id", "role", "squad_mode", "written_at"}
 official/season=<s>/gw=<gw>/checkpoint=<cp>/ops_log.jsonl     # write-once INFO+ JSON lines for that checkpoint (#310)
 official/season=<s>/gw=<gw>/checkpoint=<cp>/applied.json      # {"line": …, "plan_run_id": …, "submitted_at": …}
+official/season=<s>/gw=<gw>/checkpoint=<cp>/slate_failed=<line>.json  # write-once: the slate failed for the line, no pointer (F6 / F7)
 experiments/exp=<experiment_id>/manifest.json   # EvalSpec name + hash, arms → run_ids, windows, CRN seeds, data build ids
 experiments/exp=<experiment_id>/results/…       # paired comparison, DM/bootstrap outputs, verdict computed by code
 catalog/runs.parquet                            # derived: one row per run manifest; rebuildable at any time
