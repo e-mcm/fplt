@@ -742,3 +742,44 @@ def test_training_rows_order_by_first_seen_fixes_tied_stamps(tmp_path: Path) -> 
     v3 = _training_rows(view, tied, windows, order_by="first_seen_at")
     assert v3.equals(truth)
     assert not v2.equals(truth)
+
+
+def test_training_rows_do_not_cross_match_repeated_fixture_ids(tmp_path: Path) -> None:
+    """Regression: return features were joined on (player_key, fixture_id).
+
+    FPL fixture ids restart every season and a view holds several seasons, so a
+    second season reusing the same ids doubled every training row and gave each
+    the other season's ``games_since_return`` / ``absence_length``.
+    """
+    from fplt.data.appearances import unique_appearances
+    from fplt.models.components.minutes.empirical_v2 import (
+        _shifted_return_features,
+        _training_rows,
+    )
+
+    status = {p: ("a", 100.0) for p in range(1, 7)}
+    store = _store(tmp_path, stats=_rotation_stats(), status=status)
+    view = PITData(store).view(GWKey(_SEASON, 8))
+    staged = unique_appearances(view.table("player_fixture_stats").collect())
+    prior = staged.with_columns(
+        pl.lit("2023-24").alias("season"),
+        pl.col("available_at") - timedelta(days=365),
+    )
+    both = pl.concat([prior, staged], how="vertical_relaxed")
+    windows = (3, 5, 10)
+
+    single = _training_rows(view, staged, windows)
+    two_seasons = _training_rows(view, both, windows)
+    # At most one training row per appearance (the shifted windows drop each
+    # player's first); before the fix this was 2x the appearances.
+    assert two_seasons.height <= both.height
+    assert two_seasons.height == single.height + staged.height
+
+    ordered = both.sort(["player_key", "available_at"])
+    if "is_absence" not in ordered.columns:
+        ordered = ordered.with_columns(pl.lit(False).alias("is_absence"))
+    returns = _shifted_return_features(ordered)
+    assert (
+        returns.select("season", "player_key", "fixture_id").is_duplicated().sum() == 0
+    )
+    assert returns.height == both.height
