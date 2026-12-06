@@ -15,16 +15,23 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 
 from fplt.store.push import load_run_manifest
-from fplt.store.runs import is_replay_run
+from fplt.store.runs import DEGRADED_INPUTS_TAG, is_replay_run
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["POST_GW_RUN_KEY", "newest_run_rows", "succeeded_post_gw_run_ids"]
+__all__ = [
+    "POST_GW_RUN_KEY",
+    "ReplayCoverage",
+    "newest_run_rows",
+    "replay_coverage",
+    "succeeded_post_gw_run_ids",
+]
 
 POST_GW_RUN_KEY = ("season", "gw", "model_id")
 _PURPOSE = "post_gw"
@@ -94,3 +101,51 @@ def newest_run_rows(
     )
     newest = pl.col(_RUN_COL) == pl.col(_RUN_COL).max().over(list(keys))
     return tagged.filter(newest).drop(_RUN_COL)
+
+
+@dataclass(frozen=True)
+class ReplayCoverage:
+    """Earlier GWs whose season-to-date rows come only from replay runs (#40).
+
+    Attributes:
+        replayed: GWs scored by a replay post_gw run and no live one.
+        degraded: The subset whose replay inputs were degraded.
+    """
+
+    replayed: tuple[int, ...]
+    degraded: tuple[int, ...]
+
+
+def replay_coverage(
+    data_dir: Path, *, season: str, before_gw: int, model_id: str
+) -> ReplayCoverage:
+    """Return the replay-only GWs before ``before_gw`` for ``model_id``.
+
+    A GW with any live post_gw run is live (live beats replay in
+    ``newest_run_rows``), so it is not reported.
+
+    Args:
+        data_dir: Local data root containing ``runs/``.
+        season: Season of the season-to-date aggregate.
+        before_gw: GW being analysed; only earlier GWs count.
+        model_id: Model whose replay runs count.
+
+    Returns:
+        Sorted replay-only GWs and their degraded subset.
+    """
+    live: set[int] = set()
+    replays: dict[int, bool] = {}
+    for run_id in succeeded_post_gw_run_ids(data_dir):
+        manifest = load_run_manifest(data_dir, run_id)
+        first = manifest.as_of[0]
+        if first.season != season or first.gw >= before_gw:
+            continue
+        if not is_replay_run(manifest):
+            live.add(first.gw)
+        elif manifest.model_id == model_id:
+            degraded = DEGRADED_INPUTS_TAG in manifest.tags
+            replays[first.gw] = replays.get(first.gw, False) or degraded
+    only = sorted(set(replays) - live)
+    return ReplayCoverage(
+        replayed=tuple(only), degraded=tuple(gw for gw in only if replays[gw])
+    )

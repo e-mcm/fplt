@@ -53,7 +53,6 @@ from fplt.automation.post_gw_points import (
     POINT_SCORES_FILE,
     line_point_eval,
 )
-from fplt.automation.post_gw_replay import DEGRADED_INPUTS_TAG
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -91,9 +90,15 @@ from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.settings import Settings, get_settings
 from fplt.store.fingerprint import fp_index_exists, run_fingerprint
 from fplt.store.official import official_checkpoint_dir, pointer_path
-from fplt.store.post_gw_runs import newest_run_rows, succeeded_post_gw_run_ids
+from fplt.store.post_gw_runs import (
+    ReplayCoverage,
+    newest_run_rows,
+    replay_coverage,
+    succeeded_post_gw_run_ids,
+)
 from fplt.store.push import load_run_manifest, maybe_push_run
 from fplt.store.runs import (
+    DEGRADED_INPUTS_TAG,
     REPLAY_SOURCE,
     SOURCE_TAG,
     RunWriter,
@@ -548,6 +553,9 @@ def run_post_gw(
         line_comparison=line_cmp,
         names=names,
         squad_roles=_squad_roles(picks),
+        replay=replay_coverage(
+            data_dir, season=key.season, before_gw=key.gw, model_id=forecast_model
+        ),
     )
     with RunWriter(
         data_dir,
@@ -775,6 +783,7 @@ def run_post_gw_replay(
         horizon=1,
         purpose=_PURPOSE,
         parent_run_id=predict_run_id,
+        line=REPLAY_LINE,
         tags=tags,
         build_id=build.build_id,
         fp=digest,
@@ -931,6 +940,7 @@ def format_post_gw_summary(
     line_comparison: pl.DataFrame | None = None,
     names: Mapping[int, str] | None = None,
     squad_roles: Mapping[int, str] | None = None,
+    replay: ReplayCoverage | None = None,
 ) -> str:
     """Render ``summary.md`` with season-to-date first, then this GW.
 
@@ -944,6 +954,8 @@ def format_post_gw_summary(
         names: ``player_key`` → web name for the misses (falls back to the key).
         squad_roles: ``player_key`` → ``XI`` / ``bench`` for the primary
             line's squad, so misses on players we held stand out.
+        replay: Earlier GWs in the forecast aggregate that come only from
+            post-GW replay runs (#40); named under the forecast scores.
     """
     if scorecard.is_empty():
         return "_No post_gw scorecard._\n"
@@ -1016,9 +1028,24 @@ def format_post_gw_summary(
     agg = forecast_agg if forecast_agg is not None else empty_forecast_score_agg()
     if not agg.is_empty():
         lines.extend(["", "## Forecast scores (STD)", ""])
+        note = replay_note(replay, season=season)
+        if note:
+            lines.extend([note, ""])
         lines.extend(_forecast_summary_lines(agg))
     lines.append("")
     return "\n".join(lines)
+
+
+def replay_note(replay: ReplayCoverage | None, *, season: str) -> str | None:
+    """Return the summary line naming replayed GWs in the aggregate, if any."""
+    if replay is None or not replay.replayed:
+        return None
+    keys = [GWKey(season, gw) for gw in replay.replayed]
+    note = f"_Includes GW{format_gw_ranges(keys)} replayed after the fact (no live run)"
+    if replay.degraded:
+        bad = [GWKey(season, gw) for gw in replay.degraded]
+        note += f"; inputs degraded GW{format_gw_ranges(bad)}"
+    return note + "._"
 
 
 def format_post_gw_ntfy(

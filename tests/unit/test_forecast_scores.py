@@ -612,6 +612,16 @@ def test_summary_and_ntfy_include_rps() -> None:
     )
     text = format_post_gw_summary(scorecard, std, attribution, forecast_agg=agg)
     assert "RPS" in text
+    assert "replayed" not in text
+    from fplt.store.post_gw_runs import ReplayCoverage
+
+    cov = ReplayCoverage(replayed=(1, 2, 3), degraded=(1,))
+    labelled = format_post_gw_summary(
+        scorecard, std, attribution, forecast_agg=agg, replay=cov
+    )
+    header = labelled.index("## Forecast scores (STD)")
+    assert labelled.index("replayed after the fact") > header
+    assert "inputs degraded GW1" in labelled
     ntfy = format_post_gw_ntfy(scorecard, std, forecast_agg=agg)
     assert "RPS 0.420" in ntfy
 

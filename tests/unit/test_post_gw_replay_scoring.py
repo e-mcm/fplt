@@ -84,6 +84,7 @@ def test_replay_scoring_writes_forecast_only_run(tmp_path: Path) -> None:
         "post_gw",
     )
     assert manifest.parent_run_id == rid
+    assert manifest.line == "replay"  # labels it in the Last-week selector
     assert manifest.tags[SOURCE_TAG] == REPLAY_SOURCE
     assert manifest.tags["predict_run_id"] == rid
     assert manifest.tags[DEGRADED_INPUTS_TAG] == STATUS_FLAGS_DEGRADED

@@ -214,3 +214,55 @@ def test_live_post_gw_run_beats_newer_replay(tmp_path: Path) -> None:
     by_gw = dict(prior.group_by("gw").agg(pl.col("mu_hat").first()).iter_rows())
     # GW1 keeps the live score; GW2 exists only as a replay, so it counts.
     assert by_gw == {1: 1.0, 2: 2.0}
+
+
+def test_replay_coverage_lists_replay_only_gws(tmp_path: Path) -> None:
+    """Live GWs, other models / seasons and later GWs are not "replayed" (#40)."""
+    from fplt.store.post_gw_runs import ReplayCoverage, replay_coverage
+    from fplt.store.runs import DEGRADED_INPUTS_TAG, REPLAY_SOURCE, SOURCE_TAG
+
+    replay = {SOURCE_TAG: REPLAY_SOURCE}
+    bad = {**replay, DEGRADED_INPUTS_TAG: "player_status_flags"}
+    runs = [
+        (1, "m", bad, _SEASON),
+        (2, "m", replay, _SEASON),
+        (3, "m", replay, _SEASON),  # also scored live below
+        (3, "m", {}, _SEASON),
+        (4, "other", replay, _SEASON),  # another model's replay
+        (5, "m", bad, "2025-26"),  # another season
+        (9, "m", replay, _SEASON),  # not before the analysed GW
+    ]
+    for i, (gw, model, tags, season) in enumerate(runs):
+        write_test_post_gw_run(
+            tmp_path,
+            run_id=f"r_20261201T{i:06d}Z_aaaaaa",
+            season=season,
+            gw=gw,
+            tables={},
+            model_id=model,
+            tags=tags,
+        )
+    got = replay_coverage(tmp_path, season=_SEASON, before_gw=9, model_id="m")
+    assert got == ReplayCoverage(replayed=(1, 2), degraded=(1,))
+    empty = replay_coverage(
+        tmp_path / "none", season=_SEASON, before_gw=9, model_id="m"
+    )
+    assert empty == ReplayCoverage(replayed=(), degraded=())
+
+
+def test_replay_note_and_summary() -> None:
+    from fplt.store.post_gw_runs import ReplayCoverage
+
+    assert post_gw_mod.replay_note(None, season=_SEASON) is None
+    none = ReplayCoverage(replayed=(), degraded=())
+    assert post_gw_mod.replay_note(none, season=_SEASON) is None
+    clean = ReplayCoverage(replayed=(11, 12), degraded=())
+    assert post_gw_mod.replay_note(clean, season=_SEASON) == (
+        "_Includes GW11..12 replayed after the fact (no live run)._"
+    )
+    cov = ReplayCoverage(replayed=tuple(range(1, 13)), degraded=tuple(range(1, 11)))
+    note = post_gw_mod.replay_note(cov, season=_SEASON)
+    assert note == (
+        "_Includes GW1..12 replayed after the fact (no live run); "
+        "inputs degraded GW1..10._"
+    )
