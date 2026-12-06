@@ -213,6 +213,14 @@ review the candidate PR. Full checklist: [`#season-rollover`](#season-rollover).
 
 Idempotent: a rerun must not double-notify.
 
+### Post-GW replay backfill (#40)
+
+| | |
+|---|---|
+| **Means** | Season-to-date forecast scores rest on few live GWs because live post_gw history starts with the first official T−90m pointers (GW13 2026-27). A replay fills earlier GWs with forecast-only post_gw runs (`source=replay`). |
+| **Urgency** | **Info**, run once by the owner (agents cannot write `fplt-data`). |
+| **Fix** | `gh workflow run post-gw-replay.yml -f season=2026-27 -f gws=1-12 -f spec=dc_layered_lgbm_minutes_v3` (spec = the production primary). It shares the `ops` concurrency group and ops-state cache with ops-tick, and it is idempotent: replayed GWs are skipped. GW1–10 2026-27 are tagged `degraded_inputs=player_status_flags`, because there were no live news or chance flags. Design: `docs/proposals/post-gw-replay-backfill.md`. |
+
 ### ops-09: Model drift
 
 | | |
