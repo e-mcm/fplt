@@ -121,6 +121,23 @@ def test_predictions_ignore_results_after_the_deadline(tmp_path: Path) -> None:
     )
 
 
+def test_results_do_not_depend_on_fixture_ids_repeating(tmp_path: Path) -> None:
+    """Fixture ids restart per season; a join keyed without season would differ."""
+    seasons = ["2023-24", _SEASON]
+    repeated = run_promoted_diagnostic(_league(tmp_path / "a"), seasons, first_n=6)
+    unique = run_promoted_diagnostic(
+        _league(tmp_path / "b", fixture_ids_per_season=False), seasons, first_n=6
+    )
+    keys = ["season", "gw", "team_key"]
+    left = repeated.sides.drop("fixture_id").sort(keys)
+    right = unique.sides.drop("fixture_id").sort(keys)
+    assert left.height == right.height > 0
+    assert left["lambda_for"].to_list() == pytest.approx(
+        right["lambda_for"].to_list(), rel=1e-9
+    )
+    assert left["goals_for"].to_list() == right["goals_for"].to_list()
+
+
 def test_zero_priors_leave_shrink_undefined_for_unseen_teams(tmp_path: Path) -> None:
     spec = ModelSpec(
         name="dc_noprior",

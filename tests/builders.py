@@ -293,6 +293,7 @@ def build_promoted_league(
     seed: int = 7,
     played_weeks: int = 12,
     blank_weeks: int = 0,
+    fixture_ids_per_season: bool = True,
 ) -> DataStore:
     """Two seasons of a 10-team league with one weak promoted club (team 11).
 
@@ -302,6 +303,10 @@ def build_promoted_league(
     Goals are Poisson draws from a seeded generator with home advantage 1.3.
     Only the first ``played_weeks`` gameweeks of 2024-25 are finished, and the
     promoted club has no fixtures in the first ``blank_weeks`` of them.
+
+    Fixture ids restart at 1 each season, as FPL's do, so a join or group-by
+    on ``fixture_id`` without ``season`` cross-matches seasons and shows up
+    in tests. ``fixture_ids_per_season=False`` keeps counting across seasons.
     """
     import numpy as np
 
@@ -313,6 +318,8 @@ def build_promoted_league(
         ("2023-24", datetime(2023, 8, 12, 14, tzinfo=UTC), list(range(1, 11)), None),
         ("2024-25", datetime(2024, 8, 17, 14, tzinfo=UTC), [*range(1, 10), 11], 11),
     ):
+        if fixture_ids_per_season:
+            fid = 0
         rounds = _round_robin(teams)
         rounds = rounds + [[(a, h) for h, a in r] for r in rounds]
         for gw, pairs in enumerate(rounds, start=1):
