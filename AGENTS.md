@@ -23,6 +23,7 @@ These are non-negotiable. A PR that breaks one of these is wrong even if tests p
 - Use **polars**, not pandas. pandas is allowed only inside `src/fplt/models/external/` adapters when a third-party dependency requires it, and must be converted to polars at the adapter boundary.
 - Every DataFrame crossing a module boundary (function argument or return in a public function) must have a `pandera.polars` `DataFrameModel` in `src/fplt/schemas/`. Validate at boundaries: when producing a staged/feature/prediction/plan table.
 - Add the schema **before** the function that produces the table.
+- Polars joins pass `validate=` (`"m:1"`, `"1:1"`, `"1:m"`, `"m:m"`), guarded by `tests/unit/test_join_validate_guard.py`. Its allowlist only shrinks.
 - Raw data under `data/raw/` is write-once. Never modify or delete raw files in code.
 ### Models
 - Top-level predictors implement `PointsPredictor` (`src/fplt/models/contracts.py`). Components implement the relevant component protocol. Do not invent parallel interfaces.
