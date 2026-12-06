@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fplt.models.spec import ModelSpec
 from fplt.models.spec_identity import spec_hash
-from fplt.schemas.manifests import BuildManifest, RunKind, RunType
+from fplt.schemas.manifests import BuildManifest, RunKind, RunMode, RunType
 from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.types import GWKey
 
@@ -262,6 +262,7 @@ def run_fingerprint(
     kind: RunKind = "official",
     tables: set[str] | None = None,
     extra: Mapping[str, object] | None = None,
+    mode: RunMode = "live",
 ) -> str:
     """Compute the run identity fingerprint for one spec / build / GW.
 
@@ -270,7 +271,10 @@ def run_fingerprint(
     do not collide with official T−90m. Plan runs also pass ``extra`` (#380):
     official line, horizon, squad mode and a squad-state digest, so lines
     sharing a spec never collide and a changed squad re-plans. ``extra`` is
-    hashed under ``"extra"`` with ``"v": 2``.
+    hashed under ``"extra"`` with ``"v": 2``. A non-live ``mode`` (post-GW
+    replay, #40) is hashed under ``"mode"`` so a replay never satisfies a live
+    ``by_fp`` lookup; live payloads omit the key, so live fingerprints are
+    unchanged.
 
     Args:
         spec: Model that will run.
@@ -283,6 +287,7 @@ def run_fingerprint(
             (#374 / AGENTS.md §7).
         tables: Override for ``required_tables(spec)`` (tests).
         extra: Additional identity fields (JSON-serialisable), or ``None``.
+        mode: ``live`` (default) or ``backtest`` for a replay of a past GW.
 
     Returns:
         64-character lowercase hex digest. Required tables absent from the
@@ -299,6 +304,8 @@ def run_fingerprint(
         "kind": kind,
         "tables": pairs,
     }
+    if mode != "live":
+        payload["mode"] = mode
     if extra is not None:
         payload["v"] = 2
         payload["extra"] = dict(extra)
