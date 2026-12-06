@@ -169,6 +169,7 @@ def stage1_detail_frame(
             ),
             on="arm",
             how="left",
+            validate="m:1",
         )
     return require_dataframe(
         ExperimentStage1Schema.validate(joined.select(list(EXPERIMENT_STAGE1_COLUMNS)))

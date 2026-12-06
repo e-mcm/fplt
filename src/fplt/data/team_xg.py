@@ -49,7 +49,11 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
         by=["season", "player_key"],
         strategy="backward",
         check_sortedness=False,  # sorted above; polars cannot check with `by`
-    ).join(fixtures.select(*_FIXTURE, "team_h_key", "team_a_key"), on=_FIXTURE)
+    ).join(
+        fixtures.select(*_FIXTURE, "team_h_key", "team_a_key"),
+        on=_FIXTURE,
+        validate="m:1",
+    )
     mapped = (
         (pl.col("team_key") == pl.col("team_h_key"))
         | (pl.col("team_key") == pl.col("team_a_key"))
@@ -97,9 +101,9 @@ def team_fixture_xg(view: PITView) -> pl.DataFrame:
         {"team_key": "opponent_key", "xg": "opp_xg", "at": "opp_at", "ok": "opp_ok"}
     )
     out = (
-        rows.join(own, on=[*_FIXTURE, "team_key"], how="left")
-        .join(opp, on=[*_FIXTURE, "opponent_key"], how="left")
-        .join(bad, on=_FIXTURE, how="left")
+        rows.join(own, on=[*_FIXTURE, "team_key"], how="left", validate="1:1")
+        .join(opp, on=[*_FIXTURE, "opponent_key"], how="left", validate="1:1")
+        .join(bad, on=_FIXTURE, how="left", validate="m:1")
         .with_columns(
             pl.col("unmapped").fill_null(False),
             pl.col("own_ok", "opp_ok").fill_null(False),

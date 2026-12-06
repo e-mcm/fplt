@@ -145,6 +145,7 @@ def build_feature_matrix(
             extra.select(["player_key", "fixture_id", *value_columns]),
             on=["player_key", "fixture_id"],
             how="left",
+            validate="m:1",
         )
     return frame
 

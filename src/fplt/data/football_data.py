@@ -404,6 +404,7 @@ def attach_fixture_ids(odds: pl.DataFrame, fixtures: pl.DataFrame) -> pl.DataFra
             on=["season", "team_h_key", "team_a_key", "match_date"],
             how="left",
             suffix="_fix",
+            validate="m:1",
         )
         .with_columns(
             pl.coalesce(pl.col("fixture_id_fix"), pl.col("fixture_id")).alias(
@@ -446,7 +447,7 @@ def prematch_board_odds(odds: pl.DataFrame, fixtures: pl.DataFrame) -> pl.DataFr
     )
     joined = (
         prematch.filter(pl.col("fixture_id").is_not_null())
-        .join(targets, on=["season", "fixture_id"], how="inner")
+        .join(targets, on=["season", "fixture_id"], how="inner", validate="m:1")
         .filter(pl.col("available_at") <= pl.col("deadline_time"))
         .drop("deadline_time")
         .select(list(POLARS_SCHEMAS["match_odds"]))

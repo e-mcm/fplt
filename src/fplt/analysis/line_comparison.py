@@ -289,7 +289,7 @@ def _merge_actuals(lined: pl.DataFrame, source: pl.DataFrame) -> pl.DataFrame:
         "hit",
         "sold",
     ).unique(subset=["player_key"])
-    merged = lined.join(actuals, on="player_key", how="left")
+    merged = lined.join(actuals, on="player_key", how="left", validate="m:1")
     return merged.with_columns(
         pl.col("actual_pts").fill_null(0),
         pl.col("actual_minutes").fill_null(0),

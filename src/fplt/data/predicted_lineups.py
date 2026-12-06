@@ -534,7 +534,12 @@ def score_predicted_starts(
         )
     labels = labels.with_columns((pl.col("starts") > 0).alias("actual_started"))
     return (
-        starts.join(labels, on=["season", "player_key", "fixture_id"], how="inner")
+        starts.join(
+            labels,
+            on=["season", "player_key", "fixture_id"],
+            how="inner",
+            validate="m:1",
+        )
         .with_columns(pl.col("actual_started").alias("correct"))
         .select(
             "season",
@@ -646,7 +651,7 @@ def _upcoming_fixtures_by_team(
         pl.col("kickoff_time").min().alias("min_ko")
     )
     linked = (
-        combined.join(first, on="team_key", how="inner")
+        combined.join(first, on="team_key", how="inner", validate="m:1")
         .filter(pl.col("kickoff_time") == pl.col("min_ko"))
         .select("team_key", "fixture_id")
     )

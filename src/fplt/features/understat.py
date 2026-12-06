@@ -40,7 +40,7 @@ def understat_share(view: PITView) -> pl.DataFrame:
         pl.col("xa").sum().alias("team_xa"),
     )
     mapped = matches.filter(pl.col("player_key").is_not_null()).join(
-        totals, on=["match_id", "team_key"], how="left"
+        totals, on=["match_id", "team_key"], how="left", validate="m:1"
     )
     if mapped.is_empty():
         return _empty(season, gameweek)

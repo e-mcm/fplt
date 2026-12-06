@@ -140,6 +140,7 @@ def plan_panel(
             labels.select("player_key", "web_name", "team", "price"),
             on="player_key",
             how="left",
+            validate="m:1",
         )
         .with_columns(
             pl.col("web_name").fill_null(pl.format("#{}", pl.col("player_key"))),
@@ -213,7 +214,7 @@ def players_table(
     wide = (
         predictions.select("player_key")
         .unique()
-        .join(labels, on="player_key", how="left")
+        .join(labels, on="player_key", how="left", validate="1:1")
         .with_columns(
             pl.col("web_name").fill_null(_PLACEHOLDER),
             pl.col("team").fill_null("?"),
@@ -226,6 +227,7 @@ def players_table(
             ),
             on="player_key",
             how="left",
+            validate="1:1",
         )
     )
     for gw in target_gws:
@@ -233,9 +235,9 @@ def players_table(
         part = gw_pts.filter(pl.col("target_gw") == gw).select(
             "player_key", pl.col("xpts").alias(col)
         )
-        wide = wide.join(part, on="player_key", how="left").with_columns(
-            pl.col(col).fill_null(0.0)
-        )
+        wide = wide.join(
+            part, on="player_key", how="left", validate="1:1"
+        ).with_columns(pl.col(col).fill_null(0.0))
     xpts_cols = [f"xpts_gw{gw}" for gw in target_gws]
     wide = wide.with_columns(
         pl.sum_horizontal([pl.col(c) for c in xpts_cols]).alias("total_xpts")
@@ -487,13 +489,14 @@ def _player_labels(
             teams.select("team_key", pl.col("short_name").alias("team")),
             on="team_key",
             how="left",
+            validate="m:1",
         )
         if not teams.is_empty()
         else frame.with_columns(pl.lit(None).cast(pl.Utf8()).alias("team"))
     )
     if not status.is_empty():
         latest = status.select("player_key", "price", "status", "news")
-        frame = frame.join(latest, on="player_key", how="left")
+        frame = frame.join(latest, on="player_key", how="left", validate="1:1")
     else:
         frame = frame.with_columns(
             pl.lit(None).cast(pl.Float64()).alias("price"),

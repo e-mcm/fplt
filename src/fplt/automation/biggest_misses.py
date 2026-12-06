@@ -154,7 +154,9 @@ def compute_biggest_misses(
     actual = outcomes.filter(
         (pl.col("season") == key.season) & (pl.col("gw") == key.gw)
     ).select("player_key", "fixture_id", "team_key", "pts", "minutes")
-    joined = pred.join(actual, on=["player_key", "fixture_id"], how="inner")
+    joined = pred.join(
+        actual, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+    )
     if joined.is_empty():
         return empty_biggest_misses()
 
@@ -162,9 +164,14 @@ def compute_biggest_misses(
     team_n = _team_fixture_counts(fx)
     player_n = joined.group_by("player_key").agg(pl.len().alias("n_player_fixtures"))
     joined = (
-        joined.join(team_n, on="team_key", how="left")
-        .join(player_n, on="player_key", how="left")
-        .join(_latest_stats(stats, key), on=["player_key", "fixture_id"], how="left")
+        joined.join(team_n, on="team_key", how="left", validate="m:1")
+        .join(player_n, on="player_key", how="left", validate="m:1")
+        .join(
+            _latest_stats(stats, key),
+            on=["player_key", "fixture_id"],
+            how="left",
+            validate="m:1",
+        )
         .with_columns(
             pl.col("n_team_fixtures").fill_null(0).cast(pl.Int64),
             pl.col("starts").fill_null(0).cast(pl.Int64),
@@ -179,16 +186,19 @@ def compute_biggest_misses(
             _status_at_t90(player_status, key.season, cutoff),
             on="player_key",
             how="left",
+            validate="m:1",
         )
         .join(
             _lineup_at_t90(predicted_lineups, key.season, cutoff),
             on=["player_key", "fixture_id"],
             how="left",
+            validate="m:1",
         )
         .join(
             _injury_out_at_t90(player_injuries, key.season, cutoff),
             on="player_key",
             how="left",
+            validate="m:1",
         )
         .with_columns(pl.col("injury_out").fill_null(False))
     )

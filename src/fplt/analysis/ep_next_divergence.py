@@ -91,7 +91,7 @@ def ep_next_at(view: PITView) -> pl.DataFrame:
         .filter(pl.col("season") == season)
         .select("player_key", "web_name", "position")
     )
-    return status.join(players, on="player_key", how="left").collect()
+    return status.join(players, on="player_key", how="left", validate="1:1").collect()
 
 
 def ep_next_divergence(
@@ -136,9 +136,9 @@ def ep_next_divergence(
         parts = components.group_by("player_key").agg(
             pl.col("xmins", "exp_goals", "exp_assists").sum()
         )
-        ours = ours.join(parts, on="player_key", how="left")
+        ours = ours.join(parts, on="player_key", how="left", validate="1:1")
     joined = (
-        ep_next.join(ours, on="player_key", how="left")
+        ep_next.join(ours, on="player_key", how="left", validate="1:1")
         .with_columns(
             pl.col("xpts").fill_null(0.0),
             pl.col("n_fixtures").fill_null(0),
@@ -226,7 +226,11 @@ def load_official_inputs(
             "target_gw", "fixture_id", "player_key", "exp_goals", "exp_assists"
         )
         components: pl.DataFrame | None = (
-            minutes.join(involvement, on=["target_gw", "fixture_id", "player_key"])
+            minutes.join(
+                involvement,
+                on=["target_gw", "fixture_id", "player_key"],
+                validate="1:1",
+            )
             .filter(pl.col("target_gw") == key.gw)
             .collect()
         )

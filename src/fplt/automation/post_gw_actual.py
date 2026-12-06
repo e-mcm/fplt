@@ -166,10 +166,14 @@ def _gw_rows(
         outcomes.select("player_key", "actual_pts", "actual_minutes"),
         on="player_key",
         how="left",
+        validate="m:1",
     )
     if xpts is not None and not xpts.is_empty():
         frame = frame.join(
-            xpts.select("player_key", "xpts"), on="player_key", how="left"
+            xpts.select("player_key", "xpts"),
+            on="player_key",
+            how="left",
+            validate="m:1",
         )
     else:
         frame = frame.with_columns(pl.lit(None, dtype=pl.Float64).alias("xpts"))
