@@ -33,7 +33,14 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from fplt.backtest.decision_engine import evaluate_paired_series
 from fplt.backtest.intervals import (
@@ -127,6 +134,15 @@ class EvalGateSpec(BaseModel):
         description="Paired GWs required to decide; default loop.stage1_min_gws.",
     )
     guardrails: list[GateGuardrail] = Field(default_factory=list[GateGuardrail])
+    allow_underpowered: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Reason to run although the window cannot resolve min_effect or a "
+            "guardrail margin (fplt.backtest.power_gate); the verdict is then "
+            "capped at inconclusive."
+        ),
+    )
 
     @model_validator(mode="after")
     def _known(self) -> EvalGateSpec:
@@ -137,6 +153,16 @@ class EvalGateSpec(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("gate guardrail metrics must be unique")
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_override(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # Keeps eval_spec_hash of every gated spec written before the field.
+        data = handler(self)
+        if self.allow_underpowered is None:
+            data.pop("allow_underpowered", None)
+        return data
 
     def metrics(self) -> tuple[str, ...]:
         """Return the primary metric followed by guardrail metrics."""

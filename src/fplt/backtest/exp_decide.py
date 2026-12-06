@@ -233,7 +233,19 @@ def decide_experiment(
     if gate is not None:
         source = GATE_SOURCE
     season = holdout_season_for(manifest.windows)
-    ctx = _Ctx(data_dir, experiment_id, manifest, source, season, computed_at, cfg)
+    underpowered = (
+        gate.allow_underpowered if gate is not None else decision.allow_underpowered
+    )
+    ctx = _Ctx(
+        data_dir,
+        experiment_id,
+        manifest,
+        source,
+        season,
+        computed_at,
+        cfg,
+        underpowered,
+    )
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
     readout = manifest.readout_only_arms()
@@ -379,6 +391,7 @@ class _Ctx:
     season: str
     computed_at: datetime | None
     loop: LoopConfig
+    underpowered: str | None = None
 
 
 def _finish(
@@ -397,6 +410,10 @@ def _finish(
 
     ``gates`` (frozen EvalSpec gate readouts) replace the verdict's ``gates``.
     """
+    if label == "keep" and ctx.underpowered is not None:
+        # E4: a knowingly underpowered experiment can never promote.
+        label = "inconclusive"
+        reason += f"; capped at inconclusive (allow_underpowered: {ctx.underpowered})"
     selection = selection or {}
     count = holdout_touch_count(ctx.data_dir, ctx.season)
     if touches is not None and count > ctx.loop.max_holdout_touches:

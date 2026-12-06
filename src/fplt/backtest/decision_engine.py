@@ -14,7 +14,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from fplt.backtest.intervals import (
     PairedInterval,
@@ -82,6 +89,15 @@ class DecisionSpec(BaseModel):
     margin: float | None = Field(default=None, gt=0.0)
     exclude_from_winner: list[str] = Field(default_factory=list[str])
     short_circuit: bool = True
+    allow_underpowered: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Reason to run although the primary window cannot resolve the "
+            "effect or margin (fplt.backtest.power_gate); verdict capped at "
+            "inconclusive."
+        ),
+    )
 
     @model_validator(mode="after")
     def _margin_required(self) -> DecisionSpec:
@@ -90,6 +106,16 @@ class DecisionSpec(BaseModel):
         if self.type != "none" and self.primary is None:
             raise ValueError(f"{self.type} requires primary metric")
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_override(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # Keeps the hash of every payload written before the field existed.
+        data = handler(self)
+        if self.allow_underpowered is None:
+            data.pop("allow_underpowered", None)
+        return data
 
 
 @dataclass(frozen=True)

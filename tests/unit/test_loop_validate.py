@@ -739,6 +739,35 @@ def test_power_rule_survives_unreadable_runs(
     assert "corrupt catalog" in caplog.text
 
 
+def test_power_rule_checks_the_margin_for_non_inferiority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E1: a non-inferiority margin below the detectable effect fails."""
+    (tmp_path / "runs").mkdir()
+    monkeypatch.setattr(
+        "fplt.loop.validate.prior_window_losses",
+        lambda *_a, **_kw: _losses([1.0, 1.4, 0.8, 1.2, 1.1, 0.9]),
+    )
+    config = LoopConfig()
+    loader = lambda _: _base_pipeline()  # noqa: E731
+
+    def check(margin: float) -> list[str]:
+        payload = _rmse_payload(5.0)  # a large rough_size never trips the rule
+        payload["gates"].update(type="non_inferiority", margin=margin)
+        issues, _ = proposal_power_check(
+            ProposalSpec.model_validate(payload),
+            data_dir=tmp_path,
+            loop_config=config,
+            base_loader=loader,
+        )
+        return [issue.message for issue in issues]
+
+    tight = check(0.001)
+    assert len(tight) == 1
+    assert tight[0].startswith("gates.margin: guardrail rmse max_worsening 0.001")
+    assert check(5.0) == []
+
+
 def test_max_proposals_per_gameweek(tmp_path: Path) -> None:
     """B4: loop.max_proposals caps proposals per (season, gw)."""
     names = [f"2025-26-gw13-p{i}.yaml" for i in range(4)] + [

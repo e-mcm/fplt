@@ -32,10 +32,15 @@ from fplt.backtest.exp_run import (
     screen_metric_from_gates,
 )
 from fplt.backtest.experiment_speed import production_n_sims_from_params
+from fplt.backtest.power_gate import UnderpoweredExperimentError
 from fplt.loop.config import load_loop_config
 from fplt.loop.ideas import BaseLoader, load_proposal_spec
 from fplt.loop.proposal_submit import resolve_proposal_arms, submit_proposal
-from fplt.loop.validate import default_proposals_dir, intervention_stage
+from fplt.loop.validate import (
+    default_proposals_dir,
+    intervention_stage,
+    proposal_power_check,
+)
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_ideas import ProposalSpec
 
@@ -163,6 +168,47 @@ def validate_proposal_ref(
     return slot
 
 
+def require_proposal_power(
+    proposal: ProposalSpec,
+    name: str,
+    data_dir: Path,
+    *,
+    base_loader: BaseLoader | None = None,
+) -> None:
+    """Refuse a proposal its primary window cannot resolve (E1 / E4).
+
+    Runs ``proposal_power_check`` against earlier backtest runs under
+    ``data_dir`` (no estimate means not checked).
+
+    Raises:
+        UnderpoweredExperimentError: The expected effect (or the
+            non-inferiority / equivalence margin) is below the window's
+            detectable effect and ``gates.allow_underpowered`` is unset.
+    """
+    issues, _ = proposal_power_check(
+        proposal,
+        data_dir=data_dir,
+        loop_config=load_loop_config(),
+        base_loader=base_loader,
+    )
+    if not issues:
+        return
+    messages = "; ".join(issue.message for issue in issues)
+    if proposal.gates.allow_underpowered is None:
+        raise UnderpoweredExperimentError(
+            f"proposal {name!r} cannot pass on its primary window: {messages}. "
+            "Lengthen the window, use a higher-power metric, or set "
+            "gates.allow_underpowered: <reason> (verdict capped at inconclusive)."
+        )
+    logger.warning(
+        "proposal %s: underpowered run accepted (allow_underpowered: %s); "
+        "verdict capped at inconclusive: %s",
+        name,
+        proposal.gates.allow_underpowered,
+        messages,
+    )
+
+
 def run_proposal_experiment(
     data_dir: Path,
     ref: str,
@@ -200,12 +246,15 @@ def run_proposal_experiment(
 
     Raises:
         FileNotFoundError: Proposal missing.
+        UnderpoweredExperimentError: The primary window cannot resolve the
+            proposal (``require_proposal_power``).
         ValueError: The proposal cannot drive a component stage-1 screen, or
             its declared stage-1 gate metric has no values.
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
     slot = component_slot(proposal)
+    require_proposal_power(proposal, path.stem, data_dir, base_loader=base_loader)
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
@@ -262,6 +311,7 @@ __all__ = [
     "component_slot",
     "is_proposal_ref",
     "is_score_only",
+    "require_proposal_power",
     "resolve_proposal_path",
     "run_proposal_experiment",
     "stage1_screen_metric",
