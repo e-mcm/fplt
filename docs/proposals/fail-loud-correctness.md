@@ -1,6 +1,6 @@
 # Fail-loud correctness programme
 
-Status: proposed 2026-12-06; owner decisions recorded 2026-12-06 (§Decisions). **T−90m fails when a declared input is missing. No fallback line, no degraded run** (§F6). One decision is still open (G1 non-inferiority margins). The design PR (§Sequencing #20) still lands the contract changes in `docs/design.md` before any implementation (AGENTS.md §1, §7).
+Status: proposed 2026-12-06; owner decisions recorded 2026-12-06 (§Decisions). **T−90m fails when a declared input is missing. No fallback line, no degraded run** (§F6). One decision is still open (G1 non-inferiority margins). The design PR (§Sequencing #20) writes the accepted contracts into `docs/design.md` §4.4, §4.6, §5.2, §7.4 and `docs/eval-protocol.md` §2.8–§2.9 before any implementation (AGENTS.md §1, §7).
 
 ## Problem
 
@@ -81,7 +81,7 @@ There is a sixth cross-cutting problem: **silent degradation**. Code that notice
 - **F4 Coverage contract.** At fit and predict, each declared source is checked against its coverage rule; failure raises `MissingDataError(table, column, season, gw, coverage, required)`. **No partial-coverage escape (decided):** if a training or evaluation season lacks a declared source (vaastav has no availability snapshots, older seasons have no odds), the run raises and the person must reformulate: narrow `train_window`, pick a different window, or drop the source from the spec. `promote-eval` / `exp run` preflight runs the same check over the whole window, so the error comes before any compute.
 - **F5 Remove silent fallbacks.** Audit the ~135 empty-frame branches and ~56 `fill_null` calls in `models/` and `features/`. Each is either a documented modelling choice (comment stating why: blank GW, prior for a player without history) or becomes a raise, with a regression test. Lint guard: no `column not in frame.columns` checks in model or feature code (the schema guarantees columns). A few components per PR.
 - **F6 T−90m fails on missing data, no fallback (owner decision 2026-12-06).**
-  - The official slate checks the build against the decision lines' declared `data_sources` (today: `required_tables`) **before** predicting, and raises if any is missing or below its coverage floor. No plan, PMF or pointer is written; the job exits non-zero.
+  - The official slate checks the build against the decision lines' declared `data_sources` **before** predicting (gated on F1; not patched onto `required_tables` first, §Decisions 7), and raises if any is missing or below its coverage floor. No plan, PMF or pointer is written; the job exits non-zero.
   - No fallback `ModelSpec` and no degraded run. The `missing_inputs`-recorded-but-ran path for official runs is removed.
   - `configs/ops/input_coverage.yaml` `on_missing: fail` for production decision lines.
   - ntfy alert and a runbook entry (`docs/ops-runbook.md`, `automation/runbook.py`) saying which table is missing and how to re-run once it is fixed.
@@ -117,16 +117,16 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 3 | 1 | E1 + E4: power gate as error, `allow_underpowered` with verdict cap | — | no |
 | 4 | 1 | E2: compute-or-refuse power estimate | 3 | no |
 | 5 | 1 | E3 (spec-diff part) + E5 | 3 | no |
-| 6 | 1 | F6a: slate pre-predict check on `required_tables` + coverage; fail, no pointer; runbook + alert; `on_missing: fail` (after checking live coverage) | — | decided |
+| 6 | 1 | ~~F6a: slate pre-predict check on `required_tables`~~. Folded into #30 (§Decisions 7): the gate waits for `data_sources` | — | decided |
 | 6a | 1 | F7: post_gw fails instead of degrading (lines, inputs, replay) | — | decided |
-| 7 | 1 | F6b: readiness checkpoint alert (T−24h / T−6h) | 6 | no |
+| 7 | 1 | F6b: readiness checkpoint alert (T−24h / T−6h) | 30 | no |
 | 8 | 1 | A1 guard test + allowlist of current joins | — | no |
 | 9–15 | 1 | A1 series: `validate=` per package, shrinking the allowlist | 8 | no |
 | 16 | 1 | C1 golden tests for scorers / metrics / gates (series) | — | no |
 | 17 | 1 | C2 metamorphic tests (series) | — | no |
 | 18 | 1 | D1 tiny-world builder | — | no |
-| 19 | 1 | D2 CLI chain tests incl. T−90m missing-input failure | 6, 18 | no |
-| 20 | 2 | Design PR: `docs/design.md` §4.4, §4.6, §5.2, §7.4 + `docs/eval-protocol.md` covering A2, A3, F1–F4, F7, G1 (decisions recorded; margins pending) | 1 | review |
+| 19 | 1 | D2 CLI chain tests incl. T−90m missing-input failure (the missing-input case once #30 lands) | 18, 30 | no |
+| 20 | 2 | Design PR: `docs/design.md` §4.4, §4.6, §5.2, §7.4 + `docs/eval-protocol.md` covering A2, A3, F1–F4, F6, F7, G1 (decisions recorded; margins pending) | 1 | review |
 | 21 | 3 | A2: grain meta-test + staged keys + entity keys | 20 | — |
 | 22 | 3 | A3: `table()` latest-by-default, `history()`; migrate callers (series) | 21 | — |
 | 23 | 3 | B1 description meta-test + xG-family descriptions (B2); B3 data dictionary | 20 | — |
@@ -135,7 +135,7 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 27 | 3 | F1: `data_sources` schema + validation; `model_id` alias map | 26 | — |
 | 28 | 3 | F1 migration: declare sources in `configs/models/*.yaml` (series) | 27 | — |
 | 29 | 3 | F3: scoped `PITView` + read-set contract test | 27 | — |
-| 30 | 3 | F4: coverage contract, `MissingDataError` (fit, predict and experiment preflight); F6 switches from `required_tables` to `data_sources` | 28 | — |
+| 30 | 3 | F4: coverage contract, `MissingDataError` (fit, predict and experiment preflight); F6 T−90m gate on `data_sources` turns on: pre-predict check, `on_missing: fail`, runbook + alert, slate-failed marker, drop the four shadow lines (§Decisions 7–9) | 28 | — |
 | 31 | 3 | E3 data part: null / constant treatment inputs | 28 | — |
 | 32 | 3 | F5 fallback audit, a few components per PR (series) | 29 | — |
 | 33 | 3 | C3 differential, C4 prediction sanity | — | — |
@@ -152,6 +152,10 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 4 | Training / evaluation season lacks a declared source (F4) | Raise loudly; the person reformulates the experiment. No partial-coverage rule |
 | 5 | post_gw degradation (F7) | Fail too |
 | 6 | Non-inferiority margins for the correctness track (G1) | **Open.** Recommendation in §G1 |
+| 7 | F6 before `data_sources` exists: patch the pre-predict check onto `required_tables` now (1a), or wait for F1 `data_sources` (1b) | **Wait for `data_sources`** (owner answer 1b). The T−90m gate turns on with F4 (#30); row 6 is folded into it |
+| 8 | Shadow lines whose specs read sources the live build lacks (Understat ×2, `player_injuries`, `competition_fixtures`) | **Drop them** (owner answer 2b). Production specs declare `data_sources` without those four sources. `openfpl_h1`, `dc_v3_h1`, `dc_v2_h1` and `forecast_combine_h1` are removed from `production.yaml` `lines:` when the gate turns on |
+| 9 | What post_gw (F7) does for a GW whose T−90m slate failed | **Slate-failed marker** (owner answer 4). The failed slate writes a write-once slate-failed marker per decision line (outside the pointer path, so a retry can still run). post_gw records "no decision this GW" for that line instead of failing every later GW (design §5.2) |
+| 10 | Season bug in the minutes return feature | **Fixed in place** (owner decision 2026-12-06, exception to §5.2): no version bump |
 
 ## Done when
 
