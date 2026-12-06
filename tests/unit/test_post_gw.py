@@ -378,7 +378,35 @@ def test_summary_and_ntfy_lead_with_season_points() -> None:
     body = format_post_gw_summary(scorecard, std, attribution)
     assert body.index("## Season to date") < body.index("## This gameweek")
     line = format_post_gw_ntfy(scorecard, std)
-    assert "GW3: 61 pts" in line
+    # Regression: GW13 showed the recommended plan's points as if they were ours.
+    assert "GW3: plan 61 pts" in line
+    assert "you" not in line
+
+    def _cmp(line_name: str, pts: int, *, gw: int = 3) -> dict[str, object]:
+        return {
+            "gw": gw,
+            "line": line_name,
+            "chip_adjusted": False,
+            "weekly_diff": pts - 61,
+            "realised_points": pts,
+        }
+
+    cmp = pl.DataFrame(
+        [_cmp("actual", 48), _cmp("shadow", 60), _cmp("actual", 9, gw=4)]
+    )
+    with_avg = scorecard.with_columns(
+        pl.lit(55.0).alias("fpl_average"), pl.lit(-1234.0).alias("rank_change")
+    )
+    line = format_post_gw_ntfy(with_avg, std, line_comparison=cmp)
+    assert line.startswith("GW3: you 48 pts (avg 55, rank ↓1,234); plan 61 pts")
+    # ``actual`` is never reported as the best challenger line.
+    assert "best line" not in line
+    up = with_avg.with_columns(pl.lit(500.0).alias("rank_change"))
+    assert "rank ↑500" in format_post_gw_ntfy(up, std, line_comparison=cmp)
+    bare = format_post_gw_ntfy(scorecard, std, line_comparison=cmp)
+    assert "GW3: you 48 pts; plan 61 pts" in bare
+    no_actual = cmp.filter(pl.col("line") != "actual")
+    assert "you" not in format_post_gw_ntfy(scorecard, std, line_comparison=no_actual)
     assert "season 180" in line
 
 
