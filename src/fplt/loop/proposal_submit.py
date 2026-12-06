@@ -62,6 +62,7 @@ def decision_from_gates(gates: ProposalGates) -> DecisionSpec:
         gates=[GateSpec(**entry.model_dump()) for entry in gates.gates],
         alpha=gates.alpha,
         margin=gates.margin,
+        allow_underpowered=gates.allow_underpowered,
     )
 
 

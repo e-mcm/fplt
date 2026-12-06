@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 REGISTER_SCHEMA_VERSION = 1
 
@@ -141,6 +148,15 @@ class ProposalGates(BaseModel):
     gates: list[GateEntry] = Field(default_factory=list[GateEntry])
     alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
     margin: float | None = Field(default=None, gt=0.0)
+    allow_underpowered: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Reason to run although the primary window cannot resolve the "
+            "effect or margin (fplt.backtest.power_gate); verdict capped at "
+            "inconclusive."
+        ),
+    )
 
     @model_validator(mode="after")
     def _require_gates_or_primary(self) -> ProposalGates:
@@ -150,6 +166,16 @@ class ProposalGates(BaseModel):
                 f"when type={self.type!r}"
             )
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_override(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # Keeps the hash of every payload written before the field existed.
+        data = handler(self)
+        if self.allow_underpowered is None:
+            data.pop("allow_underpowered", None)
+        return data
 
 
 class ProposalWindows(BaseModel):

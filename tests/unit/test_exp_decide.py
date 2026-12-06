@@ -443,9 +443,11 @@ def _gated(
     *,
     selected: list[str] | None = None,
     windows: list[ExperimentWindow] | None = None,
+    gate: dict[str, object] | None = None,
 ) -> ExpDecision:
+    frozen = _GATE if gate is None else gate
     scorer = _setup(
-        tmp_path, gates={"min_coverage": 0.5, "gate": _GATE}, windows=windows
+        tmp_path, gates={"min_coverage": 0.5, "gate": frozen}, windows=windows
     )
     return decide_experiment(
         tmp_path,
@@ -532,6 +534,54 @@ def test_gate_keeps_best_arm_on_holdout(tmp_path: Path) -> None:
     assert gates[("gate:holdout", "other")] == "keep"
     assert gates[("gate:selection", "treatment")] == "keep"
     assert not (_results(tmp_path) / "paired.parquet").exists()
+
+
+def test_underpowered_gate_keep_is_capped_at_inconclusive(tmp_path: Path) -> None:
+    fake = _GateFake(
+        {"treatment": _both(0.8)}, holdout={"treatment": _both(1.0, seed=2)}
+    )
+    gate = {**_GATE, "allow_underpowered": "exploratory, one season"}
+    out = _gated(tmp_path, fake, windows=[_PRIMARY, _HOLDOUT_2324], gate=gate)
+    assert (out.label, out.stopped_at) == ("inconclusive", "holdout")
+    assert out.selected_arm == "treatment"
+    assert out.reason.endswith(
+        "capped at inconclusive (allow_underpowered: exploratory, one season)"
+    )
+    # The underlying gate readout still says keep; only the verdict is capped.
+    assert _verdict_gates(tmp_path)[("gate:holdout", "treatment")] == "keep"
+
+
+def test_underpowered_decision_keep_is_capped_at_inconclusive(tmp_path: Path) -> None:
+    """E4 on the DecisionSpec path (proposals): ``keep`` never survives."""
+    frozen = {
+        **DEFAULT_DECISION.model_dump(mode="json"),
+        "allow_underpowered": "one season only",
+    }
+    scorer = _setup(
+        tmp_path,
+        {
+            ("treatment", "primary"): _series(0.8, 1),
+            ("treatment", "holdout"): _series(0.8, 2),
+        },
+        gates=frozen,
+    )
+    out = _decide(tmp_path, scorer)
+    assert (out.label, out.stopped_at) == ("inconclusive", "holdout")
+    assert out.reason == (
+        "holdout 2025-26 re-test of treatment; capped at inconclusive "
+        "(allow_underpowered: one season only)"
+    )
+    assert out.verdict.overall == "inconclusive"
+
+
+def test_underpowered_gate_still_reverts_on_a_holdout_drop(tmp_path: Path) -> None:
+    fake = _GateFake(
+        {"treatment": _both(0.8)}, holdout={"treatment": _both(-1.0, seed=4)}
+    )
+    gate = {**_GATE, "allow_underpowered": "exploratory"}
+    out = _gated(tmp_path, fake, windows=[_PRIMARY, _HOLDOUT_2324], gate=gate)
+    assert (out.label, out.stopped_at) == ("revert", "holdout")
+    assert "capped" not in out.reason
 
 
 def test_gate_holdout_drop_reverts(tmp_path: Path) -> None:

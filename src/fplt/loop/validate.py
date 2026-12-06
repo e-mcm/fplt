@@ -18,6 +18,7 @@ from fplt.backtest.intervals import MetricName
 from fplt.backtest.power import (
     PowerEstimate,
     detectable_effect_control_only,
+    guardrail_margin_warning,
     min_effect_warning,
     prior_window_losses,
 )
@@ -603,16 +604,18 @@ def proposal_power_check(
             "power: not checked (no earlier backtest run of the base model "
             "on the primary window)"
         )
-    warning = min_effect_warning(estimate, proposal.expected_effect.rough_size)
+    gates = proposal.gates
+    if gates.type in ("non_inferiority", "equivalence") and gates.margin is not None:
+        # The margin, not the expected improvement, is what these tests resolve.
+        warning = guardrail_margin_warning(estimate, gates.margin)
+        field = "gates.margin"
+    else:
+        warning = min_effect_warning(estimate, proposal.expected_effect.rough_size)
+        field = "expected_effect.rough_size"
     issues = (
         []
         if warning is None
-        else [
-            ValidationIssue(
-                rule="power",
-                message=f"expected_effect.rough_size: {warning}",
-            )
-        ]
+        else [ValidationIssue(rule="power", message=f"{field}: {warning}")]
     )
     return issues, estimate.describe()
 
