@@ -342,9 +342,9 @@ def _build(spec: ModelSpec, name: str) -> Any:
 def _fixtures(view: PITView, squad: pl.DataFrame) -> pl.DataFrame:
     ids = squad.select("season", "fixture_id").unique()
     fixtures = view.latest("fixtures", by=["season", "fixture_id"]).collect()
-    return fixtures.join(ids, on=["season", "fixture_id"], how="inner").sort(
-        "fixture_id"
-    )
+    return fixtures.join(
+        ids, on=["season", "fixture_id"], how="inner", validate="1:1"
+    ).sort("fixture_id")
 
 
 def _fixture_summary(
@@ -650,9 +650,9 @@ def _squad(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
         .select("season", "fixture_id", "team_h_key", "team_a_key")
         .collect()
     )
-    joined = rows.join(players, on=["season", "player_key"], how="inner").join(
-        fixtures, on=["season", "fixture_id"], how="inner"
-    )
+    joined = rows.join(
+        players, on=["season", "player_key"], how="inner", validate="m:1"
+    ).join(fixtures, on=["season", "fixture_id"], how="inner", validate="m:1")
     return joined.with_columns(
         pl.when(pl.col("team_key") == pl.col("team_h_key"))
         .then(pl.lit("home"))
@@ -663,7 +663,9 @@ def _squad(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
 
 def _sim_players(players: pl.DataFrame, weights: pl.DataFrame) -> pl.DataFrame:
     return (
-        players.join(weights, on=["player_key", "fixture_id"], how="left")
+        players.join(
+            weights, on=["player_key", "fixture_id"], how="left", validate="m:1"
+        )
         .with_columns(
             pl.col("goal_weight").fill_null(0.0),
             pl.col("assist_weight").fill_null(0.0),
