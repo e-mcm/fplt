@@ -105,9 +105,14 @@ def select_squad(
             .unique(subset=["player_key"])
             .sort("player_key")
         )
-        haul = checked.join(haul, on="player_key", how="left", validate="1:1")[
-            "p_haul"
-        ].to_numpy()
+        # The haul array is matched to ``checked`` by position: keep its order.
+        haul = checked.join(
+            haul,
+            on="player_key",
+            how="left",
+            validate="1:1",
+            maintain_order="left",
+        )["p_haul"].to_numpy()
         haul = np.nan_to_num(np.asarray(haul, dtype=np.float64), nan=0.0)
         haul = np.clip(haul, 0.0, 1.0)
     chosen, total = _solve(checked, haul=haul, haul_weight=haul_weight)

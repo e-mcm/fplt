@@ -1,5 +1,7 @@
 """The single-gameweek squad meets the FPL constraints."""
 
+from typing import Any
+
 import polars as pl
 import pytest
 
@@ -68,6 +70,32 @@ def test_bad_player_frames_are_rejected() -> None:
         select_squad(repeated)
     with pytest.raises(ValueError, match="xpts"):
         aggregate_gameweek(pl.DataFrame({"player_key": [1]}), "2024-25", 1)
+
+
+def test_captain_haul_bonus_follows_its_player_whatever_the_join_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Polars promises no row order for a join without ``maintain_order``.
+
+    Reversing such a join's output is within polars' contract. The ``p_haul``
+    tie-break must still reach player 2 (not whoever lands in its row).
+    """
+    real_join = pl.DataFrame.join
+
+    def unordered_join(self: pl.DataFrame, *args: Any, **kwargs: Any) -> pl.DataFrame:
+        out = real_join(self, *args, **kwargs)
+        if kwargs.get("maintain_order") in (None, "none"):
+            return out.reverse()
+        return out
+
+    monkeypatch.setattr(pl.DataFrame, "join", unordered_join)
+    pool = _pool().with_columns(
+        pl.lit(5.0).alias("xpts"),
+        pl.when(pl.col("player_key") == 2).then(0.9).otherwise(0.0).alias("p_haul"),
+    )
+    chosen = select_squad(pool, haul_weight=1.0)
+    captain = chosen.players.filter(pl.col("captain"))
+    assert captain["player_key"].to_list() == [2]
 
 
 def _pool() -> pl.DataFrame:
