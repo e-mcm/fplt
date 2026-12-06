@@ -96,6 +96,40 @@ def test_ep_next_skips_vaastav_snapshots(tmp_path: Path) -> None:
     assert model.predict(hidden, [_AS_OF]).is_empty()
 
 
+def test_ep_next_ignores_prior_season_snapshots(tmp_path: Path) -> None:
+    # The view holds every past season; last season's fpl_api status for the
+    # same players must not add a second row per fixture (bug kind: grain).
+    store, data = _view(tmp_path)
+    prior = store.read("player_status").with_columns(
+        pl.lit("2023-24").alias("season"),
+        pl.lit(datetime(2024, 5, 20, tzinfo=UTC)).alias("available_at"),
+        pl.lit(1.0).alias("ep_next"),
+    )
+    store.write("player_status", prior)
+    view = data.view(_AS_OF)
+    model = EpNextPredictor(_spec("ep_next"))
+    model.fit(view)
+    got = model.predict(view, [_AS_OF]).sort("player_key")
+    assert got.select("player_key", "fixture_id", "xpts").to_dicts() == [
+        {"player_key": 100, "fixture_id": 2, "xpts": 6.5},
+        {"player_key": 200, "fixture_id": 2, "xpts": 4.0},
+    ]
+
+
+def test_ep_next_needs_current_season_snapshots(tmp_path: Path) -> None:
+    # Only last season's fpl_api status is visible: no stale ep_next rows.
+    store, data = _view(tmp_path)
+    moved = store.read("player_status").with_columns(pl.lit("2023-24").alias("season"))
+    other = DataStore(tmp_path / "prior_only")
+    for name in ("teams", "players", "gameweeks", "fixtures"):
+        other.write(name, store.read(name))
+    other.write("player_status", moved)
+    view = PITData(other).view(_AS_OF)
+    model = EpNextPredictor(_spec("ep_next"))
+    model.fit(view)
+    assert model.predict(view, [_AS_OF]).is_empty()
+
+
 def test_ep_next_skips_vaastav_fixtures(tmp_path: Path) -> None:
     store, data = _view(tmp_path)
     later = (

@@ -7,7 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-models/baselines/ep_next.py::EpNextPredictor.predict 1  # _ep keyed by player_key only; fpl_api status is not deduped across seasons
 models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
 models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed (player_key, fixture_id) without season: fixture ids repeat across seasons
 models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
