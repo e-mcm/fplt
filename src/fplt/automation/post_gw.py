@@ -864,10 +864,14 @@ def format_post_gw_ntfy(
         int(season_to_date["season_points"][0]) if not season_to_date.is_empty() else 0
     )
     pmf = r.get("pmf_percentile")
+    # ``realised_points`` scores the *recommended* plan, not the squad the
+    # manager played; lead with the manager's own points when we have them.
+    mine = _actual_ntfy(line_comparison, r)
     line = (
-        f"GW{int(r['gw'])}: {int(r['realised_points'])} pts "
+        f"GW{int(r['gw'])}: {mine + '; ' if mine else ''}"
+        f"plan {int(r['realised_points'])} pts "
         f"(exp {float(r['plan_ev']):.0f}, "
-        f"{'-' if pmf is None else f'{float(pmf):.0%}'} PMF); season {std}"
+        f"{'-' if pmf is None else f'{float(pmf):.0%}'} PMF); plan season {std}"
     )
     best = _best_line_ntfy(line_comparison, gw=int(r["gw"]))
     if best is not None:
@@ -877,8 +881,11 @@ def format_post_gw_ntfy(
         m = misses.row(0, named=True)
         player = int(m["player_key"])
         who = (names or {}).get(player, f"player {player}")
+        # Largest |actual - xPts| for any player (held or not); spell it out.
         line += (
-            f"; biggest miss: {who} ({float(m['signed_error']):+.0f}, {m['reason']})"
+            f"; biggest miss: {who} scored {int(m['actual_pts'])} vs "
+            f"{float(m['xpts']):.1f} expected "
+            f"({float(m['signed_error']):+.0f}, {str(m['reason']).replace('_', ' ')})"
         )
     agg = forecast_agg if forecast_agg is not None else empty_forecast_score_agg()
     rps = agg.filter((pl.col("metric") == "mean_rps") & (pl.col("slice") == "all"))
@@ -947,11 +954,47 @@ def _line_comparison_summary_lines(cmp: pl.DataFrame, *, gw: int) -> list[str]:
     return out
 
 
+def _actual_ntfy(
+    line_comparison: pl.DataFrame | None, scorecard_row: Mapping[str, Any]
+) -> str | None:
+    """Return ``you N pts (avg A, rank ↑C)`` for the manager's real squad.
+
+    ``None`` when ``line_comparison`` has no ``actual`` line for the GW (no
+    entry picks captured). The average and rank change come from the scorecard
+    and are omitted when unknown.
+    """
+    if line_comparison is None or line_comparison.is_empty():
+        return None
+    gw = int(scorecard_row["gw"])
+    week = line_comparison.filter(
+        (pl.col("gw") == gw)
+        & (pl.col("line") == ACTUAL_LINE)
+        & (~pl.col("chip_adjusted"))
+    )
+    if week.is_empty():
+        return None
+    extras: list[str] = []
+    avg = scorecard_row.get("fpl_average")
+    if avg is not None:
+        extras.append(f"avg {float(avg):.0f}")
+    moved = scorecard_row.get("rank_change")
+    if moved is not None and float(moved) != 0:
+        extras.append(
+            f"rank {'↑' if float(moved) > 0 else '↓'}{abs(float(moved)):,.0f}"
+        )
+    tail = f" ({', '.join(extras)})" if extras else ""
+    return f"you {int(week['realised_points'][0])} pts{tail}"
+
+
 def _best_line_ntfy(line_comparison: pl.DataFrame | None, *, gw: int) -> str | None:
     """Return ``best line X +N`` from with-chips weekly diffs, if any."""
     if line_comparison is None or line_comparison.is_empty():
         return None
-    week = line_comparison.filter((pl.col("gw") == gw) & (~pl.col("chip_adjusted")))
+    week = line_comparison.filter(
+        (pl.col("gw") == gw)
+        & (~pl.col("chip_adjusted"))
+        & (pl.col("line") != ACTUAL_LINE)
+    )
     if week.is_empty():
         return None
     # Skip the primary (diff 0) when a challenger is ahead.
