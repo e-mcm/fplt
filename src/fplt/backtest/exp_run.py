@@ -62,6 +62,7 @@ from fplt.backtest.inert import (
     run_inert_precheck,
     sample_gws,
 )
+from fplt.backtest.inert_spec import require_distinct_arms
 from fplt.backtest.power_gate import eval_window_estimator, require_gate_power
 from fplt.backtest.two_stage_screening import (
     ArmStageScore,
@@ -573,7 +574,8 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
 
     Raises:
         ValueError: Structural failure, no usable slot, an arm that does
-            not resolve, a patched arm that cannot be materialised
+            not resolve, a lever arm identical to the control
+            (``InertSpecDiffError``), a patched arm that cannot be materialised
             (``SpecPatchError``), or a compare-engine spec with a
             non-``prediction`` screen metric or a patched arm.
         KeyError: An arm names an unknown ModelSpec or kind.
@@ -592,6 +594,7 @@ def validate_eval_spec(spec: EvalSpec, *, models_dir: Path | None = None) -> str
     for name in names:
         if name not in models:
             raise KeyError(f"EvalSpec {spec.name!r}: unknown ModelSpec {name!r}")
+    require_distinct_arms(spec, models)
     if uses_compare_engine(names, models):
         eval_window_label(spec)
         compare_arm_labels(spec.control, spec.treatment, spec.extra_arms)
@@ -813,6 +816,8 @@ def run_experiment(
 
     Raises:
         ValueError: Spec cannot drive a stage-1 screen.
+        InertSpecDiffError: Treatment or a dose arm resolves to the control's
+            ModelSpec (E3).
         UnderpoweredExperimentError: The window cannot resolve the gate's
             ``min_effect`` or a guardrail margin (and no ``allow_underpowered``).
         FileNotFoundError: Spec path missing.
@@ -822,9 +827,10 @@ def run_experiment(
         if isinstance(spec, EvalSpec)
         else load_eval_ref(str(spec), evals_dir=evals_dir)
     )
+    models = eval_spec_models(loaded, models_dir=models_dir)
+    require_distinct_arms(loaded, models)
     require_gate_power(loaded, eval_window_estimator(loaded, data_dir))
     loop = load_loop_config()
-    models = eval_spec_models(loaded, models_dir=models_dir)
     compare_engine = uses_compare_engine(
         (loaded.control, loaded.treatment, *loaded.extra_arms), models
     )
