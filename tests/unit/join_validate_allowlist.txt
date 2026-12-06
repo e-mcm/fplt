@@ -63,13 +63,6 @@ backtest/predicted_xi_audit.py::build_audit_detail 2
 backtest/promote_eval.py::_actuals_for_equivalence 1
 backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
-data/football_data.py::attach_fixture_ids 1
-data/football_data.py::prematch_board_odds 1
-data/outcomes.py::build_fixture_outcomes 1
-data/outcomes.py::build_player_fixture_outcomes 2
-data/predicted_lineups.py::_upcoming_fixtures_by_team 1
-data/predicted_lineups.py::score_predicted_starts 1
-data/team_xg.py::team_fixture_xg 4
 features/form.py::_annotate_fixtures 3
 features/form.py::_rolling_form 1
 features/form.py::opponent_strength 1

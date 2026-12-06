@@ -49,8 +49,8 @@ def build_player_fixture_outcomes(store: DataStore) -> pl.DataFrame:
         .select("season", "player_key", "team_key")
     )
     frame = (
-        stats.join(checked, on=["season", "gw"], how="inner")
-        .join(players, on=["season", "player_key"], how="left")
+        stats.join(checked, on=["season", "gw"], how="inner", validate="m:1")
+        .join(players, on=["season", "player_key"], how="left", validate="m:1")
         .with_columns(
             pl.col("team_key").fill_null(0),
             pl.lit(SCHEMA_VERSION).alias("schema_version"),
@@ -97,7 +97,7 @@ def build_fixture_outcomes(store: DataStore) -> pl.DataFrame:
         )
     )
     frame = (
-        fixtures.join(checked, on=["season", "gw"], how="inner")
+        fixtures.join(checked, on=["season", "gw"], how="inner", validate="m:1")
         .with_columns(pl.lit(SCHEMA_VERSION).alias("schema_version"))
         .select(
             "season",
