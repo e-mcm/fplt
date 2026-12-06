@@ -47,16 +47,18 @@ def apply_predicted_xi(
     if strength <= 0 or window_hours < 0 or context.is_empty():
         return p_start, p_sub
     strength = float(np.clip(strength, 0.0, 1.0))
-    lineups = _latest_lineups(view)
+    # fixture_id restarts every season; the view holds earlier seasons too.
+    season = view.as_of.season
+    lineups = _latest_lineups(view, season)
     if lineups.is_empty():
         return p_start, p_sub
-    kickoffs = _fixture_kickoffs(view)
+    kickoffs = _fixture_kickoffs(view, season)
     if kickoffs.is_empty():
         return p_start, p_sub
     cutoff = view.cutoff
     framed = (
         context.with_row_index("_idx")
-        .join(kickoffs, on="fixture_id", how="left")
+        .join(kickoffs, on="fixture_id", how="left", validate="m:1")
         .with_columns(
             ((pl.col("kickoff_time") - pl.lit(cutoff)).dt.total_hours()).alias(
                 "hours_to_ko"
@@ -73,6 +75,7 @@ def apply_predicted_xi(
         lineups.select("player_key", "fixture_id", "team_key", "role", "confidence"),
         on=["player_key", "fixture_id", "team_key"],
         how="left",
+        validate="m:1",
     )
     # Teams with a full predicted XI: demote unlisted teammates lightly.
     full_xi = (
@@ -122,22 +125,25 @@ def apply_predicted_xi(
     return start_out, sub_out
 
 
-def _latest_lineups(view: PITView) -> pl.DataFrame:
-    """Latest visible predicted lineup row per player-fixture-team."""
+def _latest_lineups(view: PITView, season: str) -> pl.DataFrame:
+    """Latest visible ``season`` predicted lineup row per player-fixture-team."""
     frame = view.latest(
         "predicted_lineups", ["season", "team_key", "fixture_id", "player_key"]
     ).collect()
     if frame.is_empty():
         return frame
     return frame.filter(
-        pl.col("player_key").is_not_null() & pl.col("fixture_id").is_not_null()
+        (pl.col("season") == season)
+        & pl.col("player_key").is_not_null()
+        & pl.col("fixture_id").is_not_null()
     )
 
 
-def _fixture_kickoffs(view: PITView) -> pl.DataFrame:
-    """Latest kickoff per fixture_id on ``view``."""
+def _fixture_kickoffs(view: PITView, season: str) -> pl.DataFrame:
+    """Latest kickoff per ``season`` fixture_id on ``view``."""
     return (
         view.latest("fixtures", ["season", "fixture_id"])
+        .filter(pl.col("season") == season)
         .select("fixture_id", "kickoff_time")
         .collect()
     )

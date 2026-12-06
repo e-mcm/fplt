@@ -11,7 +11,6 @@ backtest/promote_eval.py::_actuals_for_equivalence 1
 models/baselines/ep_next.py::EpNextPredictor.predict 1  # _ep keyed by player_key only; fpl_api status is not deduped across seasons
 models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
 models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed (player_key, fixture_id) without season: fixture ids repeat across seasons
-models/components/minutes/predicted_xi.py::apply_predicted_xi 2  # kickoffs / lineups keyed by fixture_id without season: fixture ids repeat across seasons
 models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
 models/components/score/odds_poisson.py::odds_frame 1  # how='anti': polars accepts only validate='m:m'
 optimise/decisions.py::write_chip_windows 1  # how='anti': polars accepts only validate='m:m'
