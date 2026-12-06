@@ -224,7 +224,9 @@ def oracle_inputs(ctx: AnalysisContext) -> dict[str, pl.DataFrame] | None:
         .alias("price_band")
     )
     outcomes = raw.filter((pl.col("season") == season) & (pl.col("gw") <= gw)).join(
-        meta.select("player_key", "position", "price_band"), on="player_key"
+        meta.select("player_key", "position", "price_band"),
+        on="player_key",
+        validate="m:1",
     )
     return {
         **frames,

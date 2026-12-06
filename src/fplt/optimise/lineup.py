@@ -582,7 +582,7 @@ def reoptimize_plan_lineups(
         lined = selection.players.select("player_key", "in_xi", "captain", "vice")
         refreshed = (
             kept.drop(["in_xi", "captain", "vice"])
-            .join(lined, on="player_key", how="left")
+            .join(lined, on="player_key", how="left", validate="m:1")
             .with_columns(
                 pl.col("in_xi").fill_null(False),
                 pl.col("captain").fill_null(False),

@@ -404,6 +404,6 @@ def default_bench_slots(picks: pl.DataFrame) -> pl.DataFrame:
         .with_columns(pl.Series("bench_slot", list(range(1, non_xi.height + 1))))
         .select("player_key", "bench_slot")
     )
-    return picks.join(bench, on="player_key", how="left").with_columns(
+    return picks.join(bench, on="player_key", how="left", validate="m:1").with_columns(
         pl.col("bench_slot").cast(pl.Int64)
     )

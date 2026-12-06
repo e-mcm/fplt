@@ -102,19 +102,21 @@ def _group_covariates(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
         .collect()
     )
     target = fixtures.select("fixture_id", target_kick="kickoff_time")
-    base = rows.join(players, on="player_key", how="left").join(
-        target, on="fixture_id", how="left"
+    base = rows.join(players, on="player_key", how="left", validate="m:1").join(
+        target, on="fixture_id", how="left", validate="m:1"
     )
     prev = (
         base.select("team_key", "target_kick")
         .unique()
-        .join(team_kick, on="team_key", how="inner")
+        # m:m on purpose: a team can have several target kickoffs (double GW)
+        # and every one pairs with all of that team's earlier kickoffs.
+        .join(team_kick, on="team_key", how="inner", validate="m:m")
         .filter(pl.col("kickoff_time") < pl.col("target_kick"))
         .group_by("team_key", "target_kick")
         .agg(pl.col("kickoff_time").max().alias("prev_kick"))
     )
     rest = (
-        base.join(prev, on=["team_key", "target_kick"], how="left")
+        base.join(prev, on=["team_key", "target_kick"], how="left", validate="m:1")
         .with_columns(
             (
                 (pl.col("target_kick") - pl.col("prev_kick")).dt.total_seconds()
@@ -200,8 +202,9 @@ def _group_covariates(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
             fixtures.select("fixture_id", "team_h_key", "team_a_key"),
             on="fixture_id",
             how="left",
+            validate="m:1",
         )
-        .join(_odds_goals(view, season), on="fixture_id", how="left")
+        .join(_odds_goals(view, season), on="fixture_id", how="left", validate="m:1")
         .select(
             *_KEYS,
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -212,11 +215,11 @@ def _group_covariates(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
         )
     )
     return (
-        rest.join(minutes, on="player_key", how="left")
-        .join(rotation, on="player_key", how="left")
-        .join(lineups, on=["fixture_id", "player_key"], how="left")
-        .join(duty, on="player_key", how="left")
-        .join(goals, on=list(_KEYS), how="left")
+        rest.join(minutes, on="player_key", how="left", validate="m:1")
+        .join(rotation, on="player_key", how="left", validate="m:1")
+        .join(lineups, on=["fixture_id", "player_key"], how="left", validate="m:1")
+        .join(duty, on="player_key", how="left", validate="m:1")
+        .join(goals, on=list(_KEYS), how="left", validate="1:1")
     )
 
 
@@ -246,7 +249,7 @@ def build_pit_covariates(panel: pl.DataFrame, data: PITData) -> pl.DataFrame:
     for (season, gw), rows in keyed.group_by(["season", "gw"], maintain_order=True):
         view = data.view(GWKey(str(season), int(str(gw))))
         part = _group_covariates(view, rows.drop("_i"))
-        parts.append(rows.join(part, on=list(_KEYS), how="left"))
+        parts.append(rows.join(part, on=list(_KEYS), how="left", validate="1:1"))
     if not parts:
         empty = pl.DataFrame(schema=SIGNAL_COVARIATE_COLUMNS)
         return require_dataframe(SignalCovariatesSchema.validate(empty))
