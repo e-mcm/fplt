@@ -98,13 +98,15 @@ A gate auto-`keep` is a development-window result. Production flips still need �
 
 ### 2.2 Written `keep` (improvement levers)
 
+This section is the improvement track. A bug fix promotes on the correctness track instead (§2.8).
+
 All of the following:
 
 1. **Primary (development or a declared primary board):** treatment better on the **headline** metric — RMSE on the decision-relevant pool for mean-seeking forecast levers; season points for decision-policy levers; `scoreline_logloss` for score-slot levers (§1.2, which also sets their windows and downstream non-inferiority check). W9-style MAE-worse / RMSE-better → prefer RMSE ([`archive/w9-mae-rmse-reading.md`](archive/w9-mae-rmse-reading.md)).
 2. **Confirmation:** same directional call on a **non-overlapping** confirmation window (§1). Dose / arm selection must not use confirmation rows.
 3. **SPA / MCS (§3):** if several arms shared the confirmation window, treatment is inside the model confidence set (or SPA does not reject it vs control). SPA on the development window alone is **not** a keep.
 4. **Slot / components:** when the lever targets a component slot, the slot metric is not worse on confirmation (else **`tune`**).
-5. **Preflight:** coverage and leak gates pass (or an explicit `allow_low_coverage` story that forces `inconclusive` / no keep).
+5. **Preflight:** coverage and leak gates pass (or an explicit `allow_low_coverage` story that forces `inconclusive` / no keep). Once F4 lands, the declared-source coverage check (§2.9) must also pass. It has no override.
 
 Written **`drop`:** confirmation worse on the headline, or an entirely-bad HAC/bootstrap interval on confirmation, or a failed plan gate listed in the promote plan.
 
@@ -191,6 +193,37 @@ Component levers should gate on the target they move, such as `log_goal` for an 
 - otherwise, or when no holdout series exists, the run is `inconclusive`.
 
 Without `protocol: confirm`, the re-test runs on the standing holdout season (GW1–38). With it, the re-test runs on `confirm_window`. Each gate readout is written to `verdict.json` `gates[]` (`stage: gate:selection | gate:holdout`, `arm`, `status`, plus the `GateDecision` numbers).
+
+### 2.8 Promotion tracks (G1)
+
+*Accepted 2026-12-06 (fail-loud proposal §G1). The margins are **pending owner decision**. Implementation is sequencing #34. Design §7.4.*
+
+A spec declares `track: correctness` or `track: improvement` (the default).
+
+| Track | For | Gate | Power (E1) |
+|---|---|---|---|
+| **Correctness** | A bug fix. The spec names it as `fixes: <issue or PR>`, and that PR carries the regression test showing the bug. | **Non-inferiority** on the gate metric and every guardrail: the paired HAC + bootstrap interval lies above `−non_inferiority_margin[metric]`. | The window must resolve the margin at `power_target`, or preflight raises `UnderpoweredExperimentError`. |
+| **Improvement** | Anything else | Superiority as in §2.2 / §2.7 | Binding: `min_effect` must be detectable. If no window can detect a plausible effect, the superiority test is not run: the change either runs on the non-inferiority gate and is kept by a written call that argues prior plausibility, or it is dropped. |
+
+A buggy model is wrong whatever its RMSE says, so a fix does not have to win. It only must not get clearly worse. This replaces owner-approved one-off bug-fix flips such as `minutes_gate_relative_ab` (§2.4). `allow_underpowered` caps either track at `inconclusive`. Confirmation (§1), the declared-source coverage check (§2.9) and the inert check (§2.5) apply to both tracks.
+
+**Margins (pending owner decision; recommendation).** One margin per metric in `configs/loop.yaml` under `non_inferiority_margin`, starting from the guardrail margins EvalSpecs already use:
+
+| Metric | Recommended margin |
+|---|---|
+| `brier_60`, `log_60`, `log_played`, `log_goal` | 0.001 |
+| `log_haul` | 0.002 |
+| player RMSE | 0.005 (about 0.25% of RMSE ≈ 2.0) |
+
+Revisit the values after the first two correctness-track runs. Until the owner decides, no correctness-track keep can be written. G3 then files the provisional rows of §2.4 under the track each belongs to, with their existing evidence.
+
+### 2.9 Declared-source coverage (F4)
+
+*Accepted 2026-12-06 (fail-loud proposal §F4, decision 4). Implementation is sequencing #30. Design §5.2.*
+
+Every arm's `ModelSpec.data_sources` declares coverage floors (`train_coverage` per training season, `predict_coverage` per predicted GW). `fplt exp run` / `submit_batch` check every arm × deadline of every window (selection, confirm / holdout) after the data pull and before anything is submitted or fitted. A source below its floor raises `MissingDataError(table, column, season, gw, coverage, required)`.
+
+There is **no partial-coverage escape**. No flag, no per-season exemption, and `allow_low_coverage` does not relax it (that flag concerns the lever's coverage metric, §2.5). If a window season lacks a declared source (for example vaastav seasons without availability snapshots, or older seasons without odds), reformulate the experiment: narrow `train_window`, choose another window, or drop the source from the spec.
 
 ## 3. SPA / MCS budget
 
