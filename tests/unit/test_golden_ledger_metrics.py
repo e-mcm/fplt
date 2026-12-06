@@ -291,6 +291,35 @@ def test_summarise_golden() -> None:
         assert got[name] == pytest.approx(expected, rel=1e-9, abs=1e-12), name
 
 
+def test_summarise_spearman_pools_within_gw_ranks_golden() -> None:
+    """``spearman`` is one correlation of within-GW ranks, not a mean of rhos.
+
+    GW1: xpts [1, 2, 3], actual [1, 2, 3] -> ranks [1, 2, 3] / [1, 2, 3].
+    GW2: xpts [1, 2], actual [2, 1]       -> ranks [1, 2] / [2, 1].
+    Pooled: pred [1, 2, 3, 1, 2], actual [1, 2, 3, 2, 1], both mean 1.8.
+    Deviations: pred [-.8, .2, 1.2, -.8, .2], actual [-.8, .2, 1.2, .2, -.8].
+    Cross sum .64 + .04 + 1.44 - .16 - .16 = 1.8; each square sum 2.8.
+    Pooled rho = 1.8 / 2.8 = 9 / 14. Per-GW rhos are 1 and -1 (mean 0), which
+    is what ``per_gw_losses`` pairs (negated: [-1, 1]).
+    """
+    ledger = pl.DataFrame(
+        {
+            "model_id": ["m"] * 5,
+            "target_season": ["2024-25"] * 5,
+            "target_gw": [1, 1, 1, 2, 2],
+            "horizon": [1] * 5,
+            "player_key": [1, 2, 3, 4, 5],
+            "position": ["MID"] * 5,
+            "xpts": [1.0, 2.0, 3.0, 1.0, 2.0],
+            "actual_pts": [1, 2, 3, 2, 1],
+        }
+    )
+    assert summarise(ledger)["spearman"].item() == pytest.approx(9 / 14)
+    assert overall_summary(ledger)["spearman"].item() == pytest.approx(9 / 14)
+    losses = per_gw_losses(ledger, model_id="m", metric="spearman").sort("target_gw")
+    assert losses["loss"].to_list() == pytest.approx([-1.0, 1.0])
+
+
 def test_overall_summary_golden_counts_rows() -> None:
     """``overall_summary`` adds ``n`` = 4 scored rows; values match by hand."""
     got = overall_summary(_ledger()).to_dicts()[0]

@@ -33,9 +33,18 @@ _LOG_EPS = 1.0e-15
 def summarise(ledger: pl.DataFrame) -> pl.DataFrame:
     """RMSE, MAE, Spearman, top-10 precision and event scores by slice.
 
-    Rows with a null ``actual_pts`` are skipped. Spearman correlates ranks
-    within position and gameweek. ``top10_precision`` is the mean of per-
-    gameweek top-k precision (k = min(10, n_gw)), not a single pooled top-10.
+    Rows with a null ``actual_pts`` are skipped. ``spearman`` is a pooled
+    correlation of within-gameweek ranks, not a mean of per-gameweek rhos:
+    ``xpts`` and ``actual_pts`` are ranked within each (position, gameweek),
+    ties taking the average rank, and one Pearson correlation of those ranks
+    is taken over all of the slice's rows. With one gameweek it is the
+    tie-corrected Spearman rho; over several it weights gameweeks by row count
+    and differs from the per-gameweek mean that ``intervals.per_gw_losses``
+    pairs. Example: GW1 xpts [1, 2, 3] / actual [1, 2, 3] (rho 1) and GW2
+    xpts [1, 2] / actual [2, 1] (rho -1) give pooled ranks [1, 2, 3, 1, 2] vs
+    [1, 2, 3, 2, 1], so ``spearman`` = 1.8 / 2.8 = 9/14 ≈ 0.643, while the
+    per-gameweek mean is 0. ``top10_precision`` is the mean of per-gameweek
+    top-k precision (k = min(10, n_gw)), not a single pooled top-10.
     Brier / log scores are null when the probability column is missing or null.
 
     Args:
@@ -55,7 +64,9 @@ def summarise(ledger: pl.DataFrame) -> pl.DataFrame:
 def overall_summary(ledger: pl.DataFrame) -> pl.DataFrame:
     """Pool positions: one row per model, horizon and target season.
 
-    Spearman ranks within gameweek across all positions. ``top10_precision`` is
+    ``spearman`` is as in ``summarise`` but ranks within gameweek across all
+    positions: one correlation of within-gameweek ranks pooled over the
+    slice's rows, not a mean of per-gameweek rhos. ``top10_precision`` is
     the mean of per-gameweek top-k precision over the pooled player set.
     Includes ``n``, the number of scored rows in the slice.
 
