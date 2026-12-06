@@ -1632,6 +1632,19 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Lab root for --trend (default: FPLT_LAB_DIR or ./lab)",
     )
+    replay = sub.add_parser(
+        "post-gw-replay",
+        parents=[log_flags],
+        help=(
+            "Replay past GWs from T-90m PIT views and score them as "
+            "forecast-only post_gw runs (#40; owner-dispatched workflow)"
+        ),
+    )
+    replay.add_argument("--season", required=True, help="Season key (e.g. 2026-27)")
+    replay.add_argument("--gws", required=True, help="Gameweeks, e.g. 1-12 or 1,3,5-7")
+    replay.add_argument(
+        "--spec", required=True, help="ModelSpec name (normally the primary)"
+    )
     loop = sub.add_parser(
         "loop",
         parents=[log_flags],
@@ -2266,6 +2279,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "data":
         logger.info("fplt data")
         _data(args)
+        return
+    if args.command == "post-gw-replay":
+        _post_gw_replay(args)
         return
     if args.command == "loop":
         logger.info("fplt loop")
@@ -3073,6 +3089,26 @@ def _status(args: argparse.Namespace) -> None:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return
     print(format_status_human(doc), end="")
+
+
+def _post_gw_replay(args: argparse.Namespace) -> None:
+    from fplt.automation.post_gw_backfill import (
+        format_backfill_status,
+        parse_gw_range,
+        run_replay_backfill,
+    )
+    from fplt.data.remote import RemoteError
+
+    try:
+        result = run_replay_backfill(
+            season=str(args.season),
+            gws=parse_gw_range(str(args.gws)),
+            spec_name=str(args.spec),
+        )
+    except (RemoteError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(format_backfill_status(result), end="")
 
 
 def _ops_catchup(args: argparse.Namespace) -> None:
