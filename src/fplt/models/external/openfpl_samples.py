@@ -144,6 +144,7 @@ def _request_context(view: PITView, request: pl.DataFrame) -> pl.DataFrame:
         players.select("season", "player_key", "team_key", "position"),
         on=["season", "player_key"],
         how="left",
+        validate="m:1",
     ).join(
         fixtures.select(
             "season",
@@ -154,6 +155,7 @@ def _request_context(view: PITView, request: pl.DataFrame) -> pl.DataFrame:
         ),
         on=["season", "fixture_id"],
         how="left",
+        validate="m:1",
     )
     if joined["team_key"].null_count() or joined["team_h_key"].null_count():
         raise ValueError("OpenFPL sample request is missing player or fixture context")
@@ -194,10 +196,12 @@ def _player_fpl_history(view: PITView, *, unique: bool = False) -> pl.DataFrame:
         ),
         on=["season", "fixture_id"],
         how="inner",
+        validate="m:1",
     ).join(
         players.select("season", "player_key", "team_key"),
         on=["season", "player_key"],
         how="left",
+        validate="m:1",
     )
     return keyed.with_columns(
         (pl.col("team_key") == pl.col("team_h_key")).alias("home"),
@@ -301,7 +305,8 @@ def _team_understat_history(view: PITView) -> pl.DataFrame:
     team = players.group_by("team_key", "match_id", "available_at", "season").agg(
         pl.col("xg").sum().alias("xg")
     )
-    # xGA = opposing side's xG in the same match
+    # xGA = opposing side's xG in the same match. m:m by design: the self-join
+    # pairs each side with both sides of its match, then drops the self pair.
     sides = team.join(
         team.select(
             pl.col("match_id"),
@@ -310,6 +315,7 @@ def _team_understat_history(view: PITView) -> pl.DataFrame:
         ),
         on="match_id",
         how="left",
+        validate="m:m",
     ).filter(pl.col("team_key") != pl.col("other_team"))
     return sides.select(
         "team_key", "match_id", "available_at", "xg", "xga"
