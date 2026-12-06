@@ -13,7 +13,10 @@ Fail loud (F7): a line's history starts at its first T-90m pointer of the
 season (a line added mid-season, and the GWs before live pointers began, have
 none). From there every data-checked GW must have a pointer, a readable plan
 with step-0 rows, outcomes and ``DecisionSchema``-valid rows; anything else
-raises ``PostGwInputError`` naming the line, season / GW and source.
+raises ``PostGwInputError`` naming the line, season / GW and source. A GW
+with a ``SlateFailedMarker`` and no pointer is not a gap: the T-90m slate
+failed for that line, so it made no decision that GW and the GW is skipped
+(``slate_failures`` lists them for ``PostGwResult``).
 ``candidate_line_decisions`` keeps per-line isolation (one bad line never
 hides another line's rows) and returns the failures, so post_gw still writes
 the other lines and then fails the job.
@@ -34,8 +37,9 @@ from polars.exceptions import PolarsError
 from fplt.automation.production import ProductionOps
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
+from fplt.schemas.manifests import SlateFailedMarker
 from fplt.schemas.plan import DecisionSchema
-from fplt.store.official import pointer_path
+from fplt.store.official import pointer_path, slate_failed_path
 from fplt.store.plan_runs import PLAN_TABLE
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
@@ -52,6 +56,7 @@ __all__ = [
     "line_decision_history",
     "line_gw_decisions",
     "pointer_predict_id",
+    "slate_failures",
     "split_forecast_lines",
 ]
 
@@ -166,7 +171,8 @@ def line_decision_history(
     Returns:
         Rows for every data-checked GW from the line's first pointer through
         ``key.gw``, or ``None`` when the line has no pointer yet this season.
-        Blank GWs have no ``gameweeks`` row, so they are never expected.
+        Blank GWs have no ``gameweeks`` row, so they are never expected; a GW
+        with a slate-failed marker and no pointer has no decision (skipped).
 
     Raises:
         PostGwInputError: ``gameweeks`` is unreadable, or a checked GW from the
@@ -201,17 +207,72 @@ def line_decision_history(
     if not live:
         logger.info("post_gw lines: no pointer yet line=%s gw<=%s", line, key.gw)
         return None
-    return pl.concat(
-        line_gw_decisions(
-            data_dir,
-            GWKey(key.season, gw),
-            line=line,
-            outcomes=outcomes,
-            checkpoint=checkpoint,
+    frames: list[pl.DataFrame] = []
+    for gw in checked:
+        if gw < live[0]:
+            continue
+        marker = slate_failed_path(
+            data_dir, season=key.season, gw=gw, line=line, checkpoint=checkpoint
         )
-        for gw in checked
-        if gw >= live[0]
-    )
+        if gw not in live and marker.is_file():
+            logger.info(
+                "post_gw lines: no decision line=%s season=%s gw=%s "
+                "(T-90m slate failed)",
+                line,
+                key.season,
+                gw,
+            )
+            continue
+        frames.append(
+            line_gw_decisions(
+                data_dir,
+                GWKey(key.season, gw),
+                line=line,
+                outcomes=outcomes,
+                checkpoint=checkpoint,
+            )
+        )
+    return pl.concat(frames)
+
+
+def slate_failures(
+    data_dir: Path, key: GWKey, *, checkpoint: str = _CHECKPOINT
+) -> tuple[SlateFailedMarker, ...]:
+    """Season-to-date lines with no decision because their slate failed.
+
+    A marker counts only when the line has no pointer for that GW (a later
+    successful retry's pointer wins).
+
+    Args:
+        data_dir: Local data root (``official/``).
+        key: Gameweek being analysed (inclusive ceiling).
+        checkpoint: Official checkpoint whose markers are read.
+
+    Returns:
+        Markers for GWs through ``key.gw``, ordered by GW then line.
+
+    Raises:
+        PostGwInputError: A marker is unreadable (source ``slate_failed``).
+    """
+    root = data_dir / "official" / f"season={key.season}"
+    out: list[SlateFailedMarker] = []
+    for path in root.glob(f"gw=*/checkpoint={checkpoint}/slate_failed=*.json"):
+        gw = int(path.parent.parent.name.removeprefix("gw="))
+        line = path.stem.removeprefix("slate_failed=")
+        if gw > key.gw or path.with_name(f"line={line}.json").is_file():
+            continue
+        try:
+            out.append(
+                SlateFailedMarker.model_validate_json(path.read_text(encoding="utf-8"))
+            )
+        except _READ_ERRORS as exc:
+            raise PostGwInputError(
+                line=line,
+                key=GWKey(key.season, gw),
+                source="slate_failed",
+                detail=_error_detail(exc),
+            ) from exc
+    return tuple(sorted(out, key=lambda m: (m.gw, m.line)))
 
 
 def line_gw_decisions(

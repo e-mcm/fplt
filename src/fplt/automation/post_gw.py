@@ -47,6 +47,7 @@ from fplt.automation.post_gw_lines import (
     candidate_line_decisions,
     gw_outcomes,
     line_decision_history,
+    slate_failures,
     split_forecast_lines,
 )
 from fplt.automation.post_gw_points import (
@@ -84,7 +85,7 @@ from fplt.schemas.error_attribution import (
     ERROR_ATTRIBUTION_COLUMNS,
     ErrorAttributionSchema,
 )
-from fplt.schemas.manifests import AsOfDeadline, BuildManifest
+from fplt.schemas.manifests import AsOfDeadline, BuildManifest, SlateFailedMarker
 from fplt.schemas.post_gw import PostGwAttributionSchema, PostGwScorecardSchema
 from fplt.schemas.signal_screen import SIGNAL_SCREEN_COLUMNS, SignalScreenSchema
 from fplt.schemas.staged import POLARS_SCHEMAS
@@ -291,6 +292,8 @@ class PostGwResult:
 
     ``failures`` lists lines whose inputs failed (F7). The run may still have
     been written for the other lines, but the caller must fail the job.
+    ``no_decision`` lists season-to-date line / GWs skipped because their
+    T-90m slate failed (``SlateFailedMarker``); they are not failures.
     """
 
     key: GWKey
@@ -299,6 +302,7 @@ class PostGwResult:
     skipped: bool
     notified: bool
     failures: tuple[PostGwInputError, ...] = ()
+    no_decision: tuple[SlateFailedMarker, ...] = ()
 
 
 def post_gw_fingerprint(
@@ -512,6 +516,7 @@ def run_post_gw(
         # #496: candidate lines come from their official pointers / plan runs.
         loaded = candidate_line_decisions(data_dir, prod, key, store=store)
         line_decisions, failures = loaded.decisions, loaded.failures
+    no_decision = slate_failures(data_dir, key)
     if entry_picks:
         # The team the manager actually played, scored beside every line.
         actual = _actual_line(
@@ -595,7 +600,11 @@ def run_post_gw(
         as_of=[AsOfDeadline(season=key.season, gw=key.gw, deadline_utc=deadline)],
         horizon=max(1, prod.plan_horizon),
         purpose=_PURPOSE,
-        tags={"gw": f"{key.season}-{key.gw}", "purpose": _PURPOSE},
+        tags={
+            "gw": f"{key.season}-{key.gw}",
+            "purpose": _PURPOSE,
+            **_no_decision_tag(no_decision),
+        },
         build_id=build.build_id,
         fp=digest,
         prod_tag=prod_tag,
@@ -676,7 +685,15 @@ def run_post_gw(
         skipped=False,
         notified=notified,
         failures=failures,
+        no_decision=no_decision,
     )
+
+
+def _no_decision_tag(markers: Sequence[SlateFailedMarker]) -> dict[str, str]:
+    """Manifest tag ``no_decision=<line>@<gw>,…``; empty when none (F7)."""
+    if not markers:
+        return {}
+    return {"no_decision": ",".join(f"{m.line}@{m.gw}" for m in markers)}
 
 
 # Line label for replay forecast scoring: no decisions, so no selection.

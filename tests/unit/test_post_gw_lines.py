@@ -14,13 +14,19 @@ from fplt.automation.post_gw_lines import (
     PostGwInputError,
     candidate_line_decisions,
     line_gw_decisions,
+    slate_failures,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.store import DataStore
 from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.optimise.decisions import read_decisions
+from fplt.schemas.manifests import RunManifest
 from fplt.schemas.plan import DecisionSchema
-from fplt.store.official import pointer_path
+from fplt.store.official import (
+    pointer_path,
+    slate_failed_path,
+    write_slate_failed_markers,
+)
 from fplt.store.plan_runs import PLAN_TABLE
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
@@ -409,3 +415,145 @@ def test_unreadable_gameweeks_fails_line(
     monkeypatch.setattr(DataStore, "read", boom)
     err = _only_failure(_cand_lines(tmp_path, 1, "cand"))
     assert (err.line, err.source) == ("cand", "gameweeks")
+
+
+def _fail_slate(root: Path, gw: int, *lines: str) -> None:
+    write_slate_failed_markers(
+        root,
+        season=_SEASON,
+        gw=gw,
+        lines=list(lines),
+        reason="official slate T-90m: build lacks match_odds",
+        missing_tables=["match_odds"],
+        failed_at=_TS,
+    )
+
+
+def test_slate_failed_gw_is_no_decision_not_a_gap(tmp_path: Path) -> None:
+    """Owner decision 2026-12-06: a failed T-90m slate is "no decision".
+
+    Without the marker, the GW2 gap would fail the line on GW2 and on every
+    later GW forever (see the ``no_pointer`` case above, which still fails).
+    """
+    _write_gameweeks(tmp_path, checked=[1, 2, 3])
+    cand = [_cand(g, _XI_CAND) for g in (1, 2, 3)]
+    _write_outcomes(tmp_path, cand, dgw=False)
+    for gw in (1, 3):
+        _write_line(tmp_path, "cand", cand[gw - 1])
+    _fail_slate(tmp_path, 2, "cand")
+    rows = _cand_rows(tmp_path, 3, "cand")["cand"]
+    assert rows["gw"].unique().sort().to_list() == [1, 3]
+    markers = slate_failures(tmp_path, GWKey(_SEASON, 3))
+    assert [(m.line, m.gw, m.missing_tables) for m in markers] == [
+        ("cand", 2, ["match_odds"])
+    ]
+
+
+def test_slate_failed_marker_for_another_line_does_not_cover_gap(
+    tmp_path: Path,
+) -> None:
+    """A GW with neither pointer nor marker for the line still raises."""
+    _write_gameweeks(tmp_path, checked=[1, 2])
+    cand = [_cand(g, _XI_CAND) for g in (1, 2)]
+    _write_outcomes(tmp_path, cand, dgw=False)
+    _write_line(tmp_path, "cand", cand[0])
+    _fail_slate(tmp_path, 2, "other")
+    err = _only_failure(_cand_lines(tmp_path, 2, "cand"))
+    assert (err.line, err.key.gw, err.source) == ("cand", 2, "pointer")
+
+
+def test_pointer_wins_over_slate_failed_marker(tmp_path: Path) -> None:
+    """A retry that succeeded after a failed attempt leaves both files."""
+    _write_gameweeks(tmp_path, checked=[1])
+    frame = _cand(1, _XI_CAND)
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _fail_slate(tmp_path, 1, "cand")
+    _write_line(tmp_path, "cand", frame)
+    assert _cand_rows(tmp_path, 1, "cand")["cand"]["gw"].to_list() == [1] * 15
+    assert slate_failures(tmp_path, GWKey(_SEASON, 1)) == ()
+
+
+def test_slate_failures_ordered_and_capped_at_key(tmp_path: Path) -> None:
+    for gw, lines in ((5, ("b", "a")), (2, ("c",)), (9, ("a",))):
+        _fail_slate(tmp_path, gw, *lines)
+    write_slate_failed_markers(  # another checkpoint is not read
+        tmp_path, season=_SEASON, gw=3, lines=["x"], reason="r", checkpoint="T-6h"
+    )
+    got = slate_failures(tmp_path, GWKey(_SEASON, 5))
+    assert [(m.gw, m.line) for m in got] == [(2, "c"), (5, "a"), (5, "b")]
+    assert slate_failures(tmp_path, GWKey("2025-26", 38)) == ()
+
+
+def test_unreadable_slate_failed_marker_raises(tmp_path: Path) -> None:
+    path = slate_failed_path(tmp_path, season=_SEASON, gw=4, line="cand")
+    path.parent.mkdir(parents=True)
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(PostGwInputError) as info:
+        slate_failures(tmp_path, GWKey(_SEASON, 4))
+    assert (info.value.line, info.value.key.gw, info.value.source) == (
+        "cand",
+        4,
+        "slate_failed",
+    )
+
+
+def test_post_gw_records_no_decision_line(tmp_path: Path) -> None:
+    """The marked candidate is left out, named in the result and manifest."""
+    _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
+    frame = _cand(1, _XI_CAND)
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _write_line(tmp_path, "good", frame)
+    _fail_slate(tmp_path, 1, "cand")
+    res = run_post_gw(
+        tmp_path,
+        GWKey(_SEASON, 1),
+        build=_build(),
+        ops=_ops_with("cand", "good"),
+        decisions=_decisions_for(gw=1, xi_pts=_XI_PRIMARY),
+        notify=False,
+        push=False,
+        rank_snapshot=None,
+        n_fixtures=10,
+    )
+    assert res.run_id is not None
+    assert res.failures == ()
+    assert [(m.line, m.gw) for m in res.no_decision] == [("cand", 1)]
+    out = run_dir(tmp_path, res.run_id)
+    assert set(pl.read_parquet(out / "line_comparison.parquet")["line"]) == {
+        "primary",
+        "good",
+    }
+    manifest = RunManifest.model_validate_json(
+        (out / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest.tags["no_decision"] == "cand@1"
+
+
+def test_run_pending_skips_primary_slate_failed_gw(tmp_path: Path) -> None:
+    """Primary pointer history with a failed-slate GW2 still scores GW3."""
+    _write_gameweeks(
+        tmp_path, checked=[1, 2, 3], n_fixtures_by_gw={1: 10, 2: 10, 3: 10}
+    )
+    frames = [_cand(g, _XI_PRIMARY) for g in (1, 2, 3)]
+    _write_outcomes(tmp_path, frames, dgw=False)
+    for gw in (1, 3):
+        _write_line(tmp_path, "primary", frames[gw - 1])
+    _fail_slate(tmp_path, 2, "primary")
+    results = run_pending_post_gw(
+        tmp_path,
+        DataStore(tmp_path),
+        _build(),
+        ops=_ops(),
+        notify=False,
+        push=False,
+        line_decisions={},
+    )
+    by_gw = {item.key.gw: item for item in results}
+    assert set(by_gw) == {1, 3}  # GW2: no decision, so no run (not a failure)
+    assert all(item.failures == () for item in results)
+    assert by_gw[1].no_decision == ()
+    assert [(m.line, m.gw) for m in by_gw[3].no_decision] == [("primary", 2)]
+    std = pl.read_parquet(
+        run_dir(tmp_path, str(by_gw[3].run_id)) / "season_to_date.parquet"
+    )
+    assert int(std["gameweeks"][0]) == 2
