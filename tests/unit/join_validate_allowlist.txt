@@ -65,11 +65,7 @@ backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
 models/baselines/ep_next.py::EpNextPredictor.predict 1
 models/baselines/rolling_mean.py::RollingMeanPredictor.predict 1
-models/components/involvement/rates.py::_players_on_ordered_teams 2
-models/components/involvement/rates.py::appearance_history 1
-models/components/involvement/shares.py::InvolvementShares.predict 1
-models/components/involvement/xg.py::InvolvementXg.predict 1
-models/components/involvement/xg.py::_understat_xg_rates 1
+models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
 models/components/minutes/absence.py::annotate_absences 1
 models/components/minutes/bench.py::BenchMinutes._fit_team_budgets 1
 models/components/minutes/calibrate.py::_status_at_deadline 1

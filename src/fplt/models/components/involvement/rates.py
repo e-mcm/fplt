@@ -27,9 +27,9 @@ def appearance_history(view: PITView) -> pl.DataFrame:
         .select("season", "player_key", "position", "team_key")
         .collect()
     )
-    return stats.join(roster, on=["season", "player_key"], how="left").sort(
-        ["player_key", "season", "gw", "fixture_id"]
-    )
+    return stats.join(
+        roster, on=["season", "player_key"], how="left", validate="m:1"
+    ).sort(["player_key", "season", "gw", "fixture_id"])
 
 
 def current_teams(view: PITView) -> pl.DataFrame:
@@ -175,7 +175,9 @@ def _players_on_ordered_teams(view: PITView, column: str) -> set[int]:
     if roster.is_empty() or status.is_empty() or column not in status.columns:
         return set()
     orders = status.select("season", "player_key", column)
-    joined = roster.join(orders, on=["season", "player_key"], how="left")
+    joined = roster.join(
+        orders, on=["season", "player_key"], how="left", validate="1:1"
+    )
     ordered = (
         joined.filter(pl.col(column).is_not_null())
         .select("season", "team_key")
