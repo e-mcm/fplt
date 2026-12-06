@@ -8,7 +8,7 @@ Logged-in squad for the next deadline (browser auth, resolve the gameweek, then 
 
 | Source of truth | Today |
 |---|---|
-| `configs/ops/production.yaml` → `models:` | **`dc_layered_lgbm_minutes_v2`** (`dc_layered_defcon_minutes_v1` + LightGBM minutes heads gated by availability flags; `mc_backend: native`; needs `fplt-mc` wheel) |
+| `configs/ops/production.yaml` → `models:` | **`dc_layered_lgbm_minutes_v3`** (`dc_layered_defcon_minutes_v1` + LightGBM minutes heads gated by availability flags, relative play gate; `mc_backend: native`; needs `fplt-mc` wheel) |
 | Env override | `FPLT_PRODUCTION_MODELS` (comma-separated; env wins) |
 | Import mirror | `PRODUCTION_MODELS` in `fplt.automation.cycle` (prefer `load_production_ops()`) |
 

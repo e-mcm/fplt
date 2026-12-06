@@ -8,7 +8,7 @@
 live: true
 #
 # Override without a PR via env (takes precedence over this file):
-#   FPLT_PRODUCTION_MODELS=dc_layered_lgbm_minutes_v2   # comma-separated
+#   FPLT_PRODUCTION_MODELS=dc_layered_lgbm_minutes_v3   # comma-separated
 #   FPLT_PLAN_HORIZON=3
 #
 # CLI / make plan still default to DEFAULT_PLAN_HORIZON in
@@ -24,12 +24,19 @@ live: true
 # dc_layered_v4_native + defcon λ from empirical PIT minutes per position ×
 # bucket (keep: defcon_bucket_minutes_ab, exp_20261204T194516Z_f4a779).
 # Revert to dc_layered_v4_native only by an explicit flip PR.
-# LightGBM minutes (2026-12-05): production is dc_layered_lgbm_minutes_v2 =
+# LightGBM minutes (2026-12-05): production became dc_layered_lgbm_minutes_v2 =
 # dc_layered_defcon_minutes_v1 with LightGBM P(played) / P(60+) heads in the
 # minutes slot, multiplied by the base's FPL availability gate (keep:
 # lgbm_minutes_hist_ab, exp_20261205T063810Z_af072e, tested on v1; the gate
-# is 1.0 on flagless history so v2 == v1 there). Revert to
-# dc_layered_defcon_minutes_v1 only by an explicit flip PR.
+# is 1.0 on flagless history so v2 == v1 there).
+# Relative play gate (2026-12-06): production is dc_layered_lgbm_minutes_v3 =
+# v2 with play_gate_mode: relative (a chance-100 player's gate ~1.0 instead
+# of the raw squad play rate ~0.70, which double-counted rotation) and stale
+# this-round zeros dropped. Owner-approved bug-fix flip on GW11-13 2026-27
+# replay evidence (provisional keep: minutes_gate_relative_ab; the A/B is
+# inert on flagless history). Revert to dc_layered_lgbm_minutes_v2 only by an
+# explicit flip PR. Challenger: dc_layered_lgbm_crowd_v2 (crowd v1 + the same
+# gate fix; crowd lever keep: crowd_transfers_ab).
 # Do not edit a released production ModelSpec in place — bump the versioned
 # YAML instead.
 #
@@ -51,7 +58,7 @@ live: true
 # Candidate additions do not change the primary → no promote-eval gate.
 
 models:
-  - dc_layered_lgbm_minutes_v2
+  - dc_layered_lgbm_minutes_v3
 plan_horizon: 3
 # Training-history guard (#285): fail ops-tick / catch_up when staged
 # history at the deadline has fewer completed prior seasons than this,
@@ -81,17 +88,17 @@ max_build_age_minutes: 30
 background_quiet_minutes: 45
 
 lines:
-  - {line: v4_h3, spec: dc_layered_lgbm_minutes_v2, horizon: 3, role: primary}
-  - {line: v4_h5, spec: dc_layered_lgbm_minutes_v2, horizon: 5, role: candidate, squad_mode: virtual}
-  - {line: v4_h7, spec: dc_layered_lgbm_minutes_v2, horizon: 7, role: candidate, squad_mode: virtual}
-  - {line: v4_h9, spec: dc_layered_lgbm_minutes_v2, horizon: 9, role: candidate, squad_mode: virtual}
+  - {line: v4_h3, spec: dc_layered_lgbm_minutes_v3, horizon: 3, role: primary}
+  - {line: v4_h5, spec: dc_layered_lgbm_minutes_v3, horizon: 5, role: candidate, squad_mode: virtual}
+  - {line: v4_h7, spec: dc_layered_lgbm_minutes_v3, horizon: 7, role: candidate, squad_mode: virtual}
+  - {line: v4_h9, spec: dc_layered_lgbm_minutes_v3, horizon: 9, role: candidate, squad_mode: virtual}
   # Baseline shadow decision line (#391 / weekly-lines §1.1): FPL ep_next
   # through our optimiser at h3. Virtual squad; chips independent per line.
   - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, squad_mode: virtual}
   # Challenger slot (#391 / #453): dc_layered_lgbm_crowd_v1, owner-approved
   # 2026-12-05 (register crowd_transfers_ab keep). Scored on points beside the
   # primary; promoting it is a separate flip PR. At most 6 candidate lines.
-  - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v1, horizon: 3, role: candidate, squad_mode: virtual}
+  - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v2, horizon: 3, role: candidate, squad_mode: virtual}
   # Prediction-only weekly lines (#389 / weekly-lines §1.2).
   - {line: ep_next_h1, spec: ep_next_v1, horizon: 1, role: shadow_predict}
   - {line: openfpl_h1, spec: openfpl_v1, horizon: 1, role: shadow_predict}
@@ -108,7 +115,7 @@ pipeline:
       fplcache: false
       api_football_injuries: true
     capture_checkpoint: T-90m
-  model: dc_layered_lgbm_minutes_v2
+  model: dc_layered_lgbm_minutes_v3
   planner:
     horizon: 3
     decay: 0.9

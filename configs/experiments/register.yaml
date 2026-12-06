@@ -782,3 +782,42 @@ entries:
       promoting it is a separate flip PR.
 
       '
+- id: minutes_gate_relative_ab
+  hypothesis: Does making production's calibrated FPL play gate relative to the unflagged play rate
+    (and ignoring stale this-round chance 0 on available players) improve player-fixture RMSE without
+    worsening played / 60+ log-loss or 60+ Brier?
+  spec: minutes_gate_relative_ab
+  status: keep
+  base: dc_layered_lgbm_minutes_v2
+  written:
+    date: '2026-12-06'
+    task: promote-minutes-v3
+    path: modelspec
+    verdict: keep
+    provisional: true
+    provisional_reason: Owner-approved bug-fix flip. The A/B is inert on every allowed window (flagless
+      vaastav seasons give a 1.0 gate in both arms; 2026-27, the only season with fpl_api flags, is the
+      sealed holdout), so the evidence is a replay of 2026-27 GW11-13, not a runner verdict. Revisit
+      once live post_gw forecast scores accumulate.
+    eval_spec: minutes_gate_relative_ab
+    control: dc_layered_lgbm_minutes_v2
+    treatment: dc_layered_lgbm_minutes_v3
+    windows:
+    - role: live_replay
+      seasons:
+      - 2026-27
+      from_gw: 11
+      to_gw: 13
+      note: 'Replay of the official T-90m forecast path (fit on PITData view, predict at as_of; v2 replay
+        matched the official GW13 forecast to <=0.009 in p_played / p_60). GW13 (675 rows): Brier played
+        0.1030 -> 0.0859, Brier 60+ 0.1267 -> 0.1139, sum p_played 278.8 -> 301.9 (307 played), xPts RMSE
+        1.9328 -> 1.8843. Chance-100 rows (219): sum p_played 127.2 -> 153.3 (158 played). GW11 / GW12
+        (only the stale fix acts): Brier played 0.1015 -> 0.0958, 0.0925 -> 0.0913.'
+    notes: 'Bug: fit_chance_calibration set the bucket-100 play gate to the raw squad play rate (~0.70)
+      and the gate multiplies a P(played) that already reflects selection history, so rotation was
+      counted twice (first calibrated at GW13 2026-27, when fpl_api snapshots began to cover the fit).
+      Fixed behind play_gate_mode: relative / drop_stale_this_round (#719); production flipped to
+      dc_layered_lgbm_minutes_v3 and the challenger to dc_layered_lgbm_crowd_v2 (crowd v1 + the same
+      fix; crowd lever keep: crowd_transfers_ab).
+
+      '
