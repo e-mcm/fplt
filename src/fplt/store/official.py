@@ -2,7 +2,8 @@
 
 Paths (``fplt-data-model.md`` §3.5):
 ``official/season=<s>/gw=<gw>/checkpoint=<cp>/line=<line>.json``,
-``applied.json``, ``submitted.json``, ``intervention.json``.
+``applied.json``, ``submitted.json``, ``intervention.json``, and
+``slate_failed=<line>.json`` when a slate failed for a line (F6 / F7).
 
 Pointers require both predict and plan ``_SUCCESS``. ops-02 / ops-04 wire
 callers; this module is the storage contract.
@@ -23,6 +24,7 @@ from fplt.schemas.manifests import (
     InterventionRecord,
     LineRole,
     OfficialPointer,
+    SlateFailedMarker,
     SquadMode,
     SubmittedRecord,
 )
@@ -75,6 +77,85 @@ def pointer_path(
         official_checkpoint_dir(data_dir, season=season, gw=gw, checkpoint=checkpoint)
         / f"line={line}.json"
     )
+
+
+def slate_failed_path(
+    data_dir: Path,
+    *,
+    season: str,
+    gw: int,
+    line: str,
+    checkpoint: str = _DEFAULT_CHECKPOINT,
+) -> Path:
+    """Path for one line's ``SlateFailedMarker`` (beside its pointer path)."""
+    return (
+        official_checkpoint_dir(data_dir, season=season, gw=gw, checkpoint=checkpoint)
+        / f"slate_failed={line}.json"
+    )
+
+
+def write_slate_failed_markers(
+    data_dir: Path,
+    *,
+    season: str,
+    gw: int,
+    lines: Sequence[str],
+    reason: str,
+    missing_tables: Sequence[str] = (),
+    checkpoint: str = _DEFAULT_CHECKPOINT,
+    failed_at: datetime | None = None,
+) -> list[Path]:
+    """Write one ``SlateFailedMarker`` per line whose official slate failed.
+
+    Write-once: an existing marker is kept as is, so the first failure's
+    reason and time survive the retries every later tick makes until the
+    deadline. A pointer written by a later successful retry wins over the
+    marker in post_gw. Pushing ``official/`` is the caller's job.
+
+    Args:
+        data_dir: Local data root.
+        season: Season key (e.g. ``2026-27``).
+        gw: Gameweek number.
+        lines: Decision lines the failed slate would have pointed.
+        reason: Why the slate failed (e.g. the error message).
+        missing_tables: Required tables the build lacked, if that was why.
+        checkpoint: Ops checkpoint label (default ``T-90m``).
+        failed_at: Failure time; defaults to now (UTC).
+
+    Returns:
+        One path per line (new or already present), in ``lines`` order.
+    """
+    moment = failed_at if failed_at is not None else datetime.now(UTC)
+    moment = (
+        moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+    )
+    paths: list[Path] = []
+    for line in lines:
+        dest = slate_failed_path(
+            data_dir, season=season, gw=gw, line=line, checkpoint=checkpoint
+        )
+        if dest.exists():
+            logger.info("slate_failed marker kept (write-once): %s", dest)
+        else:
+            marker = SlateFailedMarker(
+                season=season,
+                gw=gw,
+                checkpoint=checkpoint,
+                line=line,
+                reason=reason,
+                missing_tables=sorted(missing_tables),
+                failed_at=moment,
+            )
+            _write_model_once(dest, marker)
+            logger.info(
+                "slate_failed marker written season=%s gw=%s checkpoint=%s line=%s",
+                season,
+                gw,
+                checkpoint,
+                line,
+            )
+        paths.append(dest)
+    return paths
 
 
 def require_run_succeeded(data_dir: Path, run_id: str) -> Path:

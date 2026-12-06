@@ -13,6 +13,7 @@ from fplt.schemas.manifests import (
     AsOfDeadline,
     InterventionRecord,
     OfficialPointer,
+    SlateFailedMarker,
     SubmittedRecord,
 )
 from fplt.store.official import (
@@ -20,8 +21,10 @@ from fplt.store.official import (
     OfficialExistsError,
     finalize_official_checkpoint,
     pointer_path,
+    slate_failed_path,
     write_intervention_record,
     write_official_pointer,
+    write_slate_failed_markers,
     write_submitted_record,
 )
 from fplt.store.runs import RunWriter
@@ -257,3 +260,97 @@ def test_run_writer_records_official_line_fields(tmp_path: Path) -> None:
     assert writer.manifest.prev_run_id == "r_prev"
     assert writer.manifest.checkpoint == "T-90m"
     assert writer.manifest.prod_tag == "prod-20261120-ab12cd3"
+
+
+def _marker(path: Path) -> SlateFailedMarker:
+    return SlateFailedMarker.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def test_slate_failed_markers_written_beside_pointer_path(tmp_path: Path) -> None:
+    paths = write_slate_failed_markers(
+        tmp_path,
+        season="2026-27",
+        gw=12,
+        lines=["v4_h3", "ep_next_h3"],
+        reason="official slate T-90m: build lacks match_odds",
+        missing_tables=["match_odds", "player_injuries"][::-1],
+        failed_at=_TS,
+    )
+    assert paths == [
+        slate_failed_path(tmp_path, season="2026-27", gw=12, line=name)
+        for name in ("v4_h3", "ep_next_h3")
+    ]
+    assert paths[0].name == "slate_failed=v4_h3.json"
+    assert (
+        paths[0].parent
+        == pointer_path(tmp_path, season="2026-27", gw=12, line="v4_h3").parent
+    )
+    # Never at the pointer path: that would mark T-90m done and stop retries.
+    assert not pointer_path(tmp_path, season="2026-27", gw=12, line="v4_h3").exists()
+    assert _marker(paths[1]) == SlateFailedMarker(
+        season="2026-27",
+        gw=12,
+        checkpoint="T-90m",
+        line="ep_next_h3",
+        reason="official slate T-90m: build lacks match_odds",
+        missing_tables=["match_odds", "player_injuries"],
+        failed_at=_TS,
+    )
+    assert _marker(paths[1]).kind == "slate_failed"
+
+
+def test_slate_failed_marker_is_write_once(tmp_path: Path) -> None:
+    """A retry that fails again keeps the first failure's reason and time."""
+    first = write_slate_failed_markers(
+        tmp_path,
+        season="2026-27",
+        gw=12,
+        lines=["v4_h3"],
+        reason="first",
+        failed_at=_TS,
+    )
+    before = first[0].read_bytes()
+    again = write_slate_failed_markers(
+        tmp_path,
+        season="2026-27",
+        gw=12,
+        lines=["v4_h3", "v4_h5"],
+        reason="second",
+        failed_at=datetime(2026, 11, 26, 12, 15, tzinfo=UTC),
+    )
+    assert again[0] == first[0]
+    assert again[0].read_bytes() == before
+    assert _marker(again[1]).reason == "second"
+
+
+def test_slate_failed_marker_time_is_utc(tmp_path: Path) -> None:
+    naive = write_slate_failed_markers(
+        tmp_path,
+        season="2026-27",
+        gw=3,
+        lines=["a"],
+        reason="x",
+        checkpoint="manual-1",
+        failed_at=datetime(2026, 11, 26, 12, 0),  # naive on purpose
+    )
+    marker = _marker(naive[0])
+    assert marker.failed_at == _TS
+    assert marker.checkpoint == "manual-1"
+    assert marker.missing_tables == []
+    assert "checkpoint=manual-1" in naive[0].as_posix()
+    now = write_slate_failed_markers(
+        tmp_path, season="2026-27", gw=4, lines=["a"], reason="x"
+    )
+    assert _marker(now[0]).failed_at.tzinfo is not None
+
+
+def test_slate_failed_marker_rejects_bad_fields() -> None:
+    with pytest.raises(ValueError, match="gw"):
+        SlateFailedMarker(
+            season="2026-27",
+            gw=0,
+            checkpoint="T-90m",
+            line="a",
+            reason="x",
+            failed_at=_TS,
+        )
