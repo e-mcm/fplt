@@ -91,9 +91,9 @@ def _annotate_fixtures(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
         .collect()
     )
     return (
-        rows.join(players, on=["season", "player_key"], how="left")
-        .join(status, on=["season", "player_key"], how="left")
-        .join(fixtures, on=["season", "fixture_id"], how="left")
+        rows.join(players, on=["season", "player_key"], how="left", validate="m:1")
+        .join(status, on=["season", "player_key"], how="left", validate="m:1")
+        .join(fixtures, on=["season", "fixture_id"], how="left", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key")).alias("is_home"),
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -320,7 +320,7 @@ def _rolling_form(view: PITView, horizon: list[GWKey], *, unique: bool) -> pl.Da
             }
         )
     return rows.select("player_key", "fixture_id").join(
-        form, on="player_key", how="left"
+        form, on="player_key", how="left", validate="m:1"
     )
 
 
@@ -348,7 +348,13 @@ def opponent_strength(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     )
     return (
         rows.select("player_key", "fixture_id", "opponent_key")
-        .join(ratings, left_on="opponent_key", right_on="team_key", how="left")
+        .join(
+            ratings,
+            left_on="opponent_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        )
         .select(
             "player_key",
             "fixture_id",
@@ -401,15 +407,16 @@ def training_frame(
     )
     ratings = opponent_ratings(fixtures)
     joined = (
-        stats.join(players, on=["season", "player_key"], how="left")
+        stats.join(players, on=["season", "player_key"], how="left", validate="m:1")
         .join(
             fixtures.select(
                 "season", "fixture_id", "team_h_key", "team_a_key", "kickoff_time"
             ),
             on=["season", "fixture_id"],
             how="left",
+            validate="m:1",
         )
-        .join(status, on=["season", "player_key"], how="left")
+        .join(status, on=["season", "player_key"], how="left", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key")).alias("is_home"),
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -417,7 +424,13 @@ def training_frame(
             .otherwise(pl.col("team_h_key"))
             .alias("opponent_key"),
         )
-        .join(ratings, left_on="opponent_key", right_on="team_key", how="left")
+        .join(
+            ratings,
+            left_on="opponent_key",
+            right_on="team_key",
+            how="left",
+            validate="m:1",
+        )
         .with_columns(
             _position_enc(),
             pl.col("is_home").cast(pl.Float64).alias("was_home"),

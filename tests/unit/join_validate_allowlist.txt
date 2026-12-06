@@ -63,12 +63,6 @@ backtest/predicted_xi_audit.py::build_audit_detail 2
 backtest/promote_eval.py::_actuals_for_equivalence 1
 backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
-features/form.py::_annotate_fixtures 3
-features/form.py::_rolling_form 1
-features/form.py::opponent_strength 1
-features/form.py::training_frame 4
-features/registry.py::build_feature_matrix 1
-features/understat.py::understat_share 1
 loop/post_gw_drivers.py::oracle_inputs 1
 loop/signal_inputs.py::_group_covariates 11
 loop/signal_inputs.py::build_pit_covariates 1
