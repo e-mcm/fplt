@@ -599,3 +599,71 @@ def test_live_depth_share_failure_degrades_to_fixture_labels(tmp_path, caplog) -
     assert row["goal_share"] is None
     assert row["xmins"] is None
     assert "player depth components failed" in caplog.text
+
+
+def _depth_with_raising_minutes(tmp_path, exc: Exception) -> pl.DataFrame:
+    from fplt.optimise.explain import build_player_depth
+    from fplt.scoring.rules import Rules
+
+    class _RaisingMinutes:
+        def predict(self, _view, _asked):
+            raise exc
+
+    store = build_league(DataStore(tmp_path))
+    view = PITData(store).view(GWKey(_SEASON, 2))
+    parts = LayeredExplainParts(
+        score=_Score(), minutes=_RaisingMinutes(), involvement=_Involvement()
+    )
+    preds = pl.DataFrame(
+        {"player_key": [200], "position": ["FWD"], "target_gw": [2], "xpts": [4.0]}
+    )
+    return build_player_depth(
+        view,
+        player_key=200,
+        target_gw=2,
+        predictions=preds,
+        rules=Rules.for_season(_SEASON),
+        parts=parts,
+    ).depth
+
+
+def _schema_error() -> Exception:
+    import pandera.polars as pa
+    from pandera.errors import SchemaError
+
+    class _Bad(pa.DataFrameModel):
+        x: int = pa.Field(ge=0)
+
+    try:
+        _Bad.validate(pl.DataFrame({"x": [-1]}))
+    except SchemaError as err:
+        return err
+    raise AssertionError("expected a SchemaError")
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ValueError("bad minutes"),
+        KeyError("player_key"),
+        FileNotFoundError("players.parquet"),
+        pl.exceptions.ComputeError("collect failed"),
+        _schema_error(),
+    ],
+    ids=["value", "key", "os", "polars", "schema"],
+)
+def test_live_depth_data_errors_degrade_with_warning(tmp_path, caplog, exc) -> None:
+    """Data / shape errors from a component degrade to fixture labels, logged."""
+    with caplog.at_level("WARNING"):
+        depth = _depth_with_raising_minutes(tmp_path, exc)
+    row = depth.row(0, named=True)
+    assert row["fixture_id"] is not None
+    assert row["xmins"] is None
+    assert f"player depth components failed for {_SEASON} GW2" in caplog.text
+    assert type(exc).__name__ in caplog.text
+
+
+def test_live_depth_code_bug_propagates(tmp_path) -> None:
+    """A ``TypeError`` is a bug, not missing data: it must fail loudly."""
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        _depth_with_raising_minutes(tmp_path, TypeError("unexpected keyword"))

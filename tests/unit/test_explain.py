@@ -776,14 +776,25 @@ def test_player_depth_empty_keys_and_component_failure(tmp_path) -> None:
     assert stubs["fixture_id"][0] is None
 
     class _Boom:
-        def predict(self, *_a, **_k):
-            raise RuntimeError("nope")
+        def __init__(self, exc: Exception) -> None:
+            self.exc = exc
 
-    parts = LayeredExplainParts(score=_Boom(), minutes=_Boom(), involvement=_Boom())
+        def predict(self, *_a, **_k):
+            raise self.exc
+
+    bad = _Boom(ValueError("nope"))
+    parts = LayeredExplainParts(score=bad, minutes=bad, involvement=bad)
     depth = mod._player_depth_rows(
         view, player_keys=[100], target_gw=2, parts=parts, season="2024-25"
     )
     assert depth["team_eg"][0] is None
+    # A non-data error (e.g. an unfitted component) is not swallowed.
+    bug = _Boom(RuntimeError("not fitted"))
+    parts = LayeredExplainParts(score=bug, minutes=bug, involvement=bug)
+    with pytest.raises(RuntimeError, match="not fitted"):
+        mod._player_depth_rows(
+            view, player_keys=[100], target_gw=2, parts=parts, season="2024-25"
+        )
     # format with empty depth
     text = mod._format_depth_table(stubs.clear(), None)
     assert "No fixture rows" in text
