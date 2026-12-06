@@ -162,11 +162,11 @@ def test_newest_run_rows_keeps_newest_run_per_key() -> None:
     assert newest_run_rows([(_OLD, _scores(1, 1.0).clear())]).is_empty()
     other = _scores(1, 5.0, model_id="other")
     frames = [
-        (_NEW, _scores(1, 9.0)),
         (_OLD, pl.concat([_scores(1, 1.0), other])),
         (_GW2, _scores(2, 2.0)),
+        (_NEW, _scores(1, 9.0)),
     ]
-    got = newest_run_rows(frames)  # input order does not matter
+    got = newest_run_rows(frames)  # rank order: the last run wins
     assert got.columns == _scores(1, 0.0).columns
     grouped = got.group_by("model_id", "gw").agg(pl.col("mu_hat").unique())
     keyed = {(m, gw): mu for m, gw, mu in grouped.iter_rows()}
@@ -174,3 +174,43 @@ def test_newest_run_rows_keeps_newest_run_per_key() -> None:
     assert keyed == {("m", 1): [9.0], ("m", 2): [2.0], ("other", 1): [5.0]}
     by_line = newest_run_rows(frames, keys=("season", "gw", "line"))
     assert by_line.filter(pl.col("gw") == 1)["mu_hat"].to_list() == [9.0, 9.0]
+
+
+def test_newest_run_rows_ranks_by_position_not_run_id() -> None:
+    """Callers pass rank order; a lower-ranked newer run id loses (#40)."""
+    got = newest_run_rows([(_NEW, _scores(1, 9.0)), (_OLD, _scores(1, 1.0))])
+    assert set(got["mu_hat"]) == {1.0}
+
+
+def test_live_post_gw_run_beats_newer_replay(tmp_path: Path) -> None:
+    """A live GW score is never replaced by a later replay of that GW (#40)."""
+    from fplt.store.runs import REPLAY_SOURCE, SOURCE_TAG
+
+    name = "forecast_scores"
+    write_test_post_gw_run(
+        tmp_path, run_id=_OLD, season=_SEASON, gw=1, tables={name: _scores(1, 1.0)}
+    )
+    replay = {SOURCE_TAG: REPLAY_SOURCE}
+    write_test_post_gw_run(
+        tmp_path,
+        run_id=_NEW,
+        season=_SEASON,
+        gw=1,
+        tables={name: _scores(1, 9.0)},
+        tags=replay,
+    )
+    write_test_post_gw_run(
+        tmp_path,
+        run_id=_GW2,
+        season=_SEASON,
+        gw=2,
+        tables={name: _scores(2, 2.0)},
+        tags=replay,
+    )
+    assert succeeded_post_gw_run_ids(tmp_path) == [_GW2, _NEW, _OLD]
+    prior = post_gw_mod._prior_forecast_scores(
+        tmp_path, GWKey(_SEASON, 3), model_id="m"
+    )
+    by_gw = dict(prior.group_by("gw").agg(pl.col("mu_hat").first()).iter_rows())
+    # GW1 keeps the live score; GW2 exists only as a replay, so it counts.
+    assert by_gw == {1: 1.0, 2: 2.0}

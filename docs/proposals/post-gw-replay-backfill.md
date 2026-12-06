@@ -1,6 +1,6 @@
 # Post-GW history for GW1–12 2026-27 (replay backfill)
 
-Status: accepted 2026-12-06 (owner: A replay the production primary, `dc_layered_lgbm_minutes_v3`; B forecasts only; C GW1–12, degraded for GW1–10; D dedupe first). In progress, task #40: PR 0 dedupe (#729) and PR 1 identity (#730) merged; PR 2 producer (`replay_forecasts`) in review.
+Status: accepted 2026-12-06 (owner: A replay the production primary, `dc_layered_lgbm_minutes_v3`; B forecasts only; C GW1–12, degraded for GW1–10; D dedupe first). In progress, task #40: PR 0 dedupe (#729) and PR 1 identity (#730) merged; PR 2 producer (`replay_forecasts`, #731); PR 3 scoring (`run_post_gw_replay`, live wins over replay in the dedupe). Replay **scoring** runs are `kind=official` so they land in `fplt-data`; ops ticks find earlier post_gw runs in their GHA cache, so the PR 4 workflow shares the `ops` concurrency group and the ops-state cache.
 
 ## Problem
 

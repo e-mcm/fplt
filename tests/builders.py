@@ -224,6 +224,7 @@ def write_test_post_gw_run(
     status: str = "succeeded",
     purpose: str = "post_gw",
     model_id: str = "m",
+    tags: Mapping[str, str] | None = None,
 ) -> Path:
     """Write a ``purpose=post_gw`` run holding ``tables`` (``<name>.parquet``).
 
@@ -241,6 +242,7 @@ def write_test_post_gw_run(
             (manifest left running, no ``_SUCCESS``: an unfinished run).
         purpose: Manifest purpose.
         model_id: Manifest model id.
+        tags: Manifest tags (e.g. ``source=replay`` for a post-GW replay run).
 
     Returns:
         The run folder.
@@ -265,6 +267,7 @@ def write_test_post_gw_run(
         lockfile_hash="b" * 64,
         host="test",
         auto_build_id=False,
+        tags=dict(tags or {}),
     ) as writer:
         for name, frame in tables.items():
             suffix = "" if name.endswith(".parquet") else ".parquet"

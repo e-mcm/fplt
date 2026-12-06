@@ -6,7 +6,9 @@ one GW. Season-to-date readers that concatenated every run's table counted
 such a GW once per run. They now read through these helpers, which keep only
 rows from the newest succeeded run for each ``(season, gw, model_id)``.
 "Newest" is the largest ``run_id``: ids are minted time-sortable
-(``mint_run_id``), the same order the Last-week catalog uses.
+(``mint_run_id``), the same order the Last-week catalog uses. A live run
+always beats a post-GW replay run (``source=replay``, #40) for the same key,
+whichever is newer: replays only fill GWs live ops never scored.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.store.push import load_run_manifest
+from fplt.store.runs import is_replay_run
 
 logger = logging.getLogger(__name__)
 
@@ -29,22 +32,24 @@ _RUN_COL = "__post_gw_run_id"
 
 
 def succeeded_post_gw_run_ids(data_dir: Path) -> list[str]:
-    """Return local succeeded ``purpose=post_gw`` run ids, oldest first.
+    """Return local succeeded ``purpose=post_gw`` run ids in rank order.
 
     A run counts when it has the ``_SUCCESS`` marker and a readable manifest
     with ``purpose=post_gw`` and ``status=succeeded``; failed or unfinished
-    runs are skipped.
+    runs are skipped. Replay runs come first, then live runs, each oldest
+    first, so the last run in the list is the one ``newest_run_rows`` keeps.
 
     Args:
         data_dir: Local data root containing ``runs/``.
 
     Returns:
-        Run ids in ascending (time-sortable) order.
+        Replay run ids, then live run ids, each in ascending run-id order.
     """
     root = data_dir / "runs"
     if not root.is_dir():
         return []
     ids: list[str] = []
+    replays: list[str] = []
     for path in sorted(root.glob("run=*")):
         if not (path / "_SUCCESS").is_file():
             continue
@@ -55,8 +60,8 @@ def succeeded_post_gw_run_ids(data_dir: Path) -> list[str]:
             logger.debug("skip run %s: %s", run_id, exc)
             continue
         if manifest.purpose == _PURPOSE and manifest.status == "succeeded":
-            ids.append(run_id)
-    return ids
+            (replays if is_replay_run(manifest) else ids).append(run_id)
+    return replays + ids
 
 
 def newest_run_rows(
@@ -64,10 +69,11 @@ def newest_run_rows(
     *,
     keys: Sequence[str] = POST_GW_RUN_KEY,
 ) -> pl.DataFrame:
-    """Concat per-run tables, keeping each key's rows from its newest run only.
+    """Concat per-run tables, keeping each key's rows from its last run only.
 
     Args:
-        frames: ``(run_id, table)`` pairs, in any order. Every table must
+        frames: ``(run_id, table)`` pairs in rank order, lowest first (the
+            order ``succeeded_post_gw_run_ids`` returns). Every table must
             carry the ``keys`` columns.
         keys: Columns identifying one scored unit (default season, GW, model).
 
@@ -80,7 +86,10 @@ def newest_run_rows(
     if not present:
         return pl.DataFrame()
     tagged = pl.concat(
-        [f.with_columns(pl.lit(run_id).alias(_RUN_COL)) for run_id, f in present],
+        [
+            f.with_columns(pl.lit(rank, dtype=pl.Int64).alias(_RUN_COL))
+            for rank, (_run_id, f) in enumerate(present)
+        ],
         how="diagonal_relaxed",
     )
     newest = pl.col(_RUN_COL) == pl.col(_RUN_COL).max().over(list(keys))

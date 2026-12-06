@@ -53,6 +53,7 @@ from fplt.automation.post_gw_points import (
     POINT_SCORES_FILE,
     line_point_eval,
 )
+from fplt.automation.post_gw_replay import DEGRADED_INPUTS_TAG
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.error_attribution import price_band
 from fplt.backtest.forecast_scores import (
@@ -91,8 +92,14 @@ from fplt.settings import Settings, get_settings
 from fplt.store.fingerprint import fp_index_exists, run_fingerprint
 from fplt.store.official import official_checkpoint_dir, pointer_path
 from fplt.store.post_gw_runs import newest_run_rows, succeeded_post_gw_run_ids
-from fplt.store.push import maybe_push_run
-from fplt.store.runs import RunWriter, run_dir
+from fplt.store.push import load_run_manifest, maybe_push_run
+from fplt.store.runs import (
+    REPLAY_SOURCE,
+    SOURCE_TAG,
+    RunWriter,
+    is_replay_run,
+    run_dir,
+)
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 from fplt.utils.rng import seed_for
@@ -430,13 +437,7 @@ def run_post_gw(
             key=key, run_id=None, fp=digest, skipped=True, notified=False
         )
     store = DataStore(data_dir)
-    gw_row = store.read("gameweeks").filter(
-        (pl.col("season") == key.season)
-        & (pl.col("gw") == key.gw)
-        & pl.col("data_checked")
-    )
-    if gw_row.is_empty():
-        raise ValueError(f"post_gw refuses unchecked gameweek {key}")
+    deadline = _checked_deadline(store, key)
     frame = (decisions if decisions is not None else read_decisions(data_dir)).filter(
         pl.col("season") == key.season
     )
@@ -494,11 +495,6 @@ def run_post_gw(
         through_gw=key.gw,
         n_fixtures_by_gw={key.gw: fixtures_n} if fixtures_n is not None else None,
     )
-    deadline = gw_row["deadline_time"][0]
-    if not isinstance(deadline, datetime):
-        deadline = datetime.now(UTC)
-    elif deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=UTC)
     forecast_model = _official_model_id(
         data_dir, key, line=primary.line, default=spec.model_id
     )
@@ -641,6 +637,182 @@ def run_post_gw(
     return PostGwResult(
         key=key, run_id=run_id, fp=digest, skipped=False, notified=notified
     )
+
+
+# Line label for replay forecast scoring: no decisions, so no selection.
+REPLAY_LINE = "replay"
+
+
+def post_gw_replay_fingerprint(
+    *, spec: ModelSpec, build: BuildManifest, key: GWKey, predict_run_id: str
+) -> str:
+    """Return the fp of one replay post_gw run (#40).
+
+    ``mode="backtest"`` keeps it apart from every live post_gw fp; the replay
+    predict run and ``POST_GW_ANALYSIS_VERSION`` are part of the identity.
+    """
+    return run_fingerprint(
+        spec=spec,
+        build=build,
+        target_gw=key,
+        run_type="eval",
+        kind="official",
+        mode="backtest",
+        tables=set(_OUTCOMES),
+        extra={
+            "purpose": _PURPOSE,
+            "predict_run_id": predict_run_id,
+            "analysis_version": POST_GW_ANALYSIS_VERSION,
+        },
+    )
+
+
+def _checked_deadline(store: DataStore, key: GWKey) -> datetime:
+    """Return ``key``'s UTC deadline; refuse a GW that is not data-checked."""
+    gw_row = store.read("gameweeks").filter(
+        (pl.col("season") == key.season)
+        & (pl.col("gw") == key.gw)
+        & pl.col("data_checked")
+    )
+    if gw_row.is_empty():
+        raise ValueError(f"post_gw refuses unchecked gameweek {key}")
+    deadline = gw_row["deadline_time"][0]
+    if not isinstance(deadline, datetime):
+        return datetime.now(UTC)
+    return deadline if deadline.tzinfo is not None else deadline.replace(tzinfo=UTC)
+
+
+def run_post_gw_replay(
+    data_dir: Path,
+    key: GWKey,
+    *,
+    predict_run_id: str,
+    build: BuildManifest,
+    settings: Settings | None = None,
+    push: bool = True,
+) -> PostGwResult:
+    """Score one replay predict run as a forecast-only post_gw run (#40).
+
+    Writes ``forecast_scores``, ``forecast_score_agg`` (season-to-date over
+    earlier post_gw runs, live winning over replay per GW), ``biggest_misses``
+    and ``summary.md``. No scorecard / line comparison: no decision was made.
+    The run is ``kind=official`` (data bucket, beside live post_gw history),
+    ``mode=backtest`` and tagged ``source=replay``; a GW whose fp is already
+    in ``by_fp`` is skipped.
+
+    Args:
+        data_dir: Local data root (staged outcomes + the predict run).
+        key: Gameweek replayed.
+        predict_run_id: Replay predict run from ``replay_forecasts``.
+        build: Curated build for the fingerprint and manifest.
+        settings: Optional settings for the push.
+        push: Push the finished run when a bucket is configured.
+
+    Returns:
+        The written (or skipped) run.
+
+    Raises:
+        ValueError: The predict run is not a replay of ``key``, its spec is
+            unknown, or ``key`` is not data-checked.
+    """
+    predict = load_run_manifest(data_dir, predict_run_id)
+    if not is_replay_run(predict):
+        raise ValueError(f"run {predict_run_id} is not a replay predict run")
+    as_of = predict.as_of[0]
+    if (as_of.season, as_of.gw) != (key.season, key.gw):
+        raise ValueError(f"run {predict_run_id} predicts {as_of.season} gw{as_of.gw}")
+    specs = load_model_specs()
+    if predict.spec_label not in specs:
+        raise ValueError(f"unknown model spec {predict.spec_label!r}")
+    spec = specs[predict.spec_label]
+    digest = post_gw_replay_fingerprint(
+        spec=spec, build=build, key=key, predict_run_id=predict_run_id
+    )
+    if fp_index_exists(data_dir, digest):
+        return PostGwResult(
+            key=key, run_id=None, fp=digest, skipped=True, notified=False
+        )
+    deadline = _checked_deadline(DataStore(data_dir), key)
+    no_picks = pl.DataFrame(schema={"gw": pl.Int64(), "player_key": pl.Int64()})
+    scores, agg = _forecast_eval(
+        data_dir,
+        key,
+        model_id=predict.model_id,
+        line=REPLAY_LINE,
+        decisions=no_picks,
+        predict_run_id=predict_run_id,
+    )
+    misses = _biggest_misses(
+        data_dir,
+        key,
+        model_id=predict.model_id,
+        line=REPLAY_LINE,
+        deadline=deadline,
+        predict_run_id=predict_run_id,
+    )
+    degraded = predict.tags.get(DEGRADED_INPUTS_TAG)
+    tags = {
+        "gw": f"{key.season}-{key.gw}",
+        "purpose": _PURPOSE,
+        SOURCE_TAG: REPLAY_SOURCE,
+        "predict_run_id": predict_run_id,
+    }
+    if degraded:
+        tags[DEGRADED_INPUTS_TAG] = degraded
+    summary = format_replay_summary(
+        key, model_id=predict.model_id, spec_name=spec.name, degraded=degraded
+    )
+    summary += "\n".join(["", "## Forecast scores", "", *_forecast_summary_lines(agg)])
+    with RunWriter(
+        data_dir,
+        kind="official",
+        mode="backtest",
+        run_type="eval",
+        spec_hash=predict.spec_hash,
+        spec_label=spec.name,
+        model_id=predict.model_id,
+        as_of=[AsOfDeadline(season=key.season, gw=key.gw, deadline_utc=deadline)],
+        horizon=1,
+        purpose=_PURPOSE,
+        parent_run_id=predict_run_id,
+        tags=tags,
+        build_id=build.build_id,
+        fp=digest,
+        auto_build_id=False,
+    ) as writer:
+        writer.write_parquet("forecast_scores.parquet", scores)
+        writer.write_parquet("forecast_score_agg.parquet", agg)
+        writer.write_parquet("biggest_misses.parquet", misses)
+        writer.write_text("summary.md", summary + "\n")
+        run_id = writer.run_id
+    if push:
+        maybe_push_run(data_dir, run_id, settings=settings)
+    return PostGwResult(
+        key=key, run_id=run_id, fp=digest, skipped=False, notified=False
+    )
+
+
+def format_replay_summary(
+    key: GWKey, *, model_id: str, spec_name: str, degraded: str | None
+) -> str:
+    """Return the ``summary.md`` header of a replay post_gw run (#40)."""
+    lines = [
+        f"# Post-GW replay — {key.season} GW{key.gw}",
+        "",
+        f"Forecasts replayed after the fact with **{spec_name}** (`{model_id}`) "
+        "from the PIT view at T−90m. No decisions were made, so there is no "
+        "scorecard or line comparison.",
+    ]
+    if degraded:
+        lines.extend(
+            [
+                "",
+                f"**Inputs degraded** (`{degraded}`): FPL news / chance flags were "
+                "not captured live for this GW, so the availability gate was "
+                "inert; minutes calibration understates live quality.",
+            ]
+        )
+    return "\n".join(lines) + "\n"
 
 
 def run_pending_post_gw(
@@ -1232,10 +1404,11 @@ def _biggest_misses(
     model_id: str,
     line: str,
     deadline: datetime,
+    predict_run_id: str | None = None,
 ) -> pl.DataFrame:
-    """Load staged tables + official predictions and rank biggest misses."""
+    """Rank biggest misses from official (or ``predict_run_id``) predictions."""
     store = DataStore(data_dir)
-    predictions = _official_predictions(data_dir, key, line=line)
+    predictions = _official_predictions(data_dir, key, line=line, run_id=predict_run_id)
     if predictions.is_empty():
         return empty_biggest_misses()
     try:
@@ -1265,16 +1438,19 @@ def _forecast_eval(
     decisions: pl.DataFrame,
     extra_selected: Mapping[str, pl.DataFrame] | None = None,
     scores_file: str = "forecast_scores.parquet",
+    predict_run_id: str | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Build ``forecast_scores`` + STD aggregations for one post_gw run.
 
     ``extra_selected`` adds ``selected_lines`` flags (and ``line=`` selection
     slices) for other lines that share this predict run (#496).
     ``scores_file`` names the prior-run table read for season-to-date.
+    ``predict_run_id`` reads that run instead of the line's T-90m pointer
+    (post-GW replay, #40).
     """
     store = DataStore(data_dir)
-    predictions = _official_predictions(data_dir, key, line=line)
-    pmf = _official_points_pmf(data_dir, key, line=line)
+    predictions = _official_predictions(data_dir, key, line=line, run_id=predict_run_id)
+    pmf = _official_points_pmf(data_dir, key, line=line, run_id=predict_run_id)
     if predictions.is_empty() or pmf.is_empty():
         return empty_forecast_scores(), empty_forecast_score_agg()
     try:
@@ -1382,20 +1558,40 @@ def _forecast_summary_lines(agg: pl.DataFrame) -> list[str]:
     return lines or ["_No forecast aggregations._"]
 
 
-def _official_points_pmf(data_dir: Path, key: GWKey, *, line: str) -> pl.DataFrame:
+def _pointer_predict_run_id(data_dir: Path, key: GWKey, *, line: str) -> str | None:
+    """Predict run id named by the line's T-90m pointer, or ``None``."""
     path = pointer_path(
         data_dir, season=key.season, gw=key.gw, line=line, checkpoint=_CP
     )
     if not path.is_file():
-        return pl.DataFrame()
+        return None
     try:
-        rid = str(json.loads(path.read_text(encoding="utf-8"))["predict_run_id"])
+        return str(json.loads(path.read_text(encoding="utf-8"))["predict_run_id"])
     except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _predict_table(
+    data_dir: Path, key: GWKey, *, line: str, run_id: str | None, name: str
+) -> pl.DataFrame:
+    """Read ``predictions/<name>`` from ``run_id``, else the line's pointer run."""
+    rid = (
+        run_id
+        if run_id is not None
+        else _pointer_predict_run_id(data_dir, key, line=line)
+    )
+    if rid is None:
         return pl.DataFrame()
-    pmf_path = run_dir(data_dir, rid) / "predictions" / "points_pmf.parquet"
-    if not pmf_path.is_file():
-        return pl.DataFrame()
-    return pl.read_parquet(pmf_path)
+    path = run_dir(data_dir, rid) / "predictions" / name
+    return pl.read_parquet(path) if path.is_file() else pl.DataFrame()
+
+
+def _official_points_pmf(
+    data_dir: Path, key: GWKey, *, line: str, run_id: str | None = None
+) -> pl.DataFrame:
+    return _predict_table(
+        data_dir, key, line=line, run_id=run_id, name="points_pmf.parquet"
+    )
 
 
 def _player_meta(store: DataStore, season: str) -> pl.DataFrame:
@@ -1496,20 +1692,12 @@ def _official_model_id(data_dir: Path, key: GWKey, *, line: str, default: str) -
     return str(ids[0]) if len(ids) == 1 else default
 
 
-def _official_predictions(data_dir: Path, key: GWKey, *, line: str) -> pl.DataFrame:
-    path = pointer_path(
-        data_dir, season=key.season, gw=key.gw, line=line, checkpoint=_CP
+def _official_predictions(
+    data_dir: Path, key: GWKey, *, line: str, run_id: str | None = None
+) -> pl.DataFrame:
+    return _predict_table(
+        data_dir, key, line=line, run_id=run_id, name="player_fixture.parquet"
     )
-    if not path.is_file():
-        return pl.DataFrame()
-    try:
-        rid = str(json.loads(path.read_text(encoding="utf-8"))["predict_run_id"])
-    except (OSError, KeyError, TypeError, ValueError):
-        return pl.DataFrame()
-    pred_path = run_dir(data_dir, rid) / "predictions" / "player_fixture.parquet"
-    if not pred_path.is_file():
-        return pl.DataFrame()
-    return pl.read_parquet(pred_path)
 
 
 def _optional_table(store: DataStore, name: str) -> pl.DataFrame:
