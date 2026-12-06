@@ -159,6 +159,7 @@ def _score_target(
         outcomes.filter((pl.col("season") == key.season) & (pl.col("gw") == key.gw)),
         on=["player_key", "fixture_id"],
         how="inner",
+        validate="1:1",
     )
     if joined.is_empty():
         return empty_point_scores()

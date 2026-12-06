@@ -269,7 +269,7 @@ def line_gw_decisions(
         raise fail("player_fixture_outcomes", "no outcome rows for this GW")
     try:
         frame = (
-            step0.join(actual.drop("gw"), on="player_key", how="left")
+            step0.join(actual.drop("gw"), on="player_key", how="left", validate="m:1")
             .with_columns(
                 pl.col("actual_pts").fill_null(0),
                 pl.col("actual_minutes").fill_null(0),

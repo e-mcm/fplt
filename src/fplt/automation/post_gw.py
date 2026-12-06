@@ -1694,7 +1694,7 @@ def _player_meta(store: DataStore, season: str) -> pl.DataFrame:
     if "available_at" in st.columns:
         st = st.sort("available_at")
     prices = st.unique(subset=["player_key"], keep="last").select("player_key", "price")
-    return pos.join(prices, on="player_key", how="left").with_columns(
+    return pos.join(prices, on="player_key", how="left", validate="1:1").with_columns(
         pl.col("price").fill_null(60)
     )
 
@@ -1708,7 +1708,7 @@ def _climatology_from_store(
     prior = outcomes.filter(pl.col("season") < key.season)
     if prior.is_empty():
         return pl.DataFrame()
-    hist = prior.join(meta, on="player_key", how="left").with_columns(
+    hist = prior.join(meta, on="player_key", how="left", validate="m:1").with_columns(
         pl.col("position").fill_null("MID"),
         pl.col("price")
         .fill_null(60)

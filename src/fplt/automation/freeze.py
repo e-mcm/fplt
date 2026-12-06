@@ -87,7 +87,7 @@ def freeze_windows(
             .agg(pl.col("kickoff_utc").min().alias("kickoff_utc"))
         )
 
-    joined = deadlines.join(earliest, on=["season", "gw"], how="left")
+    joined = deadlines.join(earliest, on=["season", "gw"], how="left", validate="1:1")
     windows: list[FreezeWindow] = []
     for row in joined.iter_rows(named=True):
         deadline = _aware(row["deadline_utc"])

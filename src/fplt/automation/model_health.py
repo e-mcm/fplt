@@ -225,6 +225,7 @@ def paired_gaps(
         challenger.select(*_PAIR_KEYS, pl.col("xpts").alias("_xc")),
         on=_PAIR_KEYS,
         how="inner",
+        validate="1:1",
     )
     if joined.is_empty():
         return _empty(MODEL_HEALTH_GAP_COLUMNS)

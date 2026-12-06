@@ -7,14 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-automation/biggest_misses.py::compute_biggest_misses 7
-automation/freeze.py::freeze_windows 1
-automation/model_health.py::paired_gaps 1
-automation/post_gw.py::_climatology_from_store 1
-automation/post_gw.py::_player_meta 1
-automation/post_gw_actual.py::_gw_rows 2
-automation/post_gw_lines.py::line_gw_decisions 1
-automation/post_gw_points.py::_score_target 1
 backtest/archive_compare.py::_pre_deadline_rows 1
 backtest/archive_compare.py::benchmarks_to_ledger 1
 backtest/archive_compare.py::compare_to_archives 2
