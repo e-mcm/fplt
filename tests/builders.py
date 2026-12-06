@@ -389,6 +389,395 @@ def build_promoted_league(
     return root
 
 
+SQUAD_SEASON = "2024-25"
+SQUAD_TEAMS = (3, 7, 11, 14)
+SQUAD_PLAYED_GWS = 6
+SQUAD_AS_OF = GWKey(SQUAD_SEASON, SQUAD_PLAYED_GWS + 1)
+SQUAD_HORIZON = [GWKey(SQUAD_SEASON, SQUAD_PLAYED_GWS + 1), GWKey(SQUAD_SEASON, 8)]
+# Slot → (position, minutes per played GW). Slots 1..11 are the usual XI,
+# 12..15 the bench: one rotating sub, cameos, and a third keeper who sits.
+_SQUAD_SLOTS: dict[int, tuple[str, tuple[int, ...]]] = {
+    1: ("GK", (90, 90, 90, 90, 90, 90)),
+    2: ("DEF", (90, 90, 90, 90, 90, 90)),
+    3: ("DEF", (90, 90, 90, 90, 90, 90)),
+    4: ("DEF", (90, 90, 0, 90, 90, 90)),
+    5: ("DEF", (90, 75, 90, 90, 60, 90)),
+    6: ("MID", (90, 90, 90, 90, 90, 90)),
+    7: ("MID", (90, 90, 90, 90, 90, 90)),
+    8: ("MID", (70, 90, 65, 90, 90, 80)),
+    9: ("MID", (90, 0, 90, 90, 0, 90)),
+    10: ("FWD", (90, 90, 90, 85, 90, 90)),
+    11: ("FWD", (60, 90, 90, 90, 90, 60)),
+    12: ("DEF", (0, 15, 90, 0, 30, 0)),
+    13: ("MID", (20, 90, 25, 0, 90, 10)),
+    14: ("FWD", (30, 0, 0, 5, 0, 30)),
+    15: ("GK", (0, 0, 0, 0, 0, 0)),
+}
+_SQUAD_START = datetime(2024, 7, 20, tzinfo=UTC)
+_SQUAD_KICKOFF_GW1 = datetime(2024, 8, 17, 14, tzinfo=UTC)
+
+
+def squad_player_key(team_key: int, slot: int) -> int:
+    """``player_key`` of ``slot`` (1..15) at ``team_key`` in ``build_squad_league``."""
+    return team_key * 100 + slot
+
+
+def _squad_kickoff(gw: int) -> datetime:
+    return _SQUAD_KICKOFF_GW1 + timedelta(days=7 * (gw - 1))
+
+
+def _squad_schedule() -> list[tuple[int, int, int, int]]:
+    """``(fixture_id, gw, home, away)`` for GW1..9: a round robin three times."""
+    rounds = _round_robin(list(SQUAD_TEAMS))
+    rounds = rounds + [[(a, h) for h, a in r] for r in rounds] + rounds
+    schedule: list[tuple[int, int, int, int]] = []
+    for gw, pairs in enumerate(rounds, start=1):
+        for index, (home, away) in enumerate(pairs):
+            schedule.append((gw * 10 + index, gw, home, away))
+    return schedule
+
+
+def build_squad_league(root: DataStore, *, seed: int = 11) -> DataStore:
+    """Four clubs with full 15-man squads, six played GWs and two to predict.
+
+    Unlike ``build_league`` every club can field a real XI (so the hard
+    eleven-starter step does not force bench players on), minutes vary by
+    slot (``_SQUAD_SLOTS``: rotation, cameos, an unused keeper), and the
+    optional inputs the production stack reads are present: FPL-native xG /
+    xA, penalty orders, a flagged player and deadline-legal prematch odds
+    for the predicted GWs. Results, goals and assists are seeded draws.
+
+    Args:
+        root: Destination store.
+        seed: Seed for the goal / assist / xG draws.
+
+    Returns:
+        ``root``, for chaining. Predict at ``SQUAD_AS_OF`` over
+        ``SQUAD_HORIZON``.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    season = SQUAD_SEASON
+    schedule = _squad_schedule()
+    last_gw = max(gw for _, gw, _, _ in schedule)
+    root.write(
+        "teams",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(SQUAD_TEAMS),
+                    "team_key": list(SQUAD_TEAMS),
+                    "team_id": list(range(1, len(SQUAD_TEAMS) + 1)),
+                    "name": [f"Club {key}" for key in SQUAD_TEAMS],
+                    "short_name": [f"C{key:02d}" for key in SQUAD_TEAMS],
+                    "available_at": [_SQUAD_START] * len(SQUAD_TEAMS),
+                    "source": ["fpl_api"] * len(SQUAD_TEAMS),
+                }
+            )
+        ),
+    )
+    roster = [
+        (squad_player_key(team, slot), team, position, minutes)
+        for team in SQUAD_TEAMS
+        for slot, (position, minutes) in _SQUAD_SLOTS.items()
+    ]
+    root.write(
+        "players",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(roster),
+                    "player_key": [key for key, _, _, _ in roster],
+                    "element_id": list(range(1, len(roster) + 1)),
+                    "team_key": [team for _, team, _, _ in roster],
+                    "position": [position for _, _, position, _ in roster],
+                    "web_name": [f"P{key}" for key, _, _, _ in roster],
+                    "available_at": [_SQUAD_START] * len(roster),
+                    "source": ["fpl_api"] * len(roster),
+                }
+            )
+        ),
+    )
+    gws = list(range(1, last_gw + 1))
+    root.write(
+        "gameweeks",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(gws),
+                    "gw": gws,
+                    "deadline_time": [
+                        _squad_kickoff(gw) - timedelta(hours=21) for gw in gws
+                    ],
+                    "finished": [gw <= SQUAD_PLAYED_GWS for gw in gws],
+                    "data_checked": [gw <= SQUAD_PLAYED_GWS for gw in gws],
+                    "available_at": [_SQUAD_START] * len(gws),
+                    "source": ["fpl_api"] * len(gws),
+                }
+            )
+        ),
+    )
+    fixtures: list[dict[str, object]] = []
+    stats: list[dict[str, object]] = []
+    own_goal_key = squad_player_key(SQUAD_TEAMS[1], 2)
+    for fixture_id, gw, home, away in schedule:
+        kickoff = _squad_kickoff(gw)
+        base = {
+            "season": season,
+            "fixture_id": fixture_id,
+            "gw": gw,
+            "team_h_key": home,
+            "team_a_key": away,
+            "kickoff_time": kickoff,
+            "source": "fpl_api",
+        }
+        fixtures.append(
+            {
+                **base,
+                "team_h_score": None,
+                "team_a_score": None,
+                "finished": False,
+                "available_at": _SQUAD_START,
+            }
+        )
+        if gw > SQUAD_PLAYED_GWS:
+            continue
+        score = {home: int(rng.poisson(1.5)), away: int(rng.poisson(1.1))}
+        result_at = kickoff + timedelta(hours=3)
+        fixtures.append(
+            {
+                **base,
+                "team_h_score": score[home],
+                "team_a_score": score[away],
+                "finished": True,
+                "available_at": result_at,
+            }
+        )
+        for key, team, position, minutes_by_gw in roster:
+            if team not in (home, away):
+                continue
+            minutes = minutes_by_gw[gw - 1]
+            attacking = position in ("MID", "FWD") and minutes > 0
+            conceded = score[away if team == home else home]
+            stats.append(
+                {
+                    "season": season,
+                    "gw": gw,
+                    "player_key": key,
+                    "fixture_id": fixture_id,
+                    "minutes": minutes,
+                    "total_points": 2 if minutes >= 60 else int(minutes > 0),
+                    "goals_scored": int(rng.poisson(0.25)) if attacking else 0,
+                    "assists": int(rng.poisson(0.2)) if attacking else 0,
+                    "clean_sheets": int(minutes >= 60 and conceded == 0),
+                    "goals_conceded": conceded if minutes > 0 else 0,
+                    "saves": int(rng.poisson(3.0)) if position == "GK" else 0,
+                    "bonus": int(rng.integers(0, 2)) if minutes >= 60 else 0,
+                    "yellow_cards": int(rng.random() < 0.1) if minutes > 0 else 0,
+                    # One own goal, so the calibrated own-goal weight is > 0.
+                    "own_goals": int(key == own_goal_key and gw == 3),
+                    "starts": int(minutes >= 60),
+                    "bps": int(minutes / 4),
+                    "expected_goals": round(float(rng.gamma(1.0, 0.2)), 2)
+                    if attacking
+                    else 0.0,
+                    "expected_assists": round(float(rng.gamma(1.0, 0.15)), 2)
+                    if attacking
+                    else 0.0,
+                    "available_at": result_at,
+                    "source": "fpl_api",
+                }
+            )
+    root.write(
+        "fixtures",
+        _utc(
+            pl.DataFrame(
+                fixtures,
+                schema_overrides={
+                    "team_h_score": pl.Int64,
+                    "team_a_score": pl.Int64,
+                },
+            )
+        ),
+    )
+    root.write("player_fixture_stats", _utc(pl.DataFrame(stats)))
+    takers = {squad_player_key(team, 10) for team in SQUAD_TEAMS}
+    flagged = squad_player_key(SQUAD_TEAMS[0], 4)
+    keys = [key for key, _, _, _ in roster]
+    root.write(
+        "player_status",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * (len(keys) + 1),
+                    "player_key": [*keys, flagged],
+                    "status": ["a"] * len(keys) + ["d"],
+                    "news": [""] * len(keys) + ["Knock - 50% chance of playing"],
+                    "price": [50 + key % 100 for key in keys] + [53],
+                    "ep_next": [3.0] * (len(keys) + 1),
+                    "chance_of_playing": [100.0] * len(keys) + [50.0],
+                    "penalties_order": [1 if key in takers else None for key in keys]
+                    + [None],
+                    "available_at": [_SQUAD_START] * len(keys)
+                    + [_squad_kickoff(SQUAD_PLAYED_GWS) + timedelta(days=2)],
+                    "source": ["fpl_api"] * (len(keys) + 1),
+                }
+            ),
+        ),
+    )
+    upcoming = [row for row in schedule if row[1] > SQUAD_PLAYED_GWS]
+    root.write(
+        "match_odds",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(upcoming),
+                    "fixture_id": [fid for fid, _, _, _ in upcoming],
+                    "team_h_key": [home for _, _, home, _ in upcoming],
+                    "team_a_key": [away for _, _, _, away in upcoming],
+                    "kickoff_time": [_squad_kickoff(gw) for _, gw, _, _ in upcoming],
+                    "home_odds": [2.0 + 0.3 * i for i in range(len(upcoming))],
+                    "draw_odds": [3.4] * len(upcoming),
+                    "away_odds": [3.8 - 0.3 * i for i in range(len(upcoming))],
+                    "over_25_odds": [1.9] * len(upcoming),
+                    "under_25_odds": [1.95] * len(upcoming),
+                    "odds_kind": ["prematch_scheduled"] * len(upcoming),
+                    "available_at": [_SQUAD_START] * len(upcoming),
+                    "source": ["football_data"] * len(upcoming),
+                }
+            )
+        ),
+    )
+    return root
+
+
+def add_zero_minutes_player(
+    root: DataStore, *, player_key: int, team_key: int, position: str = "MID"
+) -> DataStore:
+    """Add a squad member who never plays to a ``build_squad_league`` store.
+
+    He has a zero-minute ``player_fixture_stats`` row for every finished
+    fixture of ``team_key`` (FPL lists unused squad members that way) and is
+    flagged unavailable (``status="u"``, 0% chance) from the start, so a
+    minutes model must give him a point mass at zero minutes.
+
+    Args:
+        root: A store built by ``build_squad_league``.
+        player_key: New ``player_key``; must not collide with the squad.
+        team_key: His club.
+        position: His FPL position.
+
+    Returns:
+        ``root``, for chaining.
+    """
+    season = SQUAD_SEASON
+    root.write(
+        "players",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season],
+                    "player_key": [player_key],
+                    "element_id": [player_key],
+                    "team_key": [team_key],
+                    "position": [position],
+                    "web_name": ["Unused"],
+                    "available_at": [_SQUAD_START],
+                    "source": ["fpl_api"],
+                }
+            )
+        ),
+    )
+    root.write(
+        "player_status",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season],
+                    "player_key": [player_key],
+                    "status": ["u"],
+                    "news": ["Has left the club"],
+                    "price": [45],
+                    "ep_next": [0.0],
+                    "chance_of_playing": [0.0],
+                    "available_at": [_SQUAD_START],
+                    "source": ["fpl_api"],
+                }
+            )
+        ),
+    )
+    played = [
+        (fixture_id, gw)
+        for fixture_id, gw, home, away in _squad_schedule()
+        if gw <= SQUAD_PLAYED_GWS and team_key in (home, away)
+    ]
+    root.write(
+        "player_fixture_stats",
+        _utc(
+            pl.DataFrame(
+                {
+                    "season": [season] * len(played),
+                    "gw": [gw for _, gw in played],
+                    "player_key": [player_key] * len(played),
+                    "fixture_id": [fixture_id for fixture_id, _ in played],
+                    "minutes": [0] * len(played),
+                    "total_points": [0] * len(played),
+                    "starts": [0] * len(played),
+                    "expected_goals": [0.0] * len(played),
+                    "expected_assists": [0.0] * len(played),
+                    "available_at": [
+                        _squad_kickoff(gw) + timedelta(hours=3) for _, gw in played
+                    ],
+                    "source": ["fpl_api"] * len(played),
+                }
+            )
+        ),
+    )
+    return root
+
+
+def write_staged_unvalidated(
+    root: DataStore, tables: Mapping[str, pl.DataFrame]
+) -> DataStore:
+    """Write staged tables as parquet without ``DataStore.write``.
+
+    ``DataStore.write`` drops exact key duplicates and collapses restaged
+    copies, so metamorphic tests use this to put duplicated or reordered rows
+    in front of readers the way a corrupt or pre-D2 build would.
+
+    Args:
+        root: Destination store.
+        tables: Staged table name → rows, written as given.
+
+    Returns:
+        ``root``, for chaining.
+    """
+    for name, frame in tables.items():
+        path = root.path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        frame.write_parquet(path)
+    return root
+
+
+def with_duplicated_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    """Every row twice: an exact copy and a restaged copy one second later.
+
+    The restaged copy has the same values and a later ``available_at`` (the
+    #609 shape), so it stays visible wherever the original is, except at a
+    cutoff inside that second.
+    """
+    later = frame.with_columns(pl.col("available_at") + timedelta(seconds=1))
+    return pl.concat([frame, frame, later])
+
+
+def with_shuffled_rows(frame: pl.DataFrame, seed: int) -> pl.DataFrame:
+    """Rows in a seeded random order (``numpy.random.default_rng(seed)``)."""
+    import numpy as np
+
+    return frame[np.random.default_rng(seed).permutation(frame.height)]
+
+
 def _round_robin(teams: list[int]) -> list[list[tuple[int, int]]]:
     """Single round robin by the circle method (even number of teams)."""
     ring = list(teams)
