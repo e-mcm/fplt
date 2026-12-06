@@ -138,7 +138,7 @@ def prepare_pmf_draws(
         "points",
     )
     draws = (
-        slim.join(lookup, on="player_key", how="left")
+        slim.join(lookup, on="player_key", how="left", validate="m:1")
         .with_columns(
             pl.col("sim").alias("draw_id"),
             (pl.col("target_gw") - as_of.gw).cast(pl.Int64).alias("horizon"),

@@ -340,6 +340,7 @@ class Store:
                 left_on=["target_season", "target_gw", "player_key", "fixture_id"],
                 right_on=["season", "gw", "player_key", "fixture_id"],
                 how="left",
+                validate="m:1",
             )
             .with_columns(
                 pl.col("pts").alias("actual_pts"),

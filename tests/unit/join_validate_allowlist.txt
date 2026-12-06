@@ -153,5 +153,3 @@ optimise/regret_board.py::_market_frame 1
 optimise/scenarios.py::default_bench_slots 1
 optimise/squad.py::select_squad 1
 optimise/weekly_report.py::rollup_season_to_date 1
-store/api.py::Store.ledger 1
-store/points_pmf.py::prepare_pmf_draws 1
