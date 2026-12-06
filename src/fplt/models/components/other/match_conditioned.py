@@ -300,8 +300,8 @@ def _match_history(view: PITView, *, use_defensive: bool) -> pl.DataFrame:
     if fixtures.is_empty():
         return empty
     history = (
-        stats.join(roster, on=["season", "player_key"], how="inner")
-        .join(fixtures, on=["season", "fixture_id"], how="inner")
+        stats.join(roster, on=["season", "player_key"], how="inner", validate="m:1")
+        .join(fixtures, on=["season", "fixture_id"], how="inner", validate="m:1")
         .filter(pl.col("finished") & pl.col("team_h_score").is_not_null())
         .sort(["player_key", "season", "gw", "fixture_id"])
     )
