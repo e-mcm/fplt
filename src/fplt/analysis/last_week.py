@@ -227,6 +227,7 @@ def lines_season_to_date(
                 std.select("model_id", "season", "plan_ev_sum"),
                 on=["model_id", "season"],
                 how="left",
+                validate="1:1",
             )
     return require_dataframe(LastWeekLinesStdSchema.validate(rolled))
 
@@ -614,7 +615,9 @@ def benchmarks_table(
             set(primary.columns)
         ):
             keys = primary.select("player_key", "fixture_id").unique()
-            part = part.join(keys, on=["player_key", "fixture_id"], how="inner")
+            part = part.join(
+                keys, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+            )
         rows.append(_arm_on_fixtures(part, actuals, arm=source))
     return require_dataframe(LastWeekBenchmarksSchema.validate(pl.DataFrame(rows)))
 
@@ -834,7 +837,7 @@ def _arm_on_fixtures(
             "note": note,
         }
     joined = preds.select("player_key", "fixture_id", "xpts").join(
-        actuals, on=["player_key", "fixture_id"], how="inner"
+        actuals, on=["player_key", "fixture_id"], how="inner", validate="m:1"
     )
     if joined.is_empty():
         return {

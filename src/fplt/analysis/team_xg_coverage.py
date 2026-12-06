@@ -38,7 +38,7 @@ def team_xg_coverage(view: PITView) -> pl.DataFrame:
             mean_xg=pl.col("xg_for").filter(pl.col("complete")).mean(),
             mean_goals=pl.col("goals_for").filter(pl.col("complete")).mean(),
         )
-        .join(understat, on="season", how="left")
+        .join(understat, on="season", how="left", validate="1:1")
         .with_columns(pl.col("understat_rows").fill_null(0))
         .with_columns(
             share_complete=pl.col("n_complete") / pl.col("n_fixtures"),

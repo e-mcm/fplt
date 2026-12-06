@@ -7,18 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-analysis/ep_next_divergence.py::ep_next_at 1
-analysis/ep_next_divergence.py::ep_next_divergence 2
-analysis/ep_next_divergence.py::load_official_inputs 1
-analysis/experiments.py::stage1_detail_frame 1
-analysis/last_week.py::_arm_on_fixtures 1
-analysis/last_week.py::benchmarks_table 1
-analysis/last_week.py::lines_season_to_date 1
-analysis/line_comparison.py::_merge_actuals 1
-analysis/team_xg_coverage.py::team_xg_coverage 1
-analysis/this_week.py::_player_labels 2
-analysis/this_week.py::plan_panel 1
-analysis/this_week.py::players_table 3
 automation/biggest_misses.py::compute_biggest_misses 7
 automation/freeze.py::freeze_windows 1
 automation/model_health.py::paired_gaps 1
