@@ -294,3 +294,22 @@ def _utc(frame: pl.DataFrame) -> pl.DataFrame:
         if isinstance(dtype, pl.Datetime)
     ]
     return frame.with_columns(columns) if columns else frame
+
+
+def test_schedule_multipliers_fill_missing_kickoffs_from_pit(tmp_path: Path) -> None:
+    """Fixtures without ``kickoff_time`` get it from PIT fixtures, one row each."""
+    store = _season(DataStore(tmp_path), stretch_last_home_rest=True)
+    view = PITData(store).view(GWKey(_SEASON, 4))
+    with_ko = (
+        store.read("fixtures")
+        .filter(pl.col("fixture_id") == 4)
+        .select("season", "fixture_id", "team_h_key", "team_a_key", "kickoff_time")
+    )
+    without_ko = with_ko.drop("kickoff_time")
+    coefs = {"rest_coef": 0.5, "congestion_coef": 0.1}
+    expected = schedule_rate_multipliers(view, with_ko, **coefs)
+    home, away = schedule_rate_multipliers(view, without_ko, **coefs)
+    assert home.shape == away.shape == (1,)
+    np.testing.assert_allclose(home, expected[0])
+    np.testing.assert_allclose(away, expected[1])
+    assert float(home[0]) != 1.0
