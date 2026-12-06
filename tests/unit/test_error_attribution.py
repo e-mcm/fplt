@@ -87,7 +87,7 @@ def _toy_sim_inputs(
     return players, scorelines, minutes, other
 
 
-def test_dense_pmf_ignores_oob_bins_and_zero_mass() -> None:
+def test_dense_pmf_folds_oob_bins_and_zero_mass() -> None:
     from fplt.backtest.points_scores import _dense_pmf
 
     oob = _dense_pmf(
@@ -95,6 +95,7 @@ def test_dense_pmf_ignores_oob_bins_and_zero_mass() -> None:
         np.array([0.5, 0.5], dtype=np.float64),
     )
     assert oob.sum() == pytest.approx(1.0)
+    assert oob[0] == pytest.approx(0.5)
     zero = _dense_pmf(
         np.array([0], dtype=np.int64),
         np.array([0.0], dtype=np.float64),

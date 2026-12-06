@@ -25,6 +25,8 @@ from typing import Any
 import numpy as np
 import polars as pl
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from fplt.analysis.last_week import reliability_diagram
 from fplt.backtest.forecast_scores import (
@@ -121,6 +123,49 @@ def test_dense_pmf_merges_duplicates_and_renormalises() -> None:
         np.array([1.0, 1.0, 1.0, 1.0]),
     )
     assert got.tolist() == pytest.approx(_PMF.tolist())
+
+
+def test_dense_pmf_folds_tail_mass_into_edge_bins() -> None:
+    """Mass past the grid folds into the ``30+`` / ``-5 or less`` edge bins.
+
+    Bins [10, 40], weights .5 each -> P(10) = .5, P(30+) = .5, mean 20.
+    Dropping the 40 and renormalising gave P(10) = 1 and mean 10.
+    Bins [-8, 0], weights .25 / .75 -> P(-5 or less) = .25, P(0) = .75.
+    """
+    hi = dense_pmf(np.array([10, 40], dtype=np.int64), np.array([0.5, 0.5]))
+    assert hi[10 - POINTS_PMF_MIN] == pytest.approx(0.5)
+    assert hi[-1] == pytest.approx(0.5)
+    assert pmf_event_probs(hi)["mu_hat"] == pytest.approx(20.0)
+    lo = dense_pmf(np.array([-8, 0], dtype=np.int64), np.array([0.25, 0.75]))
+    assert lo[0] == pytest.approx(0.25)
+    assert lo[0 - POINTS_PMF_MIN] == pytest.approx(0.75)
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.integers(POINTS_PMF_MIN - 20, POINTS_PMF_MAX + 30),
+            st.floats(0.0, 1.0, allow_nan=False),
+        ),
+        min_size=1,
+        max_size=20,
+    )
+)
+def test_dense_pmf_conserves_mass_property(pairs: list[tuple[int, float]]) -> None:
+    """No mass is lost: the dense PMF is the clipped input PMF, renormalised."""
+    bins = np.array([b for b, _ in pairs], dtype=np.int64)
+    probs = np.array([p for _, p in pairs], dtype=np.float64)
+    got = dense_pmf(bins, probs)
+    total = float(probs.sum())
+    if total == 0.0:
+        assert got.sum() == 0.0
+        return
+    assert got.sum() == pytest.approx(1.0)
+    assert got[-1] == pytest.approx(float(probs[bins >= POINTS_PMF_MAX].sum()) / total)
+    assert got[0] == pytest.approx(float(probs[bins <= POINTS_PMF_MIN].sum()) / total)
+    # Metamorphic: clipping bins first gives the same PMF.
+    clipped = np.clip(bins, POINTS_PMF_MIN, POINTS_PMF_MAX)
+    assert got.tolist() == pytest.approx(dense_pmf(clipped, probs).tolist())
 
 
 def _long_pmf(player_key: int, fixture_id: int, dense: np.ndarray) -> pl.DataFrame:

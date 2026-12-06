@@ -22,12 +22,28 @@ def _clip(y: int) -> int:
 
 
 def dense_pmf(bins: NDArray[np.integer], probs: FloatArray) -> FloatArray:
-    """Collapse a sparse ``(points_bin, probability)`` PMF onto −5…30 bins."""
+    """Collapse a sparse ``(points_bin, probability)`` PMF onto −5…30 bins.
+
+    The edge bins mean "−5 or less" and "30+", as in official ``points_pmf``
+    binning and in the scorers, which clip the realised ``y`` the same way.
+    So mass outside the grid is folded into the nearest edge bin rather than
+    dropped: dropping it and renormalising would move a player's 40-point
+    tail onto his low bins and shrink the mean and ``p_haul``. Folding is
+    exact for the clipped variable the scorers compare against, so it is not
+    a fallback; official PMFs are already clipped and are unchanged by it.
+    The result is renormalised to sum to 1 (all zeros when the input has no
+    mass).
+
+    Args:
+        bins: Integer points bins, possibly repeated or outside −5…30.
+        probs: Non-negative mass per bin, same length as ``bins``.
+
+    Returns:
+        A length-36 dense PMF on −5…30.
+    """
     dense = np.zeros(_WIDTH, dtype=np.float64)
     for bin_k, prob in zip(bins.tolist(), probs.tolist(), strict=True):
-        idx = int(bin_k) - POINTS_PMF_MIN
-        if 0 <= idx < _WIDTH:
-            dense[idx] += float(prob)
+        dense[_clip(int(bin_k)) - POINTS_PMF_MIN] += float(prob)
     total = float(dense.sum())
     if total > 0.0:
         dense /= total
