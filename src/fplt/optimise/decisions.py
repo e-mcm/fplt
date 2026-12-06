@@ -200,7 +200,7 @@ def candidates_as_of(view: PITView) -> pl.DataFrame:
         .select("player_key", "price")
         .collect()
     )
-    joined = players.join(status, on="player_key", how="inner")
+    joined = players.join(status, on="player_key", how="inner", validate="1:1")
     checked = CandidateSchema.validate(
         joined.select("player_key", "position", "team_key", "price")
     )
@@ -1148,7 +1148,12 @@ def _require_usable_points(
             )
         covered = (
             candidates.select("player_key")
-            .join(part.select("player_key").unique(), on="player_key", how="inner")
+            .join(
+                part.select("player_key").unique(),
+                on="player_key",
+                how="inner",
+                validate="1:1",
+            )
             .height
         )
         if covered / candidates.height < _MIN_COVERAGE:

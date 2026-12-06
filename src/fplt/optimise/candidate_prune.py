@@ -551,7 +551,9 @@ def _rank_players(
                     "_step_weight": [float(w) for w in step_weights],
                 }
             )
-            scored = points.join(weight_frame, on="step", how="left").with_columns(
+            scored = points.join(
+                weight_frame, on="step", how="left", validate="m:1"
+            ).with_columns(
                 (pl.col("xpts") * pl.col("_step_weight").fill_null(0.0)).alias(
                     "_decayed_xpts"
                 )
@@ -571,9 +573,9 @@ def _rank_players(
     if "p_60" in points.columns:
         aggs.append(pl.col("p_60").mean().alias("p_60"))
     totals = scored.group_by("player_key").agg(aggs)
-    ranked = pool.join(totals, on="player_key", how="left").with_columns(
-        pl.col("sum_xpts").fill_null(0.0)
-    )
+    ranked = pool.join(
+        totals, on="player_key", how="left", validate="1:1"
+    ).with_columns(pl.col("sum_xpts").fill_null(0.0))
     if "p_60" not in ranked.columns:
         ranked = ranked.with_columns(pl.lit(None).cast(pl.Float64).alias("p_60"))
     return _attach_par_value(ranked, min_p_60=min_p_60)
@@ -609,7 +611,7 @@ def _attach_par_value(
     if not replacements:
         return ranked.with_columns(pl.lit(None).cast(pl.Float64).alias("par_value"))
     rep = pl.DataFrame(replacements)
-    joined = ranked.join(rep, on="position", how="left")
+    joined = ranked.join(rep, on="position", how="left", validate="m:1")
     return joined.with_columns(
         pl.when(pl.col("price") > pl.col("price_r"))
         .then(
@@ -680,6 +682,7 @@ def _points_with_position(
         pool.select("player_key", "position"),
         on="player_key",
         how="inner",
+        validate="m:1",
     )
 
 

@@ -87,8 +87,8 @@ def build_run_component_tables(
         .collect()
     )
     annotated = (
-        asked.join(players, on=["season", "player_key"], how="inner")
-        .join(fixtures, on=["season", "fixture_id"], how="inner")
+        asked.join(players, on=["season", "player_key"], how="inner", validate="m:1")
+        .join(fixtures, on=["season", "fixture_id"], how="inner", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key")).alias("is_home"),
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -104,6 +104,7 @@ def build_run_component_tables(
             asked.select("season", "fixture_id").unique(),
             on=["season", "fixture_id"],
             how="inner",
+            validate="1:1",
         )
         .select("season", "fixture_id", "gw", "team_h_key", "team_a_key")
         .unique(subset=["fixture_id"])
@@ -129,7 +130,9 @@ def build_run_component_tables(
         **full,
         minutes=_ok(
             ComponentMinutesSchema,
-            annotated.join(mins, on=["player_key", "fixture_id"], how="inner")
+            annotated.join(
+                mins, on=["player_key", "fixture_id"], how="inner", validate="1:1"
+            )
             .with_columns(*keys)
             .select(list(COMPONENT_MINUTES_COLUMNS)),
         ),
@@ -143,8 +146,10 @@ def build_run_component_tables(
         ),
         involvement=_ok(
             ComponentInvolvementSchema,
-            annotated.join(weights, on=["player_key", "fixture_id"], how="inner")
-            .join(eg, on="fixture_id", how="left")
+            annotated.join(
+                weights, on=["player_key", "fixture_id"], how="inner", validate="1:1"
+            )
+            .join(eg, on="fixture_id", how="left", validate="m:1")
             .with_columns(
                 pl.when(pl.col("is_home"))
                 .then(pl.col("home_eg"))
@@ -191,6 +196,7 @@ def _full_outputs(
                 "fixture_id", pl.col("gw").cast(pl.Int64).alias("target_gw")
             ),
             on="fixture_id",
+            validate="m:1",
         )
         row, col = np.nonzero(minutes_dist.pmf > 0)
         minutes_pmf = (
@@ -204,6 +210,7 @@ def _full_outputs(
                     "player_key", "fixture_id", "team_key", "target_season", "target_gw"
                 ),
                 on=["player_key", "fixture_id"],
+                validate="m:1",
             )
         )
         other = None
@@ -219,6 +226,7 @@ def _full_outputs(
                         "target_gw",
                     ),
                     on=["player_key", "fixture_id"],
+                    validate="m:1",
                 )
                 .with_columns(
                     (
@@ -315,9 +323,9 @@ def depth_rows_from_component_tables(
         PlayerDepthSchema,
         mins.filter(pl.col("player_key").is_in(keys))
         .select("player_key", "fixture_id", "team_key", "target_gw")
-        .join(xmins, on=["player_key", "fixture_id"], how="left")
-        .join(shares, on=["player_key", "fixture_id"], how="left")
-        .join(score, on=["fixture_id", "team_key"], how="left")
+        .join(xmins, on=["player_key", "fixture_id"], how="left", validate="1:1")
+        .join(shares, on=["player_key", "fixture_id"], how="left", validate="1:1")
+        .join(score, on=["fixture_id", "team_key"], how="left", validate="m:1")
         .select(list(PLAYER_DEPTH_COLUMNS)),
     )
 
@@ -352,7 +360,9 @@ def _stored_xmins(
     grid = wide.select(str(b) for b in bins).fill_null(0.0).to_numpy()
     dist = MinutesDist(wide.select("player_key", "fixture_id"), MINUTE_BINS, grid)
     projected = projected_xmins(dist, final).rename({"xmins": "_projected"})
-    return stored.join(projected, on=["player_key", "fixture_id"], how="left").select(
+    return stored.join(
+        projected, on=["player_key", "fixture_id"], how="left", validate="1:1"
+    ).select(
         "player_key",
         "fixture_id",
         pl.coalesce("_projected", "xmins").alias("xmins"),
@@ -412,7 +422,7 @@ def _scoreline(
         return _ok(
             ComponentScorelineSchema, pl.DataFrame(schema=COMPONENT_SCORELINE_COLUMNS)
         )
-    base = fixture_rows.join(eg, on="fixture_id").join(
+    base = fixture_rows.join(eg, on="fixture_id", validate="1:1").join(
         pl.DataFrame(
             {
                 "fixture_id": np.asarray(score_dist.fixture_ids, dtype=np.int64),
@@ -421,6 +431,7 @@ def _scoreline(
             }
         ),
         on="fixture_id",
+        validate="1:1",
     )
     sides: list[pl.DataFrame] = []
     for is_home, team, opp, teg, oeg, pcs in (

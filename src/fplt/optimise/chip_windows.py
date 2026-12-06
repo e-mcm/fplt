@@ -174,7 +174,7 @@ def gameweek_landmarks(counts: pl.DataFrame) -> pl.DataFrame:
     gws = counts.select("gw").unique()
     grid = gws.join(teams, how="cross")
     filled = (
-        grid.join(counts, on=["gw", "team_key"], how="left")
+        grid.join(counts, on=["gw", "team_key"], how="left", validate="1:1")
         .with_columns(pl.col("n_fixtures").fill_null(0))
         .group_by("gw")
         .agg(

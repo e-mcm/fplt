@@ -98,6 +98,7 @@ def rollup_season_to_date(weekly: pl.DataFrame, *, through_gw: int) -> pl.DataFr
         ),
         on=["model_id", "season"],
         how="left",
+        validate="1:1",
     ).with_columns(pl.lit(int(through_gw)).cast(pl.Int64).alias("through_gw"))
     ordered = joined.select(
         "model_id",

@@ -620,7 +620,9 @@ def summarise_attainable(
             }
         )
     )
-    joined = summary.join(regret_tot, on=["model_id", "season"], how="left")
+    joined = summary.join(
+        regret_tot, on=["model_id", "season"], how="left", validate="1:1"
+    )
     out_rows: list[dict[str, object]] = []
     for row in joined.iter_rows(named=True):
         season = str(row["season"])
@@ -796,6 +798,7 @@ def _optimal_lineup_score(owned: pl.DataFrame) -> int:
         on="player_key",
         how="left",
         suffix="_opt",
+        validate="m:1",
     ).with_columns(
         pl.col("in_xi_opt").fill_null(False).alias("in_xi"),
         pl.col("captain_opt").fill_null(False).alias("captain"),
@@ -958,6 +961,7 @@ def _attach_market_fields(part: pl.DataFrame, market: pl.DataFrame) -> pl.DataFr
         market.select(cols).unique(subset=["player_key"]),
         on="player_key",
         how="left",
+        validate="m:1",
     )
 
 

@@ -149,7 +149,7 @@ def apply_objective_levers(
     meta = players.select("player_key", "position", "price").unique(
         subset=["player_key"]
     )
-    joined = scored.join(meta, on="player_key", how="inner")
+    joined = scored.join(meta, on="player_key", how="inner", validate="m:1")
     if joined.is_empty():
         return base
 
@@ -164,7 +164,9 @@ def apply_objective_levers(
     priors = working.group_by("position", "price_band", "step").agg(
         pl.col("xpts").mean().alias("prior")
     )
-    with_prior = working.join(priors, on=["position", "price_band", "step"], how="left")
+    with_prior = working.join(
+        priors, on=["position", "price_band", "step"], how="left", validate="m:1"
+    )
 
     rows: list[dict[str, object]] = []
     for row in with_prior.iter_rows(named=True):

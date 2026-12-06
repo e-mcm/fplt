@@ -267,6 +267,7 @@ def plan_squad(
                 points.select("player_key", "step", "p_60"),
                 on=["player_key", "step"],
                 how="left",
+                validate="1:1",
             )
         pool = prune_candidates(
             pool,
@@ -476,7 +477,7 @@ def plan_table(
             "chip": chips,
         }
     )
-    frame = plan.picks.join(targets, on="step").with_columns(
+    frame = plan.picks.join(targets, on="step", validate="m:1").with_columns(
         pl.lit(model_id).alias("model_id"),
         pl.lit(season).alias("as_of_season"),
         pl.lit(as_of_gw).alias("as_of_gw"),

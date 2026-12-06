@@ -411,7 +411,7 @@ def _market_frame(
             pl.lit(None).cast(pl.Int64).alias("actual_pts"),
             pl.lit(None).cast(pl.Int64).alias("actual_minutes"),
         )
-    return candidates.join(actuals, on=["gw", "player_key"], how="left")
+    return candidates.join(actuals, on=["gw", "player_key"], how="left", validate="m:1")
 
 
 def _fmt_chip(value: int | float | None) -> str:

@@ -625,9 +625,9 @@ def _pick_owned(
 ) -> list[OwnedPlayer]:
     """Pick a legal-ish fifteen biased toward higher Σ xPts."""
     totals = points.group_by("player_key").agg(pl.col("xpts").sum().alias("sum_xpts"))
-    ranked = players.join(totals, on="player_key", how="left").with_columns(
-        pl.col("sum_xpts").fill_null(0.0)
-    )
+    ranked = players.join(
+        totals, on="player_key", how="left", validate="m:1"
+    ).with_columns(pl.col("sum_xpts").fill_null(0.0))
     owned: list[OwnedPlayer] = []
     club_counts: dict[int, int] = {}
     for position, need in MIN_POS_POOL.items():

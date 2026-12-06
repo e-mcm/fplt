@@ -110,30 +110,5 @@ models/external/openfpl_samples.py::_player_fpl_history 2
 models/external/openfpl_samples.py::_request_context 2
 models/external/openfpl_samples.py::_team_understat_history 1
 models/universe.py::player_fixtures 3
-optimise/attainable.py::_attach_market_fields 1
-optimise/attainable.py::_optimal_lineup_score 1
-optimise/attainable.py::summarise_attainable 1
-optimise/candidate_prune.py::_attach_par_value 1
-optimise/candidate_prune.py::_points_with_position 1
-optimise/candidate_prune.py::_rank_players 2
-optimise/chip_windows.py::gameweek_landmarks 1
-optimise/component_tables.py::_full_outputs 3
-optimise/component_tables.py::_scoreline 2
-optimise/component_tables.py::_stored_xmins 1
-optimise/component_tables.py::build_run_component_tables 6
-optimise/component_tables.py::depth_rows_from_component_tables 3
-optimise/decisions.py::_require_usable_points 1
-optimise/decisions.py::candidates_as_of 1
-optimise/decisions.py::write_chip_windows 1
-optimise/explain.py::_player_depth_rows 9
-optimise/explain.py::effective_shares 1
-optimise/explain.py::projected_xmins 1
-optimise/lineup.py::reoptimize_plan_lineups 1
-optimise/objective_levers.py::apply_objective_levers 2
-optimise/plan.py::plan_squad 1
-optimise/plan.py::plan_table 1
-optimise/pruning_loss.py::_pick_owned 1
-optimise/regret_board.py::_market_frame 1
-optimise/scenarios.py::default_bench_slots 1
-optimise/squad.py::select_squad 1
-optimise/weekly_report.py::rollup_season_to_date 1
+optimise/decisions.py::write_chip_windows 1  # how='anti': polars accepts only validate='m:m'
+optimise/explain.py::_player_depth_rows 1  # how='semi': polars accepts only validate='m:m'

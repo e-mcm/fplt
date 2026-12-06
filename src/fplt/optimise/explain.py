@@ -899,7 +899,11 @@ def projected_xmins(dist: MinutesDist, final: pl.DataFrame | None) -> pl.DataFra
         return xmins_from_minutes_pmf(dist)
     own_played, own_long = played_and_long(dist)
     targets = dist.keys.select("player_key", "fixture_id").join(
-        final, on=["player_key", "fixture_id"], how="left", maintain_order="left"
+        final,
+        on=["player_key", "fixture_id"],
+        how="left",
+        maintain_order="left",
+        validate="m:1",
     )
     played = targets["p_played"].fill_null(np.nan).to_numpy()
     long = targets["p_60"].fill_null(np.nan).to_numpy()
@@ -933,6 +937,7 @@ def effective_shares(xmins: pl.DataFrame, weights: pl.DataFrame) -> pl.DataFrame
         xmins.select("player_key", "fixture_id", "xmins"),
         on=["player_key", "fixture_id"],
         how="inner",
+        validate="1:1",
     ).with_columns(
         (pl.col("goal_weight") * pl.col("xmins")).alias("_g"),
         (pl.col("assist_weight") * pl.col("xmins")).alias("_a"),
@@ -1386,8 +1391,8 @@ def _player_depth_rows(
         .collect()
     )
     base = (
-        asked.join(players, on=["season", "player_key"], how="inner")
-        .join(fixtures, on=["season", "fixture_id"], how="inner")
+        asked.join(players, on=["season", "player_key"], how="inner", validate="m:1")
+        .join(fixtures, on=["season", "fixture_id"], how="inner", validate="m:1")
         .with_columns(
             (pl.col("team_key") == pl.col("team_h_key")).alias("is_home"),
             pl.when(pl.col("team_key") == pl.col("team_h_key"))
@@ -1412,6 +1417,7 @@ def _player_depth_rows(
             asked.select("season", "fixture_id").unique(),
             on=["season", "fixture_id"],
             how="inner",
+            validate="1:1",
         )
         .select("season", "fixture_id", "team_h_key", "team_a_key")
         .unique(subset=["fixture_id"])
@@ -1422,7 +1428,7 @@ def _player_depth_rows(
     # the whole team: shares came out 1.0 and xMins inflated.
     squad_rows = universe.join(
         fixture_rows.select("fixture_id"), on="fixture_id", how="semi"
-    ).join(players, on=["season", "player_key"], how="inner")
+    ).join(players, on=["season", "player_key"], how="inner", validate="m:1")
     squads = squad_rows.select("player_key", "fixture_id")
     try:
         score_dist = parts.score.predict(view, fixture_rows)
@@ -1440,6 +1446,7 @@ def _player_depth_rows(
                 squad_rows.select("player_key", "fixture_id", "team_key"),
                 on=["player_key", "fixture_id"],
                 how="inner",
+                validate="1:1",
             ),
         )
     except Exception as exc:  # noqa: BLE001 — depth is best-effort
@@ -1448,9 +1455,9 @@ def _player_depth_rows(
 
     enriched = (
         base.drop("team_eg", "opp_eg", "goal_share", "assist_share", "xmins")
-        .join(eg, on="fixture_id", how="left")
-        .join(shares, on=["player_key", "fixture_id"], how="left")
-        .join(xmins, on=["player_key", "fixture_id"], how="left")
+        .join(eg, on="fixture_id", how="left", validate="m:1")
+        .join(shares, on=["player_key", "fixture_id"], how="left", validate="1:1")
+        .join(xmins, on=["player_key", "fixture_id"], how="left", validate="1:1")
         .with_columns(
             pl.when(pl.col("is_home"))
             .then(pl.col("home_eg"))
