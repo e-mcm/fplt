@@ -7,15 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-backtest/decision_pool.py::decision_pool_keys 3
-backtest/decision_pool.py::filter_decision_pool 1
-backtest/decision_series.py::attach_outcomes 1
-backtest/decision_series.py::per_unit_decision_rows 1
-backtest/equivalence.py::_attach_actuals 1
-backtest/equivalence.py::compare_prediction_frames 2
-backtest/error_attribution.py::oracle_gains 1
-backtest/error_attribution.py::realised_involvement_weights 1
-backtest/error_attribution.py::replace_component_inputs 1
 backtest/eval_spec.py::_check_leak 2
 backtest/eval_spec.py::_coverage_forecast_combine_member_join 2
 backtest/eval_spec.py::_coverage_fpl_api_status_share 2

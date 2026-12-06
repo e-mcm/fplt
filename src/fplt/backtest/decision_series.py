@@ -108,6 +108,7 @@ def attach_outcomes(predictions: pl.DataFrame, outcomes: pl.DataFrame) -> pl.Dat
         ),
         on=["target_season", "target_gw", "player_key", "fixture_id"],
         how="left",
+        validate="m:1",
     )
     return joined.select(predictions.columns)
 
@@ -219,7 +220,9 @@ def per_unit_decision_rows(
     """
     if window not in ("primary", "holdout"):
         raise ValueError(f"window must be 'primary' or 'holdout', got {window!r}")
-    paired = treatment.join(control, on="gw", suffix="_control").sort("gw")
+    paired = treatment.join(control, on="gw", suffix="_control", validate="1:1").sort(
+        "gw"
+    )
     rows = paired.select(
         pl.lit(treatment_arm).alias("treatment_arm"),
         pl.lit(control_arm).alias("control_arm"),
