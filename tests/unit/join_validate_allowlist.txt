@@ -7,17 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-backtest/eval_spec.py::_check_leak 2
-backtest/eval_spec.py::_coverage_forecast_combine_member_join 2
-backtest/eval_spec.py::_coverage_fpl_api_status_share 2
-backtest/eval_spec.py::_coverage_injury_overlay_mapped 2
-backtest/eval_spec.py::_coverage_odds_join 1
-backtest/eval_spec.py::_coverage_penalties_order 2
-backtest/eval_spec.py::_coverage_predicted_lineups_pit 2
-backtest/eval_spec.py::_coverage_set_piece_order 2
-backtest/eval_spec.py::_join_odds_for_targets 6
-backtest/eval_spec.py::_member_prediction_keys 3
-backtest/eval_spec.py::_odds_join_rates 2
 backtest/exp_run.py::_paired_series_by_arm 1
 backtest/forecast_scores.py::_attach_meta 1
 backtest/forecast_scores.py::fit_climatology 1
