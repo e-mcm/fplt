@@ -213,6 +213,14 @@ review the candidate PR. Full checklist: [`#season-rollover`](#season-rollover).
 
 Idempotent: a rerun must not double-notify.
 
+### Post-GW input failed
+
+| | |
+|---|---|
+| **Means** | `ops-tick` failed with `PostGwFailedError` (F7: post_gw fails instead of degrading). Each `post_gw input failed: line=… season=… gw=… source=…` line names one input: `pointer` (a checked GW from the line's first T−90m pointer on has none, or it is unreadable), `plan` (the pointed plan run is unreadable or has no step-0 rows), `player_fixture_outcomes` (no outcomes for that GW), `DecisionSchema` (plan rows fail the schema) or `gameweeks`. The rest of the tick, checkpoints included, already ran. A failed candidate line is left out of that GW's run, which is still written for the other lines; a failed primary line writes no run, so every tick retries it. |
+| **Urgency** | **Warning.** Decisions are not affected; that GW's line comparison is incomplete until fixed. |
+| **Fix** | Pull the named pointer / run (`uv run fplt data pull --official`) and inspect it. Restore a missing plan run from the data bucket. Post_gw is fingerprinted on the GW's pointers, so a fixed pointer re-scores the GW on the next tick; a fix that leaves the pointers unchanged (a restored plan run) needs a `POST_GW_ANALYSIS_VERSION` bump to re-score already-written GWs. A pointer gap that cannot be restored (the T−90m slate failed for that line) fails every later GW for that line until the owner decides how to handle it. |
+
 ### Post-GW replay backfill (#40)
 
 | | |
