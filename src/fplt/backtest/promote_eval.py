@@ -1156,12 +1156,15 @@ def _actuals_for_equivalence(
     ).select(["season", "gw"])
     if checked.is_empty():
         return None
+    # gameweeks and stats hold one row per snapshot: one checked row per GW,
+    # and the newest stats snapshot of each appearance wins below.
     joined = stats.join(
-        checked,
+        checked.unique(),
         left_on=["season", "gw"],
         right_on=["season", "gw"],
         how="inner",
-    )
+        validate="m:1",
+    ).sort("available_at")
     if "position" in joined.columns:
         position_expr: pl.Expr = pl.col("position")
     else:
@@ -1173,7 +1176,10 @@ def _actuals_for_equivalence(
         "fixture_id",
         pl.col("total_points").alias("actual_pts"),
         position_expr,
-    ).unique(subset=["target_season", "target_gw", "player_key", "fixture_id"])
+    ).unique(
+        subset=["target_season", "target_gw", "player_key", "fixture_id"],
+        keep="last",
+    )
     return frame
 
 
