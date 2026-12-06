@@ -26,10 +26,13 @@ class EpNextPredictor:
         self._ep = _empty_ep()
 
     def fit(self, view: PITView) -> None:
-        """Read ``ep_next`` from the latest ``fpl_api`` status rows."""
+        """Read ``ep_next`` from the latest ``fpl_api`` status rows this season."""
         status = (
             view.latest("player_status", by=["season", "player_key"])
-            .filter(pl.col("source") == "fpl_api")
+            .filter(
+                (pl.col("source") == "fpl_api")
+                & (pl.col("season") == view.as_of.season)
+            )
             .select("player_key", pl.col("ep_next").fill_null(0.0).alias("xpts"))
             .collect()
         )
@@ -41,7 +44,7 @@ class EpNextPredictor:
         if self._ep.is_empty():
             rows = rows.head(0)
         else:
-            rows = rows.join(self._ep, on="player_key", how="inner")
+            rows = rows.join(self._ep, on="player_key", how="inner", validate="m:1")
         xpts = pl.col("xpts") if not self._ep.is_empty() else pl.lit(0.0)
         return prediction_frame(
             self.spec,
