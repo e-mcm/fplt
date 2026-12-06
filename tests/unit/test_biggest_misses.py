@@ -10,6 +10,7 @@ import pytest
 
 from fplt.automation.biggest_misses import (
     TOP_N,
+    _team_fixture_counts,
     compute_biggest_misses,
     empty_biggest_misses,
     t90_cutoff,
@@ -1307,3 +1308,75 @@ def test_minutes_undercall_reason(
         )
         == expected
     )
+
+
+def test_team_fixture_counts_count_each_fixture_once() -> None:
+    """Staged fixtures keep every capture: count each fixture once (grain)."""
+    captured = _fixtures(n=1, team_keys=[(1, 2)])
+    recaptured = captured.with_columns(
+        pl.lit(_TS + timedelta(hours=1)).alias("available_at")
+    )
+    counts = _team_fixture_counts(pl.concat([captured, recaptured]), _KEY)
+    assert sorted(counts.rows()) == [(1, 1), (2, 1)]
+
+
+def test_fixture_moved_out_of_the_gameweek_tags_blank() -> None:
+    """A fixture rearranged out of GW1 leaves its teams blank in GW1.
+
+    Its first capture still says GW1; only the latest row per fixture counts.
+    """
+    scheduled = _fixtures(n=1, team_keys=[(99, 3)])
+    moved = scheduled.with_columns(
+        pl.lit(2, dtype=pl.Int64).alias("gw"),
+        pl.lit(_TS + timedelta(days=1)).alias("available_at"),
+    )
+    misses = compute_biggest_misses(
+        model_id=_MODEL,
+        key=_KEY,
+        predictions=_predictions([{"player_key": 9, "fixture_id": 99, "xpts": 4.0}]),
+        outcomes=_outcomes(
+            [
+                {
+                    "player_key": 9,
+                    "fixture_id": 99,
+                    "team_key": 99,
+                    "pts": 0,
+                    "minutes": 0,
+                }
+            ]
+        ),
+        stats=_stats(
+            [
+                {
+                    "player_key": 9,
+                    "fixture_id": 99,
+                    "minutes": 0,
+                    "starts": 0,
+                    "red_cards": 0,
+                    "penalties_missed": 0,
+                }
+            ]
+        ),
+        fixtures=pl.concat([scheduled, moved]),
+        player_status=pl.DataFrame(
+            schema={
+                "season": pl.Utf8(),
+                "player_key": pl.Int64(),
+                "status": pl.Utf8(),
+                "chance_of_playing": pl.Float64(),
+                "chance_of_playing_this_round": pl.Float64(),
+                "available_at": pl.Datetime(time_zone="UTC"),
+            }
+        ),
+        predicted_lineups=pl.DataFrame(
+            schema={
+                "season": pl.Utf8(),
+                "player_key": pl.Int64(),
+                "fixture_id": pl.Int64(),
+                "role": pl.Utf8(),
+                "available_at": pl.Datetime(time_zone="UTC"),
+            }
+        ),
+        deadline=_DEADLINE,
+    )
+    assert misses["reason"].to_list() == ["blank"]
