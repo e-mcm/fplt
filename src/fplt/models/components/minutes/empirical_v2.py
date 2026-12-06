@@ -608,8 +608,13 @@ def _training_rows(
     )
     rolled = masked.with_columns(exprs)
     return_rows = _shifted_return_features(ordered)
+    # Key on season too: FPL fixture ids restart every season and a view holds
+    # several, so (player_key, fixture_id) alone cross-matched seasons.
     rolled = rolled.join(
-        return_rows, on=["player_key", "fixture_id"], how="left"
+        return_rows,
+        on=["season", "player_key", "fixture_id"],
+        how="left",
+        validate="1:1",
     ).drop_nulls(subset=["starts_share_3", "starts_share_5", "starts_share_10"])
     if rolled.is_empty():
         return empty
@@ -700,8 +705,12 @@ def _training_rows(
 
 
 def _shifted_return_features(ordered: pl.DataFrame) -> pl.DataFrame:
-    """Per-row return metrics from appearances strictly before that row."""
-    rows: list[dict[str, float | int]] = []
+    """Per-row return metrics from appearances strictly before that row.
+
+    Keyed ``(season, player_key, fixture_id)``: the absence history runs across
+    seasons, but fixture ids repeat each season.
+    """
+    rows: list[dict[str, str | float | int]] = []
     has_suspend = "is_suspension" in ordered.columns
     for key, group in ordered.group_by("player_key", maintain_order=True):
         player = int(key[0])
@@ -712,13 +721,15 @@ def _shifted_return_features(ordered: pl.DataFrame) -> pl.DataFrame:
             else None
         )
         fixtures = group["fixture_id"].to_list()
-        for index, fixture in enumerate(fixtures):
+        seasons = group["season"].to_list()
+        for index, (season, fixture) in enumerate(zip(seasons, fixtures, strict=True)):
             gsr, alen, from_suspension = return_metrics(
                 flags[:index],
                 suspend[:index] if suspend is not None else None,
             )
             rows.append(
                 {
+                    "season": str(season),
                     "player_key": player,
                     "fixture_id": int(fixture),
                     "games_since_return": gsr,
@@ -729,6 +740,7 @@ def _shifted_return_features(ordered: pl.DataFrame) -> pl.DataFrame:
     if not rows:
         return pl.DataFrame(
             schema={
+                "season": pl.Utf8(),
                 "player_key": pl.Int64(),
                 "fixture_id": pl.Int64(),
                 "games_since_return": pl.Float64(),
