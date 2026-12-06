@@ -302,7 +302,9 @@ def scoreline_fixture_metrics(
         "actual_home", "actual_away", strict=False
     )
     dist = model.predict(view, fixtures)
-    joined = frame.join(_score_actuals(store, as_of), on="fixture_id", how="inner")
+    joined = frame.join(
+        _score_actuals(store, as_of), on="fixture_id", how="inner", validate="m:1"
+    )
     if joined.is_empty():
         return None
     home = joined["actual_home"].to_numpy().astype(np.float64)
@@ -469,7 +471,9 @@ def _eval_minutes(
         dist = model.predict(view, asked.select("player_key", "fixture_id"))
         probs = _minutes_probs(dist)
         actuals = _minutes_actuals(store, as_of)
-        joined = probs.join(actuals, on=["player_key", "fixture_id"], how="inner")
+        joined = probs.join(
+            actuals, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+        )
         if joined.is_empty():
             continue
         for source in sorted(joined["source"].unique().to_list()):
@@ -513,7 +517,9 @@ def _eval_involvement(
         weights = model.predict(view, asked.select("player_key", "fixture_id"))
         actuals = _goal_actuals(store, as_of)
         joined = (
-            weights.join(actuals, on=["player_key", "fixture_id"], how="inner")
+            weights.join(
+                actuals, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+            )
             .filter(pl.col("minutes") > 0)
             .with_columns(
                 pl.col("goals_scored")
@@ -563,7 +569,7 @@ def _sweep_n_sims(
     rows: list[dict[str, object]] = []
     for n_sims in ordered:
         frame = predictions[n_sims].join(
-            ref, on=["player_key", "fixture_id"], how="inner"
+            ref, on=["player_key", "fixture_id"], how="inner", validate="1:1"
         )
         if frame.is_empty():
             rows.append(
@@ -667,7 +673,7 @@ def _goal_actuals(store: DataStore, as_of: GWKey) -> pl.DataFrame:
         .unique(subset=["player_key"], keep="last")
         .select("player_key", "team_key")
     )
-    return stats.join(players, on="player_key", how="inner")
+    return stats.join(players, on="player_key", how="inner", validate="m:1")
 
 
 def _target_fixtures(view: PITView, as_of: GWKey) -> pl.DataFrame:

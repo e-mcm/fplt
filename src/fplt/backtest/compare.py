@@ -432,7 +432,7 @@ def _default_output_dir(
 def _attach_meta(frame: pl.DataFrame, id_meta: pl.DataFrame) -> pl.DataFrame:
     if frame.is_empty():
         return frame
-    return frame.join(id_meta, on="model_id", how="left")
+    return frame.join(id_meta, on="model_id", how="left", validate="m:1")
 
 
 def _write_outputs(

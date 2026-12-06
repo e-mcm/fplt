@@ -218,10 +218,12 @@ def _target_fixtures(view: PITView, as_of: GWKey) -> pl.DataFrame:
         .join(
             numbers.rename({"t": "team_h_key", "match_no": "match_no_h"}),
             on=["fixture_id", "team_h_key"],
+            validate="m:1",
         )
         .join(
             numbers.rename({"t": "team_a_key", "match_no": "match_no_a"}),
             on=["fixture_id", "team_a_key"],
+            validate="m:1",
         )
     )
 
@@ -251,12 +253,12 @@ def _side_rows(
     as_of: GWKey,
 ) -> pl.DataFrame:
     """Team-side rows for finished fixtures of ``as_of`` (predict at the deadline)."""
-    finished = targets.join(results, on=["season", "fixture_id"])
+    finished = targets.join(results, on=["season", "fixture_id"], validate="m:1")
     if finished.is_empty():
         return pl.DataFrame(schema=PROMOTED_SIDE_COLUMNS)
     dist = model.predict(view, finished)
     eg = dist.expected_goals()
-    joined = finished.join(eg, on="fixture_id")
+    joined = finished.join(eg, on="fixture_id", validate="1:1")
     flags = {"promoted": pl.col("team_key").is_in(sorted(promoted))}
     home = joined.select(
         "season",

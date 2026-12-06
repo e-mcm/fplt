@@ -1361,7 +1361,9 @@ def _minutes_detail_rows(
             (pl.col("starts") > 0).cast(pl.Float64).alias("started"),
         )
     )
-    joined = probs.join(actuals, on=["player_key", "fixture_id"], how="inner")
+    joined = probs.join(
+        actuals, on=["player_key", "fixture_id"], how="inner", validate="m:1"
+    )
     if joined.is_empty():
         return pl.DataFrame()
     position_frame = (
@@ -1487,7 +1489,7 @@ def _event_eval_rows(
     if gw_preds.is_empty() or actual.is_empty():
         return pl.DataFrame(schema=COMPONENT_EVAL_COLUMNS)
     joined = gw_preds.with_columns(pl.col("target_gw").cast(pl.Int64)).join(
-        actual, on=keys, how="inner"
+        actual, on=keys, how="inner", validate="m:1"
     )
     rows = [
         {

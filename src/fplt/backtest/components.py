@@ -139,8 +139,10 @@ def fill_scoreline_actuals(root: Path, store: DataStore) -> None:
         .with_columns(pl.lit(True).alias("checked"))
     )
     joined = (
-        ledger.join(scores, on=["target_season", "fixture_id"], how="left")
-        .join(checked, on=["target_season", "target_gw"], how="left")
+        ledger.join(
+            scores, on=["target_season", "fixture_id"], how="left", validate="m:1"
+        )
+        .join(checked, on=["target_season", "target_gw"], how="left", validate="m:1")
         .with_columns(pl.col("checked").fill_null(False))
     )
     scored = (
