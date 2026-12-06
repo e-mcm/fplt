@@ -39,7 +39,8 @@ These are non-negotiable. A PR that breaks one of these is wrong even if tests p
 ### Orchestration
 - Orchestration is GitHub Actions workflows calling the `fplt` CLI. Workflows are thin: all logic lives in library modules, callable and tested without GHA. New tables are validated with their pandera schema when produced (library boundary).
 ### Engineering habits
-- **Bug → regression test.** Every time a bug is found, write a unit test that would have exposed it. Ship that test with (or before) the fix — never a bare fix.
+- **Bug → regression test + kind guard.** Every time a bug is found, write a unit test that would have exposed it. Ship that test with (or before) the fix — never a bare fix. Then ask *what check would have caught every bug of this kind?* and add it when it is in proportion: a join `validate=`, a schema `unique` key, a column description, an identity / metamorphic test, a tiny-world scenario, a preflight error. Name the bug kind (`grain`, `meaning`, `calc`, `workflow`, `stats`) and the guard in the PR description, and label the issue `bug:<kind>`. Plan: [`docs/proposals/fail-loud-correctness.md`](docs/proposals/fail-loud-correctness.md).
+- **Fail loudly.** Missing data, an impossible experiment, or a broken assumption raises a named error that says which table / season / GW / metric. No silent fallback or degraded run in library code; an accepted exception lives in config, is recorded, and can never produce a `keep`.
 - **Hard investigation → utility.** Every time an ad-hoc investigation is hard, reflect on why and add helpers, fixtures, scripts, or docs so the next time is easier. Do not only solve the one-off.
 ## 3. Testing rules
  
