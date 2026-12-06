@@ -13,6 +13,7 @@ from typing import Any
 
 import polars as pl
 
+from fplt.data.pit import horizon_gameweeks
 from fplt.optimise.explain import build_forecast_board
 from fplt.optimise.plan import plan_step_chip
 from fplt.schemas.this_week import (
@@ -198,9 +199,7 @@ def players_table(
     """
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")
-    target_gws = [
-        as_of_gw + offset for offset in range(horizon) if as_of_gw + offset <= 38
-    ]
+    target_gws = horizon_gameweeks(as_of_gw, horizon)
     labels = _player_labels(players, teams, status, season=season, as_of=as_of)
     squad = {int(k) for k in (squad_keys or ())}
     if predictions.is_empty():

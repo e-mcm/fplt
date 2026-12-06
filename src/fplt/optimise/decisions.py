@@ -31,7 +31,7 @@ from fplt.data.fpl_client import (
     is_auth_failure,
     load_current_team,
 )
-from fplt.data.pit import PITData, PITView
+from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_scheduler import schedule_chip_windows
@@ -372,9 +372,7 @@ def simulate_decisions(
     rows: list[dict[str, object]] = []
     prior_plan: GameweekPlan | None = None
     for gameweek in gameweeks:
-        window = [
-            gameweek + offset for offset in range(horizon) if gameweek + offset <= 38
-        ]
+        window = horizon_gameweeks(gameweek, horizon)
         pool = candidates.filter(pl.col("gw") == gameweek).drop("gw")
         if pool.is_empty():
             raise ValueError(f"no candidates for gw {gameweek}")
@@ -829,11 +827,7 @@ def run_plan(
                 )
                 state = resolved.state
                 resolved_source = resolved.source
-            window = [
-                gameweek + offset
-                for offset in range(horizon)
-                if gameweek + offset <= 38
-            ]
+            window = horizon_gameweeks(gameweek, horizon)
             candidates = candidates_as_of(view)
             ledger = read_predictions(data_dir)
             points = points_from_ledger(ledger, spec.model_id, season, gameweek, window)

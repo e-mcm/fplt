@@ -21,7 +21,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.backtest.ledger import read_predictions
-from fplt.data.pit import PITData
+from fplt.data.pit import PITData, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.optimise.decisions import (
@@ -175,9 +175,7 @@ def run_ensemble_sensitivity(
     current = state
     rows: list[dict[str, object]] = []
     for gameweek in gameweeks:
-        window = [
-            gameweek + offset for offset in range(horizon) if gameweek + offset <= 38
-        ]
+        window = horizon_gameweeks(gameweek, horizon)
         pool = candidates.filter(pl.col("gw") == gameweek).drop("gw")
         if pool.is_empty():
             raise ValueError(f"no candidates for gw {gameweek}")

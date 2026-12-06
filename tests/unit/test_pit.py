@@ -9,7 +9,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from fplt.data.pit import PITData, gameweek_window, staged_as_ofs
+from fplt.data.pit import PITData, gameweek_window, horizon_gameweeks, staged_as_ofs
 from fplt.data.raw import ingest_raw
 from fplt.data.staging import stage_bootstrap
 from fplt.data.store import DataStore
@@ -205,6 +205,16 @@ def test_window_expands_seasons_in_order(tmp_path: Path) -> None:
         GWKey("2024-25", 1),
         GWKey("2024-25", 2),
     ]
+
+
+def test_horizon_gameweeks_counts_calendar_targets() -> None:
+    """Horizons are calendar targets: a blank GW stays, GW 38 caps the list."""
+    assert horizon_gameweeks(3, 3) == [3, 4, 5]
+    assert horizon_gameweeks(37, 5) == [37, 38]
+    assert horizon_gameweeks(38, 1) == [38]
+    assert horizon_gameweeks(39, 2) == []
+    assert horizon_gameweeks(5, 0) == []
+    assert horizon_gameweeks(5, -1) == []
 
 
 def test_staged_keeps_order_and_is_silent_when_all_staged(
