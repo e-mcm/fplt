@@ -11,11 +11,13 @@ import pytest
 from fplt.data.raw import ingest_raw, iter_event_live, iter_snapshots
 from fplt.data.store import DataStore
 from fplt.schemas.staged import STAGED_SCHEMAS
+from fplt.store.builds import raw_cutoff
 from tests.tiny_world import (
     BLANK_GW,
     DEADLINES,
     DOUBLE_GW,
     DOUBLE_GW_TEAM_KEYS,
+    GW3_RESULTS_AT,
     POSTPONED_FIXTURE_ID,
     POSTPONED_FROM_GW,
     POSTPONED_TO_GW,
@@ -222,3 +224,60 @@ def test_write_staged_lands_variants_unvalidated(tmp_path: Path) -> None:
     for name in _TABLES - {"teams", "players"}:
         written = pl.read_parquet(store.path(name))
         assert written.equals(variant.staged[name]), name
+
+
+def test_gw3_checked_variant_adds_checked_gw3_results(world: TinyWorld) -> None:
+    variant = build_tiny_world(gw3_checked=True)
+    assert variant.captures[:-1] == world.captures
+    assert variant.captures[-1].captured_at == GW3_RESULTS_AT
+    assert [(e.gw, e.captured_at) for e in variant.event_live] == [
+        *((e.gw, e.captured_at) for e in world.event_live),
+        (POSTPONED_FROM_GW, GW3_RESULTS_AT),
+    ]
+    latest = _latest(variant.staged["gameweeks"], ["gw"])
+    gw3 = latest.filter(pl.col("gw") == POSTPONED_FROM_GW).row(0, named=True)
+    assert gw3["finished"]
+    assert gw3["data_checked"]
+    fixtures = _latest(variant.staged["fixtures"], ["fixture_id"])
+    played = fixtures.filter(pl.col("gw") == POSTPONED_FROM_GW)
+    assert played["finished"].all()
+    assert played["team_h_score"].is_not_null().all()
+    # Teams 4 and 6 blank in GW3: 4 clubs x 6 players have stats.
+    stats = variant.staged["player_fixture_stats"].filter(
+        pl.col("gw") == POSTPONED_FROM_GW
+    )
+    assert stats.height == 24
+    assert set(stats["fixture_id"].to_list()) == set(played["fixture_id"].to_list())
+    moved = stats.filter(pl.col("player_key") == TRANSFER_PLAYER_KEY)
+    fulham = played.filter(
+        (pl.col("team_h_key") == TRANSFER_TO_TEAM_KEY)
+        | (pl.col("team_a_key") == TRANSFER_TO_TEAM_KEY)
+    )
+    assert moved["fixture_id"].to_list() == fulham["fixture_id"].to_list()
+
+
+def test_seeded_raw_cutoff_follows_the_fpl_captures(
+    tmp_path: Path, world: TinyWorld
+) -> None:
+    """Vaastav priors predate the season, so an incremental curate sees drops."""
+    bucket = seed_tiny_world_bucket(tmp_path / "bucket", world)
+    assert raw_cutoff(bucket) == max(c.captured_at for c in world.captures)
+
+
+def test_seed_after_writes_only_the_later_capture_drop(
+    tmp_path: Path, world: TinyWorld
+) -> None:
+    bucket = seed_tiny_world_bucket(tmp_path / "bucket", world)
+    before = {p for p in bucket.rglob("*") if p.is_file()}
+    variant = build_tiny_world(gw3_checked=True)
+    seed_tiny_world_bucket(bucket, variant, after=world.captures[-1].captured_at)
+    added = {p for p in bucket.rglob("*") if p.is_file()} - before
+    assert added
+    assert all("captured_at=2024-08-31T18-00-00Z" in p.as_posix() for p in added)
+    assert not any("vaastav" in p.as_posix() for p in added)
+    raw = bucket / "raw"
+    assert iter_snapshots(raw)[-1].captured_at == GW3_RESULTS_AT
+    assert [(e.gw, e.captured_at) for e in iter_event_live(raw)] == [
+        (e.gw, e.captured_at) for e in variant.event_live
+    ]
+    assert raw_cutoff(bucket) == GW3_RESULTS_AT
