@@ -730,3 +730,45 @@ def test_drilldown_uses_latest_team_for_opponent() -> None:
     # Fixture 1 is team 3 (home) v 7: as a team-7 player he's away to ARS.
     assert first["opponent"][0] == "ARS"
     assert first["is_home"][0] is False
+
+
+def test_drilldown_reads_this_seasons_latest_fixture_row() -> None:
+    """Curated fixtures hold every season and capture (bug kind: grain).
+
+    Fixture ids restart each season, so last season's fixture 1 (9 v 3) must
+    not label this season's fixture 1 (3 v 7); an earlier capture of fixture
+    3 with home and away swapped must not win over the latest one either.
+    """
+    stale = (
+        _fixtures()
+        .filter(pl.col("fixture_id") == 3)
+        .with_columns(
+            pl.lit(7, dtype=pl.Int64).alias("team_h_key"),
+            pl.lit(3, dtype=pl.Int64).alias("team_a_key"),
+            pl.lit(_TS - timedelta(hours=1)).alias("available_at"),
+        )
+    )
+    prior = (
+        _fixtures()
+        .filter(pl.col("fixture_id") == 1)
+        .with_columns(
+            pl.lit("2025-26").alias("season"),
+            pl.lit(9, dtype=pl.Int64).alias("team_h_key"),
+            pl.lit(3, dtype=pl.Int64).alias("team_a_key"),
+            pl.lit(_TS - timedelta(days=365)).alias("available_at"),
+        )
+    )
+    drill = player_drilldown(
+        100,
+        _predictions(),
+        players=_players(),
+        fixtures=pl.concat([_fixtures(), stale, prior]),
+        teams=_teams(),
+        season=_SEASON,
+    )
+    rows = {
+        row["fixture_id"]: (row["is_home"], row["opponent"])
+        for row in drill.fixtures.iter_rows(named=True)
+    }
+    assert rows[1] == (True, "TOT")
+    assert rows[3] == (True, "TOT")

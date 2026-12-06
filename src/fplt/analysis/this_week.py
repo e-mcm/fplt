@@ -295,6 +295,8 @@ def player_drilldown(
     key = int(player_key)
     players = latest_rows(players, "player_key", season=season)
     teams = latest_rows(teams, "team_key", season=season)
+    # Fixture ids restart every season and curated fixtures keep every capture.
+    fixtures = latest_rows(fixtures, "fixture_id", season=season)
     pred = predictions.filter(pl.col("player_key") == key)
     has_components = bool(
         minutes is not None
