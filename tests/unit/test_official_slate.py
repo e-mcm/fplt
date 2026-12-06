@@ -325,8 +325,8 @@ def test_run_official_checkpoint_happy_path(
 def test_official_predict_writes_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``_slate_predict`` fits, scores, and writes an official run id."""
-    from fplt.automation.official_slate import _slate_predict
+    """``slate_predict`` fits, scores, and writes an official run id."""
+    from fplt.automation.official_slate import slate_predict
     from fplt.models.predictions import empty_predictions
     from fplt.models.spec import load_model_specs
     from tests.builders import build_league
@@ -370,7 +370,7 @@ def test_official_predict_writes_run(
 
     monkeypatch.setattr("fplt.automation.official_slate.write_predict_run", fake_write)
     assert (
-        _slate_predict(
+        slate_predict(
             tmp_path,
             spec.name,
             key=key,
@@ -392,7 +392,7 @@ def test_official_predict_skips_pmf_for_non_sampled_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#391: ep_next / rolling_mean decision lines skip points_pmf."""
-    from fplt.automation.official_slate import _slate_predict
+    from fplt.automation.official_slate import slate_predict
     from fplt.models.predictions import empty_predictions
     from fplt.models.spec import load_model_specs
     from tests.builders import build_league
@@ -431,7 +431,7 @@ def test_official_predict_skips_pmf_for_non_sampled_baseline(
 
     monkeypatch.setattr("fplt.automation.official_slate.write_predict_run", fake_write)
     assert (
-        _slate_predict(
+        slate_predict(
             tmp_path,
             spec.name,
             key=key,
@@ -474,10 +474,10 @@ def _stub_build_for(spec_name: str) -> Any:
 
 
 def test_official_predict_unknown_model(tmp_path: Path) -> None:
-    from fplt.automation.official_slate import _slate_predict
+    from fplt.automation.official_slate import slate_predict
 
     with pytest.raises(ValueError, match="unknown model spec"):
-        _slate_predict(
+        slate_predict(
             tmp_path,
             "no_such_model",
             key=GWKey("2024-25", 1),
@@ -496,7 +496,7 @@ def test_official_predict_unknown_model(tmp_path: Path) -> None:
 def test_official_predict_adhoc_fingerprint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fplt.automation.official_slate import _slate_predict
+    from fplt.automation.official_slate import slate_predict
     from fplt.models.predictions import empty_predictions
     from fplt.models.spec import load_model_specs
     from tests.builders import build_league
@@ -539,7 +539,7 @@ def test_official_predict_adhoc_fingerprint(
         "fplt.automation.official_slate.write_predict_run", fake_fp_write
     )
     assert (
-        _slate_predict(
+        slate_predict(
             tmp_path,
             spec.name,
             key=key,
@@ -878,7 +878,7 @@ def test_ensure_slate_runs_skip_and_execute(
         plan_run_id=None,
     )
     monkeypatch.setattr(
-        "fplt.automation.official_slate._slate_predict",
+        "fplt.automation.official_slate.slate_predict",
         lambda *a, **k: "pred-new",
     )
     monkeypatch.setattr(
@@ -900,12 +900,12 @@ def test_ensure_slate_runs_skip_and_execute(
 
 
 def test_resolve_build_id_from_curated_and_missing(tmp_path: Path) -> None:
-    from fplt.automation.official_slate import _resolve_build_id
+    from fplt.automation.official_slate import resolve_build_id
     from fplt.schemas.manifests import CuratedLatestPointer
 
-    assert _resolve_build_id(tmp_path, "explicit") == "explicit"
+    assert resolve_build_id(tmp_path, "explicit") == "explicit"
     with pytest.raises(ValueError, match="requires build_id"):
-        _resolve_build_id(tmp_path, None)
+        resolve_build_id(tmp_path, None)
     (tmp_path / "status" / "curated").mkdir(parents=True)
     pointer = CuratedLatestPointer(
         build_id="c" * 64,
@@ -916,7 +916,7 @@ def test_resolve_build_id_from_curated_and_missing(tmp_path: Path) -> None:
     (tmp_path / "status" / "curated" / "latest.json").write_text(
         pointer.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
-    assert _resolve_build_id(tmp_path, None) == "c" * 64
+    assert resolve_build_id(tmp_path, None) == "c" * 64
 
 
 def test_reuse_predict_id_helpers() -> None:
@@ -1005,7 +1005,7 @@ def test_run_shadow_predicts_runs_predict_only_no_plan(
         predict_calls.append(kwargs)
         return "shadow-pred"
 
-    monkeypatch.setattr("fplt.automation.official_slate._slate_predict", fake_predict)
+    monkeypatch.setattr("fplt.automation.official_slate.slate_predict", fake_predict)
     monkeypatch.setattr(
         "fplt.automation.official_slate._slate_plan",
         lambda *a, **k: plan_calls.append("plan") or "plan-id",
@@ -1061,7 +1061,7 @@ def test_run_shadow_predicts_fingerprint_skip(
     )
     predict_calls: list[object] = []
     monkeypatch.setattr(
-        "fplt.automation.official_slate._slate_predict",
+        "fplt.automation.official_slate.slate_predict",
         lambda *a, **k: predict_calls.append("x") or "new",
     )
     decision = LineFpDecision(
@@ -1169,7 +1169,7 @@ def test_run_shadow_predicts_isolates_per_line_exceptions(
     def _raise(*_a: Any, **_k: Any) -> str:
         raise ValueError("nope")
 
-    monkeypatch.setattr("fplt.automation.official_slate._slate_predict", _raise)
+    monkeypatch.setattr("fplt.automation.official_slate.slate_predict", _raise)
     notified: list[str] = []
     monkeypatch.setattr(
         "fplt.automation.official_slate.notify_recommendation",
@@ -1290,7 +1290,7 @@ def test_run_shadow_predicts_computes_decisions_and_reuses_shared_spec(
         predict_calls.append("pred")
         return "shared-pred"
 
-    monkeypatch.setattr("fplt.automation.official_slate._slate_predict", fake_predict)
+    monkeypatch.setattr("fplt.automation.official_slate.slate_predict", fake_predict)
     monkeypatch.setattr(
         "fplt.automation.official_slate.decisions_for_slate",
         lambda *_a, **_k: [

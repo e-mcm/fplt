@@ -164,7 +164,7 @@ def test_replay_predicts_at_t90_with_replay_identity(
         calls.append({"spec_name": spec_name, **kwargs})
         return f"r_{kwargs['key'].gw}"
 
-    monkeypatch.setattr(replay, "_slate_predict", fake_predict)
+    monkeypatch.setattr(replay, "slate_predict", fake_predict)
     out = replay_forecasts(
         tmp_path,
         season=_SEASON,
@@ -246,7 +246,7 @@ def test_slate_predict_rewinds_view_to_cutoff(
     monkeypatch.setattr(official_slate, "ledger_rows", fake_ledger)
     monkeypatch.setattr(official_slate, "component_builder_for", lambda *a, **k: None)
     monkeypatch.setattr(official_slate, "write_predict_run", fake_write)
-    run_id = official_slate._slate_predict(  # noqa: SLF001 - replay entry point
+    run_id = official_slate.slate_predict(
         tmp_path,
         _SPEC,
         key=key,

@@ -233,7 +233,7 @@ def test_ensure_fingerprint_slate_adhoc_no_pmf(
             source="yaml",
         ),
     )
-    monkeypatch.setattr("fplt.automation.official_slate._slate_predict", fake_predict)
+    monkeypatch.setattr("fplt.automation.official_slate.slate_predict", fake_predict)
     monkeypatch.setattr("fplt.automation.official_slate._slate_plan", fake_plan)
 
     decision = LineFpDecision(

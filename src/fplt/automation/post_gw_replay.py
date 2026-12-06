@@ -21,7 +21,7 @@ from pathlib import Path
 import polars as pl
 
 from fplt.automation.biggest_misses import t90_cutoff
-from fplt.automation.official_slate import _resolve_build_id, _slate_predict
+from fplt.automation.official_slate import resolve_build_id, slate_predict
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
@@ -122,7 +122,7 @@ def replay_forecasts(
         raise ValueError(f"unknown model spec {spec_name!r}")
     spec = specs[spec_name]
     moment = datetime.now(UTC) if now is None else now
-    resolved = _resolve_build_id(data_dir, build_id)
+    resolved = resolve_build_id(data_dir, build_id)
     build = load_build_manifest(data_dir, resolved)
     store = DataStore(data_dir)
     pit = PITData(store)
@@ -148,7 +148,7 @@ def replay_forecasts(
             logger.info("replay: %s gw%d already replayed (%s)", season, gw, run_id)
             out.append(ReplayRun(key, run_id, reused=True, degraded=degraded))
             continue
-        run_id = _slate_predict(
+        run_id = slate_predict(
             data_dir,
             spec_name,
             key=key,

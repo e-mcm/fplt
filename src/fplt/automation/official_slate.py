@@ -159,7 +159,7 @@ def ensure_slate_runs(
         predict_horizons, lines, _default_cp = ops.official_slate()
         purpose = None
     cp_label: str | None = checkpoint
-    resolved_build_id = _resolve_build_id(data_dir, build_id)
+    resolved_build_id = resolve_build_id(data_dir, build_id)
     build = load_build_manifest(data_dir, resolved_build_id)
     logger.info(
         "official_slate: slate=%s build_id=%s key=%s predicts=%s lines=%s",
@@ -200,7 +200,7 @@ def ensure_slate_runs(
         line_fp = next(
             item.predict_fp for item in slate_decisions if item.spec_name == spec_name
         )
-        predict_ids[spec_name] = _slate_predict(
+        predict_ids[spec_name] = slate_predict(
             data_dir,
             spec_name,
             key=key,
@@ -433,12 +433,12 @@ def run_shadow_predicts(
         if build_id is not None:
             return ShadowPredictResult(build_id=build_id, run_ids=(), failures=())
         try:
-            empty_build = _resolve_build_id(data_dir, None)
+            empty_build = resolve_build_id(data_dir, None)
         except ValueError:
             empty_build = ""
         return ShadowPredictResult(build_id=empty_build, run_ids=(), failures=())
 
-    resolved_build_id = _resolve_build_id(data_dir, build_id)
+    resolved_build_id = resolve_build_id(data_dir, build_id)
     build = load_build_manifest(data_dir, resolved_build_id)
     predict_horizons = ops.shadow_predict_groups()
     slate_decisions = decisions
@@ -474,7 +474,7 @@ def run_shadow_predicts(
                     if reused is not None:
                         predict_id = reused
                     else:
-                        predict_id = _slate_predict(
+                        predict_id = slate_predict(
                             data_dir,
                             line.spec,
                             key=key,
@@ -520,7 +520,12 @@ def run_shadow_predicts(
     )
 
 
-def _resolve_build_id(data_dir: Path, build_id: str | None) -> str:
+def resolve_build_id(data_dir: Path, build_id: str | None) -> str:
+    """Return ``build_id``, else the build named by ``status/curated/latest.json``.
+
+    Raises:
+        ValueError: ``build_id`` is ``None`` and the curated pointer is missing.
+    """
     if build_id is not None:
         return build_id
     from fplt.automation.curate import load_curated_latest
@@ -543,7 +548,7 @@ def _reuse_predict_id(spec_name: str, decisions: list[LineFpDecision]) -> str | 
     return None
 
 
-def _slate_predict(
+def slate_predict(
     data_dir: Path,
     model_name: str,
     *,
@@ -688,7 +693,7 @@ def _pmf_builder(
     """Return ``run_id -> (points_pmf, points_pmf_gw)`` streaming per GW (#372).
 
     Callers must only pass a ``SampledPointsPredictor`` (non-sampled baselines
-    skip PMF in ``_slate_predict``, #391).
+    skip PMF in ``slate_predict``, #391).
     """
     if not isinstance(model, SampledPointsPredictor):
         raise TypeError(
