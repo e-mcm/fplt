@@ -161,12 +161,16 @@ def _preds(line: str) -> pl.DataFrame:
 
 def _patch_predictions(monkeypatch: pytest.MonkeyPatch, *, no_pmf: set[str]) -> None:
     monkeypatch.setattr(
-        post_gw_mod, "_official_predictions", lambda d, k, *, line: _preds(line)
+        post_gw_mod,
+        "_official_predictions",
+        lambda d, k, *, line, run_id=None: _preds(line),
     )
     monkeypatch.setattr(
         post_gw_mod,
         "_official_points_pmf",
-        lambda d, k, *, line: pl.DataFrame() if line in no_pmf else _pmf(line),
+        lambda d, k, *, line, run_id=None: (
+            pl.DataFrame() if line in no_pmf else _pmf(line)
+        ),
     )
 
 
