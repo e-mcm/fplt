@@ -3135,6 +3135,7 @@ def _ops_catchup(args: argparse.Namespace) -> None:
 
 def _ops_tick(args: argparse.Namespace) -> None:
     from fplt.automation.ops_tick import format_ops_tick_status, run_ops_tick
+    from fplt.automation.post_gw import PostGwFailedError
     from fplt.data.remote import RemoteError
     from fplt.data.snapshots import RawSource, SnapshotFetchError
 
@@ -3148,7 +3149,7 @@ def _ops_tick(args: argparse.Namespace) -> None:
                 notify=not bool(args.no_notify),
                 run_now=bool(args.run_now),
             )
-        except (SnapshotFetchError, RemoteError, ValueError) as exc:
+        except (SnapshotFetchError, RemoteError, ValueError, PostGwFailedError) as exc:
             print(str(exc), file=sys.stderr)
             raise SystemExit(2) from exc
         guard.details = format_ops_tick_status(result).splitlines()[1:]
