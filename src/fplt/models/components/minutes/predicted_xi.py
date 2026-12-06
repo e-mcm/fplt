@@ -82,7 +82,9 @@ def apply_predicted_xi(
         .filter(pl.col("len") >= 11)
         .select("fixture_id", "team_key", pl.lit(True).alias("has_full_xi"))
     )
-    joined = joined.join(full_xi, on=["fixture_id", "team_key"], how="left")
+    joined = joined.join(
+        full_xi, on=["fixture_id", "team_key"], how="left", validate="m:1"
+    )
 
     start_out = p_start.copy()
     sub_out = p_sub.copy()

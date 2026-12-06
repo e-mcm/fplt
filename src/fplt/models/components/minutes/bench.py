@@ -131,7 +131,9 @@ class BenchMinutes(EmpiricalMinutesV2):
             .collect()
         )
         per_match = (
-            available.join(teams, on=["season", "player_key"], how="inner")
+            available.join(
+                teams, on=["season", "player_key"], how="inner", validate="m:1"
+            )
             .with_columns(
                 ((pl.col("starts") == 0) & (pl.col("minutes") > 0))
                 .cast(pl.Float64)

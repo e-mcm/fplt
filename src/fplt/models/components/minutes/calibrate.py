@@ -374,7 +374,9 @@ def _status_at_deadline(view: PITView, stats: pl.DataFrame) -> pl.DataFrame:
         .collect()
         .sort(["season", "player_key", "available_at"])
     )
-    with_deadline = stats.join(deadlines, on=["season", "gw"], how="left")
+    with_deadline = stats.join(
+        deadlines, on=["season", "gw"], how="left", validate="m:1"
+    )
     if status.is_empty() or "deadline_time" not in with_deadline.columns:
         return stats.head(0)
     ordered = with_deadline.sort(["season", "player_key", "deadline_time"])
