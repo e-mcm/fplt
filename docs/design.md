@@ -201,6 +201,21 @@ Every staged table carries an `available_at` timestamp (UTC):
 
 `PITData` is the only way models read data. Stage B6 also constructs a view from a curated build: `PITData.from_build(data_dir, build_id)` / `PITView.from_build(data_dir, build_id, deadline=…, as_of=…)`.
 
+**Versions and entity keys (A2 / A3, fail-loud programme; accepted 2026-12-06, lands in sequencing #21–#22).** Most staged tables hold several versions of one entity: `player_status` and `players` one row per capture, `fixtures` one row per schedule change, `player_fixture_stats` a later row per FPL correction (`COLLAPSE_UNCHANGED_KEYS`). Each staged schema declares a **grain key** (`Config.unique`, which includes `available_at` for a versioned table) and an **entity key** (the grain key without `available_at`) (§4.6). Reads follow them:
+
+- `PITView.table(name)` returns the **latest visible row per entity key**: rows with `available_at <= cutoff`, then the one with the greatest `available_at` per entity key. A table whose grain key has no `available_at` (entity key = grain key) returns every visible row. Summing or joining `table()` output can therefore never multiply a row by its snapshot count (#379, #609, #565). The A2 grain key makes "latest" unique, so there are no ties to break.
+- `PITView.history(name)` returns **every visible version** (`available_at <= cutoff`), which is what `table()` returns today. A caller that needs versions, such as rolling form over corrections, a price series, or the earliest schedule a fixture had, uses `history()`.
+- `PITView.latest(name, by)` stays as `history(name)` deduplicated on `by`, for a key that is not the entity key (for example the latest status per player across seasons). A call whose `by` equals the entity key moves to `table()`.
+- **Migration (A3, a series of PRs).** Every existing `table()` caller in `src/fplt` is reviewed. Callers that need versions switch to `history()` in the same PR, with a test that has two versions of one entity. Callers that already deduplicate by hand drop the dedupe. A3 lands after A2, because `table()` needs every staged entity key. Output may change only where a caller was double-counting; that is a bug fix and follows AGENTS.md (regression test + kind guard), and any feature whose output changes bumps its version (§6.1).
+
+**Scoped views (F3, lands in sequencing #29).** A model never receives the full view. The view a `PointsPredictor` or component is given exposes only the tables and columns its resolved `ModelSpec.data_sources` declare (§5.2), and a feature function gets a view narrowed to its `@feature(inputs=…)` tables. Behaviour:
+
+- Reading an undeclared table (`table`, `history`, `latest`, or `closing_proxy_match_odds` without `match_odds` declared) raises `UndeclaredTableError(table, owner)`, where `owner` is the spec name or `feature@version`.
+- Frames are projected to the declared columns plus the grain-key columns (`season`, the entity key, `available_at`), so an undeclared column is not there to read.
+- `rewind` keeps the scope.
+- `UndeclaredTableError` subclasses `RuntimeError`, not `ValueError`/`KeyError`, so broad error handlers in model code cannot swallow it.
+- **Read-set contract test** (`tests/contracts/`, parametrised over every registered spec like the leakage test, run on the D1 tiny world): fit and predict each spec through a recording view, and check that the `(table, column)` read set of each phase equals the declared set for that phase (§5.2 `train_coverage` / `predict_coverage`). This catches undeclared reads and declared-but-unused sources. It replaces `tests/unit/test_component_input_tables.py`. *Open (implementation, #29):* column-level recording from the optimised lazy plan's projections; if that proves unreliable, the test checks table equality and column ⊆ declared.
+
 **Blank gameweeks.** A gameweek whose every fixture was postponed has no staged `gameweeks` row (2022-23 GW7, after the Queen's death), so it has no deadline and `deadline` / `view` raise `KeyError`. Callers never expand a GW range by hand: they use `PITData.window(seasons, from_gw, to_gw)` (or the free functions `gameweek_window(source, …)` / `staged_as_ofs(source, keys)` over any `TableSource`), which drop blank gameweeks with one WARNING. `walk_forward` also filters its `as_ofs` the same way. **Horizons are calendar targets, not deadlines.** A forecast or plan of horizon H made at GW g targets `horizon_gameweeks(g, H)` (g…g+H−1, capped at 38), so H=3 at GW3 is GW3, 4, 5 even when GW4 is blank. Predictions (`horizon_for`), planner steps (`run_plan`, `simulate_decisions`), the stored plan `horizon` and `covered_horizon` all use it, so they agree. A blank target is never dropped: it has no fixtures, so it has no prediction rows, and the planner keeps it as a step where every player scores zero (a free transfer still banks, as in the season sim). `run_plan` exempts such league-wide blanks (no fixture in that GW at the deadline, whether or not a `gameweeks` row exists) from its missing-predictions check; a GW that has fixtures but no predictions still raises. `tests/unit/test_gameweek_window_guard.py` fails on any new `range(…gw…)`, or `gw + offset for offset in range(…)`-style expansion, in `src/fplt` outside an allowlist of expansions that never read a deadline (the helpers themselves, overlap checks, chip-window targets, synthetic benches).
 
 ```python
@@ -218,9 +233,12 @@ class PITView:
     cutoff: datetime                       # deadline of as_of
     build_id: str | None                   # curated build when reading curated/
     def table(self, name: str) -> pl.LazyFrame:
-        """Rows with available_at <= cutoff only. For time-series tables,
-        also offers latest-as-of semantics via latest(name, by=...)."""
-    def latest(self, name: str, by: list[str]) -> pl.LazyFrame: ...
+        """Latest visible row (available_at <= cutoff) per entity key (§4.6).
+        Until A3 lands: every visible row, as history() below."""
+    def history(self, name: str) -> pl.LazyFrame:
+        """Every visible version: rows with available_at <= cutoff (A3)."""
+    def latest(self, name: str, by: list[str]) -> pl.LazyFrame:
+        """history(name) deduplicated on `by` (last available_at wins)."""
     def closing_proxy_match_odds(self) -> pl.LazyFrame:
         """match_odds with odds_kind=closing_proxy, ignoring cutoff.
         Closing lines are stamped available_at=kickoff — labelled probe only,
@@ -235,7 +253,7 @@ class PITView:
         caches of cutoff-independent results. Never read tables through it."""
 ```
 
-Models receive a `PITView`, never a `DataStore`. The leakage test (§9.2) verifies this end to end. `rewind` can only hide rows, so a component that refits itself on past deadlines (e.g. `isotonic_minutes`) stays inside the view's cutoff.
+Models receive a `PITView`, never a `DataStore`; once F3 lands the view is scoped to their declared sources (above). The leakage test (§9.2) verifies this end to end. `rewind` can only hide rows, so a component that refits itself on past deadlines (e.g. `isotonic_minutes`) stays inside the view's cutoff.
 
 ### 4.5 Snapshot capture
 
@@ -298,6 +316,23 @@ class PredictionSchema(pa.DataFrameModel):
         strict = True
         unique = ["model_id", "as_of_season", "as_of_gw", "player_key", "fixture_id"]
 ```
+
+**Declared grain (A2, fail-loud programme; accepted 2026-12-06, lands in sequencing #21; each staged key needs sign-off).** Every frame has a stated row identity, so a duplicate fails validation where the table is produced. It is no longer found later as a multiplied sum.
+
+- Every `pa.DataFrameModel` under `src/fplt/schemas/` declares its grain as `Config.unique`. A frame with no row identity (for example a long sample frame whose rows are draws) declares `grain_exempt: ClassVar[str] = "<reason>"` instead. A meta-test (`tests/unit/test_schema_grain.py`) fails on a model with neither, or with both.
+- **Staged schemas** (`STAGED_SCHEMAS`) also declare `entity_key: ClassVar[tuple[str, ...]]`. For a versioned table, `Config.unique` = entity key + `available_at`. For an unversioned one, `Config.unique` = entity key. The meta-test checks this. `grain_exempt` is not allowed on staged schemas.
+- `COLLAPSE_UNCHANGED_KEYS` (staging dedupe, #609) is derived from `entity_key`, so there is one source of truth.
+- Consumers: `PITView.table()` latest-per-entity (§4.4, A3), the F4 coverage contract (§5.2), and join `validate=` cardinalities (A1).
+
+| Staged table | Entity key | Grain (`Config.unique`) |
+|---|---|---|
+| `player_status` | `season, player_key` | `season, player_key, available_at` |
+| `players` | `season, player_key` | `season, player_key, available_at` |
+| `fixtures` | `season, fixture_id` | `season, fixture_id, available_at` |
+| `player_fixture_stats` | `season, player_key, fixture_id` | `season, player_key, fixture_id, available_at` |
+| `match_odds` | `season, team_h_key, team_a_key, kickoff_time, odds_kind` | entity key + `available_at` |
+
+The other staged tables get their keys in the A2 PR, one row per table in that PR's description. *Open (A2 PR):* whether `source` joins the grain where two sources can stage the same entity (vaastav and FPL API rows for one season). Recommendation: keep `source` out of the entity key and dedupe at staging (FPL API preferred, §4.5), so `table()` sees one entity once.
 
 ---
 
