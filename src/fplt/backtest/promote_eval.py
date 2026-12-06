@@ -93,6 +93,7 @@ from fplt.backtest.inert import (
     inert_from_coverage,
     resolve_inert_settings,
 )
+from fplt.backtest.inert_spec import identical_arm_failures
 from fplt.backtest.intervals import MetricName
 from fplt.backtest.metrics import format_calibration_markdown
 from fplt.backtest.power import (
@@ -425,6 +426,7 @@ def preflight_promote_eval(
     failures.extend(_check_registered(control, treatment))
     failures.extend(_check_kinds(spec, control, treatment))
     failures.extend(_check_one_lever(spec, control, treatment))
+    failures.extend(identical_arm_failures(spec, specs))
     orient_fails, effective = _check_orientation(spec, control, treatment)
     failures.extend(orient_fails)
 
