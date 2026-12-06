@@ -579,7 +579,7 @@ ledger = runs/*/predictions/player_fixture  ⋈  curated outcomes (latest build)
 
 Prediction level (by model × horizon × position × season), on the **decision-relevant player pool** by default for compare / promote-eval / bakeoff (as-of price ≥ £4.5m and either price ≥ £7.0m, ≥ 90 prior season minutes, or as_of GW ≤ 2; PIT via `available_at ≤ deadline` — see `fplt.backtest.decision_pool`):
 - **RMSE** is the headline point metric for mean-seeking / expected-points boards (what the optimiser consumes). **MAE** stays as a secondary continuity metric so older A/Bs remain readable; do not delete it. When MAE and RMSE disagree (W9-style), prefer the RMSE side for mean-seeking calls.
-- Spearman rank correlation within position per GW
+- Spearman (`spearman`): xPts and points ranked within position × GW (average ranks for ties), then one correlation of those ranks pooled over the slice's rows; not a mean of per-GW rhos (`fplt.backtest.metrics.summarise`). Paired intervals (`fplt.backtest.intervals.per_gw_losses`) use the per-GW rho, so the board's point value and its interval mean can differ
 - Top-k precision: mean of per-gameweek top-10 precision (not a single pooled top-10 over the window)
 - Event Brier and log score on played, 60+, goal, assist, clean sheet, haul whenever the arm emits those probs
 - Calibration tables by xPts decile and by position (`calibration.parquet` / `summary.md` from `fplt compare`; promote-eval recommendation embeds a slice)
