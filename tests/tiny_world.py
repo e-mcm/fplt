@@ -22,6 +22,10 @@ functions and validates each table against ``fplt.schemas.staged``. Variants
 model a corrupt or partial build. Prior vaastav seasons for the history guard
 come from ``tests.builders_e2e`` and are only written by
 ``seed_tiny_world_bucket``.
+
+The ``gw3_checked`` variant adds one later capture (``GW3_RESULTS_AT``) in
+which GW3 is finished and ``data_checked``, plus GW3 ``event_live``, so a
+chain test can curate again after the GW3 tick and score GW3 in post_gw.
 """
 
 from __future__ import annotations
@@ -81,6 +85,12 @@ _CAPTURE_PRE = datetime(2024, 8, 10, 12, 0, tzinfo=UTC)
 _CAPTURE_POST_GW1 = datetime(2024, 8, 17, 18, 0, tzinfo=UTC)
 _CAPTURE_POST_GW2 = datetime(2024, 8, 24, 18, 0, tzinfo=UTC)
 _CAPTURE_PRE_GW3 = datetime(2024, 8, 30, 10, 0, tzinfo=UTC)
+# ``gw3_checked`` variant only: GW3 results published and checked.
+GW3_RESULTS_AT = datetime(2024, 8, 31, 18, 0, tzinfo=UTC)
+# Vaastav priors are captured before the season's first FPL capture, so the
+# curated ``raw_cutoff`` (latest stamp under raw/) follows the FPL captures
+# and an incremental curate picks up a later capture drop.
+_VAASTAV_CAPTURE = datetime(2024, 8, 1, 0, 0, tzinfo=UTC)
 
 # (fixture_id, gw, home team id, away team id, home score, away score).
 _SCHEDULE: list[tuple[int, int, int, int, int, int]] = [
@@ -90,8 +100,8 @@ _SCHEDULE: list[tuple[int, int, int, int, int, int]] = [
     (200, 2, 2, 3, 1, 0),
     (201, 2, 4, 5, 2, 2),
     (202, 2, 6, 1, 1, 2),
-    (300, 3, 1, 3, 0, 0),
-    (301, 3, 2, 5, 0, 0),
+    (300, 3, 1, 3, 2, 0),
+    (301, 3, 2, 5, 2, 0),
     (POSTPONED_FIXTURE_ID, POSTPONED_FROM_GW, 4, 6, 0, 0),
     (500, 5, 5, 1, 0, 0),
     (501, 5, 3, 6, 0, 0),
@@ -131,6 +141,7 @@ def build_tiny_world(
     *,
     omit_table: str | None = None,
     null_column: tuple[str, str] | None = None,
+    gw3_checked: bool = False,
 ) -> TinyWorld:
     """Build the deterministic tiny world (see module docstring).
 
@@ -139,6 +150,8 @@ def build_tiny_world(
         null_column: ``(table, column)`` to set all-null in ``staged``. The
             column keeps its dtype; a non-nullable column then fails its
             schema on purpose.
+        gw3_checked: Add the ``GW3_RESULTS_AT`` capture (GW3 finished and
+            ``data_checked``) and GW3 ``event_live``.
 
     Returns:
         The world. Base staged tables are validated before variants apply.
@@ -147,17 +160,11 @@ def build_tiny_world(
         KeyError: If ``omit_table`` or ``null_column`` names an unknown staged
             table or column.
     """
-    captures = _captures()
-    live = (
-        TinyLiveCapture(
-            gw=1,
-            captured_at=_CAPTURE_POST_GW1,
-            payload=_event_live(
-                _players(transferred=False), _fixtures(_CAPTURE_POST_GW1, gw=1)
-            ),
-        ),
-    )
-    staged = _stage(captures, live)
+    captures = _captures(gw3_checked=gw3_checked)
+    live = [_live(1, _CAPTURE_POST_GW1)]
+    if gw3_checked:
+        live.append(_live(POSTPONED_FROM_GW, GW3_RESULTS_AT))
+    staged = _stage(captures, tuple(live))
     if omit_table is not None:
         if omit_table not in staged:
             raise KeyError(f"unknown staged table {omit_table!r}")
@@ -173,12 +180,14 @@ def build_tiny_world(
     return TinyWorld(
         season=TINY_SEASON,
         captures=captures,
-        event_live=live,
+        event_live=tuple(live),
         staged=staged,
     )
 
 
-def seed_tiny_world_bucket(bucket: Path, world: TinyWorld) -> Path:
+def seed_tiny_world_bucket(
+    bucket: Path, world: TinyWorld, *, after: datetime | None = None
+) -> Path:
     """Write vaastav priors and the world's FPL API captures under ``raw/``.
 
     Same layout as ``tests.builders_e2e.seed_e2e_bucket``, so
@@ -188,20 +197,28 @@ def seed_tiny_world_bucket(bucket: Path, world: TinyWorld) -> Path:
     Args:
         bucket: Local directory standing in for the data bucket root.
         world: World from ``build_tiny_world``.
+        after: When set, write only captures stamped after it and skip the
+            vaastav priors: a later capture drop into an already seeded
+            bucket (raw stays write-once).
 
     Returns:
         The ``bucket`` path.
     """
     raw = bucket / "raw"
-    _seed_vaastav(raw)
+    if after is None:
+        _seed_vaastav(raw, stamp=_stamp(_VAASTAV_CAPTURE))
     season_root = raw / "fpl_api" / f"season={world.season}"
     for capture in world.captures:
+        if after is not None and capture.captured_at <= after:
+            continue
         _write_capture(
             season_root / f"captured_at={_stamp(capture.captured_at)}",
             bootstrap=capture.bootstrap,
             fixtures=capture.fixtures,
         )
     for live in world.event_live:
+        if after is not None and live.captured_at <= after:
+            continue
         live_dir = (
             season_root
             / "event_live"
@@ -256,6 +273,20 @@ def _players(*, transferred: bool) -> list[dict[str, Any]]:
             }
         out.append(player)
     return out
+
+
+def _live(gw: int, captured_at: datetime) -> TinyLiveCapture:
+    """``event/{gw}/live`` at ``captured_at`` for the players whose club played."""
+    fixtures = _fixtures(captured_at, gw=gw)
+    playing = {fx["team_h"] for fx in fixtures} | {fx["team_a"] for fx in fixtures}
+    players = [
+        p
+        for p in _players(transferred=captured_at >= _CAPTURE_POST_GW2)
+        if p["team_id"] in playing
+    ]
+    return TinyLiveCapture(
+        gw=gw, captured_at=captured_at, payload=_event_live(players, fixtures)
+    )
 
 
 def _elements(players: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -320,9 +351,12 @@ def _events(captured_at: datetime) -> list[dict[str, Any]]:
     return events
 
 
-def _captures() -> tuple[TinyCapture, ...]:
+def _captures(*, gw3_checked: bool) -> tuple[TinyCapture, ...]:
+    stamps = [_CAPTURE_PRE, _CAPTURE_POST_GW1, _CAPTURE_POST_GW2, _CAPTURE_PRE_GW3]
+    if gw3_checked:
+        stamps.append(GW3_RESULTS_AT)
     captures: list[TinyCapture] = []
-    for stamp in (_CAPTURE_PRE, _CAPTURE_POST_GW1, _CAPTURE_POST_GW2, _CAPTURE_PRE_GW3):
+    for stamp in stamps:
         players = _players(transferred=stamp >= _CAPTURE_POST_GW2)
         captures.append(
             TinyCapture(

@@ -181,8 +181,8 @@ def seed_e2e_curated(
     return manifest.build_id
 
 
-def _seed_vaastav(raw: Path) -> None:
-    capture = raw / "vaastav" / f"captured_at={_VAASTAV_STAMP}"
+def _seed_vaastav(raw: Path, *, stamp: str = _VAASTAV_STAMP) -> None:
+    capture = raw / "vaastav" / f"captured_at={stamp}"
     root = capture / "data"
     for index, season in enumerate(PRIOR_SEASONS):
         _write_vaastav_season(
