@@ -27,13 +27,21 @@ from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.store.builds import load_build_manifest
 from fplt.store.fingerprint import fp_index_exists, load_fp_index, run_fingerprint
-from fplt.store.runs import REPLAY_SOURCE, SOURCE_TAG
+from fplt.store.runs import DEGRADED_INPUTS_TAG, REPLAY_SOURCE, SOURCE_TAG
 from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
 
-# Manifest tag naming inputs present but less informed than live (#40).
-DEGRADED_INPUTS_TAG = "degraded_inputs"
+__all__ = [
+    "DEGRADED_INPUTS_TAG",
+    "REPLAY_HORIZON",
+    "STATUS_FLAGS_DEGRADED",
+    "ReplayRun",
+    "replay_forecasts",
+    "replay_tags",
+    "status_flags_degraded",
+]
+
 # player_status visible at T−90m is vaastav backfill only: no news / chance
 # flags, so the availability gate and injury overlay are inert.
 STATUS_FLAGS_DEGRADED = "player_status_flags"

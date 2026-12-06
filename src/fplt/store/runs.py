@@ -48,6 +48,9 @@ MISSING_INPUTS_TAG = "missing_inputs"
 # count them as live. A tag, not a field: ``RunManifest`` is ``extra="forbid"``.
 SOURCE_TAG = "source"
 REPLAY_SOURCE = "replay"
+# Inputs present but less informed than live (e.g. replay player_status
+# without FPL news / chance flags, #40).
+DEGRADED_INPUTS_TAG = "degraded_inputs"
 
 _SUCCESS = "_SUCCESS"
 _MANIFEST = "manifest.json"
