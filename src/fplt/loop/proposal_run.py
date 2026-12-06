@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
@@ -37,10 +38,12 @@ from fplt.loop.config import load_loop_config
 from fplt.loop.ideas import BaseLoader, load_proposal_spec
 from fplt.loop.proposal_submit import resolve_proposal_arms, submit_proposal
 from fplt.loop.validate import (
+    ProposalValidationError,
     default_proposals_dir,
     intervention_stage,
     proposal_power_check,
 )
+from fplt.models.pipeline_patch import ResolvedArm
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_ideas import ProposalSpec
 
@@ -159,13 +162,41 @@ def validate_proposal_ref(
 
     Raises:
         FileNotFoundError: Proposal missing.
-        ValueError: Invalid proposal, unsupported slot or unresolvable arm.
+        ValueError: Invalid proposal, unsupported slot, unresolvable arm or
+            an arm identical to the base (``ProposalValidationError``).
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
     slot = component_slot(proposal)
-    resolve_proposal_arms(proposal, base_loader=base_loader, specs=specs)
+    control, treatments = resolve_proposal_arms(
+        proposal, base_loader=base_loader, specs=specs
+    )
+    require_live_arms(path.stem, control, treatments)
     return slot
+
+
+def require_live_arms(
+    name: str, control: ResolvedArm, treatments: Sequence[ResolvedArm]
+) -> None:
+    """Refuse a proposal with an arm that resolves to the base (E3 / E5).
+
+    Same rule as ``fplt exp validate``'s ``inert`` check, applied again before
+    submit so a proposal run without validation cannot spend a stage 1 on an
+    arm that cannot differ from control.
+
+    Raises:
+        ProposalValidationError: A treatment arm has the control's
+            ``pipeline_hash``.
+    """
+    inert = [
+        arm.label for arm in treatments if arm.pipeline_hash == control.pipeline_hash
+    ]
+    if inert:
+        raise ProposalValidationError(
+            f"proposal {name!r} is inert before compute: arm(s) {inert} resolve "
+            f"to the base pipeline (pipeline_hash {control.pipeline_hash[:12]}) "
+            "and cannot differ from control"
+        )
 
 
 def require_proposal_power(
@@ -178,18 +209,21 @@ def require_proposal_power(
     """Refuse a proposal its primary window cannot resolve (E1 / E4).
 
     Runs ``proposal_power_check`` against earlier backtest runs under
-    ``data_dir`` (no estimate means not checked).
+    ``data_dir``. No estimate is refused too (E2): backtest the base model
+    on the window first.
 
     Raises:
         UnderpoweredExperimentError: The expected effect (or the
             non-inferiority / equivalence margin) is below the window's
-            detectable effect and ``gates.allow_underpowered`` is unset.
+            detectable effect, or the window has no estimate, and
+            ``gates.allow_underpowered`` is unset.
     """
     issues, _ = proposal_power_check(
         proposal,
         data_dir=data_dir,
         loop_config=load_loop_config(),
         base_loader=base_loader,
+        require_estimate=True,
     )
     if not issues:
         return
@@ -248,16 +282,19 @@ def run_proposal_experiment(
         FileNotFoundError: Proposal missing.
         UnderpoweredExperimentError: The primary window cannot resolve the
             proposal (``require_proposal_power``).
+        ProposalValidationError: An arm resolves to the base pipeline
+            (``require_live_arms``).
         ValueError: The proposal cannot drive a component stage-1 screen, or
             its declared stage-1 gate metric has no values.
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
     slot = component_slot(proposal)
-    require_proposal_power(proposal, path.stem, data_dir, base_loader=base_loader)
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
+    require_live_arms(path.stem, control, treatments)
+    require_proposal_power(proposal, path.stem, data_dir, base_loader=base_loader)
     cheap_sims = (
         stage1_n_sims if stage1_n_sims is not None else load_loop_config().stage1_n_sims
     )
@@ -311,6 +348,7 @@ __all__ = [
     "component_slot",
     "is_proposal_ref",
     "is_score_only",
+    "require_live_arms",
     "require_proposal_power",
     "resolve_proposal_path",
     "run_proposal_experiment",

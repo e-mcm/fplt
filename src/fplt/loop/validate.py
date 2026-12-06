@@ -196,7 +196,9 @@ def validate_proposal(
     9. a ``component:<slot>`` gate metric is one the slot emits (#601)
     10. no arm resolves to the base pipeline (``inert``, model review B1)
     11. the expected effect is detectable on the primary window (``power``,
-        model review B5; needs earlier backtest runs under ``data_dir``)
+        model review B5 / E1): with a runs catalog under ``data_dir``, no
+        earlier backtest run of the base model on the window fails too (E2).
+        ``gates.allow_underpowered`` turns the failure into a note (E4)
     12. no arm repeats the content (normalised lever or patched-arm
         ``spec_hash``) of a register idea or an open proposal PR
         (``duplicate_content``, B4; unless ``rerun_reason``)
@@ -288,8 +290,17 @@ def validate_proposal(
     power_issues, power_note = proposal_power_check(
         proposal, data_dir=data_dir, loop_config=config, base_loader=base_loader
     )
-    issues.extend(power_issues)
     notes.append(power_note)
+    accepted = proposal.gates.allow_underpowered
+    if power_issues and accepted is not None:
+        # E4: a knowingly underpowered proposal runs, capped at inconclusive.
+        notes.append(
+            f"power: accepted under gates.allow_underpowered ({accepted}); "
+            "verdict capped at inconclusive: "
+            + "; ".join(issue.message for issue in power_issues)
+        )
+    else:
+        issues.extend(power_issues)
 
     from fplt.backtest.component_experiment import parse_component_window
 
@@ -563,12 +574,27 @@ def proposal_power_metric(proposal: ProposalSpec) -> MetricName | None:
     return None
 
 
+@dataclass(frozen=True)
+class _NoEstimate:
+    """Why a proposal has no power estimate.
+
+    ``blocking`` reasons fail validation even at proposal time: the runs
+    catalog was there to read, or the window can never give an estimate.
+    The others (no data dir or runs catalog, as in CI) fail only when an
+    estimate is required (``require_estimate``, at run time).
+    """
+
+    reason: str
+    blocking: bool
+
+
 def proposal_power_check(
     proposal: ProposalSpec,
     *,
     data_dir: Path | None,
     loop_config: LoopConfig,
     base_loader: BaseLoader | None = None,
+    require_estimate: bool = False,
 ) -> tuple[list[ValidationIssue], str]:
     """Check the expected effect is detectable on the primary window (B5).
 
@@ -577,33 +603,50 @@ def proposal_power_check(
     base model on the primary window: a patched treatment has no earlier
     runs to pair with. Nothing is fitted.
 
+    No estimate is a ``power`` issue too (E2) when the runs catalog under
+    ``data_dir`` was read and holds no run of the base model on the window,
+    is unreadable, or the window has fewer than 2 GWs. Without a data dir or
+    runs catalog (CI) the rule is only noted, unless ``require_estimate``.
+
     Args:
         proposal: Validated proposal document.
         data_dir: Local data root; ``None`` skips the rule.
         loop_config: ``power_target`` (alpha is the proposal's ``gates.alpha``).
         base_loader: Base pipeline loader override.
+        require_estimate: Fail when no estimate can be made for any reason
+            (``fplt exp run``); the primary metric must still have a per-GW
+            series.
 
     Returns:
         ``(issues, note)``: a ``power`` issue when ``expected_effect`` is
-        below the detectable effect, and a one-line note for the report.
+        below the detectable effect or there is no estimate, and a one-line
+        note for the report.
     """
     metric = proposal_power_metric(proposal)
     if metric is None:
         return [], "power: not checked (primary metric has no per-GW series)"
-    if data_dir is None:
-        return [], "power: not checked (no data dir with earlier backtest runs)"
-    estimate = _proposal_power(
-        proposal,
-        data_dir=data_dir,
-        metric=metric,
-        loop_config=loop_config,
-        base_loader=base_loader,
-    )
-    if estimate is None:
-        return [], (
-            "power: not checked (no earlier backtest run of the base model "
-            "on the primary window)"
+    found = (
+        _NoEstimate("no data dir with earlier backtest runs", blocking=False)
+        if data_dir is None
+        else _proposal_power(
+            proposal,
+            data_dir=data_dir,
+            metric=metric,
+            loop_config=loop_config,
+            base_loader=base_loader,
         )
+    )
+    if isinstance(found, _NoEstimate):
+        if not (found.blocking or require_estimate):
+            return [], f"power: not checked ({found.reason})"
+        message = (
+            f"no power estimate: {found.reason}. Set gates.allow_underpowered: "
+            "<reason> to run anyway (verdict capped at inconclusive)"
+        )
+        return [ValidationIssue(rule="power", message=message)], (
+            f"power: no estimate ({found.reason})"
+        )
+    estimate = found
     gates = proposal.gates
     if gates.type in ("non_inferiority", "equivalence") and gates.margin is not None:
         # The margin, not the expected improvement, is what these tests resolve.
@@ -627,7 +670,7 @@ def _proposal_power(
     metric: MetricName,
     loop_config: LoopConfig,
     base_loader: BaseLoader | None,
-) -> PowerEstimate | None:
+) -> PowerEstimate | _NoEstimate:
     from fplt.backtest.component_experiment import parse_component_window
 
     loader = base_loader if base_loader is not None else _load_base
@@ -635,11 +678,18 @@ def _proposal_power(
         window = parse_component_window(proposal.windows.primary)
         base = loader(proposal.base)
     except (KeyError, ValidationError, ValueError):
-        return None
+        # patch_resolves / holdout_window report these.
+        return _NoEstimate("primary window or base does not resolve", blocking=False)
     model = base.model if isinstance(base.model, str) else base.model.name
     n_planned = len(window.seasons) * (window.to_gw - window.from_gw + 1)
+    if n_planned < 2:
+        return _NoEstimate(
+            f"primary window {window.label()} has {n_planned} GW; an estimate "
+            "needs >= 2",
+            blocking=True,
+        )
     if not (data_dir / "runs").is_dir():
-        return None  # CI / fresh checkout: no runs catalog to read
+        return _NoEstimate(f"no runs catalog under {data_dir}", blocking=False)
     try:
         losses = prior_window_losses(
             data_dir,
@@ -651,9 +701,18 @@ def _proposal_power(
         )
     except (OSError, ValueError) as exc:
         logger.warning("exp validate: power estimate unavailable: %s", exc)
-        return None
-    if losses.height < 2 or n_planned < 2:
-        return None
+        return _NoEstimate(f"runs catalog unreadable ({exc})", blocking=True)
+    if losses.height < 2:
+        commands = "; ".join(
+            f"`fplt backtest --season {season} --from-gw {window.from_gw} "
+            f"--to-gw {window.to_gw} --models {model}`"
+            for season in window.seasons
+        )
+        return _NoEstimate(
+            f"no earlier backtest run of base model {model!r} covers >= 2 GWs of "
+            f"{window.label()}; backtest it first ({commands})",
+            blocking=True,
+        )
     return detectable_effect_control_only(
         losses["loss"].to_list(),
         n_gw=n_planned,
