@@ -58,7 +58,9 @@ class OpenFPLPredictor:
             return prediction_frame(self.spec, view.as_of, rows, zero, zero, zero, zero)
         seasons = rows["season"].unique().to_list()
         names = _player_names(view, [str(season) for season in seasons])
-        joined = rows.join(names, on=["season", "player_key"], how="left")
+        joined = rows.join(
+            names, on=["season", "player_key"], how="left", validate="m:1"
+        )
         if joined["openfpl_player_id"].null_count():
             raise ValueError("a player-fixture has no OpenFPL player id")
         request = joined.with_row_index("row_id")
@@ -367,7 +369,7 @@ def _attach(request: pl.DataFrame, response: pl.DataFrame) -> pl.DataFrame:
         "fixture_id",
         "player_key",
         pl.col("openfpl_player_id").alias("sent_id"),
-    ).join(response, on=["row_id", "season"], how="inner")
+    ).join(response, on=["row_id", "season"], how="inner", validate="1:1")
     if aligned.height != request.height:
         raise ValueError("openfpl runner returned a row id that was not requested")
     mismatched = aligned.filter(pl.col("openfpl_player_id") != pl.col("sent_id"))

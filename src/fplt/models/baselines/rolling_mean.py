@@ -58,7 +58,7 @@ class RollingMeanPredictor:
         if rows.is_empty():
             zero = pl.lit(0.0)
             return prediction_frame(self.spec, view.as_of, rows, zero, zero, zero, zero)
-        joined = rows.join(self._summary, on="player_key", how="left")
+        joined = rows.join(self._summary, on="player_key", how="left", validate="m:1")
         return prediction_frame(
             self.spec,
             view.as_of,

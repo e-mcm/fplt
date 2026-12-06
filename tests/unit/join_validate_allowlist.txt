@@ -63,30 +63,11 @@ backtest/predicted_xi_audit.py::build_audit_detail 2
 backtest/promote_eval.py::_actuals_for_equivalence 1
 backtest/simulated_season.py::paired_policy_se 1
 backtest/walk_forward.py::ledger_rows 1
-models/baselines/ep_next.py::EpNextPredictor.predict 1
-models/baselines/rolling_mean.py::RollingMeanPredictor.predict 1
+models/baselines/ep_next.py::EpNextPredictor.predict 1  # _ep keyed by player_key only; fpl_api status is not deduped across seasons
 models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
 models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed (player_key, fixture_id) without season: fixture ids repeat across seasons
 models/components/minutes/predicted_xi.py::apply_predicted_xi 2  # kickoffs / lineups keyed by fixture_id without season: fixture ids repeat across seasons
 models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
 models/components/score/odds_poisson.py::odds_frame 1  # how='anti': polars accepts only validate='m:m'
-models/composite.py::_fixtures 1
-models/composite.py::_sim_players 1
-models/composite.py::_squad 2
-models/direct/lgbm.py::LGBMDirectPredictor.predict 1
-models/ensemble/anchored.py::AnchoredLayeredPredictor._calibrated 1
-models/ensemble/anchored_tilt.py::TiltedAnchoredPredictor._tilted 1
-models/ensemble/combine.py::ForecastCombinePredictor.predict 4
-models/ensemble/combine.py::_weight_frame 1
-models/ensemble/stacked.py::StackedGBMPredictor.fit 1
-models/ensemble/stacked.py::StackedGBMPredictor.predict 1
-models/ensemble/stacked.py::_stack_inputs 2
-models/ensemble/stacked.py::_team_lambdas 3
-models/external/openfpl.py::OpenFPLPredictor.predict 1
-models/external/openfpl.py::_attach 1
-models/external/openfpl_samples.py::_player_fpl_history 2
-models/external/openfpl_samples.py::_request_context 2
-models/external/openfpl_samples.py::_team_understat_history 1
-models/universe.py::player_fixtures 3
 optimise/decisions.py::write_chip_windows 1  # how='anti': polars accepts only validate='m:m'
 optimise/explain.py::_player_depth_rows 1  # how='semi': polars accepts only validate='m:m'

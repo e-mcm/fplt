@@ -110,6 +110,7 @@ class ForecastCombinePredictor:
                 frame,
                 on=["target_season", "target_gw", "player_key", "fixture_id"],
                 how="inner",
+                validate="1:1",
             )
 
         players = view.latest("players", by=["season", "player_key"]).collect()
@@ -118,7 +119,9 @@ class ForecastCombinePredictor:
             "player_key",
             "position",
         )
-        merged = merged.join(positions, on=["target_season", "player_key"], how="left")
+        merged = merged.join(
+            positions, on=["target_season", "player_key"], how="left", validate="m:1"
+        )
 
         weight_frame = _weight_frame(
             merged,
@@ -131,6 +134,7 @@ class ForecastCombinePredictor:
             weight_frame,
             on=["target_season", "target_gw", "player_key", "fixture_id"],
             how="left",
+            validate="1:1",
         )
         for column in _BLEND_COLS:
             blended = blended.with_columns(
@@ -151,6 +155,7 @@ class ForecastCombinePredictor:
             ),
             on=["season", "gw", "player_key", "fixture_id"],
             how="left",
+            validate="1:1",
         )
         return prediction_frame(
             self.spec,
@@ -276,7 +281,7 @@ def _weight_frame(
             entry[f"w__{name}"] = normalised[name]
         weight_rows.append(entry)
     by_pos = pl.DataFrame(weight_rows)
-    joined = base.join(by_pos, on="position", how="left")
+    joined = base.join(by_pos, on="position", how="left", validate="m:1")
     for name in members:
         joined = joined.with_columns(
             pl.col(f"w__{name}").fill_null(equal[name]).alias(f"w__{name}")

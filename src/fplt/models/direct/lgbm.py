@@ -152,7 +152,9 @@ class LGBMDirectPredictor:
         else:
             for name in _PROB_HEADS:
                 scored = scored.with_columns(pl.lit(None).cast(pl.Float64).alias(name))
-        joined = rows.join(scored, on=["player_key", "fixture_id"], how="left")
+        joined = rows.join(
+            scored, on=["player_key", "fixture_id"], how="left", validate="1:1"
+        )
         return prediction_frame(
             self.spec,
             view.as_of,

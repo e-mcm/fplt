@@ -43,21 +43,25 @@ def player_fixtures(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
             "gw": [key.gw for key in horizon],
         }
     ).unique()
-    selected = fixtures.join(wanted, on=["season", "gw"], how="inner")
+    selected = fixtures.join(wanted, on=["season", "gw"], how="inner", validate="m:1")
     if selected.is_empty():
         return empty
     roster = players.select("season", "player_key", "team_key")
+    # m:m by design: each fixture fans out to every player on the side, and a
+    # team repeats on the left in a double gameweek or a multi-GW horizon.
     home = selected.join(
         roster,
         left_on=["season", "team_h_key"],
         right_on=["season", "team_key"],
         how="inner",
+        validate="m:m",
     )
     away = selected.join(
         roster,
         left_on=["season", "team_a_key"],
         right_on=["season", "team_key"],
         how="inner",
+        validate="m:m",
     )
     rows = pl.concat([home, away], how="diagonal_relaxed")
     return rows.select("season", "gw", "player_key", "fixture_id", "source").unique(

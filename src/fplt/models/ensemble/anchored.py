@@ -346,6 +346,7 @@ class AnchoredLayeredPredictor(CompositePredictor):
                     anchor,
                     on=["season", "player_key", "fixture_id"],
                     how="left",
+                    validate="m:1",
                     maintain_order="left",
                 )["anchor_xpts"]
                 .fill_null(float("nan"))

@@ -129,7 +129,9 @@ class StackedGBMPredictor:
             self._layered = self._new_member()
             self._layered.fit(view)
         train = (
-            pl.concat(frames, how="vertical").join(labels, on=_KEYS, how="inner")
+            pl.concat(frames, how="vertical").join(
+                labels, on=_KEYS, how="inner", validate="m:1"
+            )
             if frames
             else pl.DataFrame()
         )
@@ -187,7 +189,7 @@ class StackedGBMPredictor:
         scored = inputs.select(*_KEYS, *_PASS_THROUGH).with_columns(
             pl.Series("stacked_xpts", stacked)
         )
-        joined = rows.join(scored, on=_KEYS, how="left")
+        joined = rows.join(scored, on=_KEYS, how="left", validate="1:1")
         return prediction_frame(
             self.spec,
             view.as_of,
@@ -329,8 +331,8 @@ def _stack_inputs(
     matrix = build_feature_matrix(view, features, horizon).select(
         *_KEYS, *FEATURE_COLUMNS
     )
-    return predicted.join(lambdas, on=_KEYS, how="left").join(
-        matrix, on=_KEYS, how="left"
+    return predicted.join(lambdas, on=_KEYS, how="left", validate="1:1").join(
+        matrix, on=_KEYS, how="left", validate="1:1"
     )
 
 
@@ -350,7 +352,11 @@ def _team_lambdas(member: Any, view: PITView, rows: pl.DataFrame) -> pl.DataFram
     fixtures = (
         view.latest("fixtures", by=["season", "fixture_id"])
         .collect()
-        .join(rows.select("season", "fixture_id").unique(), on=["season", "fixture_id"])
+        .join(
+            rows.select("season", "fixture_id").unique(),
+            on=["season", "fixture_id"],
+            validate="1:1",
+        )
         .sort("season", "fixture_id")
     )
     dist = member.score_model.predict(view, fixtures)
@@ -365,8 +371,8 @@ def _team_lambdas(member: Any, view: PITView, rows: pl.DataFrame) -> pl.DataFram
     home = pl.col("team_key") == pl.col("team_h_key")
     return (
         rows.select(*_KEYS)
-        .join(teams.collect(), on=["season", "player_key"], how="left")
-        .join(by_fixture, on=["season", "fixture_id"], how="left")
+        .join(teams.collect(), on=["season", "player_key"], how="left", validate="m:1")
+        .join(by_fixture, on=["season", "fixture_id"], how="left", validate="m:1")
         .select(
             *_KEYS,
             pl.when(home)
