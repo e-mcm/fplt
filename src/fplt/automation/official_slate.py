@@ -51,7 +51,7 @@ from fplt.models.predictions import require_scored_predictions
 from fplt.models.spec import load_model_specs
 from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.state import SquadState
-from fplt.schemas.manifests import BuildManifest, RunKind
+from fplt.schemas.manifests import BuildManifest, RunKind, RunMode
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import load_build_manifest
 from fplt.store.fingerprint import fit_fingerprint, last_completed_gw
@@ -557,8 +557,16 @@ def _slate_predict(
     kind: RunKind,
     purpose: str | None,
     write_pmf: bool,
+    mode: RunMode = "live",
+    cutoff: datetime | None = None,
+    tags: dict[str, str] | None = None,
 ) -> str:
-    """Fit/load, predict, write a slate run (official PMF or light fingerprint)."""
+    """Fit/load, predict, write a slate run (official PMF or light fingerprint).
+
+    ``cutoff`` rewinds the PIT view to an earlier instant than ``key``'s
+    deadline; post-GW replay (#40) passes T−90m with ``mode="backtest"`` and
+    ``source=replay`` ``tags``. Live slate runs leave all three at defaults.
+    """
     with timed_phase("predict"):
         specs = load_model_specs()
         if model_name not in specs:
@@ -568,12 +576,14 @@ def _slate_predict(
         pit = PITData(store)
         seasons = allowed_seasons(key, spec.train_window.seasons_back)
         view = pit.view(key).within_seasons(seasons)
+        if cutoff is not None:
+            view = view.rewind(key, cutoff)
         completed = last_completed_gw(store.read("gameweeks"))
         fit_fp = fit_fingerprint(spec=spec, build=build, last_completed=completed)
         model = fit_or_load_predictor(data_dir, spec, key, view, fit_fp=fit_fp)
         predicted = model.predict(view, horizon_for(key, horizon))
         require_scored_predictions(predicted, model_name)
-        rows = ledger_rows(predicted, view, key, "live")
+        rows = ledger_rows(predicted, view, key, mode)
         deadline_utc = store.deadline(key)
         pmf_builder = None
         # Baseline decision lines (e.g. ep_next_h3, #391) are not
@@ -611,6 +621,8 @@ def _slate_predict(
             build_id=build_id,
             fp=fp,
             prod_tag=prod_tag,
+            mode=mode,
+            tags=tags,
         )
     logger.info(
         "official_slate: predict run_id=%s kind=%s spec=%s fp=%s",
