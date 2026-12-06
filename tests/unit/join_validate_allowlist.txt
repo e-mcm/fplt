@@ -69,14 +69,6 @@ models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed
 models/components/minutes/predicted_xi.py::apply_predicted_xi 2  # kickoffs / lineups keyed by fixture_id without season: fixture ids repeat across seasons
 models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
 models/components/score/odds_poisson.py::odds_frame 1  # how='anti': polars accepts only validate='m:m'
-models/ensemble/anchored.py::AnchoredLayeredPredictor._calibrated 1
-models/ensemble/anchored_tilt.py::TiltedAnchoredPredictor._tilted 1
-models/ensemble/combine.py::ForecastCombinePredictor.predict 4
-models/ensemble/combine.py::_weight_frame 1
-models/ensemble/stacked.py::StackedGBMPredictor.fit 1
-models/ensemble/stacked.py::StackedGBMPredictor.predict 1
-models/ensemble/stacked.py::_stack_inputs 2
-models/ensemble/stacked.py::_team_lambdas 3
 models/external/openfpl.py::OpenFPLPredictor.predict 1
 models/external/openfpl.py::_attach 1
 models/external/openfpl_samples.py::_player_fpl_history 2
