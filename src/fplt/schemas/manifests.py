@@ -273,6 +273,27 @@ class PlanCheckpointMarker(BaseModel):
     written_at: datetime
 
 
+class SlateFailedMarker(BaseModel):
+    """Write-once record that an official slate failed for one line (F6 / F7).
+
+    Path: ``official/season=<s>/gw=<gw>/checkpoint=<cp>/slate_failed=<line>.json``,
+    beside the line's pointer path. Not at the pointer path itself: ``line=*.json``
+    marks T−90m done (no retry) and its readers expect run ids. post_gw reads a
+    GW with this marker and no pointer as "no decision for that line", not a gap.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["slate_failed"] = "slate_failed"
+    season: str = Field(min_length=1)
+    gw: int = Field(ge=1)
+    checkpoint: str = Field(min_length=1)
+    line: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    missing_tables: list[str] = Field(default_factory=list)
+    failed_at: datetime
+
+
 class AppliedRecord(BaseModel):
     """Which official line was actually applied for a gameweek checkpoint.
 
