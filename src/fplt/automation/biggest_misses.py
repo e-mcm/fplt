@@ -160,8 +160,7 @@ def compute_biggest_misses(
     if joined.is_empty():
         return empty_biggest_misses()
 
-    fx = fixtures.filter((pl.col("season") == key.season) & (pl.col("gw") == key.gw))
-    team_n = _team_fixture_counts(fx)
+    team_n = _team_fixture_counts(fixtures, key)
     player_n = joined.group_by("player_key").agg(pl.len().alias("n_player_fixtures"))
     joined = (
         joined.join(team_n, on="team_key", how="left", validate="m:1")
@@ -257,7 +256,14 @@ def compute_biggest_misses(
     return require_dataframe(PostGwBiggestMissSchema.validate(frame))
 
 
-def _team_fixture_counts(fixtures: pl.DataFrame) -> pl.DataFrame:
+def _team_fixture_counts(fixtures: pl.DataFrame, key: GWKey) -> pl.DataFrame:
+    # Staged fixtures keep one row per capture, and a rearranged fixture's
+    # earlier rows carry its old gw: count each fixture's latest row once.
+    fixtures = (
+        fixtures.sort("available_at")
+        .unique(subset=["season", "fixture_id"], keep="last")
+        .filter((pl.col("season") == key.season) & (pl.col("gw") == key.gw))
+    )
     if fixtures.is_empty():
         return pl.DataFrame(
             schema={"team_key": pl.Int64(), "n_team_fixtures": pl.Int64()}
