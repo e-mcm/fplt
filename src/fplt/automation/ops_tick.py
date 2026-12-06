@@ -72,7 +72,12 @@ from fplt.automation.ops_data import (
 )
 from fplt.automation.ops_feeds import FeedRefreshResult
 from fplt.automation.ops_timing import finalize_ops_timing, record_job_setup
-from fplt.automation.post_gw import has_pending_post_gw, run_pending_post_gw
+from fplt.automation.post_gw import (
+    PostGwFailedError,
+    has_pending_post_gw,
+    run_pending_post_gw,
+)
+from fplt.automation.post_gw_lines import PostGwInputError
 from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.automation.release import resolve_prod_tag_label
 from fplt.automation.runbook import (
@@ -207,6 +212,8 @@ def run_ops_tick(
         RemoteError: An rclone pull against the curated / by_fp prefix failed.
         StaleBuildError: A refresh checkpoint refused an aged curated build.
         ValueError: ``run_now`` requested with no upcoming deadline.
+        PostGwFailedError: A post_gw input failed (F7); raised after the rest
+            of the tick (checkpoints included) has run.
     """
     del source  # curated path only (#346); no raw/
     cfg = get_settings() if settings is None else settings
@@ -246,6 +253,7 @@ def run_ops_tick(
             checkpoint_ids: list[str] = []
             alarm_ids: list[str] = []
             post_gw_keys: list[GWKey] = []
+            post_gw_failures: list[PostGwInputError] = []
             upcoming_key: GWKey | None = None
             notified_plan = False
             upcoming_deadline: datetime | None = None
@@ -433,7 +441,11 @@ def run_ops_tick(
                             fpl=fpl,
                         )
                     post_gw_keys = [
-                        item.key for item in post_results if not item.skipped
+                        item.key for item in post_results if item.run_id is not None
+                    ]
+                    # F7: raised at the end of the tick, after the checkpoints.
+                    post_gw_failures = [
+                        exc for item in post_results for exc in item.failures
                     ]
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     logger.exception("ops_tick: post_gw failed (non-fatal): %s", exc)
@@ -694,6 +706,8 @@ def run_ops_tick(
                 None if due_key is None else str(due_key),
                 [str(key) for key in result.still_pending],
             )
+            if post_gw_failures:
+                raise PostGwFailedError(post_gw_failures)
             publish_ops_status(
                 root,
                 now=moment,

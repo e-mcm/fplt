@@ -15,7 +15,9 @@ from fplt.automation.ops_tick import (
     format_ops_tick_status,
     run_ops_tick,
 )
+from fplt.automation.post_gw import PostGwFailedError, PostGwResult
 from fplt.automation.post_gw_inputs import GwContext
+from fplt.automation.post_gw_lines import PostGwInputError
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.fpl_client import FPLClient
 from fplt.data.store import DataStore
@@ -344,7 +346,9 @@ def test_ops_tick_model_health_failure_is_non_fatal(
         "pending_checked": lambda *a, **k: [],
         "publish_ops_status": lambda *a, **k: None,
         "run_pending_post_gw": lambda *a, **k: [
-            type("R", (), {"key": GWKey(_SEASON, 1), "skipped": False})()
+            PostGwResult(
+                key=GWKey(_SEASON, 1), run_id="r", fp="f", skipped=False, notified=False
+            )
         ],
         "_post_gw_model_health": lambda *a, **k: (_ for _ in ()).throw(
             RuntimeError("lgbm boom")
@@ -402,3 +406,113 @@ def test_post_gw_model_health_pulls_challenger_tables(
     assert len(pulled) == 1
     assert "player_fixture_stats" in pulled[0]
     assert boarded == [keys, keys]
+
+
+def test_ops_tick_fails_after_the_tick_when_post_gw_input_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (F7): post_gw input failures used to leave the job green."""
+    root = tmp_path / "data"
+    root.mkdir()
+    deadline = datetime.now(UTC) + timedelta(days=3)
+    DataStore(root).write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [_SEASON, _SEASON],
+                "gw": [1, 2],
+                "deadline_time": [_TS, deadline],
+                "finished": [True, False],
+                "data_checked": [True, False],
+                "available_at": [_TS, _TS],
+                "source": ["fpl_api", "fpl_api"],
+            }
+        ),
+    )
+    build = _build()
+    line_err = PostGwInputError(
+        line="cand", key=GWKey(_SEASON, 1), source="plan", detail="gone"
+    )
+    primary_err = PostGwInputError(
+        line="primary", key=GWKey(_SEASON, 2), source="pointer", detail="gap"
+    )
+    ran: list[str] = []
+    published: list[bool] = []
+    health: list[list[GWKey]] = []
+
+    def pending(*_a: object, **_k: object) -> list[GWKey]:
+        ran.append("pending_checked")  # after post_gw and the checkpoints
+        return []
+
+    patches: dict[str, Any] = {
+        "load_ops_build_context": lambda *a, **k: _ctx(build),
+        "pull_required_tables": lambda *a, **k: [],
+        "decisions_for_slate": lambda *a, **k: [],
+        "tables_for_slate": lambda *a, **k: {"gameweeks"},
+        "load_production_ops": lambda: _ops(),
+        "check_token": lambda **k: _auth_ok(),
+        "enforce_training_history": lambda *a, **k: None,
+        "catch_up": lambda *a, **k: [],
+        "pre_deadline": lambda *a, **k: None,
+        "pending_checked": pending,
+        "publish_ops_status": lambda *a, **k: published.append(k["clear_error"]),
+        "run_pending_post_gw": lambda *a, **k: [
+            PostGwResult(
+                key=GWKey(_SEASON, 1),
+                run_id="r",
+                fp="f",
+                skipped=False,
+                notified=False,
+                failures=(line_err,),
+            ),
+            PostGwResult(
+                key=GWKey(_SEASON, 2),
+                run_id=None,
+                fp="g",
+                skipped=False,
+                notified=False,
+                failures=(primary_err,),
+            ),
+        ],
+        "_post_gw_model_health": lambda _root, keys, **_k: health.append(list(keys)),
+    }
+    for name, value in patches.items():
+        monkeypatch.setattr(f"fplt.automation.ops_tick.{name}", value)
+    with pytest.raises(PostGwFailedError) as exc:
+        run_ops_tick(
+            root,
+            now=deadline - timedelta(days=2),
+            settings=Settings(data_dir=root),
+            notify=False,
+        )
+    assert exc.value.failures == (line_err, primary_err)
+    assert str(exc.value).startswith("post_gw failed (2): post_gw input failed:")
+    assert "line=primary season=2024-25 gw=2 source=pointer: gap" in str(exc.value)
+    assert ran == ["pending_checked"]
+    assert health == [[GWKey(_SEASON, 1)]]  # the GW with no run is not boarded
+    assert published == [False]  # the status board keeps the error
+
+
+def test_cli_ops_tick_exits_non_zero_on_post_gw_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.cli import main
+    from fplt.settings import get_settings
+
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    err = PostGwInputError(
+        line="cand", key=GWKey(_SEASON, 1), source="plan", detail="gone"
+    )
+
+    def boom(**_k: object) -> OpsTickResult:
+        raise PostGwFailedError([err])
+
+    monkeypatch.setattr("fplt.automation.ops_tick.run_ops_tick", boom)
+    with pytest.raises(SystemExit) as exc:
+        main(["ops-tick"])
+    assert exc.value.code == 2
+    assert "line=cand season=2024-25 gw=1 source=plan" in capsys.readouterr().err
+    get_settings.cache_clear()

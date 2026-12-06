@@ -10,12 +10,15 @@ import pytest
 
 from fplt.automation.post_gw import run_pending_post_gw, run_post_gw
 from fplt.automation.post_gw_lines import (
+    CandidateLines,
+    PostGwInputError,
     candidate_line_decisions,
     line_gw_decisions,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.store import DataStore
 from fplt.models.pipeline_spec import live_pipeline_defaults
+from fplt.optimise.decisions import read_decisions
 from fplt.schemas.plan import DecisionSchema
 from fplt.store.official import pointer_path
 from fplt.store.plan_runs import PLAN_TABLE
@@ -127,8 +130,19 @@ def _cand(gw: int, xi: list[int], chip: str | None = None) -> pl.DataFrame:
     )
 
 
-def _cand_rows(root: Path, gw: int, *names: str) -> dict[str, pl.DataFrame]:
+def _cand_lines(root: Path, gw: int, *names: str) -> CandidateLines:
     return candidate_line_decisions(root, _ops_with(*names), GWKey(_SEASON, gw))
+
+
+def _cand_rows(root: Path, gw: int, *names: str) -> dict[str, pl.DataFrame]:
+    out = _cand_lines(root, gw, *names)
+    assert out.failures == ()
+    return out.decisions
+
+
+def _only_failure(out: CandidateLines) -> PostGwInputError:
+    assert len(out.failures) == 1
+    return out.failures[0]
 
 
 def test_candidate_rows_from_pointer_and_outcomes(tmp_path: Path) -> None:
@@ -160,50 +174,92 @@ def test_double_gameweek_sums_fixtures(tmp_path: Path) -> None:
     assert set(rows["actual_minutes"].to_list()) == {90}
 
 
-def test_missing_data_degrades_without_raising(tmp_path: Path) -> None:
-    _write_gameweeks(tmp_path, checked=[1, 2, 3, 4])
-    frames = [_cand(g, _XI_CAND) for g in (1, 2, 3, 4)]
-    _write_outcomes(tmp_path, frames[:3], dgw=False)  # GW4 has no outcomes
-    _write_line(tmp_path, "cand", frames[0])
-    _write_line(tmp_path, "cand", frames[1], with_plan=False)  # pointer, no plan
-    _write_line(tmp_path, "cand", frames[2])
-    pointer_path(tmp_path, season=_SEASON, gw=3, line="cand").write_text(
-        "not json", encoding="utf-8"
-    )
-    _write_line(tmp_path, "cand", frames[3])
+def _break_gw2(root: Path, case: str, frame: pl.DataFrame) -> None:
+    """Write line ``cand`` GW2 inputs broken in the way ``case`` names."""
+    ptr = pointer_path(root, season=_SEASON, gw=2, line="cand")
+    if case == "no_pointer":
+        return
+    if case == "no_plan":
+        _write_line(root, "cand", frame, with_plan=False)
+    elif case == "not_json":
+        _write_line(root, "cand", frame)
+        ptr.write_text("not json", encoding="utf-8")
+    elif case == "no_plan_run_id":
+        _write_line(root, "cand", frame)
+        ptr.write_text(json.dumps({"predict_run_id": "p"}), encoding="utf-8")
+    elif case == "no_step0":
+        _write_line(root, "cand", frame.with_columns(pl.lit(9).alias("gw")))
+        ptr9 = pointer_path(root, season=_SEASON, gw=9, line="cand")
+        ptr.parent.mkdir(parents=True, exist_ok=True)
+        ptr.write_text(ptr9.read_text(encoding="utf-8"), encoding="utf-8")
+        ptr9.unlink()
+    else:  # bad_schema
+        _write_line(root, "cand", frame.with_columns(pl.lit("XX").alias("position")))
+
+
+@pytest.mark.parametrize(
+    ("case", "source"),
+    [
+        ("no_pointer", "pointer"),
+        ("not_json", "pointer"),
+        ("no_plan_run_id", "pointer"),
+        ("no_plan", "plan"),
+        ("no_step0", "plan"),
+        ("bad_schema", "DecisionSchema"),
+    ],
+)
+def test_broken_candidate_input_fails_and_keeps_other_lines(
+    tmp_path: Path, case: str, source: str
+) -> None:
+    """Regression (F7): each of these used to be skipped with a log line.
+
+    A missing or unreadable GW2 pointer / plan or schema-invalid rows silently
+    dropped the GW from the line's history, so its line comparison was wrong
+    and nothing failed. Now the line fails with a named error and the other
+    lines still load.
+    """
+    _write_gameweeks(tmp_path, checked=[1, 2, 3])
+    cand = [_cand(g, _XI_CAND) for g in (1, 2, 3)]
+    good = [_cand(g, _XI_PRIMARY) for g in (1, 2, 3)]
+    _write_outcomes(tmp_path, cand, dgw=False)
+    for gw in (1, 3):
+        _write_line(tmp_path, "cand", cand[gw - 1])
+    for frame in good:
+        _write_line(tmp_path, "good", frame)
+    _break_gw2(tmp_path, case, cand[1])
+    out = _cand_lines(tmp_path, 3, "cand", "good")
+    err = _only_failure(out)
+    assert (err.line, err.key, err.source) == ("cand", GWKey(_SEASON, 2), source)
+    assert f"line=cand season={_SEASON} gw=2 source={source}" in str(err)
+    assert set(out.decisions) == {"good"}
+    assert out.decisions["good"]["gw"].unique().sort().to_list() == [1, 2, 3]
+
+
+def test_line_added_mid_season_and_blank_gw_are_not_gaps(tmp_path: Path) -> None:
+    """History starts at the first pointer; blank GWs have no gameweeks row."""
+    _write_gameweeks(tmp_path, checked=[1, 2, 4])  # GW3 blank: no row at all
+    frames = [_cand(g, _XI_CAND) for g in (2, 4)]
+    _write_outcomes(tmp_path, frames, dgw=False)
+    for frame in frames:
+        _write_line(tmp_path, "cand", frame)
     out = _cand_rows(tmp_path, 4, "cand", "ghost")
-    assert set(out) == {"cand"}  # "ghost" has no pointers at all
-    assert out["cand"]["gw"].unique().to_list() == [1]
+    assert set(out) == {"cand"}  # "ghost" has no pointers at all: not live yet
+    assert out["cand"]["gw"].unique().sort().to_list() == [2, 4]
+    assert _cand_rows(tmp_path, 1, "cand") == {}  # before its first pointer
 
 
-def test_no_outcomes_table_and_invalid_plan(tmp_path: Path) -> None:
+def test_no_outcomes_table_fails_line(tmp_path: Path) -> None:
     _write_gameweeks(tmp_path, checked=[1])
-    frame = _cand(1, _XI_CAND)
-    _write_line(tmp_path, "cand", frame)
-    assert _cand_rows(tmp_path, 1, "cand") == {}  # no outcomes table at all
-    bad = frame.with_columns(pl.lit("XX").alias("position"))
-    _write_line(tmp_path, "cand", bad)
-    outcomes = _NO_OUTCOMES.vstack(
-        frame.select(
-            "gw",
-            "player_key",
-            pl.col("actual_pts").cast(pl.Int64),
-            pl.col("actual_minutes").cast(pl.Int64),
-        )
-    )
-    assert (
-        line_gw_decisions(tmp_path, GWKey(_SEASON, 1), line="cand", outcomes=outcomes)
-        is None
-    )
+    _write_line(tmp_path, "cand", _cand(1, _XI_CAND))
+    err = _only_failure(_cand_lines(tmp_path, 1, "cand"))
+    assert err.source == "player_fixture_outcomes"
 
 
-def test_pointer_missing_returns_none(tmp_path: Path) -> None:
-    assert (
+def test_pointer_missing_raises(tmp_path: Path) -> None:
+    with pytest.raises(PostGwInputError, match="source=pointer: no pointer at"):
         line_gw_decisions(
             tmp_path, GWKey(_SEASON, 1), line="cand", outcomes=_NO_OUTCOMES
         )
-        is None
-    )
 
 
 def test_player_without_outcome_gets_zero(tmp_path: Path) -> None:
@@ -273,6 +329,57 @@ def test_candidate_without_data_leaves_primary_comparison(tmp_path: Path) -> Non
     assert set(cmp["line"]) == {"primary"}
 
 
+def test_post_gw_writes_other_lines_and_reports_failed_line(tmp_path: Path) -> None:
+    """F7: a broken candidate is named in ``failures``; the run is still written."""
+    _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
+    frame = _cand(1, _XI_CAND)
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _write_line(tmp_path, "cand", frame, with_plan=False)
+    _write_line(tmp_path, "good", frame)
+    res = run_post_gw(
+        tmp_path,
+        GWKey(_SEASON, 1),
+        build=_build(),
+        ops=_ops_with("cand", "good"),
+        decisions=_decisions_for(gw=1, xi_pts=_XI_PRIMARY),
+        notify=False,
+        push=False,
+        rank_snapshot=None,
+        n_fixtures=10,
+    )
+    assert res.run_id is not None
+    assert [(e.line, e.source) for e in res.failures] == [("cand", "plan")]
+    cmp = pl.read_parquet(run_dir(tmp_path, res.run_id) / "line_comparison.parquet")
+    assert set(cmp["line"]) == {"primary", "good"}
+
+
+def test_run_pending_records_broken_primary_history(tmp_path: Path) -> None:
+    """F7: a broken primary pointer history writes no run and is returned."""
+    _write_gameweeks(tmp_path, checked=[1, 2], n_fixtures_by_gw={1: 10, 2: 10})
+    frames = [_cand(g, _XI_PRIMARY) for g in (1, 2)]
+    _write_outcomes(tmp_path, frames, dgw=False)
+    _write_line(tmp_path, "primary", frames[0])  # GW2 pointer missing
+    assert read_decisions(tmp_path).is_empty()
+    results = run_pending_post_gw(
+        tmp_path,
+        DataStore(tmp_path),
+        _build(),
+        ops=_ops(),
+        notify=False,
+        push=False,
+        line_decisions={},
+    )
+    by_gw = {item.key.gw: item for item in results}
+    assert by_gw[1].run_id is not None
+    assert by_gw[1].failures == ()
+    failed = by_gw[2]
+    assert failed.run_id is None
+    assert not failed.skipped
+    assert [(e.line, e.key.gw, e.source) for e in failed.failures] == [
+        ("primary", 2, "pointer")
+    ]
+
+
 def test_run_pending_threads_line_decisions(tmp_path: Path) -> None:
     _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
     results = run_pending_post_gw(
@@ -293,11 +400,12 @@ def test_run_pending_threads_line_decisions(tmp_path: Path) -> None:
     assert "manual" in set(cmp["line"])
 
 
-def test_unreadable_outcomes_table_degrades(
+def test_unreadable_gameweeks_fails_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def boom(self: DataStore, name: str) -> pl.DataFrame:
         raise OSError(name)
 
     monkeypatch.setattr(DataStore, "read", boom)
-    assert _cand_rows(tmp_path, 1, "cand") == {}
+    err = _only_failure(_cand_lines(tmp_path, 1, "cand"))
+    assert (err.line, err.source) == ("cand", "gameweeks")

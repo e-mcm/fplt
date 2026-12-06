@@ -12,6 +12,7 @@ from fplt.automation import post_gw as post_gw_mod
 from fplt.automation.post_gw import run_post_gw
 from fplt.automation.post_gw_lines import (
     ForecastGroup,
+    PostGwInputError,
     pointer_predict_id,
     split_forecast_lines,
 )
@@ -106,13 +107,14 @@ def test_split_shared_grouped_and_dropped(tmp_path: Path) -> None:
     assert groups2 == []
 
 
-def test_pointer_predict_id_degrades(tmp_path: Path) -> None:
-    assert pointer_path(tmp_path, season=_SEASON, gw=1, line="a") is not None
-    assert pointer_predict_id(tmp_path, _KEY, "a") is None
+def test_pointer_predict_id_missing_is_none_unreadable_raises(tmp_path: Path) -> None:
+    """Regression (F7): an unreadable pointer used to read as "no pointer"."""
+    assert pointer_predict_id(tmp_path, _KEY, "a") is None  # e.g. shadow_predict
     _pointer(tmp_path, "a", "RID")
     assert pointer_predict_id(tmp_path, _KEY, "a") == "RID"
     pointer_path(tmp_path, season=_SEASON, gw=1, line="a").write_text("{}")
-    assert pointer_predict_id(tmp_path, _KEY, "a") is None
+    with pytest.raises(PostGwInputError, match="line=a .* source=pointer"):
+        pointer_predict_id(tmp_path, _KEY, "a")
 
 
 def _seed(root: Path) -> None:
