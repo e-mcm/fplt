@@ -43,6 +43,7 @@ from fplt.automation.post_gw_inputs import (
 )
 from fplt.automation.post_gw_lines import (
     ForecastGroup,
+    PostGwInputError,
     candidate_line_decisions,
     gw_outcomes,
     line_decision_history,
@@ -124,6 +125,22 @@ class NoDecisionsError(ValueError):
         self.key = key
 
 
+class PostGwFailedError(RuntimeError):
+    """post_gw finished with failed inputs, so the job exits non-zero (F7).
+
+    Raised by the caller (ops-tick) after the rest of its work, so a post_gw
+    failure never blocks a decision checkpoint.
+    """
+
+    def __init__(self, failures: Sequence[PostGwInputError]) -> None:
+        """Join every failed input into one message."""
+        super().__init__(
+            f"post_gw failed ({len(failures)}): "
+            + "; ".join(str(exc) for exc in failures)
+        )
+        self.failures = tuple(failures)
+
+
 def format_gw_ranges(keys: Sequence[GWKey]) -> str:
     """Compress gameweeks into ``1..11,13``; prefix the season when mixed."""
     by_season: dict[str, list[int]] = {}
@@ -169,6 +186,7 @@ __all__ = [
     "MIN_ATTRIBUTION_GWS",
     "AnalysisContext",
     "AnalysisDriver",
+    "PostGwFailedError",
     "PostGwResult",
     "bootstrap_event_scores",
     "bootstrap_payload_event_scores",
@@ -269,13 +287,18 @@ def _run_driver(
 
 @dataclass(frozen=True)
 class PostGwResult:
-    """One post_gw attempt result."""
+    """One post_gw attempt result.
+
+    ``failures`` lists lines whose inputs failed (F7). The run may still have
+    been written for the other lines, but the caller must fail the job.
+    """
 
     key: GWKey
     run_id: str | None
     fp: str
     skipped: bool
     notified: bool
+    failures: tuple[PostGwInputError, ...] = ()
 
 
 def post_gw_fingerprint(
@@ -418,7 +441,8 @@ def run_post_gw(
             primary line is always scored from ``decisions`` / ledger. When
             ``None``, candidate lines are loaded from their T-90m official
             pointers (``fplt.automation.post_gw_lines``, #496); pass ``{}``
-            to score the primary only.
+            to score the primary only. A candidate whose inputs fail is left
+            out of the run and returned in ``PostGwResult.failures`` (F7).
         error_attribution_driver: Optional hook producing an
             ``ErrorAttributionSchema`` table (#486); resolved lazily via
             ``resolve_error_attribution_driver`` when ``None``.
@@ -428,6 +452,7 @@ def run_post_gw(
 
     Raises:
         ValueError: Unchecked GW or missing decisions for the primary model.
+        PostGwInputError: The primary line's own pointer history is broken.
     """
     cfg = get_settings() if settings is None else settings
     prod = load_production_ops() if ops is None else ops
@@ -482,9 +507,11 @@ def run_post_gw(
         rank_change=rank_change,
         entry_history=entry_history,
     )
+    failures: tuple[PostGwInputError, ...] = ()
     if line_decisions is None:
         # #496: candidate lines come from their official pointers / plan runs.
-        line_decisions = candidate_line_decisions(data_dir, prod, key, store=store)
+        loaded = candidate_line_decisions(data_dir, prod, key, store=store)
+        line_decisions, failures = loaded.decisions, loaded.failures
     if entry_picks:
         # The team the manager actually played, scored beside every line.
         actual = _actual_line(
@@ -643,7 +670,12 @@ def run_post_gw(
             )
         )
     return PostGwResult(
-        key=key, run_id=run_id, fp=digest, skipped=False, notified=notified
+        key=key,
+        run_id=run_id,
+        fp=digest,
+        skipped=False,
+        notified=notified,
+        failures=failures,
     )
 
 
@@ -851,6 +883,11 @@ def run_pending_post_gw(
             highest, entry rank history, overall-rank ladder), fetched once
             when any GW is pending (``fetch_gw_context``). ``None`` falls back
             to local raw captures.
+
+    Returns:
+        One result per pending GW that ran or failed. A GW whose primary
+        inputs fail (``PostGwInputError``) gets ``run_id=None`` and the error
+        in ``failures``; the caller raises ``PostGwFailedError`` (F7).
     """
     if remote is not None:
         _hydrate_checked(data_dir, store, remote)
@@ -900,6 +937,19 @@ def run_pending_post_gw(
             # traceback per gameweek (#558). Details stay at DEBUG.
             skipped.append(exc)
             logger.debug("post_gw: skipped %s: %s", key, exc, exc_info=True)
+        except PostGwInputError as exc:
+            # F7: no run for this GW (retried next tick); later GWs still run.
+            logger.exception("%s", exc)
+            results.append(
+                PostGwResult(
+                    key=key,
+                    run_id=None,
+                    fp=fp,
+                    skipped=False,
+                    notified=False,
+                    failures=(exc,),
+                )
+            )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.exception("post_gw: failed for %s: %s", key, exc)
     if skipped:

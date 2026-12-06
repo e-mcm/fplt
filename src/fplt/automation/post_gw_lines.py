@@ -9,9 +9,14 @@ the squad the line "played". This module joins them with realised
 ``player_fixture_outcomes`` into ``DecisionSchema`` rows so
 ``fplt.analysis.line_comparison`` can score them (with chips and ex-chips).
 
-Degradation (like #389): a line / GW with no pointer, no plan table, no
-outcomes, or rows that fail ``DecisionSchema`` is skipped with a log line. It
-never raises, so a missing candidate can never fail the post_gw run.
+Fail loud (F7): a line's history starts at its first T-90m pointer of the
+season (a line added mid-season, and the GWs before live pointers began, have
+none). From there every data-checked GW must have a pointer, a readable plan
+with step-0 rows, outcomes and ``DecisionSchema``-valid rows; anything else
+raises ``PostGwInputError`` naming the line, season / GW and source.
+``candidate_line_decisions`` keeps per-line isolation (one bad line never
+hides another line's rows) and returns the failures, so post_gw still writes
+the other lines and then fails the job.
 """
 
 from __future__ import annotations
@@ -39,7 +44,9 @@ from fplt.utils.frames import require_dataframe
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CandidateLines",
     "ForecastGroup",
+    "PostGwInputError",
     "candidate_line_decisions",
     "gw_outcomes",
     "line_decision_history",
@@ -49,8 +56,44 @@ __all__ = [
 ]
 
 _CHECKPOINT = "T-90m"
-# A bad candidate plan / schema never fails post_gw (degrade, like #389).
-_DEGRADE = (OSError, KeyError, ValueError, TypeError, PolarsError, SchemaError)
+# Errors from reading a pointer / plan or validating rows; re-raised as
+# ``PostGwInputError`` so the failing line, GW and source are named.
+_READ_ERRORS = (OSError, KeyError, ValueError, TypeError, PolarsError, SchemaError)
+
+
+class PostGwInputError(RuntimeError):
+    """A post_gw input (pointer, plan, outcomes, schema) is missing or invalid.
+
+    Not a ``ValueError`` on purpose: post_gw's broad ``ValueError`` handlers
+    must not swallow it (F7: post_gw fails instead of degrading).
+    """
+
+    def __init__(self, *, line: str, key: GWKey, source: str, detail: str) -> None:
+        """Record which line, gameweek and input source failed, and why."""
+        super().__init__(
+            f"post_gw input failed: line={line} season={key.season} gw={key.gw} "
+            f"source={source}: {detail}"
+        )
+        self.line = line
+        self.key = key
+        self.source = source
+
+
+@dataclass(frozen=True)
+class CandidateLines:
+    """Candidate decision rows plus the lines whose inputs failed.
+
+    Attributes:
+        decisions: ``{line: DecisionSchema frame}`` for lines that loaded.
+        failures: One ``PostGwInputError`` per failed line.
+    """
+
+    decisions: dict[str, pl.DataFrame]
+    failures: tuple[PostGwInputError, ...] = ()
+
+
+def _error_detail(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
 
 
 def candidate_line_decisions(
@@ -60,7 +103,7 @@ def candidate_line_decisions(
     *,
     store: DataStore | None = None,
     checkpoint: str = _CHECKPOINT,
-) -> dict[str, pl.DataFrame]:
+) -> CandidateLines:
     """Season-to-date decision rows per candidate line, through ``key.gw``.
 
     Args:
@@ -72,19 +115,32 @@ def candidate_line_decisions(
         checkpoint: Official checkpoint whose pointers are read.
 
     Returns:
-        ``{line: DecisionSchema frame}``. Lines with no usable GW are absent.
+        ``CandidateLines``: rows per line (a line with no pointer yet is
+        absent) and one ``PostGwInputError`` per line whose inputs failed.
     """
-    outcomes = gw_outcomes((store or DataStore(data_dir)), key)
+    store = store or DataStore(data_dir)
+    outcomes = gw_outcomes(store, key)
     out: dict[str, pl.DataFrame] = {}
+    failures: list[PostGwInputError] = []
     for entry in ops.lines:
         if entry.role != "candidate":
             continue
-        history = line_decision_history(
-            data_dir, key, line=entry.line, outcomes=outcomes, checkpoint=checkpoint
-        )
+        try:
+            history = line_decision_history(
+                data_dir,
+                key,
+                line=entry.line,
+                store=store,
+                outcomes=outcomes,
+                checkpoint=checkpoint,
+            )
+        except PostGwInputError as exc:
+            logger.exception("%s", exc)
+            failures.append(exc)
+            continue
         if history is not None:
             out[entry.line] = history
-    return out
+    return CandidateLines(out, tuple(failures))
 
 
 def line_decision_history(
@@ -102,30 +158,60 @@ def line_decision_history(
         data_dir: Local data root (``official/``, ``runs/``, ``staged/``).
         key: Gameweek being analysed (inclusive ceiling).
         line: Official line name.
-        store: Optional ``DataStore``; used only when ``outcomes`` is ``None``.
+        store: Optional ``DataStore`` (staged ``gameweeks``, and outcomes when
+            ``outcomes`` is ``None``); defaults to one on ``data_dir``.
         outcomes: Optional pre-summed outcomes (see ``line_gw_decisions``).
         checkpoint: Official checkpoint whose pointers are read.
 
     Returns:
-        Rows for every GW with a usable pointer, or ``None`` when there are none.
+        Rows for every data-checked GW from the line's first pointer through
+        ``key.gw``, or ``None`` when the line has no pointer yet this season.
+        Blank GWs have no ``gameweeks`` row, so they are never expected.
+
+    Raises:
+        PostGwInputError: ``gameweeks`` is unreadable, or a checked GW from the
+            first pointer on fails ``line_gw_decisions``.
     """
+    store = store or DataStore(data_dir)
     if outcomes is None:
-        outcomes = gw_outcomes((store or DataStore(data_dir)), key)
-    parts = [
-        part
-        for gw in range(1, key.gw + 1)
-        if (
-            part := line_gw_decisions(
-                data_dir,
-                GWKey(key.season, gw),
-                line=line,
-                outcomes=outcomes,
-                checkpoint=checkpoint,
-            )
+        outcomes = gw_outcomes(store, key)
+    try:
+        checked = (
+            store.read("gameweeks")
+            .filter(
+                (pl.col("season") == key.season)
+                & pl.col("data_checked")
+                & (pl.col("gw") <= key.gw)
+            )["gw"]
+            .unique()
+            .sort()
+            .to_list()
         )
-        is not None
+    except _READ_ERRORS as exc:
+        raise PostGwInputError(
+            line=line, key=key, source="gameweeks", detail=_error_detail(exc)
+        ) from exc
+    live = [
+        gw
+        for gw in checked
+        if pointer_path(
+            data_dir, season=key.season, gw=gw, line=line, checkpoint=checkpoint
+        ).is_file()
     ]
-    return pl.concat(parts) if parts else None
+    if not live:
+        logger.info("post_gw lines: no pointer yet line=%s gw<=%s", line, key.gw)
+        return None
+    return pl.concat(
+        line_gw_decisions(
+            data_dir,
+            GWKey(key.season, gw),
+            line=line,
+            outcomes=outcomes,
+            checkpoint=checkpoint,
+        )
+        for gw in checked
+        if gw >= live[0]
+    )
 
 
 def line_gw_decisions(
@@ -135,7 +221,7 @@ def line_gw_decisions(
     line: str,
     outcomes: pl.DataFrame,
     checkpoint: str = _CHECKPOINT,
-) -> pl.DataFrame | None:
+) -> pl.DataFrame:
     """Return one line's played squad for ``key`` as ``DecisionSchema`` rows.
 
     Args:
@@ -147,27 +233,41 @@ def line_gw_decisions(
         checkpoint: Official checkpoint label.
 
     Returns:
-        The rows, or ``None`` when the pointer, plan table or outcomes for
-        this GW are missing or invalid (logged at INFO / WARNING).
+        The rows (``DecisionSchema``).
+
+    Raises:
+        PostGwInputError: Source ``pointer`` (missing or unreadable),
+            ``plan`` (unreadable or no step-0 rows), ``player_fixture_outcomes``
+            (no rows for the GW) or ``DecisionSchema`` (rows fail the schema).
     """
+
+    def fail(source: str, detail: str) -> PostGwInputError:
+        return PostGwInputError(line=line, key=key, source=source, detail=detail)
+
     path = pointer_path(
         data_dir, season=key.season, gw=key.gw, line=line, checkpoint=checkpoint
     )
     if not path.is_file():
-        logger.info("post_gw lines: no pointer line=%s gw=%s", line, key.gw)
-        return None
+        raise fail("pointer", f"no pointer at {path}")
     try:
         plan_id = str(json.loads(path.read_text(encoding="utf-8"))["plan_run_id"])
+    except _READ_ERRORS as exc:
+        raise fail("pointer", _error_detail(exc)) from exc
+    try:
         plan = pl.read_parquet(run_dir(data_dir, plan_id) / PLAN_TABLE)
         step0 = plan.filter(
             (pl.col("as_of_gw") == key.gw)
             & (pl.col("target_gw") == key.gw)
             & (pl.col("as_of_season") == key.season)
         )
-        actual = outcomes.filter(pl.col("gw") == key.gw)
-        if step0.is_empty() or actual.is_empty():
-            logger.info("post_gw lines: no plan/outcomes line=%s gw=%s", line, key.gw)
-            return None
+    except _READ_ERRORS as exc:
+        raise fail("plan", f"run {plan_id}: {_error_detail(exc)}") from exc
+    if step0.is_empty():
+        raise fail("plan", f"run {plan_id} has no step-0 rows")
+    actual = outcomes.filter(pl.col("gw") == key.gw)
+    if actual.is_empty():
+        raise fail("player_fixture_outcomes", "no outcome rows for this GW")
+    try:
         frame = (
             step0.join(actual.drop("gw"), on="player_key", how="left")
             .with_columns(
@@ -180,15 +280,8 @@ def line_gw_decisions(
             .select(list(DecisionSchema.to_schema().columns))
         )
         return require_dataframe(DecisionSchema.validate(frame))
-    except _DEGRADE as exc:
-        logger.warning(
-            "post_gw lines: skipping line=%s gw=%s: %s: %s",
-            line,
-            key.gw,
-            type(exc).__name__,
-            exc,
-        )
-        return None
+    except _READ_ERRORS as exc:
+        raise fail("DecisionSchema", _error_detail(exc)) from exc
 
 
 def gw_outcomes(store: DataStore, key: GWKey) -> pl.DataFrame:
@@ -241,14 +334,27 @@ class ForecastGroup:
 def pointer_predict_id(
     data_dir: Path, key: GWKey, line: str, *, checkpoint: str = _CHECKPOINT
 ) -> str | None:
-    """Return the ``predict_run_id`` of a line's official pointer, or ``None``."""
+    """Return the ``predict_run_id`` of a line's official pointer.
+
+    Returns:
+        The run id, or ``None`` when the line has no pointer file
+        (``shadow_predict`` lines never write one).
+
+    Raises:
+        PostGwInputError: The pointer exists but is unreadable or lacks
+            ``predict_run_id`` (source ``pointer``).
+    """
     path = pointer_path(
         data_dir, season=key.season, gw=key.gw, line=line, checkpoint=checkpoint
     )
+    if not path.is_file():
+        return None
     try:
         return str(json.loads(path.read_text(encoding="utf-8"))["predict_run_id"])
-    except _DEGRADE:
-        return None
+    except _READ_ERRORS as exc:
+        raise PostGwInputError(
+            line=line, key=key, source="pointer", detail=_error_detail(exc)
+        ) from exc
 
 
 def split_forecast_lines(
