@@ -245,7 +245,9 @@ def paired_policy_se(
         raise ValueError(f"no paths for control_id={control_id!r}")
     if treatment.is_empty():
         raise ValueError(f"no paths for treatment_id={treatment_id!r}")
-    joined = control.join(treatment, on="path_id", how="inner").sort("path_id")
+    joined = control.join(treatment, on="path_id", how="inner", validate="1:1").sort(
+        "path_id"
+    )
     if joined.is_empty():
         raise ValueError("no overlapping CRN paths for the policy pair")
     if column == "share_of_attainable" and joined["control"].null_count():

@@ -711,7 +711,7 @@ def _paired_series_by_arm(
     for arm in arms:
         paired = (
             rows.filter(pl.col("arm") == arm)
-            .join(ctrl, on=["season", "gw"], how="inner")
+            .join(ctrl, on=["season", "gw"], how="inner", validate="1:1")
             .sort("season", "gw")
         )
         series[arm] = (paired["control_value"] - paired["value"]).to_list()

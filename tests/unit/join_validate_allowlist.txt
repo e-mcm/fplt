@@ -7,26 +7,7 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-backtest/exp_run.py::_paired_series_by_arm 1
-backtest/forecast_scores.py::_attach_meta 1
-backtest/forecast_scores.py::fit_climatology 1
-backtest/horizon_skill.py::skill_curve_from_summary 1
-backtest/intervals.py::loss_differential 1
-backtest/intervals.py::per_gw_wins_from_losses 1
-backtest/ledger.py::predictions_from_benchmarks 1
-backtest/minutes_measurement.py::_collect_detail 1
-backtest/oracle_driver.py::oracle_attribution 2
-backtest/oracle_driver.py::stored_draws 1
-backtest/oracle_driver.py::stored_other_grid 1
-backtest/other_points_measurement.py::_attach_actuals 2
-backtest/predicted_xi_audit.py::_bench_false_start_rows 2
-backtest/predicted_xi_audit.py::_coverage_rows 1
-backtest/predicted_xi_audit.py::_official_starters 1
-backtest/predicted_xi_audit.py::_recall_rows 1
-backtest/predicted_xi_audit.py::build_audit_detail 2
 backtest/promote_eval.py::_actuals_for_equivalence 1
-backtest/simulated_season.py::paired_policy_se 1
-backtest/walk_forward.py::ledger_rows 1
 models/baselines/ep_next.py::EpNextPredictor.predict 1  # _ep keyed by player_key only; fpl_api status is not deduped across seasons
 models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
 models/components/minutes/empirical_v2.py::_training_rows 1  # return_rows keyed (player_key, fixture_id) without season: fixture ids repeat across seasons

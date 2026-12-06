@@ -123,7 +123,9 @@ def fit_climatology(history: pl.DataFrame) -> pl.DataFrame:
         pl.col("n").sum().alias("total")
     )
     return (
-        counts.join(totals, on=["position", "price_band", "minutes_bucket"])
+        counts.join(
+            totals, on=["position", "price_band", "minutes_bucket"], validate="m:1"
+        )
         .with_columns((pl.col("n") / pl.col("total")).alias("probability"))
         .select(
             "position",
@@ -326,6 +328,7 @@ def _attach_meta(outcomes: pl.DataFrame, meta: pl.DataFrame | None) -> pl.DataFr
                 meta.select(cols).unique(subset=["player_key"], keep="last"),
                 on="player_key",
                 how="left",
+                validate="m:1",
             )
     if "price_band" not in frame.columns and "price" in frame.columns:
         frame = frame.with_columns(

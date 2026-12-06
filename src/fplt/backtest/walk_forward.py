@@ -192,7 +192,9 @@ def ledger_rows(
         .collect()
     )
     frame = (
-        predicted.join(players, on=["target_season", "player_key"], how="left")
+        predicted.join(
+            players, on=["target_season", "player_key"], how="left", validate="m:1"
+        )
         .with_columns(
             pl.lit(run_kind).alias("run_kind"),
             (pl.col("target_gw") - as_of.gw + 1).alias("horizon"),

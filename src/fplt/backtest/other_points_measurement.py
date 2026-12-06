@@ -652,8 +652,9 @@ def _attach_actuals(preds: pl.DataFrame, store: DataStore) -> pl.DataFrame:
             stats,
             on=["target_season", "target_gw", "player_key", "fixture_id"],
             how="left",
+            validate="m:1",
         )
-        .join(checked, on=["target_season", "target_gw"], how="left")
+        .join(checked, on=["target_season", "target_gw"], how="left", validate="m:1")
         .with_columns(
             pl.when(pl.col("checked").fill_null(False))
             .then(pl.col("scored_pts"))

@@ -147,7 +147,7 @@ def stored_draws(
         return None
     wide = rows.pivot(on="minutes_bin", index="player_key", values="probability")
     keys = pl.DataFrame({"player_key": player_keys.astype(np.int64)})
-    wide = keys.join(wide, on="player_key", how="left")
+    wide = keys.join(wide, on="player_key", how="left", validate="m:1")
     bins = sorted(int(c) for c in wide.columns if c != "player_key")
     grid = np.nan_to_num(wide.select([str(b) for b in bins]).to_numpy(), nan=0.0)
     if not (grid.sum(axis=1) > 0).all():
@@ -189,7 +189,7 @@ def stored_other_grid(
         return None
     wide = rows.pivot(on="minutes_bucket", index="player_key", values="total")
     keys = pl.DataFrame({"player_key": player_keys.astype(np.int64)})
-    grid = keys.join(wide, on="player_key", how="left")
+    grid = keys.join(wide, on="player_key", how="left", validate="m:1")
     if any(b not in grid.columns for b in _BUCKETS):
         return None
     values = grid.select(list(_BUCKETS)).to_numpy().astype(np.float64)
@@ -397,8 +397,9 @@ def oracle_attribution(
             .join(
                 inv.select("player_key", "fixture_id", "goal_weight", "assist_weight"),
                 on=["player_key", "fixture_id"],
+                validate="m:1",
             )
-            .join(fixture_real, on="player_key")
+            .join(fixture_real, on="player_key", validate="m:1")
             .with_columns(
                 pl.when(pl.col("team_key") == home_key)
                 .then(pl.lit("home"))
