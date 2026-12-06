@@ -21,6 +21,7 @@ make test    # full suite + coverage gates
 
 - Bug → regression test in the same PR (or before the fix).
 - No quality assertions (MAE/RMSE/log-loss) in pytest — that lives in the backtester / ledger.
+- Every scorer / metric / gate has a golden test on a tiny input with the expected value worked out by hand in the test (`unit/test_golden_*.py`); comparing code against a re-implementation of itself does not count.
 - Mark >~2s tests with `@pytest.mark.slow`.
 - Optimiser tests: constraint satisfaction on small known problems, not optimality on real data.
 - New predictors must be registered so the parametrised contract suite picks them up.
