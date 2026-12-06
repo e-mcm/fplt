@@ -62,21 +62,26 @@ _POS_LAYOUT: list[tuple[int, str, int]] = [
 ]
 
 
-def e2e_production_ops(*, min_prior_seasons: int = 3) -> ProductionOps:
+def e2e_production_ops(
+    *, min_prior_seasons: int = 3, horizon: int = 1
+) -> ProductionOps:
     """Return a single-line Python-MC ProductionOps for the e2e.
 
     Args:
         min_prior_seasons: History-guard floor (default matches production).
+        horizon: Predict and plan horizon in gameweeks (tiny world uses 3).
 
     Returns:
-        ``ProductionOps`` pointing at ``dc_layered_v4_e2e`` with H=1.
+        ``ProductionOps`` pointing at ``dc_layered_v4_e2e`` (default H=1).
     """
-    pipeline = live_pipeline_defaults(model=E2E_MODEL, horizon=1, mc_backend="python")
+    pipeline = live_pipeline_defaults(
+        model=E2E_MODEL, horizon=horizon, mc_backend="python"
+    )
     pipeline = pipeline.model_copy(
         update={
             "planner": pipeline.planner.model_copy(
                 update={
-                    "horizon": 1,
+                    "horizon": horizon,
                     "time_limit_s": 30.0,
                     "pool": PlannerPool(target=36),
                 }
@@ -92,13 +97,13 @@ def e2e_production_ops(*, min_prior_seasons: int = 3) -> ProductionOps:
     )
     return ProductionOps(
         models=[E2E_MODEL],
-        plan_horizon=1,
+        plan_horizon=horizon,
         pipeline=pipeline,
         lines=[
             OfficialLine(
                 line=E2E_LINE,
                 spec=E2E_MODEL,
-                horizon=1,
+                horizon=horizon,
                 role="primary",
                 squad_mode="real",
             )
@@ -122,7 +127,9 @@ def seed_e2e_bucket(bucket: Path) -> Path:
     return bucket
 
 
-def seed_e2e_curated(bucket: Path, data_dir: Path, remote: Any) -> str:
+def seed_e2e_curated(
+    bucket: Path, data_dir: Path, remote: Any, *, now: datetime = NOW_T90M
+) -> str:
     """Ingest bucket ``raw/`` → staged build → push curated + latest pointer.
 
     Ops ticks (#346) never pull ``raw/``; the e2e fixture must expose a
@@ -133,6 +140,7 @@ def seed_e2e_curated(bucket: Path, data_dir: Path, remote: Any) -> str:
         bucket: Local data-bucket root (already seeded via ``seed_e2e_bucket``).
         data_dir: Local data root used for ingest / build (also the tick root).
         remote: Data-bucket ``Remote`` pointing at ``bucket``.
+        now: Build ``created_at`` and pointer ``raw_cutoff`` (the tick time).
 
     Returns:
         The curated ``build_id``.
@@ -155,14 +163,14 @@ def seed_e2e_curated(bucket: Path, data_dir: Path, remote: Any) -> str:
     store = DataStore(data_dir)
     ingest_raw(store, raw_dest)
     import_available(store, data_dir)
-    manifest = build_from_staged(data_dir, code_sha="e2e", created_at=NOW_T90M)
+    manifest = build_from_staged(data_dir, code_sha="e2e", created_at=now)
     push_build(data_dir, manifest.build_id, remote=remote)
     write_curated_latest(
         data_dir,
         CuratedLatestPointer(
             build_id=manifest.build_id,
-            created_at=NOW_T90M,
-            raw_cutoff=NOW_T90M,
+            created_at=now,
+            raw_cutoff=now,
             code_sha="e2e",
         ),
     )
