@@ -43,6 +43,11 @@ logger = logging.getLogger(__name__)
 
 # Manifest tag naming required inputs absent from the run's build (B1).
 MISSING_INPUTS_TAG = "missing_inputs"
+# Manifest tag marking where a run's rows come from (#40). ``replay`` runs
+# re-predict a past GW from a PIT view after the fact; readers must never
+# count them as live. A tag, not a field: ``RunManifest`` is ``extra="forbid"``.
+SOURCE_TAG = "source"
+REPLAY_SOURCE = "replay"
 
 _SUCCESS = "_SUCCESS"
 _MANIFEST = "manifest.json"
@@ -663,8 +668,10 @@ def write_predict_run(
     build_id: str | None = None,
     fp: str | None = None,
     prod_tag: str | None = None,
+    mode: RunMode = "live",
+    tags: dict[str, str] | None = None,
 ) -> RunManifest:
-    """Write a live predict table into a new run folder under ``runs/``.
+    """Write a predict table into a new run folder under ``runs/``.
 
     Persists the resolved spec under ``specs/sha=<spec_hash>.json``. When
     ``components_for_run_id`` is a callable ``(run_id) -> RunComponentTables |
@@ -688,6 +695,8 @@ def write_predict_run(
         build_id: Curated build id for the manifest (#346).
         fp: Run fingerprint for skip-if-done (#346).
         prod_tag: Moving ops tag label when known.
+        mode: ``live`` (default) or ``backtest`` for a post-GW replay (#40).
+        tags: Optional manifest tags (e.g. ``source=replay``).
 
     Returns:
         The succeeded ``RunManifest``; its ``missing_inputs`` tag lists
@@ -701,7 +710,7 @@ def write_predict_run(
     with RunWriter(
         data_dir,
         kind=kind,
-        mode="live",
+        mode=mode,
         run_type="predict",
         spec_hash=digest,
         spec_label=spec.name,
@@ -715,13 +724,22 @@ def write_predict_run(
         fp=fp,
         prod_tag=prod_tag,
         auto_build_id=build_id is None,
-        tags=_with_missing_inputs(data_dir, spec, build_id, None),
+        tags=_with_missing_inputs(data_dir, spec, build_id, tags),
     ) as writer:
         writer.write_parquet("predictions/player_fixture.parquet", frame)
         _write_component_tables(writer, components_for_run_id)
         _write_points_pmf_tables(writer, points_pmf_for_run_id)
     _push_if_configured(data_dir, writer.run_id)
     return writer.manifest
+
+
+def is_replay_run(manifest: RunManifest) -> bool:
+    """Return True when ``manifest`` is a post-GW replay run (#40).
+
+    Replay runs carry the ``source=replay`` tag; readers use this to keep
+    them out of live-only aggregates (line comparison, scorecard).
+    """
+    return manifest.tags.get(SOURCE_TAG) == REPLAY_SOURCE
 
 
 def _write_component_tables(
