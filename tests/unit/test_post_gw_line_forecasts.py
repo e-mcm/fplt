@@ -23,6 +23,7 @@ from fplt.models.spec import load_model_specs
 from fplt.store.official import pointer_path
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.builders import write_test_post_gw_run
 from tests.unit.test_biggest_misses import _fixtures, _outcomes
 from tests.unit.test_post_gw import (
     _SEASON,
@@ -219,9 +220,13 @@ def test_line_forecast_evals_groups_and_degrades(
 
 def test_prior_scores_read_named_file(tmp_path: Path) -> None:
     prior = _line_scores_row()
-    path = tmp_path / "runs" / "run=a" / "line_forecast_scores.parquet"
-    path.parent.mkdir(parents=True)
-    prior.write_parquet(path)
+    write_test_post_gw_run(
+        tmp_path,
+        run_id="a",
+        season=_SEASON,
+        gw=1,
+        tables={"line_forecast_scores": prior},
+    )
     key = GWKey(_SEASON, 2)
     got = post_gw_mod._prior_forecast_scores(
         tmp_path, key, model_id="m", filename="line_forecast_scores.parquet"

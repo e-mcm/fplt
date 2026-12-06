@@ -90,6 +90,7 @@ from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.settings import Settings, get_settings
 from fplt.store.fingerprint import fp_index_exists, run_fingerprint
 from fplt.store.official import official_checkpoint_dir, pointer_path
+from fplt.store.post_gw_runs import newest_run_rows, succeeded_post_gw_run_ids
 from fplt.store.push import maybe_push_run
 from fplt.store.runs import RunWriter, run_dir
 from fplt.types import GWKey
@@ -1455,12 +1456,16 @@ def _prior_forecast_scores(
     model_id: str,
     filename: str = "forecast_scores.parquet",
 ) -> pl.DataFrame:
-    """Load earlier post_gw ``forecast_scores`` for the same season (STD)."""
-    root = data_dir / "runs"
-    if not root.is_dir():
-        return empty_forecast_scores()
-    frames: list[pl.DataFrame] = []
-    for path in sorted(root.glob(f"run=*/{filename}")):
+    """Load earlier post_gw ``forecast_scores`` for the same season (STD).
+
+    Only the newest succeeded post_gw run per season / GW / model counts, so a
+    GW re-scored after a ``POST_GW_ANALYSIS_VERSION`` bump is read once.
+    """
+    frames: list[tuple[str, pl.DataFrame]] = []
+    for run_id in succeeded_post_gw_run_ids(data_dir):
+        path = run_dir(data_dir, run_id) / filename
+        if not path.is_file():
+            continue
         try:
             frame = pl.read_parquet(path)
         except OSError:
@@ -1472,11 +1477,9 @@ def _prior_forecast_scores(
             & (pl.col("season") == key.season)
             & (pl.col("gw") < key.gw)
         )
-        if not part.is_empty():
-            frames.append(part)
-    if not frames:
-        return empty_forecast_scores()
-    return pl.concat(frames, how="diagonal_relaxed")
+        frames.append((run_id, part))
+    prior = newest_run_rows(frames)
+    return empty_forecast_scores() if prior.is_empty() else prior
 
 
 def _official_model_id(data_dir: Path, key: GWKey, *, line: str, default: str) -> str:

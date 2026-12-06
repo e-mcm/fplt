@@ -269,14 +269,6 @@ def _prior_forecast_scores(
     source: DashboardStore, *, season: str, through_gw: int
 ) -> pl.DataFrame:
     """Concat forecast_scores from post_gw runs through ``through_gw``."""
-    catalog = source.post_gw_runs().filter(
-        (pl.col("season") == season) & (pl.col("gw") <= through_gw)
+    return source.post_gw_std_rows(
+        "forecast_scores", season=season, through_gw=through_gw
     )
-    frames: list[pl.DataFrame] = []
-    for run_id in catalog["run_id"].to_list():
-        frame = source.load_table("forecast_scores", run_id=str(run_id))
-        if not frame.is_empty():
-            frames.append(frame)
-    if not frames:
-        return pl.DataFrame()
-    return pl.concat(frames, how="diagonal_relaxed")

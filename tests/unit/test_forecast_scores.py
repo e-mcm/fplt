@@ -46,6 +46,7 @@ from fplt.store.points_pmf import POINTS_PMF_MAX, POINTS_PMF_MIN
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
 from fplt.utils.rng import seed_for
+from tests.builders import write_test_post_gw_run
 from tests.unit.test_decision_scoring import _decision_gw
 
 _WIDTH = POINTS_PMF_MAX - POINTS_PMF_MIN + 1
@@ -1022,9 +1023,13 @@ def test_post_gw_forecast_helpers_edge_paths(tmp_path: Path) -> None:
     assert not clim.is_empty()
 
     assert post_gw_mod._prior_forecast_scores(tmp_path, key, model_id=_MODEL).is_empty()
-    run = tmp_path / "runs" / "run=abc"
-    run.mkdir(parents=True)
-    empty_forecast_scores().write_parquet(run / "forecast_scores.parquet")
+    run = write_test_post_gw_run(
+        tmp_path,
+        run_id="abc",
+        season=_SEASON,
+        gw=1,
+        tables={"forecast_scores": empty_forecast_scores()},
+    )
     assert post_gw_mod._prior_forecast_scores(tmp_path, key, model_id=_MODEL).is_empty()
     # Prior GW row should load for STD.
     prior_row = pl.DataFrame(
@@ -1061,14 +1066,16 @@ def test_post_gw_forecast_helpers_edge_paths(tmp_path: Path) -> None:
             "schema_version": [1],
         }
     )
+    (run / "forecast_scores.parquet").unlink()  # tests replace write-once files
     prior_row.write_parquet(run / "forecast_scores.parquet")
     loaded = post_gw_mod._prior_forecast_scores(
         tmp_path, GWKey(_SEASON, 2), model_id=_MODEL
     )
     assert loaded.height == 1
     # OSError while reading a prior file is skipped.
-    bad = tmp_path / "runs" / "run=bad"
-    bad.mkdir()
+    bad = write_test_post_gw_run(
+        tmp_path, run_id="bad", season=_SEASON, gw=1, tables={}
+    )
     (bad / "forecast_scores.parquet").write_bytes(b"")
     from unittest.mock import patch
 

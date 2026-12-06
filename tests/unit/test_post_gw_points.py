@@ -31,6 +31,7 @@ from fplt.schemas.forecast_scores import (
 from fplt.store.official import pointer_path
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.builders import write_test_post_gw_run
 from tests.unit.test_biggest_misses import _fixtures, _outcomes
 from tests.unit.test_post_gw import (
     _SEASON,
@@ -208,11 +209,17 @@ def test_season_to_date_uses_prior_runs(tmp_path: Path) -> None:
         },
         schema_overrides={"p_played": pl.Float64},
     )
-    path = tmp_path / "runs" / "run=old" / pts.POINT_SCORES_FILE
-    path.parent.mkdir(parents=True)
-    prior.with_columns(pl.lit(1).alias("gw")).write_parquet(path)
-    (tmp_path / "runs" / "run=bad").mkdir()
-    (tmp_path / "runs" / "run=bad" / pts.POINT_SCORES_FILE).write_text("junk")
+    write_test_post_gw_run(
+        tmp_path,
+        run_id="old",
+        season=_SEASON,
+        gw=1,
+        tables={pts.POINT_SCORES_FILE: prior.with_columns(pl.lit(1).alias("gw"))},
+    )
+    bad = write_test_post_gw_run(
+        tmp_path, run_id="bad", season=_SEASON, gw=1, tables={}
+    )
+    (bad / pts.POINT_SCORES_FILE).write_text("junk")
     key = GWKey(_SEASON, 2)  # prior GW1 row counts; GW2 current
     assert not pts._prior_point_scores(tmp_path, key).is_empty()
     assert pts._prior_point_scores(tmp_path, _KEY).is_empty()  # gw < 1: none

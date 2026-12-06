@@ -1,0 +1,87 @@
+"""Pick the newest succeeded post_gw run per season / GW / model.
+
+Each ``POST_GW_ANALYSIS_VERSION`` bump re-scores already-checked GWs as new
+write-once ``purpose=post_gw`` runs, so ``runs/`` can hold several runs for
+one GW. Season-to-date readers that concatenated every run's table counted
+such a GW once per run. They now read through these helpers, which keep only
+rows from the newest succeeded run for each ``(season, gw, model_id)``.
+"Newest" is the largest ``run_id``: ids are minted time-sortable
+(``mint_run_id``), the same order the Last-week catalog uses.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from pathlib import Path
+
+import polars as pl
+
+from fplt.store.push import load_run_manifest
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["POST_GW_RUN_KEY", "newest_run_rows", "succeeded_post_gw_run_ids"]
+
+POST_GW_RUN_KEY = ("season", "gw", "model_id")
+_PURPOSE = "post_gw"
+_RUN_COL = "__post_gw_run_id"
+
+
+def succeeded_post_gw_run_ids(data_dir: Path) -> list[str]:
+    """Return local succeeded ``purpose=post_gw`` run ids, oldest first.
+
+    A run counts when it has the ``_SUCCESS`` marker and a readable manifest
+    with ``purpose=post_gw`` and ``status=succeeded``; failed or unfinished
+    runs are skipped.
+
+    Args:
+        data_dir: Local data root containing ``runs/``.
+
+    Returns:
+        Run ids in ascending (time-sortable) order.
+    """
+    root = data_dir / "runs"
+    if not root.is_dir():
+        return []
+    ids: list[str] = []
+    for path in sorted(root.glob("run=*")):
+        if not (path / "_SUCCESS").is_file():
+            continue
+        run_id = path.name.removeprefix("run=")
+        try:
+            manifest = load_run_manifest(data_dir, run_id)
+        except (FileNotFoundError, ValueError) as exc:
+            logger.debug("skip run %s: %s", run_id, exc)
+            continue
+        if manifest.purpose == _PURPOSE and manifest.status == "succeeded":
+            ids.append(run_id)
+    return ids
+
+
+def newest_run_rows(
+    frames: Sequence[tuple[str, pl.DataFrame]],
+    *,
+    keys: Sequence[str] = POST_GW_RUN_KEY,
+) -> pl.DataFrame:
+    """Concat per-run tables, keeping each key's rows from its newest run only.
+
+    Args:
+        frames: ``(run_id, table)`` pairs, in any order. Every table must
+            carry the ``keys`` columns.
+        keys: Columns identifying one scored unit (default season, GW, model).
+
+    Returns:
+        The surviving rows of the input tables' schema (e.g.
+        ``ForecastScoresSchema``), or an empty frame with no columns when
+        every table is empty.
+    """
+    present = [(run_id, f) for run_id, f in frames if not f.is_empty()]
+    if not present:
+        return pl.DataFrame()
+    tagged = pl.concat(
+        [f.with_columns(pl.lit(run_id).alias(_RUN_COL)) for run_id, f in present],
+        how="diagonal_relaxed",
+    )
+    newest = pl.col(_RUN_COL) == pl.col(_RUN_COL).max().over(list(keys))
+    return tagged.filter(newest).drop(_RUN_COL)
