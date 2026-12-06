@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
@@ -124,6 +125,37 @@ def test_team_fixture_counts_and_landmarks() -> None:
     assert gw10["n_double_teams"] >= 1
     gw11 = landmarks.filter(pl.col("gw") == 11).row(0, named=True)
     assert gw11["n_blank_teams"] >= 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known grain bug: team_fixture_counts counts every staged snapshot; "
+    "the fix changes production chip windows, so the owner decides",
+)
+def test_team_fixture_counts_count_each_fixture_once() -> None:
+    """Staged fixtures keep every capture; count each fixture's latest row (grain).
+
+    Fixture 1 was captured twice in GW10. Fixture 2 was first scheduled in
+    GW10 and then moved to GW12. Raw rows made teams 1 and 2 look like a
+    GW10 double and left teams 3 and 4 a fixture in GW10 too.
+    """
+    early = datetime(2024, 8, 1, tzinfo=UTC)
+    late = datetime(2024, 9, 1, tzinfo=UTC)
+    fixtures = pl.DataFrame(
+        {
+            "season": ["2024-25"] * 4,
+            "fixture_id": [1, 2, 1, 2],
+            "gw": [10, 12, 10, 10],
+            "team_h_key": [1, 3, 1, 3],
+            "team_a_key": [2, 4, 2, 4],
+            "available_at": [late, late, early, early],
+        }
+    )
+    counts = team_fixture_counts(fixtures, season="2024-25")
+    assert counts.rows() == [(10, 1, 1), (10, 2, 1), (12, 3, 1), (12, 4, 1)]
+    landmarks = gameweek_landmarks(counts)
+    assert landmarks["n_double_teams"].to_list() == [0, 0]
+    assert landmarks["n_blank_teams"].to_list() == [2, 2]
 
 
 def test_rule_based_assigns_one_chip_per_landmark() -> None:
