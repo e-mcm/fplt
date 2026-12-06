@@ -8,7 +8,6 @@
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
 models/components/involvement/rates.py::_players_on_ordered_teams 1  # how='semi': polars accepts only validate='m:m'
-models/components/score/covariates.py::_with_kickoffs 1  # no-season fallback joins on fixture_id alone: fixture ids repeat across seasons
 models/components/score/odds_poisson.py::odds_frame 1  # how='anti': polars accepts only validate='m:m'
 optimise/decisions.py::write_chip_windows 1  # how='anti': polars accepts only validate='m:m'
 optimise/explain.py::_player_depth_rows 1  # how='semi': polars accepts only validate='m:m'

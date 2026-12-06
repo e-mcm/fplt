@@ -47,11 +47,20 @@ def schedule_rate_multipliers(
     Returns:
         ``(home_mult, away_mult)`` aligned with ``fixtures``, ones when both
         coefs are 0 or schedule rows are missing.
+
+    Raises:
+        ValueError: A coef is on and ``fixtures`` has no ``season`` column
+            (fixture ids restart every season and the view holds several).
     """
     n = fixtures.height
     ones = np.ones(n, dtype=np.float64)
     if rest_coef <= 0 and congestion_coef <= 0:
         return ones.copy(), ones.copy()
+    if "season" not in fixtures.columns:
+        raise ValueError(
+            "schedule covariates need a season column on fixtures: "
+            "fixture ids restart every season"
+        )
     enriched = _with_kickoffs(view, fixtures)
     if enriched.is_empty() or "kickoff_time" not in enriched.columns:
         return ones.copy(), ones.copy()
@@ -224,12 +233,6 @@ def _with_kickoffs(view: PITView, fixtures: pl.DataFrame) -> pl.DataFrame:
     )
     if calendar.is_empty():
         return fixtures
-    if "season" in fixtures.columns:
-        return fixtures.join(
-            calendar, on=["season", "fixture_id"], how="left", validate="m:1"
-        )
     return fixtures.join(
-        calendar.select("fixture_id", "kickoff_time"),
-        on="fixture_id",
-        how="left",
+        calendar, on=["season", "fixture_id"], how="left", validate="m:1"
     )

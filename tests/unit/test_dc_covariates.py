@@ -313,3 +313,25 @@ def test_schedule_multipliers_fill_missing_kickoffs_from_pit(tmp_path: Path) -> 
     np.testing.assert_allclose(home, expected[0])
     np.testing.assert_allclose(away, expected[1])
     assert float(home[0]) != 1.0
+
+
+@pytest.mark.parametrize("with_kickoff", [True, False])
+def test_schedule_multipliers_refuse_fixtures_without_season(
+    tmp_path: Path, with_kickoff: bool
+) -> None:
+    """Fixture ids restart every season, so a season-less lookup is refused.
+
+    The old fallback joined PIT kickoffs on ``fixture_id`` alone, which
+    matches the same id in every season the view holds (bug kind: grain).
+    """
+    store = _season(DataStore(tmp_path), stretch_last_home_rest=True)
+    view = PITData(store).view(GWKey(_SEASON, 4))
+    fixtures = (
+        store.read("fixtures")
+        .filter(pl.col("fixture_id") == 4)
+        .select("fixture_id", "team_h_key", "team_a_key", "kickoff_time")
+    )
+    if not with_kickoff:
+        fixtures = fixtures.drop("kickoff_time")
+    with pytest.raises(ValueError, match="season"):
+        schedule_rate_multipliers(view, fixtures, rest_coef=0.5, congestion_coef=0.1)
