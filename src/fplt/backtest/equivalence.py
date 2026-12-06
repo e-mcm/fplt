@@ -509,7 +509,9 @@ def compare_prediction_frames(
         # Same row count but different (or duplicated) player-fixture keys:
         # the inner join below would drop or double rows and an all-zero diff
         # would wrongly read as identical (test_compare_prediction_frames_key_mismatch).
-        matched = left_keys.join(right_keys, on=keys, how="semi")
+        # A semi join only filters left rows, so it cannot fan out; polars
+        # accepts no validate other than "m:m" on it.
+        matched = left_keys.join(right_keys, on=keys, how="semi", validate="m:m")
         return EquivalenceDiff(
             identical=False,
             n_rows=matched.height,
@@ -523,7 +525,7 @@ def compare_prediction_frames(
                 }
             ],
         )
-    joined = left.join(right, on=keys, how="inner", suffix="_t")
+    joined = left.join(right, on=keys, how="inner", suffix="_t", validate="1:1")
     beyond = 0
     max_diff = 0.0
     offenders: list[dict[str, Any]] = []
@@ -672,7 +674,7 @@ def _attach_actuals(preds: pl.DataFrame, actuals: pl.DataFrame) -> pl.DataFrame:
     keys = ["target_season", "target_gw", "player_key", "fixture_id"]
     keep = [col for col in (*keys, "actual_pts", "position") if col in actuals.columns]
     slim = actuals.select(keep).unique(subset=keys, keep="last")
-    joined = preds.join(slim, on=keys, how="left")
+    joined = preds.join(slim, on=keys, how="left", validate="m:1")
     if "run_kind" not in joined.columns:
         joined = joined.with_columns(pl.lit("equivalence").alias("run_kind"))
     if "horizon" not in joined.columns:

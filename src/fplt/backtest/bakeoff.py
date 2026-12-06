@@ -562,7 +562,9 @@ def selection_payloads(
         keys = (
             gw_keys
             if keys is None
-            else keys.join(gw_keys, on=["target_season", "target_gw"], how="inner")
+            else keys.join(
+                gw_keys, on=["target_season", "target_gw"], how="inner", validate="1:1"
+            )
         )
     if control not in per_arm:
         return None, None
@@ -572,7 +574,7 @@ def selection_payloads(
     loss_by_arm: dict[str, Any] = {}
     for name, losses in per_arm.items():
         aligned = keys.join(
-            losses, on=["target_season", "target_gw"], how="inner"
+            losses, on=["target_season", "target_gw"], how="inner", validate="1:1"
         ).sort(["target_season", "target_gw"])
         loss_by_arm[name] = aligned["loss"].to_numpy()
 

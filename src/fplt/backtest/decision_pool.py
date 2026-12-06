@@ -88,6 +88,7 @@ def filter_decision_pool(
         keys,
         on=["as_of_season", "as_of_gw", "player_key"],
         how="inner",
+        validate="m:1",
     )
 
 
@@ -153,7 +154,9 @@ def decision_pool_keys(
     )
     # Latest status row visible at each deadline (PIT).
     priced = (
-        deadlines.join(status, on="as_of_season", how="inner")
+        # m:m on purpose: every deadline pairs with all of the season's status
+        # rows; the filter and unique below keep the latest visible one.
+        deadlines.join(status, on="as_of_season", how="inner", validate="m:m")
         .filter(pl.col("available_at") <= pl.col("deadline_time"))
         .sort("available_at")
         .unique(
@@ -178,7 +181,9 @@ def decision_pool_keys(
     # Minutes from completed fixtures before the as-of GW, visible at deadline.
     prior = (
         priced.select("as_of_season", "as_of_gw", "player_key", "deadline_time")
-        .join(stats, on=["as_of_season", "player_key"], how="left")
+        # m:m on purpose: each as-of deadline pairs with all of the player's
+        # season stat rows; the filter keeps the earlier, visible ones.
+        .join(stats, on=["as_of_season", "player_key"], how="left", validate="m:m")
         .filter(
             pl.col("stat_gw").is_not_null()
             & (pl.col("stat_gw") < pl.col("as_of_gw"))
@@ -195,7 +200,7 @@ def decision_pool_keys(
         .agg(pl.col("minutes").sum().alias("prior_minutes"))
     )
     joined = priced.join(
-        prior, on=["as_of_season", "as_of_gw", "player_key"], how="left"
+        prior, on=["as_of_season", "as_of_gw", "player_key"], how="left", validate="1:1"
     ).with_columns(pl.col("prior_minutes").fill_null(0))
 
     kept = joined.filter(

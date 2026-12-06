@@ -216,6 +216,7 @@ def covered_pair_keys(
         .join(
             deadlines.select("as_of_season", "as_of_gw"),
             on=["as_of_season", "as_of_gw"],
+            validate="m:1",
         )
     )
     covered = ours_keys
@@ -227,7 +228,7 @@ def covered_pair_keys(
         part = (
             stamped.filter(pl.col("source") == source).select(list(_PAIR_KEYS)).unique()
         )
-        covered = covered.join(part, on=list(_PAIR_KEYS), how="inner")
+        covered = covered.join(part, on=list(_PAIR_KEYS), how="inner", validate="1:1")
         if covered.is_empty():
             return _empty_keys()
     return covered.unique().sort(list(_PAIR_KEYS))
@@ -266,7 +267,7 @@ def benchmarks_to_ledger(
         "actual_pts",
         "actual_minutes",
     ).unique(subset=list(_PAIR_KEYS))
-    joined = frame.join(meta, on=list(_PAIR_KEYS), how="inner")
+    joined = frame.join(meta, on=list(_PAIR_KEYS), how="inner", validate="m:1")
     if joined.is_empty():
         return pl.DataFrame(schema=LEDGER_COLUMNS)
     out = align_ledger_columns(
@@ -420,9 +421,11 @@ def compare_to_archives(
         for source in chosen
     }
     ours_covered = align_ledger_columns(
-        ours.join(keys, on=list(_PAIR_KEYS), how="inner")
+        ours.join(keys, on=list(_PAIR_KEYS), how="inner", validate="m:1")
     )
-    archive_covered = archive.join(keys, on=list(_PAIR_KEYS), how="inner")
+    archive_covered = archive.join(
+        keys, on=list(_PAIR_KEYS), how="inner", validate="m:1"
+    )
     bench_ledger = benchmarks_to_ledger(archive_covered, ours_covered, sources=chosen)
     paired = pl.concat([ours_covered.select(list(LEDGER_COLUMNS)), bench_ledger])
     scored_n = int(paired.filter(pl.col("actual_pts").is_not_null()).height)
@@ -643,7 +646,9 @@ def _pre_deadline_rows(
     """Archive rows whose ``available_at`` is strictly before the deadline."""
     if benchmarks.is_empty() or deadlines.is_empty():
         return benchmarks.head(0)
-    stamped = benchmarks.join(deadlines, on=["as_of_season", "as_of_gw"], how="inner")
+    stamped = benchmarks.join(
+        deadlines, on=["as_of_season", "as_of_gw"], how="inner", validate="m:1"
+    )
     stamped = _ensure_utc(stamped, "available_at")
     stamped = _ensure_utc(stamped, "deadline_time")
     return stamped.filter(pl.col("available_at") < pl.col("deadline_time"))

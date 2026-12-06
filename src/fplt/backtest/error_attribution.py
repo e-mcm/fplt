@@ -58,7 +58,9 @@ def realised_involvement_weights(outcomes: pl.DataFrame) -> pl.DataFrame:
         pl.col("goals").sum().alias("_tg"),
         pl.col("assists").sum().alias("_ta"),
     )
-    joined = outcomes.join(totals, on=["fixture_id", "team_key"], how="left")
+    joined = outcomes.join(
+        totals, on=["fixture_id", "team_key"], how="left", validate="m:1"
+    )
     return joined.select(
         "player_key",
         "fixture_id",
@@ -114,6 +116,7 @@ def replace_component_inputs(
                 realised_weights.select("player_key", "goal_weight", "assist_weight"),
                 on="player_key",
                 how="left",
+                validate="m:1",
             )
             .with_columns(
                 pl.col("goal_weight").fill_null(0.0),
@@ -230,6 +233,7 @@ def oracle_gains(
         ),
         on=["player_key", "fixture_id"],
         how="inner",
+        validate="1:1",
     )
     return joined.with_columns(
         pl.lit(component).alias("component"),

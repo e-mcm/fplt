@@ -7,31 +7,6 @@
 #
 # Format: <path relative to src/fplt>::<enclosing qualname> <count>
 
-backtest/archive_compare.py::_pre_deadline_rows 1
-backtest/archive_compare.py::benchmarks_to_ledger 1
-backtest/archive_compare.py::compare_to_archives 2
-backtest/archive_compare.py::covered_pair_keys 2
-backtest/bakeoff.py::selection_payloads 2
-backtest/compare.py::_attach_meta 1
-backtest/component_eval.py::_eval_involvement 1
-backtest/component_eval.py::_eval_minutes 1
-backtest/component_eval.py::_goal_actuals 1
-backtest/component_eval.py::_sweep_n_sims 1
-backtest/component_eval.py::scoreline_fixture_metrics 1
-backtest/component_experiment.py::_event_eval_rows 1
-backtest/component_experiment.py::_minutes_detail_rows 1
-backtest/components.py::fill_scoreline_actuals 2
-backtest/dc_promoted.py::_side_rows 2
-backtest/dc_promoted.py::_target_fixtures 2
-backtest/decision_pool.py::decision_pool_keys 3
-backtest/decision_pool.py::filter_decision_pool 1
-backtest/decision_series.py::attach_outcomes 1
-backtest/decision_series.py::per_unit_decision_rows 1
-backtest/equivalence.py::_attach_actuals 1
-backtest/equivalence.py::compare_prediction_frames 2
-backtest/error_attribution.py::oracle_gains 1
-backtest/error_attribution.py::realised_involvement_weights 1
-backtest/error_attribution.py::replace_component_inputs 1
 backtest/eval_spec.py::_check_leak 2
 backtest/eval_spec.py::_coverage_forecast_combine_member_join 2
 backtest/eval_spec.py::_coverage_fpl_api_status_share 2
