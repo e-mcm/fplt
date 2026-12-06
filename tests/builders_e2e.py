@@ -163,7 +163,10 @@ def seed_e2e_curated(
     store = DataStore(data_dir)
     ingest_raw(store, raw_dest)
     import_available(store, data_dir)
-    manifest = build_from_staged(data_dir, code_sha="e2e", created_at=now)
+    # push=False: the default pushes to whatever FPLT_DATA_BUCKET names, which
+    # outside the conftest env strip is the real data bucket. Push only to
+    # the test ``remote``.
+    manifest = build_from_staged(data_dir, code_sha="e2e", created_at=now, push=False)
     push_build(data_dir, manifest.build_id, remote=remote)
     write_curated_latest(
         data_dir,
