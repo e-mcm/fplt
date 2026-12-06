@@ -1,4 +1,4 @@
-"""Underpowered pre-registered gates fail before any compute (E1 / E4)."""
+"""Underpowered or unestimated gates fail before any compute (E1 / E2 / E4)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from fplt.backtest.eval_spec import EvalSpec
 from fplt.backtest.exp_run import run_experiment
 from fplt.backtest.power import PowerEstimate
 from fplt.backtest.power_gate import (
+    GatePowerCheck,
+    NoPowerEstimateError,
     UnderpoweredExperimentError,
     eval_window_estimator,
     gate_power_failures,
@@ -93,16 +95,18 @@ def _spec(tmp_path: Path, gate: dict[str, object] | None) -> EvalSpec:
 
 def test_resolvable_gate_has_no_failures() -> None:
     estimate_for = _estimator(rmse=0.001, log_60=0.0005, brier_60=0.005)
-    assert gate_power_failures(_gate(), estimate_for) == []
+    assert gate_power_failures(_gate(), estimate_for) == GatePowerCheck()
     assert estimate_for.calls == ["rmse", "log_60", "brier_60"]  # type: ignore[attr-defined]
 
 
 def test_min_effect_and_guardrail_below_detectable_both_fail() -> None:
     # min_effect 0.002 < detectable 0.004; log_60 margin 0.001 < 0.003;
     # brier_60 margin 0.01 >= 0.004 resolves.
-    failures = gate_power_failures(
+    check = gate_power_failures(
         _gate(), _estimator(rmse=0.004, log_60=0.003, brier_60=0.004)
     )
+    assert check.unestimated == ()
+    failures = check.messages()
     assert len(failures) == 2
     assert failures[0].startswith("gate min_effect 0.002 is below the detectable")
     assert failures[1].startswith("guardrail log_60 max_worsening 0.001 is below")
@@ -110,18 +114,36 @@ def test_min_effect_and_guardrail_below_detectable_both_fail() -> None:
 
 def test_zero_min_effect_skips_the_primary() -> None:
     estimate_for = _estimator(rmse=1.0, log_60=0.0001, brier_60=0.0001)
-    assert gate_power_failures(_gate(min_effect=0.0), estimate_for) == []
+    assert gate_power_failures(_gate(min_effect=0.0), estimate_for) == GatePowerCheck()
     assert "rmse" not in estimate_for.calls  # type: ignore[attr-defined]
 
 
-def test_metric_without_estimate_is_not_checked() -> None:
-    assert gate_power_failures(_gate(), _estimator()) == []
+def test_metric_without_estimate_is_unestimated_not_skipped() -> None:
+    # E2: no earlier runs for rmse / brier_60 used to pass silently.
+    check = gate_power_failures(_gate(), _estimator(log_60=0.0005))
+    assert check.underpowered == ()
+    assert check.unestimated == ("rmse", "brier_60")
+    assert check.messages() == [
+        "no rmse power estimate on this window (no earlier backtest run of the "
+        "control)",
+        "no brier_60 power estimate on this window (no earlier backtest run of "
+        "the control)",
+    ]
+
+
+def test_zero_min_effect_without_guardrails_needs_no_estimate() -> None:
+    estimate_for = _estimator()
+    assert gate_power_failures(_gate(min_effect=0.0, guardrails=[]), estimate_for) == (
+        GatePowerCheck()
+    )
+    assert estimate_for.calls == []  # type: ignore[attr-defined]
 
 
 def test_require_gate_power_raises_without_override(tmp_path: Path) -> None:
     spec = _spec(tmp_path, _gate().model_dump())
     with pytest.raises(UnderpoweredExperimentError) as excinfo:
-        require_gate_power(spec, _estimator(rmse=0.01))
+        require_gate_power(spec, _estimator(rmse=0.01, log_60=0.0001, brier_60=0.001))
+    assert not isinstance(excinfo.value, NoPowerEstimateError)
     message = str(excinfo.value)
     assert "'underpowered_ab' cannot pass its gate" in message
     assert "gate min_effect 0.002" in message
@@ -136,15 +158,45 @@ def test_require_gate_power_accepts_override_and_logs(
     spec = _spec(tmp_path, gate)
     with caplog.at_level(logging.WARNING, logger="fplt.backtest.power_gate"):
         failures = require_gate_power(spec, _estimator(rmse=0.01))
-    assert len(failures) == 1
+    # rmse is unresolvable; log_60 / brier_60 have no estimate.
+    assert len(failures) == 3
+    assert failures[0].startswith("gate min_effect 0.002")
+    assert failures[1].startswith("no log_60 power estimate")
     assert "one season only; exploratory" in caplog.text
     assert "capped at inconclusive" in caplog.text
 
 
-def test_require_gate_power_passes_without_gate_or_failures(tmp_path: Path) -> None:
-    assert require_gate_power(_spec(tmp_path, None), _estimator(rmse=1.0)) == []
+def test_require_gate_power_refuses_a_window_without_estimate(tmp_path: Path) -> None:
     spec = _spec(tmp_path, _gate().model_dump())
-    assert require_gate_power(spec, _estimator(rmse=0.0001)) == []
+    with pytest.raises(NoPowerEstimateError) as excinfo:
+        require_gate_power(spec, _estimator(rmse=0.01))
+    message = str(excinfo.value)
+    assert "'underpowered_ab' has no power estimate on its window" in message
+    assert "gate min_effect 0.002" in message  # resolvable failures still listed
+    assert "no log_60 power estimate" in message
+    assert (
+        "`fplt backtest --season 2024-25 --from-gw 1 --to-gw 19 "
+        "--models dc_layered_v4`" in message
+    )
+    assert "gate.allow_underpowered" in message
+    assert isinstance(excinfo.value, UnderpoweredExperimentError)
+
+
+def test_estimate_hint_names_one_backtest_per_window_season(tmp_path: Path) -> None:
+    spec = _spec(tmp_path, _gate().model_dump())
+    window = spec.window.model_copy(update={"seasons": ["2023-24", "2024-25"]})
+    with pytest.raises(NoPowerEstimateError) as excinfo:
+        require_gate_power(spec.model_copy(update={"window": window}), _estimator())
+    message = str(excinfo.value)
+    assert "--season 2023-24 --from-gw 1 --to-gw 19" in message
+    assert "--season 2024-25 --from-gw 1 --to-gw 19" in message
+
+
+def test_require_gate_power_passes_without_gate_or_failures(tmp_path: Path) -> None:
+    assert require_gate_power(_spec(tmp_path, None), _estimator()) == []
+    spec = _spec(tmp_path, _gate().model_dump())
+    resolvable = _estimator(rmse=0.0001, log_60=0.0001, brier_60=0.001)
+    assert require_gate_power(spec, resolvable) == []
 
 
 def test_allow_underpowered_needs_a_reason() -> None:
@@ -192,6 +244,17 @@ def test_eval_window_estimator_defaults_alpha_and_survives_read_errors(
         assert estimate_for("rmse") is None
     assert alphas == [0.05]
     assert "ledger unreadable" in caplog.text
+
+
+def test_run_experiment_refuses_a_window_without_estimate_before_submitting(
+    tmp_path: Path,
+) -> None:
+    # Real estimator over an empty data dir: no runs catalog, no estimate.
+    spec = _spec(tmp_path, _gate().model_dump())
+    data_dir = tmp_path / "data"
+    with pytest.raises(NoPowerEstimateError):
+        run_experiment(data_dir, spec)
+    assert not (data_dir / "experiments").exists()
 
 
 def test_run_experiment_refuses_an_underpowered_gate_before_submitting(
