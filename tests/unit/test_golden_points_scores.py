@@ -31,6 +31,7 @@ from fplt.backtest.forecast_scores import (
     aggregate_forecast_scores,
     compute_forecast_scores,
     fit_climatology,
+    selection_conditional_bias,
 )
 from fplt.backtest.points_scores import (
     dense_pmf,
@@ -390,3 +391,17 @@ def test_reliability_diagram_golden() -> None:
         "0.0-0.5": pytest.approx((0.35, 0.5, 2)),
         "0.5-1.0": pytest.approx((0.9, 1.0, 2)),
     }
+
+
+def test_selection_conditional_bias_golden() -> None:
+    """Bias of selected rows and its gap to all rows (the three rows above).
+
+    mu - y = [3 - 1, 1 - 2, 2 - 2] = [2, -1, 0]; overall mean = 1/3.
+    Only row A carries ``primary`` -> selected mean 2, delta 2 - 1/3 = 5/3.
+    Line ``alt`` selects nothing -> (0, 0 - 1/3).
+    """
+    scores = _agg_scores()
+    assert selection_conditional_bias(scores) == pytest.approx((2.0, 5.0 / 3.0))
+    assert selection_conditional_bias(scores, line="alt") == pytest.approx(
+        (0.0, -1.0 / 3.0)
+    )
