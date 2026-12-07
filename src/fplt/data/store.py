@@ -12,11 +12,14 @@ import polars as pl
 from fplt.schemas.staged import (
     COLLAPSE_UNCHANGED_KEYS,
     POLARS_SCHEMAS,
+    SOURCE_PRECEDENCE,
     STAGED_SCHEMAS,
     TABLE_KEYS,
+    entity_key,
 )
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
+from fplt.utils.locked_io import update_parquet
 
 
 def _ensure_utc(frame: pl.LazyFrame) -> pl.LazyFrame:
@@ -93,6 +96,46 @@ def collapse_unchanged(frame: pl.DataFrame, entity_keys: Sequence[str]) -> pl.Da
     return ordered.filter(keep)
 
 
+def prefer_sources(
+    frame: pl.DataFrame,
+    entity_keys: Sequence[str],
+    sources: Sequence[str],
+    *,
+    table: str,
+) -> pl.DataFrame:
+    """Keep, per entity, only the rows of its most preferred ``source``.
+
+    Applied to the whole table at every write, so the result does not depend
+    on which source was staged first (incremental and full curate agree).
+
+    Args:
+        frame: Staged rows with ``entity_keys`` and ``source``.
+        entity_keys: Columns naming one entity (e.g. one player and GW).
+        sources: Sources in preference order, most preferred first.
+        table: Staged table name, for the error message.
+
+    Returns:
+        ``frame`` without the rows another, preferred source also staged.
+
+    Raises:
+        ValueError: A row's ``source`` is not in ``sources``.
+    """
+    unknown = sorted(set(frame["source"].unique().to_list()) - set(sources))
+    if unknown:
+        raise ValueError(
+            f"{table}: source(s) {unknown} have no precedence in {list(sources)}"
+        )
+    rank = pl.col("source").replace_strict(
+        list(sources), list(range(len(sources))), return_dtype=pl.Int64
+    )
+    keys = list(entity_keys)
+    return (
+        frame.with_columns(rank.alias("_rank"))
+        .filter(pl.col("_rank") == pl.col("_rank").min().over(keys))
+        .drop("_rank")
+    )
+
+
 class DataStore:
     """Read and append staged parquet under ``root/staged``."""
 
@@ -108,8 +151,10 @@ class DataStore:
 
         ``frame`` itself must be unique on the table's grain (``TABLE_KEYS``,
         the schema's ``Config.unique``); a key already stored is replaced by
-        the new row. Tables in ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged
-        copies whose values match the previous copy of the same entity (D2).
+        the new row. Tables in ``SOURCE_PRECEDENCE`` then keep only the
+        preferred source's rows per entity. Tables in
+        ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged copies whose values
+        match the previous copy of the same entity (D2).
 
         Raises:
             pandera.errors.SchemaError: ``frame`` fails its staged schema,
@@ -122,19 +167,26 @@ class DataStore:
         checked = _ensure_utc(checked.lazy()).collect()
         order = list(POLARS_SCHEMAS[name])
         checked = checked.select(order)
-        path = self.path(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            existing = _ensure_utc(pl.read_parquet(path).lazy()).collect()
-            existing = _with_schema_columns(existing, name).select(order)
-            checked = pl.concat([existing, checked], how="vertical_relaxed")
         keys = TABLE_KEYS[name]
-        checked = checked.unique(subset=keys, keep="last").sort(keys)
+        sources = SOURCE_PRECEDENCE.get(name)
         entity = COLLAPSE_UNCHANGED_KEYS.get(name)
-        if entity is not None:
-            checked = collapse_unchanged(checked, entity).sort(keys)
-        checked.write_parquet(path)
-        return checked
+        incoming = checked
+
+        def merge(stored: pl.DataFrame | None) -> pl.DataFrame:
+            rows = incoming
+            if stored is not None:
+                existing = _ensure_utc(stored.lazy()).collect()
+                existing = _with_schema_columns(existing, name).select(order)
+                rows = pl.concat([existing, rows], how="vertical_relaxed")
+            rows = rows.unique(subset=keys, keep="last").sort(keys)
+            if sources is not None:
+                rows = prefer_sources(rows, entity_key(name), sources, table=name)
+            if entity is not None:
+                rows = collapse_unchanged(rows, entity).sort(keys)
+            return rows
+
+        # Locked + atomic: concurrent stagers never drop each other's rows.
+        return update_parquet(self.path(name), merge)
 
     def table(self, name: str) -> pl.LazyFrame:
         """Lazy scan of a staged table. Missing tables are empty and typed."""

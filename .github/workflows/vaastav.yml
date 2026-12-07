@@ -35,6 +35,8 @@ jobs:
     outputs:
       uploaded: ${{ steps.upload.outputs.uploaded }}
       source_ok: ${{ steps.capture.outputs.source_ok }}
+      freshness_alert: ${{ steps.capture.outputs.freshness_alert }}
+      freshness_message: ${{ steps.capture.outputs.freshness_message }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -76,6 +78,38 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           DATA_BUCKET: ${{ vars.DATA_BUCKET }}
 
+      # The capture writes into an empty dir, so give it the manifests R2
+      # already holds (only _source.json, uploaded last per #353); otherwise
+      # every run mirrors every season and "upstream unchanged" is never seen.
+      # Fail open: no manifests only costs a duplicate capture.
+      - name: Pull prior vaastav manifests
+        env:
+          RCLONE_CONFIG_FPLT_TYPE: s3
+          RCLONE_CONFIG_FPLT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_FPLT_NO_CHECK_BUCKET: "true"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          RCLONE_CONFIG_FPLT_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_FPLT_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          set -uo pipefail
+          export RCLONE_CONFIG_FPLT_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          if ! rclone copy "fplt:${DATA_BUCKET}/raw/vaastav/" "$RUNNER_TEMP/known/vaastav" \
+            --include "/captured_at=*/_source.json"; then
+            echo "::warning::could not pull prior vaastav manifests; capturing every season"
+          fi
+
+      # For the freshness check (latest data_checked GW). Fail open: the
+      # script warns that freshness was not checked.
+      - name: Fetch FPL bootstrap-static
+        run: |
+          set -uo pipefail
+          if ! curl -sSf -m 30 -o "$RUNNER_TEMP/bootstrap.json" \
+            https://fantasy.premierleague.com/api/bootstrap-static/; then
+            echo "::warning::could not fetch bootstrap-static"
+            rm -f "$RUNNER_TEMP/bootstrap.json"
+          fi
+
       - name: Capture vaastav into raw/
         id: capture
         run: |
@@ -87,6 +121,8 @@ jobs:
           fi
           uv run python scripts/bootstrap_vaastav.py \
             --out "$RUNNER_TEMP/raw" \
+            --known-raw "$RUNNER_TEMP/known" \
+            --bootstrap "$RUNNER_TEMP/bootstrap.json" \
             --cache-dir "$RUNNER_TEMP/vaastav_cache" \
             --status-dir "$RUNNER_TEMP/status" \
             $FULL_FLAG
@@ -135,6 +171,32 @@ jobs:
         uses: ./.github/actions/heartbeat
         with:
           ping_url: ${{ secrets.HC_PING_URL_VAASTAV }}
+
+      # A stalled upstream still captures "nothing new" green; say so.
+      - name: Notify stale vaastav
+        if: needs.capture.outputs.freshness_alert == 'true'
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          DETAIL: ${{ needs.capture.outputs.freshness_message }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_URL:-}" ]; then
+            echo "soft skip: NTFY_URL unset"
+            exit 0
+          fi
+          body="${DETAIL}
+          player_transfers and vaastav-backed history stay behind until upstream resumes.
+
+          Runbook: docs/ops-runbook.md#vaastav-stale"
+          # Never echo NTFY_URL; report only the HTTP status.
+          code="$(
+            curl -sS -o /dev/null -w "%{http_code}" -m 10 \
+              -H "Title: fplt vaastav stale" \
+              -H "Tags: warning" \
+              -d "${body}" \
+              -- "$NTFY_URL" 2>/dev/null || echo "000"
+          )"
+          echo "ntfy vaastav stale alert (http ${code})"
 
       - name: Notify failure
         if: needs.capture.result == 'failure' || needs.capture.result == 'cancelled'
