@@ -335,15 +335,6 @@ def test_dixon_coles_market_blends_keep_the_mirror(params: dict[str, float]) -> 
     np.testing.assert_allclose(original, _transposed(mirrored), rtol=0, atol=1e-4)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "C2 finding: rescale_joint_cs_margins is one pass of proportional "
-        "fitting, so with rho != 0 it misses the home clean-sheet target and "
-        "the market_cs_strength blend (production dc_layered_v4 score "
-        "component) depends on which side is called home"
-    ),
-)
 def test_dixon_coles_market_cs_blend_keeps_the_mirror() -> None:
     """Production CS-only market borrow: mirrored odds + fixture → transpose."""
     results = [(1, 0), (2, 2), (0, 1), (3, 1), (1, 1), (0, 0)] * 2
@@ -387,13 +378,6 @@ def test_cs_margin_rescale_is_orientation_free_on_product_joints(
     assert out[0, :].sum() == pytest.approx(cs_away, abs=1e-12)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "C2 finding: one proportional-fitting pass; the away-CS step moves the "
-        "home-CS margin whenever the joint is not a product (rho != 0)"
-    ),
-)
 @given(
     lam_h=_lam,
     lam_a=_lam,
@@ -404,12 +388,20 @@ def test_cs_margin_rescale_is_orientation_free_on_product_joints(
 def test_cs_margin_rescale_hits_both_targets_with_rho(
     lam_h: float, lam_a: float, rho: float, cs_home: float, cs_away: float
 ) -> None:
-    """The docstring contract: both clean-sheet margins match their targets."""
+    """The docstring contract: both clean-sheet margins match their targets.
+
+    The joint still sums to 1 and the fit commutes with the home / away swap
+    (IPF converges to the unique KL projection, whichever margin goes first).
+    """
     joint = _joint(np.array([lam_h]), np.array([lam_a]), rho)[0]
     joint = joint / joint.sum()
     out = rescale_joint_cs_margins(joint, cs_home, cs_away)
     assert out[:, 0].sum() == pytest.approx(cs_home, abs=1e-9)
     assert out[0, :].sum() == pytest.approx(cs_away, abs=1e-9)
+    assert out.sum() == pytest.approx(1.0, abs=1e-12)
+    assert np.all(out >= 0)
+    swapped = rescale_joint_cs_margins(joint.T, cs_away, cs_home).T
+    np.testing.assert_allclose(out, swapped, rtol=0, atol=1e-9)
 
 
 def test_odds_poisson_mirror_transposes_the_scoreline_pmf() -> None:
