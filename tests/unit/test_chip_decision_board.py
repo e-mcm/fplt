@@ -136,6 +136,64 @@ def test_weekly_scheduler_sees_only_fixtures_published_by_each_deadline() -> Non
     assert seen[2] == [(3, 1, 1), (3, 2, 1), (3, 3, 1), (3, 4, 1)]
 
 
+def test_rule_based_arm_rebuilds_each_deadline_from_visible_inputs() -> None:
+    """Regression (grain / PIT): the rule-based arm was built once per season.
+
+    It saw every fixture capture (rearranged doubles and blanks included) and
+    every forecast deadline, biasing optimised-vs-rule-based boards. Each
+    deadline must now see only its own fixtures, forecasts, remaining weeks
+    and chip inventory.
+    """
+    candidates, predictions, actuals, _ = _toy_season()
+    early = datetime(2024, 8, 1, tzinfo=UTC)
+    moved = datetime(2024, 8, 20, tzinfo=UTC)
+    fixtures = pl.DataFrame(
+        {
+            "season": ["2024-25"] * 3,
+            "fixture_id": [1, 2, 1],
+            "gw": [2, 3, 3],
+            "team_h_key": [1, 3, 1],
+            "team_a_key": [2, 4, 2],
+            "available_at": [early, early, moved],
+        }
+    )
+    cutoffs = {
+        1: datetime(2024, 8, 16, 17, 30, tzinfo=UTC),
+        2: datetime(2024, 8, 23, 17, 30, tzinfo=UTC),
+    }
+    with patch(
+        "fplt.optimise.decisions.rule_based_chip_windows",
+        return_value=ChipUseWindows(),
+    ) as builder:
+        simulate_decisions(
+            candidates,
+            predictions,
+            actuals,
+            _draft(),
+            model_id="toy::chip_rule_based",
+            season="2024-25",
+            gameweeks=[1, 2],
+            horizon=1,
+            chip_arm="rule_based",
+            chip_rules_season="2025-26",
+            fixtures=fixtures,
+            fixture_cutoffs=cutoffs,
+        )
+    calls = builder.call_args_list
+    assert len(calls) == 2
+    for call, gameweek in zip(calls, (1, 2), strict=True):
+        seen = call.kwargs["predictions"]
+        assert set(seen["as_of_gw"].to_list()) == {gameweek}
+        assert "gw" in seen.columns
+        assert call.kwargs["gameweeks"] == [gw for gw in (1, 2) if gw >= gameweek]
+        assert call.kwargs["inventory"].remaining["bboost"] == 2
+    counts = [
+        team_fixture_counts(call.args[0], season="2024-25").rows() for call in calls
+    ]
+    assert counts[0] == [(2, 1, 1), (2, 2, 1), (3, 3, 1), (3, 4, 1)]
+    assert counts[1] == [(3, 1, 1), (3, 2, 1), (3, 3, 1), (3, 4, 1)]
+
+
 def test_visible_fixtures_without_cutoffs_keeps_every_row() -> None:
     fixtures = staged_fixtures(
         [{"season": "2024-25", "gw": 2, "team_h_key": 1, "team_a_key": 2}]
