@@ -1004,9 +1004,16 @@ def _chips(
             if not chip_windows.requires(chip, gameweek):
                 continue
             if chip in {"wildcard", "freehit"} and step not in priced:
-                raise ValueError(
-                    f"cannot force {chip} on unpriced step (gw {gameweek})"
+                # The unpriced step is the initial draft: a free rebuild on
+                # which FPL allows no Wildcard / Free Hit, so the binary is
+                # already pinned off. Skip the force; the chip stays unspent.
+                _log.warning(
+                    "skipping forced %s on the initial draft step (gw %s): "
+                    "wildcard / freehit cannot be played on a draft",
+                    chip,
+                    gameweek,
                 )
+                continue
             if not _chip_playable(rules, inventory, chip, gameweek):
                 raise ValueError(
                     f"cannot force {chip} in gw {gameweek}: not playable under rules"
