@@ -29,7 +29,7 @@ def test_combo_is_production_with_both_single_lever_components() -> None:
     # the standalone spec without its declarations.
     assert combo.components["minutes"] == _undeclared(specs["bench_minutes_v1"])
     # Other is match-conditioned on production's empirical defcon minutes.
-    assert combo.components["other"] == specs["other_match_conditioned_v2"]
+    assert combo.components["other"] == _undeclared(specs["other_match_conditioned_v2"])
     for slot in ("score", "involvement"):
         assert combo.components[slot] == production.components[slot]
     assert combo.kind == production.kind
