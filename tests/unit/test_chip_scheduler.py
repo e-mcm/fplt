@@ -411,6 +411,59 @@ def test_force_play_windows_respected_by_plan_squad() -> None:
     assert plan.chips == ("bboost",)
 
 
+def _score_tc(predictions: pl.DataFrame) -> tuple[ChipOpportunity, ...]:
+    return score_chip_opportunities(
+        staged_fixtures(
+            [
+                {"season": "2024-25", "gw": gw, "team_h_key": 1, "team_a_key": 2}
+                for gw in (5, 6)
+            ]
+        ),
+        season="2024-25",
+        rules=ChipRules.for_season("2025-26"),
+        as_of_gw=5,
+        predictions=predictions,
+        inventory=ChipInventory(
+            remaining={"wildcard": 0, "freehit": 0, "bboost": 0, "3xc": 1},
+            played=[],
+        ),
+        gameweeks=[5, 6],
+    )
+
+
+def test_predictions_with_two_rows_per_player_gw_raise() -> None:
+    """Kind guard (bug:grain): one forecast per player × GW, or refuse.
+
+    A frame mixing forecast deadlines (or unsummed fixtures) has duplicate
+    ``(gw, player_key)`` keys; the score lookup silently kept the last row.
+    """
+    with pytest.raises(ValueError, match=r"one row per \(gw, player_key\)"):
+        _score_tc(
+            pl.DataFrame({"gw": [6, 6], "player_key": [1, 1], "xpts": [6.0, 30.0]})
+        )
+
+
+def test_predictions_from_another_deadline_raise() -> None:
+    """Kind guard (bug:grain): an ``as_of_gw`` other than the deadline leaks."""
+    with pytest.raises(ValueError, match="as_of_gw 8"):
+        _score_tc(
+            pl.DataFrame(
+                {"as_of_gw": [8], "gw": [8], "player_key": [1], "xpts": [30.0]}
+            )
+        )
+
+
+def test_predictions_at_the_deadline_are_scored() -> None:
+    """An ``as_of_gw`` column matching the deadline is accepted and used."""
+    opps = _score_tc(
+        pl.DataFrame(
+            {"as_of_gw": [5, 5], "gw": [5, 6], "player_key": [1, 1], "xpts": [9.0, 2.0]}
+        )
+    )
+    tc = {row.gameweek: row.score for row in opps if row.chip == "3xc"}
+    assert tc == {5: 9.0, 6: 2.0}
+
+
 def test_as_of_out_of_range_raises() -> None:
     with pytest.raises(ValueError, match="as_of_gw"):
         schedule_chip_windows(
