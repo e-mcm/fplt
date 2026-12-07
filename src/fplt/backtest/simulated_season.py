@@ -48,11 +48,14 @@ from fplt.optimise.attainable import (
     resolve_oracle_pin,
     simulate_hindsight_oracle,
 )
+from fplt.optimise.chip_gate import ChipHoldGate
 from fplt.optimise.chip_windows import ChipArm, ChipUseWindows, chip_arm_model_id
 from fplt.optimise.decisions import (
+    DEFAULT_CHIP_ARMS,
     actual_rows_from_ledger,
     candidates_as_of,
     fixture_cutoffs_for,
+    gated_arm_gate,
     prediction_rows_from_ledger,
     simulate_decisions,
 )
@@ -69,7 +72,7 @@ from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
 
 ORACLE_PATH_MODEL_ID = "hindsight_oracle_sim_v1"
-_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
+_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
 logger = logging.getLogger(__name__)
 
 
@@ -82,6 +85,7 @@ class DecisionPolicy:
     (``simulate_decisions(..., chip_arm=...)``).
 
     ``force_play`` is forwarded to the optimised chip scheduler (default on).
+    ``chip_hold_gate`` is the points hold gate of the ``gated`` arm.
     ``horizon`` overrides the eval-level look-ahead when set — needed to CRN-
     compare H=3 force-on vs H=8 force-off in one N6 run (promote case E).
     """
@@ -93,6 +97,7 @@ class DecisionPolicy:
     chip_rules_season: str | None = None
     force_play: bool = True
     horizon: int | None = None
+    chip_hold_gate: ChipHoldGate | None = None
 
 
 @dataclass(frozen=True)
@@ -380,10 +385,11 @@ def chip_arm_policies(
     predictions: pl.DataFrame,
     *,
     base_model_id: str,
-    arms: Sequence[ChipArm] = _CHIP_ARMS,
+    arms: Sequence[ChipArm] = DEFAULT_CHIP_ARMS,
     chip_rules_season: str | None = None,
     chip_windows: Mapping[ChipArm, ChipUseWindows] | None = None,
     force_play: bool = True,
+    chip_hold_gate: ChipHoldGate | None = None,
 ) -> list[DecisionPolicy]:
     """Build decision policies for the C6 chip arms on shared predictions.
 
@@ -393,17 +399,19 @@ def chip_arm_policies(
     Args:
         predictions: Shared planner ``xpts`` for every arm.
         base_model_id: Model id without a ``::chip_`` suffix.
-        arms: Chip arms to include (default all three).
+        arms: Chip arms to include (default off / rule_based / optimised).
         chip_rules_season: Chip-rules year for non-off arms.
         chip_windows: Optional precomputed windows per arm (otherwise
             rule-based builds landmarks and optimised schedules weekly).
         force_play: Forwarded to optimised arms (default true; ablation off).
+        chip_hold_gate: Points hold gate, given to the ``gated`` arm only.
 
     Returns:
         One ``DecisionPolicy`` per arm.
 
     Raises:
-        ValueError: ``arms`` is empty or contains an unknown arm.
+        ValueError: ``arms`` is empty or contains an unknown arm, or
+            ``gated`` is requested without ``chip_hold_gate``.
     """
     if not arms:
         raise ValueError("arms must be non-empty")
@@ -411,6 +419,8 @@ def chip_arm_policies(
     for arm in arms:
         if arm not in _CHIP_ARMS:
             raise ValueError(f"unknown chip_arm {arm!r}")
+        if arm == "gated" and chip_hold_gate is None:
+            raise ValueError("chip_arm 'gated' needs chip_hold_gate")
         policy_id = (
             base_model_id if arm == "off" else chip_arm_model_id(base_model_id, arm)
         )
@@ -423,6 +433,7 @@ def chip_arm_policies(
                 chip_windows=windows,
                 chip_rules_season=chip_rules_season,
                 force_play=force_play,
+                chip_hold_gate=chip_hold_gate if arm == "gated" else None,
             )
         )
     return policies
@@ -595,6 +606,7 @@ def run_simulated_season_eval(
                 fixtures=fixtures,
                 fixture_cutoffs=fixture_cutoffs,
                 force_play=policy.force_play,
+                chip_hold_gate=policy.chip_hold_gate,
             )
             summary = summarise_decisions(decisions)
             total = int(summary["total_points"][0]) if not summary.is_empty() else 0
@@ -632,12 +644,13 @@ def run_chip_arm_sim_season(
     to_gw: int,
     horizon: int,
     *,
-    arms: Sequence[ChipArm] = _CHIP_ARMS,
+    arms: Sequence[ChipArm] = DEFAULT_CHIP_ARMS,
     chip_rules_season: str | None = None,
     n_paths: int = 5,
     seed: int = 0,
     with_attainable: bool = False,
     force_play: bool = True,
+    chip_hold_gate_path: Path | None = None,
 ) -> SimulatedSeasonReport:
     """Run chip-arm simulated-season SE from staged data + the prediction ledger.
 
@@ -654,7 +667,8 @@ def run_chip_arm_sim_season(
         from_gw: First gameweek.
         to_gw: Last gameweek, inclusive.
         horizon: Planner horizon (does not flip ``DEFAULT_PLAN_HORIZON``).
-        arms: Chip arms (default all three).
+        arms: Chip arms (default off / rule_based / optimised; ``gated`` is
+            opt-in).
         chip_rules_season: Chip-rules year (default ``season``).
         n_paths: Monte Carlo path count.
         seed: Master draw seed.
@@ -662,6 +676,8 @@ def run_chip_arm_sim_season(
             :class:`OraclePin` (eval horizon + state decay).
         force_play: Optimised-arm half-window packing (default true; CLI
             ``--no-force-play`` sets false). Does not flip the live default.
+        chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
+            (default ``configs/optimise/chip_hold_gate.yaml``).
 
     Returns:
         ``SimulatedSeasonReport`` with path totals and paired SEs.
@@ -669,11 +685,14 @@ def run_chip_arm_sim_season(
     Raises:
         KeyError: Unknown model spec or missing deadline.
         ValueError: Empty arms, missing ledger actuals, or chip fixtures.
+        FileNotFoundError: ``gated`` requested and the calibration is missing.
+        ChipGateConfigError: The calibration lacks a chip-rules window.
     """
     if not arms:
         raise ValueError("arms must be non-empty")
     spec = load_model_specs()[model_name]
     rules_season = chip_rules_season if chip_rules_season is not None else season
+    gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
     squad_rules = load_squad_state()
     draft = squad_rules.model_copy(
         update={"owned": [], "bank": 1000, "free_transfers": 1}
@@ -705,6 +724,7 @@ def run_chip_arm_sim_season(
         arms=arms,
         chip_rules_season=rules_season,
         force_play=force_play,
+        chip_hold_gate=gate,
     )
     logger.info(
         "chip-arm sim-season model=%s season=%s gw=%s-%s arms=%s "

@@ -99,6 +99,10 @@ from fplt.optimise.attainable import (
     enrich_decision_summary,
     run_hindsight_oracle,
 )
+from fplt.optimise.chip_calibration import (
+    ChipGateCalibrationError,
+    run_chip_gate_calibration,
+)
 from fplt.optimise.chip_report import (
     ChipReportError,
     format_chip_report,
@@ -530,9 +534,20 @@ def main(argv: list[str] | None = None) -> None:
     decisions.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised"],
+        choices=["off", "rule_based", "optimised", "gated"],
         default=["off", "rule_based", "optimised"],
-        help="Chip arms for --chip-board (default: all three)",
+        help=(
+            "Chip arms for --chip-board (default: off rule_based optimised; "
+            "gated = optimised with the points hold gate, opt-in)"
+        ),
+    )
+    decisions.add_argument(
+        "--chip-hold-gate",
+        type=Path,
+        help=(
+            "Hold-gate calibration YAML for the gated arm "
+            "(default: configs/optimise/chip_hold_gate.yaml)"
+        ),
     )
     decisions.add_argument(
         "--no-force-play",
@@ -740,9 +755,20 @@ def main(argv: list[str] | None = None) -> None:
     sim_season.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised"],
+        choices=["off", "rule_based", "optimised", "gated"],
         default=["off", "rule_based", "optimised"],
-        help="Chip arms to CRN-compare (default: all three)",
+        help=(
+            "Chip arms to CRN-compare (default: off rule_based optimised; "
+            "gated = optimised with the points hold gate, opt-in)"
+        ),
+    )
+    sim_season.add_argument(
+        "--chip-hold-gate",
+        type=Path,
+        help=(
+            "Hold-gate calibration YAML for the gated arm "
+            "(default: configs/optimise/chip_hold_gate.yaml)"
+        ),
     )
     sim_season.add_argument(
         "--chip-rules-season",
@@ -974,6 +1000,51 @@ def main(argv: list[str] | None = None) -> None:
         "--output-dir",
         type=Path,
         help="Write horizon_skill JSON/parquet here",
+    )
+    calibrate_gate = sub.add_parser(
+        "calibrate-chip-gate",
+        parents=[log_flags],
+        help=(
+            "Fit the opt-in chip hold gate (gain quantiles, p_landmark) from "
+            "walk-forward predictions on a chips-off squad path; write YAML"
+        ),
+    )
+    calibrate_gate.add_argument("--model", required=True, help="YAML spec name")
+    calibrate_gate.add_argument(
+        "--season",
+        action="append",
+        required=True,
+        help="Calibration season (repeat for several)",
+    )
+    calibrate_gate.add_argument(
+        "--chip-rules-season",
+        required=True,
+        help="configs/chips season whose windows the gate uses (e.g. 2025-26)",
+    )
+    calibrate_gate.add_argument(
+        "--out", type=Path, required=True, help="Calibration YAML to write"
+    )
+    calibrate_gate.add_argument(
+        "--decisions",
+        type=Path,
+        help=(
+            "Reuse a chips-off decision parquet (e.g. ledger/decisions/"
+            "part.parquet) instead of simulating the squad path"
+        ),
+    )
+    calibrate_gate.add_argument(
+        "--margin",
+        type=float,
+        default=1.0,
+        help="Hold-value multiplier written to the calibration (default: 1.0)",
+    )
+    calibrate_gate.add_argument(
+        "--report", type=Path, help="Also write the markdown report here"
+    )
+    calibrate_gate.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
     )
     promoted_diagnostic = sub.add_parser(
         "dc-promoted-diagnostic",
@@ -2485,6 +2556,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "horizon-skill":
         _horizon_skill(args)
+        return
+    if args.command == "calibrate-chip-gate":
+        _calibrate_chip_gate(args)
         return
     if args.command == "dc-promoted-diagnostic":
         _dc_promoted_diagnostic(args)
@@ -4168,6 +4242,27 @@ def _horizon_skill(args: argparse.Namespace) -> None:
     print(f"wrote {result.output_dir / 'horizon_skill.json'}")
 
 
+def _calibrate_chip_gate(args: argparse.Namespace) -> None:
+    data_dir = args.data_dir if args.data_dir is not None else get_settings().data_dir
+    try:
+        result = run_chip_gate_calibration(
+            data_dir,
+            args.model,
+            list(args.season),
+            args.out,
+            chip_rules_season=args.chip_rules_season,
+            decisions_path=args.decisions,
+            margin=float(args.margin),
+            report_path=args.report,
+        )
+    except (ChipGateCalibrationError, KeyError, FileNotFoundError) as exc:
+        logger.error("calibrate-chip-gate failed: %s", exc)
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(result.report)
+    print(f"wrote {result.path}")
+
+
 def _dc_promoted_diagnostic(args: argparse.Namespace) -> None:
     specs = load_model_specs()
     try:
@@ -4394,11 +4489,12 @@ def _sim_season(args: argparse.Namespace) -> None:
                 seed=int(args.seed),
                 with_attainable=bool(args.with_attainable),
                 force_play=not bool(args.no_force_play),
+                chip_hold_gate_path=args.chip_hold_gate,
             )
             print(f"## model={model_name}")
             print(format_simulated_season_report(report))
             print()
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, FileNotFoundError) as exc:
         logger.error("sim-season failed: %s", exc)
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from exc
@@ -4529,6 +4625,7 @@ def _decisions(args: argparse.Namespace) -> None:
                 step_weights=_step_weights_for_decay(
                     str(args.horizon_decay), int(args.horizon)
                 ),
+                chip_hold_gate_path=args.chip_hold_gate,
             )
             print(format_chip_decision_scoreboard(summary))
         else:
@@ -4562,7 +4659,7 @@ def _decisions(args: argparse.Namespace) -> None:
                     )
                 summary = enrich_decision_summary(summary, oracle)
             print(format_decision_scoreboard(summary))
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, FileNotFoundError) as exc:
         logger.error("decisions failed: %s", exc)
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from exc

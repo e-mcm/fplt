@@ -305,7 +305,7 @@ def load_chip_hold_gate(path: Path | None = None) -> ChipHoldGate:
     gate = ChipHoldGate.model_validate(cast(dict[str, Any], loaded))
     if gate.provenance.placeholder:
         logger.warning(
-            "chip hold gate %s is a placeholder; fit it with run_chip_gate_calibration",
+            "chip hold gate %s is a placeholder; fit it with fplt calibrate-chip-gate",
             source,
         )
     return gate
