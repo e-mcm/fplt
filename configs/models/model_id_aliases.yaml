@@ -87,3 +87,43 @@ aliases:
     old_spec_hash: 07142aa264b4062aaa344f34bcf184f2534422139ff5955665a42bee62a815e8
     new_model_id: 21fe291a0db78b0e
     new_spec_hash: b1494d9441e3be5a39250d30ef8f01932eb328519df1b9dc07b52b14f4ff7a55
+  - name: bench_minutes_v1
+    old_model_id: e9bfdc17c0f8b87e
+    old_spec_hash: c44a2ba94558a1bafa4197d910a108e1d14c82fc6e9832e325bb3d52c411a6e8
+    new_model_id: cf01e6fae76c9622
+    new_spec_hash: 0385b67d030f64cb7198daafd868aeceef985703cbad3d6a72767975f62f3d79
+  - name: empirical_minutes_v1
+    old_model_id: f63b6ff806dac361
+    old_spec_hash: 5cd539a7b7e7456216c9be376c7db7961a2c51ed25e063497f6a195b2b55d4ed
+    new_model_id: eba9d600aff70178
+    new_spec_hash: 75f605fee2a554619f4d7868d31335a4b1d1abd0ba5acf7dee31e54bd68ec852
+  - name: empirical_minutes_v2
+    old_model_id: 0371b79d7715be60
+    old_spec_hash: 4754a70340b29e44132bf87a09aa74a8103ccca94846c7cc93cdb926d2bd780d
+    new_model_id: 82b3524ab04a9012
+    new_spec_hash: 305f0060b853564a631b834ff6369868c86974542b9bbf08154645f5a6bf6984
+  - name: empirical_minutes_v2_injuries
+    old_model_id: 49e46bf709cc4f80
+    old_spec_hash: 834cfecb57015b6c5306598b9730c30e87986bb36fd26a7915b2b8f1d88c4e09
+    new_model_id: 35f7d036a070bc2e
+    new_spec_hash: a12d96d814471ac0aa9c54f586628c2bd70a5b1bd06de83c64a2ce4011d4430f
+  - name: empirical_minutes_v2_noavail
+    old_model_id: db54e9cea2ec7d8a
+    old_spec_hash: 9fdf83973c25cff615c26a23e24efba5542c4d85bd572e9733434046fba44bc3
+    new_model_id: 6a6db1707cdb8953
+    new_spec_hash: 6943f341cd0f90cb3fa038aa0c0851596339180d552786ba09ae488044423d93
+  - name: empirical_minutes_v2_pre_p1p6
+    old_model_id: ebf89f0cf7479342
+    old_spec_hash: bb37597ea9408ae445357fddb3c348b83a640a6d34d3b4d0de2f90adfe29f458
+    new_model_id: cde1ea1c0c09654d
+    new_spec_hash: c55a07783fb38ed4ac4322f9b635718096f8ce04937df70aa253ff2ba0017802
+  - name: isotonic_minutes_v1
+    old_model_id: 8ff896b0f6a39064
+    old_spec_hash: 7426ba586a8622af75cd7f706b1ef59c5c7e0ccffbf3f041998fc904edc43517
+    new_model_id: 28394dce9b12d593
+    new_spec_hash: f2f94504c46ff9510b02674e70f4a3b1ba90cd55ba2a28556a95ce966694e505
+  - name: lgbm_minutes_v1
+    old_model_id: 7837b76260ab1ae7
+    old_spec_hash: f54fcf9f1089dbad4c42133c5f02f050775d35ec04c1d3457796aace225a16fb
+    new_model_id: c1572d27a6710069
+    new_spec_hash: dc520da99558bca6aede9f5f9ec01292cefbeb5e2805003049d76c253a3e5601

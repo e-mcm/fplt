@@ -7,6 +7,7 @@ from fplt.backtest.eval_spec import load_eval_spec, parse_screen_metric
 from fplt.backtest.eval_structure import structural_eval_failures
 from fplt.backtest.exp_run import gate_screen_metric
 from fplt.models.spec import get_component, load_model_specs
+from fplt.models.spec_identity import without_data_sources as _undeclared
 
 _COMBO = "dc_layered_bench_match_other_v1"
 _EVAL = "bench_minutes_match_other_ab"
@@ -24,7 +25,9 @@ def test_combo_is_production_with_both_single_lever_components() -> None:
     assert combo.params["hard_starters"] is True
     # Minutes is exactly the bench single-lever treatment's component.
     assert combo.components["minutes"] == bench.components["minutes"]
-    assert combo.components["minutes"] == specs["bench_minutes_v1"]
+    # Until the composites declare data_sources (F1 step 28), compare
+    # the standalone spec without its declarations.
+    assert combo.components["minutes"] == _undeclared(specs["bench_minutes_v1"])
     # Other is match-conditioned on production's empirical defcon minutes.
     assert combo.components["other"] == specs["other_match_conditioned_v2"]
     for slot in ("score", "involvement"):
