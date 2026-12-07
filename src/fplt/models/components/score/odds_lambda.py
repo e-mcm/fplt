@@ -205,16 +205,32 @@ def rescale_joint_cs_margins(
     """Rescale zero-goal margins so clean-sheet probs match the targets.
 
     Home CS is the away-goals=0 slice; away CS is the home-goals=0 slice.
-    Conditional shape inside each zero / positive slice is preserved. Rows
-    are renormalised to sum to 1. Callers that must keep 1X2 should follow
-    with :func:`rescale_joint_to_1x2`.
+    The two slices overlap at 0-0, so scaling one moves the other whenever
+    goals are not independent (Dixon–Coles ρ ≠ 0). One pass of proportional
+    fitting then misses the first target and the result depends on which side
+    is called home. This runs iterative proportional fitting (IPF) to
+    convergence instead: the fixed point is the joint closest to ``joint`` in
+    KL divergence with both margins on target and total mass 1, which is
+    unique and so the same whichever margin is fitted first. Each cell is
+    multiplied by one factor for its home-goals block (0 or > 0) and one for
+    its away-goals block, so the conditional shape inside each of the four
+    blocks is preserved. Callers that must keep 1X2 should follow with
+    :func:`rescale_joint_to_1x2`.
 
     Args:
         joint: Non-negative masses, shape ``(F, G, G)`` or ``(G, G)``.
-        p_cs_home / p_cs_away: Target clean-sheet probs (scalars or ``(F,)``).
+        p_cs_home / p_cs_away: Target clean-sheet probs (scalars or ``(F,)``),
+            clipped to ``[0, 1]``.
 
     Returns:
-        Rescaled joint with the same shape as ``joint``.
+        Rescaled joint with the same shape as ``joint``, rows summing to 1.
+
+    Raises:
+        ValueError: ``joint`` has the wrong shape, or IPF does not reach both
+            targets within ``_CS_IPF_TOL`` in ``_CS_IPF_MAX_ITER`` sweeps
+            (the targets are not reachable for the joint's zero pattern, e.g.
+            a zero 0-0 cell with home CS + away CS > 1). No silent fallback:
+            a one-pass result would be orientation-dependent.
     """
     grid = np.asarray(joint, dtype=np.float64).copy()
     single = grid.ndim == 2
@@ -228,33 +244,80 @@ def rescale_joint_cs_margins(
     out = grid.copy()
     for index in range(n):
         want_h = float(np.clip(targets_home[index], 0.0, 1.0))
-        col0 = out[index, :, 0]
-        rest_a = out[index, :, 1:]
-        mass0 = float(col0.sum())
-        mass1 = float(rest_a.sum())
-        if want_h > 0 and mass0 > 0:
-            out[index, :, 0] = col0 * (want_h / mass0)
-        elif want_h > 0:
-            out[index, 0, 0] = want_h
-        if want_h < 1.0 and mass1 > 0:
-            out[index, :, 1:] = rest_a * ((1.0 - want_h) / mass1)
-
         want_a = float(np.clip(targets_away[index], 0.0, 1.0))
-        row0 = out[index, 0, :]
-        rest_h = out[index, 1:, :]
-        mass0 = float(row0.sum())
-        mass1 = float(rest_h.sum())
-        if want_a > 0 and mass0 > 0:
-            out[index, 0, :] = row0 * (want_a / mass0)
-        elif want_a > 0:
-            out[index, 0, 0] = want_a
-        if want_a < 1.0 and mass1 > 0:
-            out[index, 1:, :] = rest_h * ((1.0 - want_a) / mass1)
-
+        cells = out[index]
+        # A zero slice cannot be scaled up; seed its target at 0-0 (pre-IPF).
+        if want_h > 0 and float(cells[:, 0].sum()) <= 0:
+            cells[0, 0] = want_h
+        if want_a > 0 and float(cells[0, :].sum()) <= 0:
+            cells[0, 0] = want_a
+        home_f, away_f = _cs_ipf_factors(_cs_blocks(cells), want_h, want_a)
+        cells[0, :] *= home_f[0]
+        cells[1:, :] *= home_f[1]
+        cells[:, 0] *= away_f[0]
+        cells[:, 1:] *= away_f[1]
     totals = out.sum(axis=(1, 2), keepdims=True)
     totals = np.where(totals > 0, totals, 1.0)
     out = out / totals
     return out[0] if single else out
+
+
+# IPF stopping rule for ``rescale_joint_cs_margins``: a numerical-solver
+# tolerance (absolute error on each clean-sheet margin), not a modelling knob.
+# The sweep cap only bounds infeasible targets; feasible ones converge
+# geometrically in a few dozen sweeps.
+_CS_IPF_TOL = 1e-12
+_CS_IPF_MAX_ITER = 10_000
+
+
+def _cs_blocks(cells: np.ndarray) -> np.ndarray:
+    """Masses of the 2x2 blocks ``[home 0 / > 0][away 0 / > 0]`` of a grid."""
+    return np.array(
+        [
+            [cells[0, 0], cells[0, 1:].sum()],
+            [cells[1:, 0].sum(), cells[1:, 1:].sum()],
+        ]
+    )
+
+
+def _cs_ipf_factors(
+    blocks: np.ndarray, want_h: float, want_a: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Row (home-goals) and column (away-goals) block factors from 2x2 IPF.
+
+    Fitting the four block masses is exact for the full grid because every
+    IPF step multiplies whole blocks.
+
+    Raises:
+        ValueError: The margins do not converge (see
+            :func:`rescale_joint_cs_margins`).
+    """
+    home_f = np.ones(2)
+    away_f = np.ones(2)
+    away_target = np.array([want_h, 1.0 - want_h])
+    home_target = np.array([want_a, 1.0 - want_a])
+    # Infeasible targets drive a factor to 0 or inf; that is caught below.
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        for _ in range(_CS_IPF_MAX_ITER):
+            cols = (blocks * home_f[:, None] * away_f[None, :]).sum(axis=0)
+            away_f *= np.divide(away_target, cols, out=np.ones(2), where=cols > 0)
+            rows = (blocks * home_f[:, None] * away_f[None, :]).sum(axis=1)
+            home_f *= np.divide(home_target, rows, out=np.ones(2), where=rows > 0)
+            fitted = blocks * home_f[:, None] * away_f[None, :]
+            if not np.all(np.isfinite(fitted)):
+                break
+            miss = max(
+                abs(float(fitted[:, 0].sum()) - want_h),
+                abs(float(fitted[0, :].sum()) - want_a),
+                abs(float(fitted.sum()) - 1.0),
+            )
+            if miss <= _CS_IPF_TOL:
+                return home_f, away_f
+    raise ValueError(
+        "clean-sheet IPF did not converge within "
+        f"{_CS_IPF_MAX_ITER} sweeps: targets home CS {want_h}, away CS {want_a} "
+        f"are not reachable from block masses {blocks.tolist()}"
+    )
 
 
 def rescale_joint_to_1x2(
