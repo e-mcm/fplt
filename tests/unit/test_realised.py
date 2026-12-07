@@ -100,6 +100,24 @@ def test_triple_captain_adds_one_armband_copy(
     assert gain == holder_pts
 
 
+@pytest.mark.parametrize(("chip", "vice_extra"), [(None, 14), ("3xc", 21)])
+def test_benched_vice_takes_full_armband_when_not_autosubbed(
+    chip: str | None, vice_extra: int
+) -> None:
+    """A vice left on the bench (another sub came on) scores the full armband."""
+    picks = _squad(
+        xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 9],
+        xi_mins=[90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 0],
+        captain_index=10,
+        bench_pts=[3, 0, 0],
+        bench_mins=[90, 0, 0],
+        vice_on_bench_pts=7,
+        vice_on_bench_mins=90,
+    )
+    # XI 20 + first bench MID (3) replaces the blank captain; vice stays benched.
+    assert score_gameweek(picks, chip=chip) == 23 + vice_extra
+
+
 def test_bench_vice_scores_double_when_captain_blanks() -> None:
     picks = _squad(
         xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 0],
