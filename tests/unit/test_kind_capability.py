@@ -4,7 +4,8 @@
 ``fplt.store.fingerprint`` (sequencing #26). The old table and the old
 ``required_tables`` / ``component_input_tables`` are frozen here so every
 spec in ``configs/models`` (and every node in its tree) is shown to resolve
-to exactly the same tables as before.
+to exactly the same tables as before, apart from one recorded change: the
+score kinds' ``competition_fixtures`` (see ``_SCORE``).
 """
 
 from __future__ import annotations
@@ -63,8 +64,17 @@ _MINUTES_V2 = frozenset(
 )
 _BASE4 = frozenset({"players", "fixtures", "player_status", "player_fixture_stats"})
 _XG = _BASE4 | {"understat_player_matches"}
+# Since F3: the Dixon-Coles schedule covariates read competition_fixtures,
+# which the old table left out (the read-set contract test found it).
 _SCORE = frozenset(
-    {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
+    {
+        "fixtures",
+        "players",
+        "match_odds",
+        "player_fixture_stats",
+        "teams",
+        "competition_fixtures",
+    }
 )
 
 # ``fplt.store.fingerprint._KIND_INPUT_TABLES`` as it was before F2 (#26).

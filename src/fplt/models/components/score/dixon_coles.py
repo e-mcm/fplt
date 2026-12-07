@@ -244,7 +244,15 @@ class MatchScoreModel:
     """
 
     can_read: ClassVar[frozenset[str]] = frozenset(
-        {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
+        {
+            "fixtures",
+            "players",
+            "match_odds",
+            "player_fixture_stats",
+            "teams",
+            # Schedule covariates (rest / congestion) use all-comp kickoffs.
+            "competition_fixtures",
+        }
     )
     must_read: ClassVar[frozenset[str]] = frozenset()
 
