@@ -9,6 +9,7 @@ import pytest
 from fplt.backtest.ledger import read_predictions
 from fplt.backtest.run import run_backtest
 from fplt.cli import main
+from fplt.data.coverage import MissingDataError
 from fplt.data.store import DataStore
 from fplt.models.direct import LGBMDirectPredictor
 from fplt.models.spec import get_model, load_model_specs
@@ -111,9 +112,13 @@ def test_command_fills_checked_actuals(
     get_settings.cache_clear()
 
 
-def test_ep_next_on_vaastav_writes_nothing(tmp_path: Path) -> None:
+def test_ep_next_on_vaastav_raises_instead_of_writing_nothing(tmp_path: Path) -> None:
+    # Bug kind meaning: a vaastav season has no ep_next, and the backtest
+    # used to finish with zero prediction rows and no error.
     _store(tmp_path, source="vaastav")
-    run_backtest(tmp_path, _TEST, 1, 2, ["ep_next_v1"], seasons_back=2)
+    with pytest.raises(MissingDataError, match=r"player_status\.ep_next") as caught:
+        run_backtest(tmp_path, _TEST, 1, 2, ["ep_next_v1"], seasons_back=2)
+    assert (caught.value.season, caught.value.gw) == (_TEST, 1)
     assert read_predictions(tmp_path).is_empty()
 
 

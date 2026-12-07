@@ -15,6 +15,7 @@ import fplt.models.composite  # noqa: F401 — runs @register_model
 import fplt.models.direct  # noqa: F401 — runs @register_model
 import fplt.models.ensemble  # noqa: F401 — runs @register_model
 import fplt.models.external.openfpl  # noqa: F401 — runs @register_model
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.simulation_native import native_kernel_available
@@ -119,6 +120,43 @@ def test_predictions_match_the_schema_and_cover_the_horizon(
     got = checked.select(_KEYS)
     assert _sorted(got).equals(_sorted(expected))
     assert not got.is_empty()
+
+
+@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
+def test_degraded_status_covers_the_horizon_or_raises(
+    spec: ModelSpec, league_store: DataStore
+) -> None:
+    """Kind guard (meaning): never a short frame without an error.
+
+    The latest visible status is a vaastav row, which has no ``ep_next`` and
+    no availability. A predictor either still scores every player-fixture in
+    the horizon or raises ``MissingDataError``; dropping rows silently (an
+    empty frame for a non-empty slate) is the bug this guards against.
+    """
+    vaastav = league_store.read("player_status").with_columns(
+        pl.lit("vaastav").alias("source"),
+        pl.lit(league_store.deadline(_AS_OF) - timedelta(days=1))
+        .cast(pl.Datetime("us", "UTC"))
+        .alias("available_at"),
+        pl.lit(None).cast(pl.Float64).alias("ep_next"),
+        pl.lit(None).cast(pl.Float64).alias("chance_of_playing"),
+    )
+    league_store.write("player_status", vaastav)
+    view = PITData(league_store).view(_AS_OF)
+    expected = player_fixtures(view, _HORIZON)
+    assert not expected.is_empty()
+    try:
+        frame = _predict(spec, league_store)
+    except MissingDataError:
+        return
+    got = frame.select("target_season", "target_gw", "player_key", "fixture_id")
+    want = expected.select(
+        pl.col("season").alias("target_season"),
+        pl.col("gw").alias("target_gw"),
+        "player_key",
+        "fixture_id",
+    )
+    assert _sorted(got).equals(_sorted(want))
 
 
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
