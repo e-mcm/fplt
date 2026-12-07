@@ -121,7 +121,8 @@ def test_empty_horizon_and_missing_table(tmp_path: Path) -> None:
 
 def test_registered_and_joined_by_the_matrix(league: DataStore) -> None:
     spec = get_feature("crowd_transfers", 1)
-    assert (spec.grain, spec.inputs) == ("player_fixture", ("player_transfers",))
+    assert spec.grain == "player_fixture"
+    assert spec.inputs == ("players", "player_transfers", "fixtures")
     matrix = build_feature_matrix(_view(league), ["crowd_transfers@1"])
     assert set(CROWD_COLUMNS) <= set(matrix.columns)
 

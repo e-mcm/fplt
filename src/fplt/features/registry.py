@@ -95,7 +95,13 @@ def registered_features() -> list[Feature]:
 def call_feature(
     spec: Feature, view: PITView, horizon: Sequence[GWKey] | None = None
 ) -> pl.DataFrame:
-    """Invoke a feature, passing a horizon when the function declares one."""
+    """Invoke a feature, passing a horizon when the function declares one.
+
+    The function gets ``view`` narrowed to its ``inputs`` tables (F3, design
+    §4.4): reading any other table raises ``UndeclaredTableError`` owned by
+    ``name@version``. Columns stay as ``view`` exposes them.
+    """
+    view = view.scoped(dict.fromkeys(spec.inputs), owner=f"{spec.name}@{spec.version}")
     parameters = list(inspect.signature(spec.fn).parameters)
     if len(parameters) >= 2:
         keys = list(horizon) if horizon is not None else [view.as_of]

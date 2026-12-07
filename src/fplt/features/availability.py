@@ -25,7 +25,7 @@ _PCT = re.compile(r"(\d{1,3})\s*%\s*chance", re.IGNORECASE)
     name="availability",
     version=1,
     grain="player_fixture",
-    inputs=["player_status"],
+    inputs=["players", "player_status", "fixtures"],
     schema=AvailabilityFeatureSchema,
 )
 def availability_v1(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:

@@ -273,7 +273,7 @@ def context(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     name="rolling_form",
     version=1,
     grain="player_fixture",
-    inputs=["player_fixture_stats"],
+    inputs=["players", "player_fixture_stats", "fixtures"],
     schema=RollingFormSchema,
 )
 def rolling_form(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
@@ -285,7 +285,7 @@ def rolling_form(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     name="rolling_form",
     version=2,
     grain="player_fixture",
-    inputs=["player_fixture_stats"],
+    inputs=["players", "player_fixture_stats", "fixtures"],
     schema=RollingFormSchema,
 )
 def rolling_form_v2(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
@@ -328,7 +328,7 @@ def _rolling_form(view: PITView, horizon: list[GWKey], *, unique: bool) -> pl.Da
     name="opponent_strength",
     version=1,
     grain="player_fixture",
-    inputs=["fixtures"],
+    inputs=["players", "player_status", "fixtures"],
     schema=OpponentStrengthSchema,
 )
 def opponent_strength(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
