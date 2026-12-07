@@ -3,7 +3,7 @@
 # data_sources: {name, old_model_id, old_spec_hash, new_model_id, new_spec_hash}.
 # Build a row with fplt.models.spec_identity.expected_model_id_alias() and
 # rewrite that name's registry.lock.yaml line in the same PR. Never edit or
-# remove a row: tests/unit/test_spec_identity.py checks every row against the
+# remove a row: tests/unit/test_model_id_aliases.py checks every row against the
 # registry and the pre-F1 lock. Readers resolve old ids with canonical_model_id.
 schema_version: 1
 aliases:

@@ -7,6 +7,7 @@ from datetime import datetime
 import pandera.polars as pa
 import polars as pl
 
+from fplt.schemas.coverage import CoverageUniverse
 from fplt.schemas.outcomes import FixtureOutcomesSchema, PlayerFixtureOutcomesSchema
 from fplt.schemas.probability import probability_field
 
@@ -27,6 +28,8 @@ class PlayersSchema(pa.DataFrameModel):
     web_name: str
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("team")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -49,6 +52,8 @@ class TeamsSchema(pa.DataFrameModel):
     available_at: datetime
     source: str
 
+    _coverage_universe = CoverageUniverse("team")
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -65,6 +70,8 @@ class GameweeksSchema(pa.DataFrameModel):
     data_checked: bool
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("gameweek")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -86,6 +93,8 @@ class FixturesSchema(pa.DataFrameModel):
     finished: bool
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("gameweek")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -115,6 +124,8 @@ class PlayerStatusSchema(pa.DataFrameModel):
     direct_freekicks_order: int = pa.Field(nullable=True, ge=1)
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("player")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -147,6 +158,8 @@ class UnderstatPlayerMatchSchema(pa.DataFrameModel):
     available_at: datetime
     source: str
 
+    _coverage_universe = CoverageUniverse("team", timing="result")
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -173,6 +186,8 @@ class UnderstatTeamMatchSchema(pa.DataFrameModel):
     xga: float = pa.Field(ge=0)
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("team", timing="result")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -216,6 +231,8 @@ class PlayerFixtureStatsSchema(pa.DataFrameModel):
     available_at: datetime
     source: str
 
+    _coverage_universe = CoverageUniverse("fixture", timing="result")
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -226,9 +243,11 @@ class PlayerInjuriesSchema(pa.DataFrameModel):
     """One API-Football injury / suspension row at a capture time.
 
     ``player_key`` / ``team_key`` are null when the API id is unmapped.
-    ``fixture_id`` is the FPL fixture id when known (Package B leaves it
-    null); ``api_fixture_id`` is the upstream fixture id. ``category`` is
-    ``out`` or ``doubtful`` for the minutes gate overlay.
+    ``api_fixture_id`` is the upstream fixture id (0 when the payload names
+    none). ``fixture_id`` is meant to be its FPL fixture, but staging never
+    maps it (``rows_from_injuries_payload`` writes null; known bug, step 30),
+    so null means the mapping is missing, not that the tag is player-level.
+    ``category`` is ``out`` or ``doubtful`` for the minutes gate overlay.
     """
 
     season: str
@@ -243,6 +262,8 @@ class PlayerInjuriesSchema(pa.DataFrameModel):
     category: str
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("season")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -274,6 +295,8 @@ class PlayerTransfersSchema(pa.DataFrameModel):
     selected: int = pa.Field(ge=0)
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("player")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -315,6 +338,10 @@ class MatchOddsSchema(pa.DataFrameModel):
     available_at: datetime
     source: str
 
+    _coverage_universe = CoverageUniverse(
+        "fixture", fallback_key=("team_h_key", "team_a_key", "kickoff_time")
+    )
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -349,6 +376,8 @@ class PredictedLineupsSchema(pa.DataFrameModel):
     available_at: datetime
     source: str
 
+    _coverage_universe = CoverageUniverse("team")
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -376,6 +405,8 @@ class CompetitionFixturesSchema(pa.DataFrameModel):
     kickoff_time: datetime
     available_at: datetime
     source: str
+
+    _coverage_universe = CoverageUniverse("season")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -450,6 +481,32 @@ def entity_key(name: str) -> list[str]:
     except KeyError:
         raise KeyError(f"unknown staged table {name!r}") from None
     return [key for key in keys if key != "available_at"]
+
+
+def coverage_universe(name: str) -> CoverageUniverse:
+    """Return the coverage universe a staged table declares (F4, design §5.2).
+
+    Read from the schema's own ``_coverage_universe`` class attribute, next to
+    its ``Config.unique`` grain, so it cannot be inherited by accident.
+
+    Args:
+        name: Staged table name.
+
+    Returns:
+        The table's ``CoverageUniverse``.
+
+    Raises:
+        KeyError: ``name`` is not a staged table, or its schema declares no
+            universe.
+    """
+    try:
+        schema = STAGED_SCHEMAS[name]
+    except KeyError:
+        raise KeyError(f"unknown staged table {name!r}") from None
+    universe = vars(schema).get("_coverage_universe")
+    if not isinstance(universe, CoverageUniverse):
+        raise KeyError(f"{schema.__name__} declares no _coverage_universe")
+    return universe
 
 
 # Tables whose restaged snapshot copies collapse when written (D2 / #609).
