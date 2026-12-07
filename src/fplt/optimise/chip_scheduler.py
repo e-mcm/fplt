@@ -93,7 +93,9 @@ def schedule_chip_windows(
         as_of_gw: Current deadline; only ``gw >= as_of_gw`` are scheduled.
         short_horizon: Planner look-ahead ``H`` used for the option-value cut.
         predictions: Optional ``gw`` / ``player_key`` / ``xpts`` (or
-            ``target_gw``) rows for team-level and captain scores.
+            ``target_gw``) rows for team-level and captain scores: one row per
+            player × GW, all forecast at ``as_of_gw`` (an ``as_of_gw`` column,
+            when present, must equal it).
         player_teams: Optional ``player_key`` / ``team_key`` map (from
             candidates). Required for squad continuity when owned keys are set.
         owned_player_keys: Current squad; empty / omitted uses league landmarks
@@ -109,7 +111,8 @@ def schedule_chip_windows(
         ``ChipUseWindows`` ready for ``plan_squad(..., chip_windows=...)``.
 
     Raises:
-        ValueError: ``as_of_gw`` or ``short_horizon`` is out of range.
+        ValueError: ``as_of_gw`` or ``short_horizon`` is out of range, or
+            ``predictions`` mixes forecast deadlines / repeats a player × GW.
     """
     if as_of_gw < 1 or as_of_gw > 38:
         raise ValueError(f"as_of_gw must be in 1..38, got {as_of_gw}")
@@ -154,7 +157,8 @@ def score_chip_opportunities(
         season: Fixture season label.
         rules: Chip allotment defining half-season windows and grants.
         as_of_gw: First gameweek to consider.
-        predictions: Optional player expected points.
+        predictions: Optional player expected points, one row per player × GW,
+            forecast at ``as_of_gw``.
         player_teams: Optional ``player_key`` / ``team_key`` map.
         owned_player_keys: Current squad keys for continuity terms.
         inventory: Remaining uses; omitted means all grants available.
@@ -162,6 +166,10 @@ def score_chip_opportunities(
 
     Returns:
         Opportunity rows sorted by chip order then gameweek.
+
+    Raises:
+        ValueError: ``predictions`` carries an ``as_of_gw`` other than
+            ``as_of_gw`` or more than one row per ``(gw, player_key)``.
     """
     counts = team_fixture_counts(fixtures, season=season)
     landmarks = gameweek_landmarks(counts)
@@ -175,7 +183,7 @@ def score_chip_opportunities(
         for row in landmarks.iter_rows(named=True)
     }
     fixtures_by_team = _fixture_count_lookup(counts)
-    pred = _normalise_predictions(predictions)
+    pred = _normalise_predictions(predictions, as_of_gw)
     teams = _player_team_lookup(player_teams)
     owned = list(owned_player_keys or ())
     owned_teams = [teams[key] for key in owned if key in teams]
@@ -510,7 +518,9 @@ def _fixture_count_lookup(
     }
 
 
-def _normalise_predictions(predictions: pl.DataFrame | None) -> pl.DataFrame:
+def _normalise_predictions(
+    predictions: pl.DataFrame | None, as_of_gw: int
+) -> pl.DataFrame:
     if predictions is None or predictions.is_empty():
         return pl.DataFrame(
             schema={
@@ -531,7 +541,26 @@ def _normalise_predictions(predictions: pl.DataFrame | None) -> pl.DataFrame:
                 "xpts": pl.Float64(),
             }
         )
-    return frame.select("gw", "player_key", "xpts")
+    if "as_of_gw" in frame.columns:
+        other = sorted(
+            int(gw)
+            for gw in frame["as_of_gw"].unique().to_list()
+            if gw is not None and int(gw) != as_of_gw
+        )
+        if other:
+            raise ValueError(
+                f"chip scheduler at GW{as_of_gw} got predictions made at as_of_gw "
+                f"{', '.join(map(str, other))}; pass only forecasts made at the "
+                "deadline being planned"
+            )
+    frame = frame.select("gw", "player_key", "xpts")
+    duplicates = frame.height - frame.select("gw", "player_key").n_unique()
+    if duplicates:
+        raise ValueError(
+            f"chip scheduler at GW{as_of_gw} needs one row per (gw, player_key) "
+            f"(one forecast deadline, fixtures summed); got {duplicates} duplicate rows"
+        )
+    return frame
 
 
 def _player_team_lookup(player_teams: pl.DataFrame | None) -> dict[int, int]:
