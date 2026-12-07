@@ -11,6 +11,8 @@ from datetime import datetime
 
 import pandera.polars as pa
 
+from fplt.schemas.coverage import CoverageUniverse
+
 
 class PlayerFixtureOutcomesSchema(pa.DataFrameModel):
     """One player's realised FPL stats for one fixture.
@@ -33,6 +35,8 @@ class PlayerFixtureOutcomesSchema(pa.DataFrameModel):
     schema_version: int = pa.Field(ge=1)
     source: str
 
+    _coverage_universe = CoverageUniverse("fixture", timing="result")
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -52,6 +56,8 @@ class FixtureOutcomesSchema(pa.DataFrameModel):
     available_at: datetime
     schema_version: int = pa.Field(ge=1)
     source: str
+
+    _coverage_universe = CoverageUniverse("fixture", timing="result")
 
     class Config(pa.DataFrameModel.Config):
         strict = True
