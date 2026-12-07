@@ -28,6 +28,7 @@ import pytest
 
 import fplt.schemas
 from fplt.schemas.experiment_results import ArmMetricsSchema, PerUnitDiffSchema
+from fplt.schemas.forecast_scores import ForecastScoreAggSchema
 
 _ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
 
@@ -194,3 +195,21 @@ def test_experiment_results_reject_duplicate_rows() -> None:
     PerUnitDiffSchema.validate(
         pl.DataFrame([{**unit, "player_key": 1}, {**unit, "player_key": 2}])
     )
+
+
+def test_null_gw_season_to_date_rows_are_one_key() -> None:
+    """A null ``gw`` (season-to-date) is one key value: two such rows clash."""
+    std = {
+        "model_id": "m",
+        "season": "2025-26",
+        "gw": None,
+        "slice": "all",
+        "metric": "mean_rps",
+        "value": 0.2,
+        "ci_lo": None,
+        "ci_hi": None,
+        "n": 100,
+        "schema_version": 1,
+    }
+    _assert_grain_rejects_duplicate(ForecastScoreAggSchema, std)
+    ForecastScoreAggSchema.validate(pl.DataFrame([std, {**std, "gw": 3}]))

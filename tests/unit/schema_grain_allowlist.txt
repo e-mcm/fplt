@@ -8,17 +8,7 @@
 # Format: <module under fplt.schemas>::<ClassName>
 
 catalog::CatalogRunSchema
-component_eval::ComponentEvalPerMatchSchema
-component_eval::ComponentEvalSummarySchema
-component_eval::SimsSweepSchema
-dc_promoted::EffectiveCountSchema
-dc_promoted::PromotedBiasSchema
-dc_promoted::PromotedMetricSchema
-dc_promoted::PromotedSideRowSchema
-error_attribution::ErrorAttributionSchema
 explain::TransferDeltaSchema
-forecast_scores::ForecastScoreAggSchema
-horizon_skill::HorizonSkillSchema
 l2::L2AsOfTargetKeys
 l2::L2StandardKeys
 l2::L2TeamFixtureKeys
@@ -27,18 +17,9 @@ last_week::LastWeekPitHistSchema
 last_week::LastWeekReliabilitySchema
 last_week::LastWeekSelectionBiasSchema
 last_week::LastWeekSkillSchema
-ledger::ComponentSchema
 ledger::LedgerSchema
-minutes_measurement::MinutesMeasurementSummarySchema
-minutes_measurement::MinutesMissSchema
-other_points_measurement::OtherPointsCaptainRegretSchema
-other_points_measurement::OtherPointsMeasurementSummarySchema
 overall_rank::OverallRankLadderSchema
-predicted_xi_audit::PredictedXiAuditDetailSchema
-predicted_xi_audit::PredictedXiAuditSummarySchema
 run_timing::RunTimingTransferSchema
-signal_inputs::SignalCovariatesSchema
-signal_screen::SignalScreenSchema
 staged::CompetitionFixturesSchema
 staged::FixturesSchema
 staged::GameweeksSchema

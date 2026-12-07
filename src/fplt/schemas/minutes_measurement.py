@@ -24,6 +24,7 @@ class MinutesMeasurementSummarySchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["model_name", "metric", "slice"]  # noqa: RUF012
 
 
 class MinutesMissSchema(pa.DataFrameModel):
@@ -47,6 +48,7 @@ class MinutesMissSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "player_key", "fixture_id"]  # noqa: RUF012
 
 
 MINUTES_MEASUREMENT_SUMMARY_COLUMNS: dict[str, pl.DataType] = {

@@ -22,6 +22,7 @@ class ComponentEvalSummarySchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["component", "metric", "model_name", "slice"]  # noqa: RUF012
 
 
 class SimsSweepSchema(pa.DataFrameModel):
@@ -38,6 +39,7 @@ class SimsSweepSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["n_sims"]  # noqa: RUF012
 
 
 class ComponentEvalPerMatchSchema(pa.DataFrameModel):
@@ -53,6 +55,7 @@ class ComponentEvalPerMatchSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "fixture_id", "arm", "metric"]  # noqa: RUF012
 
 
 COMPONENT_EVAL_COLUMNS: dict[str, pl.DataType] = {

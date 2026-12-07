@@ -23,6 +23,7 @@ class PredictedXiAuditSummarySchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["metric", "slice"]  # noqa: RUF012
 
 
 class PredictedXiAuditDetailSchema(pa.DataFrameModel):
@@ -43,6 +44,7 @@ class PredictedXiAuditDetailSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "fixture_id", "team_key", "player_key"]  # noqa: RUF012
 
 
 PREDICTED_XI_AUDIT_SUMMARY_COLUMNS: dict[str, pl.DataType] = {

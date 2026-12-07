@@ -35,6 +35,7 @@ class SignalScreenSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["component", "covariate"]  # noqa: RUF012
 
 
 SIGNAL_SCREEN_COLUMNS: dict[str, pl.DataType] = {

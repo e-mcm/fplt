@@ -25,6 +25,7 @@ class HorizonSkillSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["model_name", "model_id", "horizon"]  # noqa: RUF012
 
 
 HORIZON_SKILL_COLUMNS: dict[str, pl.DataType] = {

@@ -114,6 +114,7 @@ class ForecastScoreAggSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["model_id", "season", "gw", "slice", "metric"]  # noqa: RUF012
 
 
 POINT_SCORE_METRICS: tuple[str, ...] = ("rmse", "mean_bias", "brier_played")

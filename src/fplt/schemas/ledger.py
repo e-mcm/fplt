@@ -91,6 +91,15 @@ class ComponentSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = [  # noqa: RUF012
+            "model_id",
+            "run_kind",
+            "as_of_season",
+            "as_of_gw",
+            "target_season",
+            "target_gw",
+            "fixture_id",
+        ]
 
 
 COMPONENT_COLUMNS: dict[str, pl.DataType] = {
