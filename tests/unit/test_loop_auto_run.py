@@ -185,9 +185,20 @@ def test_cli_off_reads_nothing_from_r2(
     assert f"skip={spec.as_posix()} reason=auto_run is off" in out
 
 
+class _FrozenDatetime(datetime):
+    """``datetime`` whose ``now`` is ``_NOW``, so the CLI reads the ledger's week."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        return _NOW if tz is None else _NOW.astimezone(tz)
+
+
 def test_cli_on_with_local_budget_and_no_specs(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # The ledger sits in _NOW's ISO week; pin the CLI clock to it (the test
+    # failed once the wall clock left that week, 2026-12-07).
+    monkeypatch.setattr("fplt.loop.auto_run_cli.datetime", _FrozenDatetime)
     budget = tmp_path / "budget.json"
     budget.write_text(_ledger(80).model_dump_json(), encoding="utf-8")
     spec = _proposal(tmp_path, "a", cost=30)
