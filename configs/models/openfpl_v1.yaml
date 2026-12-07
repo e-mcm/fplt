@@ -6,3 +6,20 @@ params:
   timeout_seconds: 1800
 refit: never
 seed: 0
+data_sources:
+  player_fixture_stats:
+    columns: [assists, bonus, bps, creativity, goals_conceded, goals_scored, gw, influence, minutes, own_goals, penalties_missed, penalties_saved, red_cards, saves, threat, total_points, yellow_cards]
+    predict_coverage: 0.95
+  fixtures:
+    columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    predict_coverage: 0.95
+  players: {columns: [position, team_key, web_name], predict_coverage: 0.95}
+  player_status:
+    columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, status]
+    predict_coverage: 0.95
+  understat_player_matches:
+    columns: [key_passes, player_key, shots, team_key, xa, xg, xg_buildup, xg_chain]
+    predict_coverage: 0.95
+  understat_team_matches:
+    columns: [deep, deep_allowed, ppda_allowed_att, ppda_allowed_def, ppda_att, ppda_def, xg, xga]
+    predict_coverage: 0.95

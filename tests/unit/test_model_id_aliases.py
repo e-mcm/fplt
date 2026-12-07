@@ -78,7 +78,9 @@ def _migrated(tmp_path: Path) -> tuple[dict[str, ModelSpec], Path, dict[str, Any
 
 def test_committed_alias_map_loads() -> None:
     assert default_model_id_aliases_path().name == "model_id_aliases.yaml"
-    assert load_model_id_aliases() == []
+    names = [row.name for row in load_model_id_aliases()]
+    assert names
+    assert set(names) <= set(load_model_specs())
 
 
 def test_committed_aliases_match_registry_and_pre_f1_lock() -> None:
