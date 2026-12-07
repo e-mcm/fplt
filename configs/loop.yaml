@@ -61,3 +61,16 @@ inert_precheck_gws: 3
 # `power_alpha`), from earlier backtest runs of the arms on that window.
 power_alpha: 0.05
 power_target: 0.8
+
+# Correctness-track non-inferiority margins (G1; eval-protocol §2.8; owner
+# decision 2026-12-07). A bug fix keeps when, on its gate metric and every
+# guardrail, the paired interval lies above -margin (metric units). A
+# correctness-track EvalSpec may only gate on metrics listed here. Revisit after
+# the first two correctness-track runs.
+non_inferiority_margin:
+  brier_60: 0.001
+  log_60: 0.001
+  log_played: 0.001
+  log_goal: 0.001
+  log_haul: 0.002
+  rmse: 0.005
