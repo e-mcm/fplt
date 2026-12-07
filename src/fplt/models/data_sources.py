@@ -8,11 +8,13 @@ composite's sources with its components'.
 Until the F1 migration (sequencing #28) has declared sources on every spec,
 only nodes that declare ``data_sources`` are checked, so undeclared specs keep
 loading. ``required_tables`` does not read ``data_sources`` yet either; it
-moves with that migration.
+moves with that migration. ``scope_view`` builds the F3 scoped view each
+model and component is given.
 """
 
 from __future__ import annotations
 
+from fplt.data.pit import PITView
 from fplt.models.spec import DataSource, ModelSpec, kind_class
 from fplt.schemas.staged import STAGED_SCHEMAS
 
@@ -72,6 +74,37 @@ def resolved_data_sources(spec: ModelSpec) -> dict[str, DataSource]:
                 source = source.model_copy(update={"columns": sorted(source.columns)})
             merged[table] = source
     return dict(sorted(merged.items()))
+
+
+def scope_view(view: PITView, spec: ModelSpec) -> PITView:
+    """Narrow ``view`` to ``spec``'s effective sources (F3, design §4.4).
+
+    ``@register_model`` / ``@register_component`` run this on the view passed
+    to every ``fit`` / ``predict`` / ``sample``, so a predictor, component or
+    sub-model only sees its own resolved sources and no caller can skip it.
+    A child's sources are a subset of its parent's, so the nested scope it
+    gets from its parent's view is exactly its own.
+
+    Transitional: a spec tree that declares no ``data_sources`` at all gets
+    ``view`` unchanged, so it inherits the scope of the view it is given (the
+    full view for an undeclared top-level spec). The read-set contract test
+    keeps the undeclared specs on a shrink-only list. Remove this branch once
+    the F1 migration (#28) has declared sources on every spec.
+
+    Args:
+        view: The view the caller passes in.
+        spec: The spec of the model or component about to read it.
+
+    Returns:
+        ``view.scoped(...)`` owned by ``spec.name``, or ``view`` itself while
+        the tree declares nothing.
+    """
+    sources = resolved_data_sources(spec)
+    if not sources:
+        return view
+    return view.scoped(
+        {table: source.columns for table, source in sources.items()}, owner=spec.name
+    )
 
 
 def _validate_node(node: ModelSpec) -> None:

@@ -83,7 +83,7 @@ def attach_crowd(rows: pl.DataFrame, shares: pl.DataFrame) -> pl.DataFrame:
     name="crowd_transfers",
     version=1,
     grain="player_fixture",
-    inputs=["player_transfers"],
+    inputs=["players", "player_transfers", "fixtures"],
     schema=CrowdTransfersFeatureSchema,
 )
 def crowd_transfers_v1(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:

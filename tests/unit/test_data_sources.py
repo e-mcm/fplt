@@ -133,15 +133,27 @@ def test_table_outside_can_read_raises() -> None:
 
 def test_feature_inputs_extend_capability_and_must_be_declared() -> None:
     transfers = {"columns": ["player_key"], "train_coverage": 0.5}
+    universe = {"columns": ["season"], "predict_coverage": 1}
     spec = ModelSpec(
         name="rm",
         kind="rolling_mean",
         features=["crowd_transfers@1"],
-        data_sources={"player_fixture_stats": _PFS, "player_transfers": transfers},
+        data_sources={
+            "player_fixture_stats": _PFS,
+            "player_transfers": transfers,
+            "players": universe,
+            "fixtures": universe,
+        },
     )
     validate_data_sources(spec)
     missing = spec.model_copy(
-        update={"data_sources": {"player_fixture_stats": DataSource(**_PFS)}}
+        update={
+            "data_sources": {
+                name: source
+                for name, source in spec.data_sources.items()
+                if name != "player_transfers"
+            }
+        }
     )
     with pytest.raises(DataSourcesError, match=r"must declare \['player_transfers'\]"):
         validate_data_sources(missing)

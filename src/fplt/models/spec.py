@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -122,8 +124,44 @@ def _check_capability(kind: str, cls: type[Any]) -> None:
             )
 
 
+# Methods whose first argument is the view a model or component reads (F3).
+_VIEW_METHODS: tuple[str, ...] = ("fit", "predict", "sample")
+_SCOPED_MARK = "__fplt_scoped_view__"
+
+
+def _scope_view_methods(cls: type[Any]) -> None:
+    """Make ``cls``'s view methods read through ``scope_view`` (F3, design §4.4).
+
+    Each of ``fit`` / ``predict`` / ``sample`` that ``cls`` has (own or
+    inherited) is replaced on ``cls`` by a wrapper that narrows its view to
+    ``self.spec``'s resolved ``data_sources`` before the body runs. Doing it at
+    registration means no caller can hand a model the full view. A method that
+    is already wrapped is left alone, so registering a class twice or under a
+    second kind wraps once.
+    """
+    for name in _VIEW_METHODS:
+        method = getattr(cls, name, None)
+        if method is None or getattr(method, _SCOPED_MARK, False):
+            continue
+        setattr(cls, name, _scoped_method(method))
+
+
+def _scoped_method(method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def wrapper(self: Any, view: Any, *args: Any, **kwargs: Any) -> Any:
+        from fplt.models.data_sources import scope_view
+
+        return method(self, scope_view(view, self.spec), *args, **kwargs)
+
+    setattr(wrapper, _SCOPED_MARK, True)
+    return wrapper
+
+
 def register_model(kind: str) -> Any:
     """Register a predictor class under ``kind`` for YAML specs.
+
+    The class's ``fit`` / ``predict`` / ``sample`` then read through a view
+    scoped to the instance's ``spec`` (F3, ``scope_view``).
 
     Raises:
         TypeError: The class does not declare ``can_read`` (or declares a
@@ -135,6 +173,7 @@ def register_model(kind: str) -> Any:
         _check_capability(kind, cls)
         if kind in _REGISTRY and _REGISTRY[kind] is not cls:
             raise ValueError(f"model kind {kind!r} is already registered")
+        _scope_view_methods(cls)
         _REGISTRY[kind] = cls
         return cls
 
@@ -161,7 +200,8 @@ def register_component(kind: str) -> Any:
     """Register a component class under ``kind``.
 
     Components are not points predictors, so they stay out of the contract
-    suite that walks ``registered_kinds``.
+    suite that walks ``registered_kinds``. Their view methods are scoped like
+    a predictor's (``register_model``).
 
     Raises:
         TypeError: The class does not declare ``can_read`` (or declares a
@@ -173,6 +213,7 @@ def register_component(kind: str) -> Any:
         _check_capability(kind, cls)
         if kind in _COMPONENTS and _COMPONENTS[kind] is not cls:
             raise ValueError(f"component kind {kind!r} is already registered")
+        _scope_view_methods(cls)
         _COMPONENTS[kind] = cls
         return cls
 
