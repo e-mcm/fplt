@@ -43,6 +43,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "p_penalty": 0.12,
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
+        "use_understat": True,
     },
     "involvement_xg_gamma": {
         "window": 10,
@@ -56,6 +57,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "set_piece_bonus": 0.1,
         "rate_shape_scale": 1.0,
         "rate_min_shape": 1.0,
+        "use_understat": True,
     },
     "involvement_xg_v2": {
         "window": 10,
@@ -68,6 +70,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
         "penalty_miss_fallback": "unordered_teams",
+        "use_understat": True,
     },
     "empirical_minutes": {
         "window": 5,
@@ -97,6 +100,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi_strength": 0.75,
         "play_gate_mode": "absolute",
         "drop_stale_this_round": False,
+        "use_competition_fixtures": True,
     },
     "empirical_minutes_v3": {
         "windows": [3, 5, 10],
@@ -118,6 +122,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "predicted_xi_strength": 0.75,
         "play_gate_mode": "absolute",
         "drop_stale_this_round": False,
+        "use_competition_fixtures": True,
     },
     "bench_minutes": {
         "windows": [3, 5, 10],
@@ -143,6 +148,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "bench_shrinkage": 5.0,
         "team_sub_window": 10,
         "sub_budget_strength": 0.5,
+        "use_competition_fixtures": True,
     },
     "isotonic_minutes": {
         "calibration_seasons": 1,
@@ -270,7 +276,13 @@ class InvolvementSharesParams(BaseModel):
 
 
 class InvolvementXgParams(BaseModel):
-    """Params for ``involvement_xg``."""
+    """Params for ``involvement_xg``.
+
+    ``use_understat: false`` skips the Understat gap fill, so the component
+    never reads ``understat_player_matches`` (design §5.2, F6: production
+    specs read only what the live build has). With that table empty, as it
+    is in every curated build, the rates are the same either way.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -283,6 +295,7 @@ class InvolvementXgParams(BaseModel):
     p_penalty: float = Field(default=0.12, ge=0.0, le=1.0)
     use_set_piece_orders: bool = False
     set_piece_bonus: float = Field(default=0.1, ge=0.0)
+    use_understat: bool = True
 
 
 class InvolvementXgGammaParams(InvolvementXgParams):
@@ -329,6 +342,11 @@ class EmpiricalMinutesV2Params(BaseModel):
     0 falls back to next-round chance) only matter with
     ``calibrate_chance_flags`` / the availability gate; see
     ``fplt.models.components.minutes.calibrate``.
+
+    ``use_competition_fixtures: false`` computes rest and congestion from PL
+    kickoffs only and never reads ``competition_fixtures`` (design §5.2, F6).
+    With that table empty, as it is in every curated build, the features are
+    the same either way.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -352,6 +370,7 @@ class EmpiricalMinutesV2Params(BaseModel):
     predicted_xi_strength: float = Field(default=0.75, ge=0.0, le=1.0)
     play_gate_mode: Literal["absolute", "relative"] = "absolute"
     drop_stale_this_round: bool = False
+    use_competition_fixtures: bool = True
 
 
 class BenchMinutesParams(EmpiricalMinutesV2Params):
