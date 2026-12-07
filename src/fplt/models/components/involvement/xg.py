@@ -63,6 +63,17 @@ class InvolvementXg:
     empty).
     """
 
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "understat_player_matches",
+        }
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
+
     _params_model: ClassVar[type[InvolvementXgParams]] = InvolvementXgParams
 
     def __init__(self, spec: ModelSpec) -> None:
@@ -380,6 +391,9 @@ class InvolvementXgV2(InvolvementXg):
     non-takers in live seasons (#612). A new kind keeps every released v1
     spec's ``spec_hash`` unchanged.
     """
+
+    can_read: ClassVar[frozenset[str]] = InvolvementXg.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     _params_model: ClassVar[type[InvolvementXgParams]] = InvolvementXgV2Params
 

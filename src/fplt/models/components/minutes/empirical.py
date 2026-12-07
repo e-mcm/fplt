@@ -6,6 +6,8 @@ teammates both playing 90 minutes.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import numpy as np
 import polars as pl
 
@@ -49,6 +51,11 @@ class EmpiricalMinutes:
     ``availability_recovery_games`` recovers the FPL / injury gate toward 1.0
     for horizon steps after the next-round chance anchor.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "fixtures", "player_status", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

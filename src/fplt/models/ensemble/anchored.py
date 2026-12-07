@@ -34,7 +34,7 @@ import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import polars as pl
@@ -192,6 +192,11 @@ class AnchoredLayeredPredictor(CompositePredictor):
     ``anchor_max_ratio`` and ``anchor_min_layered_xpts``. Works with both MC
     backends: native runs return sample planes and the rescale runs in Python.
     """
+
+    # Reads what dc_layered reads; the anchor's feature inputs come in through
+    # the recursive component walk.
+    can_read: ClassVar[frozenset[str]] = CompositePredictor.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         # ``@register_model`` types the decorated base as ``Any``.

@@ -15,7 +15,7 @@ with ``P(award | minutes, position, rate)`` via a Poisson action-rate model
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import polars as pl
 
@@ -63,6 +63,11 @@ class OtherPlayerPriors:
     to the fixed value for an empty cell. Model review A6: 2025-26 DEF 60+
     appearances average ~87.5 minutes, so a 75-minute λ halves P(award).
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "fixtures", "player_status", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

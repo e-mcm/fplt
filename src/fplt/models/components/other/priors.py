@@ -9,7 +9,7 @@ keeps defensive contribution at zero; ``other_player`` uses staged
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import polars as pl
 
@@ -36,6 +36,9 @@ class OtherPointsPriors:
     in a bucket gets zeros there. Every player of a position shares that
     position's prior; nothing here is player-specific.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset({"player_fixture_stats", "players"})
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

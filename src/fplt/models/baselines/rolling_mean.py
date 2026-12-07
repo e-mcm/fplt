@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
 import polars as pl
 
@@ -26,6 +27,11 @@ class RollingMeanPredictor:
     default keeps v1's raw-row window, which in a recaptured live season is
     mostly copies of the latest match (#609).
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"player_fixture_stats", "players", "fixtures"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

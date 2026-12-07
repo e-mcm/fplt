@@ -104,6 +104,20 @@ class EmpiricalMinutesV2:
     lineup roles mix into P(start) before soft-squad projection.
     """
 
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "gameweeks",
+            "player_injuries",
+            "competition_fixtures",
+            "predicted_lineups",
+        }
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
+
     #: Params model; subclasses with extra params (``bench_minutes``) widen it.
     _params_model: ClassVar[type[EmpiricalMinutesV2Params]] = EmpiricalMinutesV2Params
 
@@ -1123,6 +1137,9 @@ class EmpiricalMinutesV3(EmpiricalMinutesV2):
     only on recaptured live seasons. Per-player rates, histograms and
     prediction-time shares already used season / GW / fixture order.
     """
+
+    can_read: ClassVar[frozenset[str]] = EmpiricalMinutesV2.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     _training_order: ClassVar[str] = "first_seen_at"
 

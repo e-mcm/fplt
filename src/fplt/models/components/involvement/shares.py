@@ -6,6 +6,8 @@ with no rate, on a team where nobody has a rate, shares that team equally.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import polars as pl
 
 from fplt.data.pit import PITView
@@ -46,6 +48,11 @@ class InvolvementShares:
     corner / free-kick takers (default off). Own goals stay out of these
     weights; the simulator keeps an unattributed bucket.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "player_status", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

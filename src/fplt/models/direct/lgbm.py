@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import lightgbm as lgb
 import numpy as np
@@ -49,6 +49,11 @@ class LGBMDirectPredictor:
     (minutes > 0). Single-class training labels fall back to a constant prior
     so tiny PIT windows stay well-defined.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "fixtures", "player_status", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

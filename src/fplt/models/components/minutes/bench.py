@@ -53,6 +53,9 @@ class BenchMinutes(EmpiricalMinutesV2):
     ``sub_budget_strength``.
     """
 
+    can_read: ClassVar[frozenset[str]] = EmpiricalMinutesV2.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
+
     _params_model: ClassVar[type[EmpiricalMinutesV2Params]] = BenchMinutesParams
 
     def __init__(self, spec: ModelSpec) -> None:

@@ -71,6 +71,9 @@ class InvolvementXgGamma(InvolvementXg):
     raises until the kernel accepts per-sim weights.
     """
 
+    can_read: ClassVar[frozenset[str]] = InvolvementXg.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
+
     _params_model: ClassVar[type[InvolvementXgParams]] = InvolvementXgGammaParams
 
     def __init__(self, spec: ModelSpec) -> None:
