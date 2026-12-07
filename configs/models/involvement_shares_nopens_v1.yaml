@@ -9,3 +9,8 @@ params:
   use_penalties_order: false
 refit: every_gw
 seed: 0
+data_sources:
+  player_fixture_stats:
+    columns: [assists, goals_scored, gw, minutes, penalties_missed]
+    train_coverage: 0.95
+  players: {columns: [position, team_key], train_coverage: 0.95, predict_coverage: 0.95}

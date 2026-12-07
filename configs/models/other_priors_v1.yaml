@@ -3,3 +3,8 @@ kind: other_priors
 params: {}
 refit: every_gw
 seed: 0
+data_sources:
+  player_fixture_stats:
+    columns: [bonus, clean_sheets, clearances_blocks_interceptions, defensive_contribution, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+    train_coverage: 0.95
+  players: {columns: [position], train_coverage: 0.95, predict_coverage: 0.95}
