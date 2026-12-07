@@ -11,8 +11,11 @@ MINUTE_BUCKETS = ("0", "1-59", "60+")
 class InvolvementSchema(pa.DataFrameModel):
     """Per-90 goal and assist weights for one player in one fixture.
 
-    Within a team and fixture the goal weights sum to 1, and so do the
-    assist weights. The simulator turns those shares into scorers.
+    Within a team and fixture the weights are normalised over expected
+    on-pitch involvement: ``sum(goal_weight * window nineties) == 1`` (see
+    ``fplt.models.components.involvement.rates.team_weights``), and the same
+    for assists. The simulator turns them into scorers in proportion to
+    ``weight * minutes / 90`` among players on the pitch.
     """
 
     player_key: int

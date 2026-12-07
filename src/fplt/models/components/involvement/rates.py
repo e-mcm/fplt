@@ -197,10 +197,68 @@ def _miss_takers(history: pl.DataFrame) -> set[int]:
     }
 
 
-def team_share(rate: str, total: str) -> pl.Expr:
-    """Normalise ``rate`` within the team, or split evenly when the total is 0."""
-    even = 1.0 / pl.col("squad")
-    return pl.when(pl.col(total) > 0).then(pl.col(rate) / pl.col(total)).otherwise(even)
+def mean_nineties(history: pl.DataFrame, window: int) -> dict[int, float]:
+    """Mean minutes / 90 per fixture over each player's last ``window`` rows.
+
+    Rows are ``appearance_history`` rows, zero-minute ones included (FPL
+    lists unused squad members with 0 minutes), so this is the player's
+    expected share of a fixture on the pitch over the same window that sets
+    his rate. ``team_weights`` uses it to normalise team shares.
+    """
+    if history.is_empty():
+        return {}
+    grouped = (
+        latest_rows(history, window)
+        .group_by("player_key")
+        .agg((pl.col("minutes").mean() / 90.0).alias("nineties"))
+    )
+    return {
+        int(row["player_key"]): float(row["nineties"])
+        for row in grouped.iter_rows(named=True)
+    }
+
+
+def team_weights(frame: pl.DataFrame) -> pl.DataFrame:
+    """Add ``goal_weight`` / ``assist_weight``: rates over expected team involvement.
+
+    Each per-90 rate is divided by its team-fixture's expected on-pitch total
+    ``sum(rate * nineties)``, so the weights satisfy
+    ``sum(weight * nineties) == 1`` in each team and fixture. Why: the
+    simulator picks a scorer with probability proportional to
+    ``goal_weight * minutes / 90`` against ``own_goal_weight`` (fitted as own
+    goals per goal), so the on-pitch weights must total about 1 for that
+    bucket to be calibrated. Dividing by the sum over every *listed* player
+    instead let a squad member who never plays (position-prior rate, zero
+    nineties) dilute every teammate's weight. With this normaliser such a
+    player adds nothing to the total, so listing him leaves teammates
+    unchanged, yet he keeps his own rate if a minutes draw puts him on.
+
+    When nobody on the team has window minutes the plain rate share is used
+    (e.g. Understat-only history), and when every rate is 0 the team splits
+    evenly.
+
+    Args:
+        frame: Columns ``fixture_id``, ``team_key``, ``goal_rate``,
+            ``assist_rate`` and ``nineties`` (``mean_nineties``).
+
+    Returns:
+        ``frame`` with ``goal_weight`` and ``assist_weight`` added.
+    """
+    team = ("fixture_id", "team_key")
+    squad = pl.len().over(*team)
+    weights: list[pl.Expr] = []
+    for rate, name in (("goal_rate", "goal_weight"), ("assist_rate", "assist_weight")):
+        on_pitch = (pl.col(rate) * pl.col("nineties")).sum().over(*team)
+        listed = pl.col(rate).sum().over(*team)
+        weights.append(
+            pl.when(on_pitch > 0)
+            .then(pl.col(rate) / on_pitch)
+            .when(listed > 0)
+            .then(pl.col(rate) / listed)
+            .otherwise(1.0 / squad)
+            .alias(name)
+        )
+    return frame.with_columns(weights)
 
 
 def validated_involvement(frame: pl.DataFrame) -> pl.DataFrame:
