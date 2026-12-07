@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_THRESHOLD = 3
 _THRESHOLD_ENV = "FPLT_CAPTURE_UNAVAILABLE_THRESHOLD"
 _THRESHOLD_LINE = re.compile(r"^unavailable_threshold\s*:\s*(\d+)\s*(?:#.*)?$")
+_STALE_HOURS_LINE = re.compile(r"^fixtures_stale_hours\s*:\s*(\d+)\s*(?:#.*)?$")
+DEFAULT_FIXTURES_STALE_HOURS = 6
 STATUS_OK = "ok"
 STATUS_UNAVAILABLE = "unavailable"
 STATUS_SKIPPED_NO_CREDENTIALS = "skipped_no_credentials"
@@ -86,6 +88,32 @@ def load_unavailable_threshold(path: Path | None = None) -> int:
                     )
                 return value
     return DEFAULT_THRESHOLD
+
+
+def load_fixtures_stale_hours(path: Path | None = None) -> int:
+    """Load ``fixtures_stale_hours`` (football_data ``fixtures.csv`` alert age).
+
+    Args:
+        path: Optional YAML path (default ``configs/ops/capture_health.yaml``).
+
+    Returns:
+        Hours; ``DEFAULT_FIXTURES_STALE_HOURS`` when the key is absent.
+
+    Raises:
+        ValueError: The configured value is below 1.
+    """
+    cfg = path if path is not None else default_config_path()
+    if cfg.is_file():
+        for line in cfg.read_text(encoding="utf-8").splitlines():
+            match = _STALE_HOURS_LINE.match(line.strip())
+            if match is not None:
+                value = int(match.group(1))
+                if value < 1:
+                    raise ValueError(
+                        f"fixtures_stale_hours must be >= 1 in {cfg}, got {value}"
+                    )
+                return value
+    return DEFAULT_FIXTURES_STALE_HOURS
 
 
 def status_filename(source: str) -> str:
