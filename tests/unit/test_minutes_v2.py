@@ -8,9 +8,12 @@ import polars as pl
 import pytest
 
 import fplt.models.components.minutes  # noqa: F401 — registers the component
-from fplt.data.pit import PITData
+from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
-from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV2
+from fplt.models.components.minutes.empirical_v2 import (
+    EmpiricalMinutesV2,
+    _fixture_context,  # pyright: ignore[reportPrivateUsage]
+)
 from fplt.models.distributions import MINUTE_BINS
 from fplt.models.spec import ModelSpec, get_component, load_model_specs
 from fplt.types import GWKey
@@ -616,10 +619,9 @@ def test_availability_overlay_forks_load() -> None:
     assert noavail.kind == parent.kind == injuries.kind
 
 
-def test_predict_runs_with_competition_fixtures(tmp_path: Path) -> None:
-    """Cup/Europe kickoffs in competition_fixtures must not break fit/predict."""
+def _cup_store(root: Path) -> DataStore:
     store = _store(
-        tmp_path,
+        root,
         stats=[(1, "MID", 1, gw, 90, 1) for gw in range(1, 8)],
         status={1: ("a", 100.0)},
     )
@@ -645,9 +647,60 @@ def test_predict_runs_with_competition_fixtures(tmp_path: Path) -> None:
         ),
     )
     _expose_future_fixtures(store, from_gw=8)
+    return store
+
+
+def test_predict_runs_with_competition_fixtures(tmp_path: Path) -> None:
+    """Cup/Europe kickoffs in competition_fixtures must not break fit/predict."""
+    store = _cup_store(tmp_path)
     dist = _predict(store, pl.DataFrame({"player_key": [1], "fixture_id": [8]}))
     assert dist.pmf.shape[0] == 1
     assert dist.pmf.sum() == pytest.approx(1.0)
+
+
+class _Recording:
+    """``TableSource`` that remembers every table name asked for."""
+
+    def __init__(self, inner: DataStore) -> None:
+        self.inner = inner
+        self.seen: set[str] = set()
+
+    def table(self, name: str) -> pl.LazyFrame:
+        self.seen.add(name)
+        return self.inner.table(name)
+
+    def deadline(self, gw: GWKey) -> datetime:
+        return self.inner.deadline(gw)
+
+
+def test_competition_fixtures_off_skips_the_read_and_the_cup_rest(
+    tmp_path: Path,
+) -> None:
+    """``use_competition_fixtures: false`` uses PL kickoffs only (F6 gate)."""
+    store = _cup_store(tmp_path)
+    as_of = GWKey(_SEASON, 8)
+    asked = pl.DataFrame({"player_key": [1], "fixture_id": [8]})
+    reads: dict[bool, set[str]] = {}
+    for flag in (True, False):
+        source = _Recording(store)
+        view = PITView(as_of=as_of, cutoff=store.deadline(as_of), _source=source)
+        model = EmpiricalMinutesV2(_spec(use_competition_fixtures=flag))
+        model.fit(view)
+        model.predict(view, asked)
+        reads[flag] = source.seen
+    assert "competition_fixtures" in reads[True]
+    assert "competition_fixtures" not in reads[False]
+    view = PITData(store).view(as_of)
+    rest = {
+        flag: _fixture_context(view, all_competitions=flag)
+        .filter(pl.col("fixture_id") == 8)
+        .select("rest_home", "rest_away")
+        .row(0)
+        for flag in (True, False)
+    }
+    # The midweek UCL tie three days before GW8 shortens rest only with cups.
+    assert rest[True] != rest[False]
+    assert rest[False] == (1.0, 1.0)
 
 
 def _rotation_stats() -> list[tuple[int, str, int, int, int, int]]:
