@@ -365,10 +365,12 @@ def test_staged_grain_is_entity_key_then_available_at(name: str) -> None:
     assert not _exempt(STAGED_SCHEMAS[name])  # a staged table always has a grain
 
 
-# COLLAPSE_UNCHANGED_KEYS as literally written before it was derived.
+# COLLAPSE_UNCHANGED_KEYS as literally written before it was derived, plus
+# player_transfers (FPL API snapshot rows, STAGING_VERSION 9).
 _COLLAPSE_UNCHANGED_KEYS_BEFORE_A2 = {
     "player_fixture_stats": ["season", "player_key", "fixture_id"],
     "match_odds": ["season", "team_h_key", "team_a_key", "kickoff_time", "odds_kind"],
+    "player_transfers": ["season", "gw", "player_key"],
 }
 
 

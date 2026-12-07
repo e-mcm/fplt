@@ -45,6 +45,10 @@ _GOLDEN: dict[int, str] = {
     # 8: football_data Monday prematch_scheduled stamp moves to the preceding
     # Friday; fixture bootstrap output unchanged, only the version moves.
     8: "0ab26c617980ea174d753c989bef1dfc69c7d02a50cb4722bb633c643baff629",
+    # 9: bootstrap crowd counts stage into player_transfers (fixture gained
+    # is_next, total_players and the element transfer fields; earlier
+    # versions ignore them, so their digests still hold).
+    9: "7a9f6a5c7d3a65f8e483be83221ac75ca19e154a270595292fcb5c95e1cc4d22",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
@@ -53,7 +57,7 @@ _GOLDEN: dict[int, str] = {
 # built it, and its parity check would have failed). Record only the current
 # version: the set is what the code stages now.
 _STAGED_TABLES: dict[int, frozenset[str]] = {
-    8: frozenset(
+    9: frozenset(
         {
             "competition_fixtures",
             "fixture_outcomes",

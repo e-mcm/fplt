@@ -259,6 +259,10 @@ class PlayerTransfersSchema(pa.DataFrameModel):
     ``merged_gw.csv`` a GW-``N`` row's ``transfers_balance`` tracks the
     ownership change *into* GW ``N`` (correlation 0.97 on 2026-27 GW2-9, against
     0.33 for the change after it), so ``available_at`` is GW ``N``'s deadline.
+    ``source = "fpl_api"`` rows come from each bootstrap snapshot: the counts
+    so far into the next GW, ``available_at = captured_at``. Where both sources
+    stage one ``(season, gw, player_key)``, only the FPL API rows are kept
+    (``SOURCE_PRECEDENCE``).
     """
 
     season: str
@@ -461,7 +465,19 @@ COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
         "player_fixture_stats",
         # fixtures.csv is captured several times a day; unchanged lines collapse.
         "match_odds",
+        # Every bootstrap capture restages the next GW's crowd counts.
+        "player_transfers",
     )
+}
+
+# Tables that two sources stage for one entity (design §4.4 / §4.6), with the
+# sources in preference order. At write, each entity (``entity_key``) keeps
+# only the rows of its most preferred source present. vaastav publishes a GW's
+# crowd counts after it is played, stamped at that GW's deadline, so a
+# backtest would read a row live never has at that deadline; the FPL API rows
+# are what a live run sees.
+SOURCE_PRECEDENCE: dict[str, tuple[str, ...]] = {
+    "player_transfers": ("fpl_api", "vaastav"),
 }
 
 # Nullable columns whose null is a value, not missing data (F4 coverage,
