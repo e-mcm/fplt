@@ -1,4 +1,4 @@
-"""Chip hold-gate calibration: gain series and fit."""
+"""Chip hold-gate calibration: gain series, fit, hold-value report."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from fplt.optimise.chip_calibration import (
     ChipGateCalibrationError,
     chip_gain_series,
     fit_chip_hold_gate,
+    format_calibration_report,
+    hold_value_table,
 )
-from fplt.optimise.chip_gate import ChipHoldGate
+from fplt.optimise.chip_gate import ChipGateConfigError, ChipHoldGate
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipRules
@@ -377,3 +379,53 @@ def test_fit_errors() -> None:
     )
     with pytest.raises(ChipGateCalibrationError, match="overlap"):
         fit_chip_hold_gate(gains, fixtures, rules=overlapping, chip_rules_season="x")
+
+
+# --- report ----------------------------------------------------------------------
+
+
+def _fitted() -> ChipHoldGate:
+    return fit_chip_hold_gate(
+        _two_season_gains(),
+        _final_fixtures(),
+        rules=_RULES,
+        chip_rules_season="2025-26",
+        margin=2.0,
+    )
+
+
+def test_hold_value_table() -> None:
+    gate = _fitted()
+    table = hold_value_table(gate, _RULES)
+    assert table.height == 3 * (18 + 19)
+    last = table.filter(pl.col("weeks_left") == 0)
+    assert last["threshold"].to_list() == [0.0] * 6
+    bb = table.filter((pl.col("chip") == "bboost") & (pl.col("window") == "first"))
+    values = bb.sort("gw")["hold_value"].to_list()
+    assert all(a >= b for a, b in zip(values, values[1:], strict=False))
+    assert bb["threshold"].to_list() == [2.0 * v for v in bb["hold_value"].to_list()]
+    gw2 = bb.filter(pl.col("gw") == 2)
+    assert gw2["hold_value"].item() == pytest.approx(
+        gate.hold_value("bboost", "first", gameweek=2, stop=19)
+    )
+
+
+def test_calibration_report_markdown() -> None:
+    gains = _two_season_gains()
+    gate = _fitted()
+    text = format_calibration_report(gate, _RULES, gains)
+    assert text.startswith("# Chip hold-gate calibration\n")
+    assert "- model_id: m; seasons: 2024-25, 2025-26" in text
+    assert "bboost/first, 3xc/first, freehit/first" in text
+    assert "| bboost | first | 21 / 0 | 2.0 / 10.0 / 18.0 / 10.0 |" in text
+    assert "| bboost | second | 10 / 2 |" in text
+    assert "### freehit / second" in text
+    assert "| 38 | 0 | 0.00 |" in text
+    no_counts = format_calibration_report(gate, _RULES)
+    assert "| bboost | first | - |" in no_counts
+
+
+def test_report_needs_calibration_for_every_window() -> None:
+    """Rules whose windows the gate was not fitted on fail loudly."""
+    with pytest.raises(ChipGateConfigError, match="window 'season'"):
+        format_calibration_report(_fitted(), ChipRules.for_season("2024-25"))
