@@ -78,6 +78,7 @@ class OddsPoissonScore:
         joined = join_odds(fixtures, odds)
         lambda_h = np.empty(joined.height, dtype=np.float64)
         lambda_a = np.empty(joined.height, dtype=np.float64)
+        fallback = 0
         for index, row in enumerate(joined.iter_rows(named=True)):
             home_odds = row.get("home_odds")
             draw_odds = row.get("draw_odds")
@@ -92,6 +93,7 @@ class OddsPoissonScore:
             ):
                 lambda_h[index] = self._fallback_home
                 lambda_a[index] = self._fallback_away
+                fallback += 1
                 continue
             over = row.get("over_25_odds") if self._use_ou else None
             under = row.get("under_25_odds") if self._use_ou else None
@@ -110,6 +112,7 @@ class OddsPoissonScore:
             )
             lambda_h[index] = fitted_home
             lambda_a[index] = fitted_away
+        warn_odds_fallback("odds_poisson", fallback, joined.height, view.cutoff)
         ids = joined["fixture_id"].to_numpy()
         return ScorelineDist(ids, _independent_poisson_pmf(lambda_h, lambda_a))
 
@@ -122,6 +125,25 @@ def _independent_poisson_pmf(
     home = poisson.pmf(goals[None, :], lambda_home[:, None])
     away = poisson.pmf(goals[None, :], lambda_away[:, None])
     return np.clip(home[:, :, None] * away[:, None, :], 0, None)
+
+
+def warn_odds_fallback(
+    component: str, fallback: int, total: int, cutoff: object
+) -> None:
+    """Log one WARNING when fixtures had no usable odds and the blend fell back.
+
+    Not a failure (the F4 / F6 coverage gate comes later): it makes a predict
+    that ran without the market visible, with counts, instead of silent.
+    """
+    if fallback:
+        _LOG.warning(
+            "%s: no usable match_odds for %d/%d fixtures at cutoff=%s; "
+            "those fixtures keep the model's own probabilities",
+            component,
+            fallback,
+            total,
+            cutoff,
+        )
 
 
 def odds_frame(view: PITView, *, allow_closing_proxy: bool) -> pl.DataFrame:
@@ -217,4 +239,4 @@ register_component("odds_poisson")(OddsPoissonScore)
 _odds_frame = odds_frame
 _join_odds = join_odds
 
-__all__ = ["OddsPoissonScore", "join_odds", "odds_frame"]
+__all__ = ["OddsPoissonScore", "join_odds", "odds_frame", "warn_odds_fallback"]

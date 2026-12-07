@@ -7,7 +7,7 @@ import yaml
 from pydantic import ValidationError
 
 from fplt.scoring import ChipRules
-from fplt.scoring.chips import ChipGrant, ChipWindow
+from fplt.scoring.chips import ChipGrant, ChipWindow, armband_multiplier
 
 _SEASONS = ("2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27")
 _TWO_SET = frozenset({"2025-26", "2026-27"})
@@ -88,3 +88,11 @@ def test_yaml_files_parse_as_mappings() -> None:
 def test_chip_grant_names_match_fpl_api() -> None:
     grant = ChipGrant(name="3xc", window="first")
     assert grant.name == "3xc"
+
+
+@pytest.mark.parametrize(
+    ("chip", "expected"),
+    [(None, 2), ("3xc", 3), ("bboost", 2), ("freehit", 2), ("wildcard", 2)],
+)
+def test_armband_multiplier(chip: str | None, expected: int) -> None:
+    assert armband_multiplier(chip) == expected

@@ -1,7 +1,10 @@
 """Dixon–Coles market prior: strength 0 / missing odds ≡ vanilla."""
 
+import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import polars as pl
@@ -10,7 +13,12 @@ import pytest
 import fplt.models.components.score  # noqa: F401 — registers the component
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
-from fplt.models.components.score.dixon_coles import MatchScoreModel, _align_odds
+from fplt.models.components.score.dixon_coles import (
+    MatchScoreModel,
+    _align_odds,
+    _blend_joint_1x2,
+    _blend_joint_cs,
+)
 from fplt.models.components.score.odds_lambda import (
     blend_lambda,
     cs_probs_from_lambda,
@@ -463,6 +471,92 @@ def test_odds_after_deadline_leave_cs_blend_as_vanilla(tmp_path: Path) -> None:
         vanilla.predict(view, fixtures).pmf,
         cs.predict(view, fixtures).pmf,
     )
+
+
+_BLEND_PARAMS = {
+    "dixon_coles CS blend": {"market_cs_strength": 0.5},
+    "dixon_coles 1X2 blend": {"market_1x2_strength": 0.5},
+    "dixon_coles market_prior": {"market_prior_strength": 1.0},
+}
+
+
+@pytest.mark.parametrize("label", sorted(_BLEND_PARAMS))
+@pytest.mark.parametrize("odds_visible", [False, True])
+def test_odds_blend_fallback_logs_a_warning_with_counts(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    label: str,
+    odds_visible: bool,
+) -> None:
+    """Regression (bug:workflow): the blend fell back to pure DC silently.
+
+    GW13 2026-27 had no odds at its deadline and nothing said so; each blend
+    now logs one WARNING with the fallback count (never a failure).
+    """
+    store = _season_with_odds(DataStore(tmp_path), odds_before_deadline=odds_visible)
+    view = PITData(store).view(GWKey(_SEASON, 4))
+    kick = store.read("fixtures").filter(pl.col("fixture_id") == 4)["kickoff_time"][0]
+    fixtures = pl.DataFrame(
+        {
+            "season": [_SEASON],
+            "fixture_id": [4],
+            "team_h_key": [1],
+            "team_a_key": [2],
+            "kickoff_time": [kick],
+        }
+    )
+    params = {"xi": 0.0, "home_advantage": 1.2, "rho": -0.05}
+    params |= {**_BLEND_PARAMS[label], "use_closing_proxy": False}
+    model = MatchScoreModel(ModelSpec(name="m", kind="dixon_coles", params=params))
+    model.fit(view)
+    with caplog.at_level(logging.WARNING):
+        model.predict(view, fixtures)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    hits = [m for m in warnings if m.startswith(f"{label}:")]
+    if odds_visible:
+        assert hits == []
+    else:
+        assert len(hits) == 1
+        assert "no usable match_odds for 1/1 fixtures" in hits[0]
+
+
+@pytest.mark.parametrize("blend", [_blend_joint_1x2, _blend_joint_cs])
+def test_odds_blend_counts_unusable_odds_as_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    blend: Callable[..., np.ndarray],
+) -> None:
+    """Odds the market maths rejects (price <= 1) also count as a fallback."""
+    import fplt.models.components.score.odds_poisson as odds_poisson
+
+    bad = pl.DataFrame(
+        {
+            "season": [_SEASON],
+            "fixture_id": [4],
+            "team_h_key": [1],
+            "team_a_key": [2],
+            "kickoff_time": [_START],
+            "home_odds": [1.0],
+            "draw_odds": [6.0],
+            "away_odds": [12.0],
+            "over_25_odds": [None],
+            "under_25_odds": [None],
+            "available_at": [_START],
+        }
+    )
+    monkeypatch.setattr(odds_poisson, "odds_frame", lambda *_a, **_k: bad)
+    fixtures = bad.select("season", "fixture_id", "team_h_key", "team_a_key")
+    joint = np.full((1, 4, 4), 1.0 / 16)
+    with caplog.at_level(logging.WARNING):
+        out = blend(
+            SimpleNamespace(cutoff=_START),
+            fixtures,
+            joint,
+            strength=0.5,
+            use_closing_proxy=False,
+        )
+    np.testing.assert_array_equal(out, joint)
+    assert "no usable match_odds for 1/1 fixtures" in caplog.text
 
 
 def test_align_odds_scopes_fixture_id_by_season() -> None:

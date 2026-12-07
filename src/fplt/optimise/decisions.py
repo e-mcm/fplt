@@ -94,6 +94,7 @@ from fplt.settings import Settings, get_settings, secret_value
 from fplt.store.runs import run_dir, write_plan_run
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
+from fplt.utils.locked_io import update_parquet
 from fplt.utils.timing import (
     TimingSession,
     binds_timing_artifacts,
@@ -513,13 +514,17 @@ def write_chip_windows(
         for gameweek, windows in sorted(windows_by_gw.items())
     ]
     frame = _chip_windows(pl.DataFrame(rows, schema=_empty_chip_windows().schema))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        existing = pl.read_parquet(path)
+
+    def merge(existing: pl.DataFrame | None) -> pl.DataFrame:
+        if existing is None:
+            return frame
         keys = frame.select("model_id", "season", "gw")
-        kept = existing.join(keys, on=["model_id", "season", "gw"], how="anti")
-        frame = pl.concat([kept, frame], how="diagonal_relaxed")
-    frame.write_parquet(path)
+        kept = existing.join(
+            keys, on=["model_id", "season", "gw"], how="anti", validate="m:m"
+        )
+        return pl.concat([kept, frame], how="diagonal_relaxed")
+
+    update_parquet(path, merge)
     return path
 
 
@@ -537,16 +542,18 @@ def write_decisions(root: Path, frame: pl.DataFrame) -> Path:
     if frame.is_empty():
         return path
     checked = _decisions(frame)
-    if path.exists():
-        existing = pl.read_parquet(path)
-        checked = pl.concat([existing, checked], how="vertical_relaxed")
-        checked = checked.unique(
+
+    def merge(existing: pl.DataFrame | None) -> pl.DataFrame:
+        if existing is None:
+            return checked
+        combined = pl.concat([existing, checked], how="vertical_relaxed").unique(
             subset=["model_id", "season", "gw", "player_key"],
             keep="last",
         )
-        checked = _decisions(checked)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    checked.write_parquet(path)
+        return _decisions(combined)
+
+    # Locked + atomic: concurrent runs sharing a data dir keep every row.
+    update_parquet(path, merge)
     return path
 
 

@@ -387,3 +387,130 @@ def test_load_prior_file_hashes_skips_incomplete_capture(
     )
     assert again is not None
     assert load_prior_file_hashes(raw)
+
+
+def _known_manifests(written: Path, known: Path) -> None:
+    """Copy only a capture's ``_source.json``, as the workflow pulls from R2."""
+    dest = known / "vaastav" / written.name
+    dest.mkdir(parents=True)
+    shutil.copy2(written / "_source.json", dest / "_source.json")
+
+
+def test_known_r2_manifests_detect_unchanged_upstream(tmp_path: Path) -> None:
+    """Regression: GHA's empty --out made every weekly run a full mirror."""
+    repo = _fake_vaastav(tmp_path)
+    first = capture_vaastav(
+        tmp_path / "run1",
+        repo_path=repo,
+        captured_at=datetime(2026, 11, 23, 6, 0, tzinfo=UTC),
+    )
+    assert first is not None
+    known = tmp_path / "known"
+    _known_manifests(first, known)
+    empty_out = tmp_path / "run2"
+    later = datetime(2026, 11, 30, 6, 0, tzinfo=UTC)
+    assert capture_vaastav(empty_out, repo_path=repo, captured_at=later) is not None
+    again = capture_vaastav(
+        tmp_path / "run3", repo_path=repo, captured_at=later, known=known
+    )
+    assert again is None  # upstream unchanged
+
+
+def test_known_manifests_capture_only_the_changed_season(tmp_path: Path) -> None:
+    repo = _fake_vaastav(tmp_path)
+    known = tmp_path / "known"
+    older = capture_vaastav(
+        tmp_path / "run1",
+        repo_path=repo,
+        captured_at=datetime(2026, 11, 16, 6, 0, tzinfo=UTC),
+    )
+    assert older is not None
+    _known_manifests(older, known)
+    (repo / "data" / "2025-26" / "gws" / "merged_gw.csv").write_text(
+        "element,GW\n3,1\n3,2\n", encoding="utf-8"
+    )
+    _commit_all(repo, "gw2")
+    newer = capture_vaastav(
+        tmp_path / "run2",
+        repo_path=repo,
+        captured_at=datetime(2026, 11, 23, 6, 0, tzinfo=UTC),
+        known=known,
+    )
+    assert newer is not None
+    manifest = VaastavSourceManifest.model_validate(
+        json.loads((newer / "_source.json").read_text(encoding="utf-8"))
+    )
+    assert manifest.seasons == ["2025-26"]
+    _known_manifests(newer, known)
+    # The later manifest wins: its 2025-26 digest is the current one.
+    prior = load_prior_file_hashes(tmp_path / "empty", known)
+    path = "data/2025-26/gws/merged_gw.csv"
+    assert prior[path] == sha256_file(repo / path)
+    # A pulled dir without a manifest is ignored.
+    (known / "vaastav" / "captured_at=2026-11-30T06-00-00Z").mkdir()
+    assert load_prior_file_hashes(tmp_path / "empty", known) == prior
+
+
+def _bootstrap_file(path: Path, *, checked: int) -> Path:
+    events = [
+        {
+            "id": gw,
+            "deadline_time": f"2026-08-{14 + gw:02d}T17:30:00Z",
+            "data_checked": gw <= checked,
+        }
+        for gw in range(1, 4)
+    ]
+    path.write_text(json.dumps({"events": events}), encoding="utf-8")
+    return path
+
+
+def _outputs(path: Path) -> dict[str, str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines)
+
+
+def test_main_freshness_alert_when_vaastav_is_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    repo = _fake_vaastav(tmp_path)
+    season = _season(repo / "data", "2026-27", "element,GW\n1,1\n")
+    assert season.is_dir()
+    _commit_all(repo, "2026-27 gw1")
+    out_file = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    args = ["--out", str(tmp_path / "raw"), "--repo", str(repo)]
+    args += ["--status-dir", str(tmp_path / "status")]
+    boot = _bootstrap_file(tmp_path / "bootstrap.json", checked=2)
+    assert bootstrap_vaastav.main([*args, "--bootstrap", str(boot)]) == 0
+    outputs = _outputs(out_file)
+    assert outputs["freshness_alert"] == "true"
+    assert outputs["freshness_message"] == (
+        "vaastav 2026-27 ends at GW1; FPL has data_checked GW2"
+    )
+    assert "::warning::vaastav 2026-27 ends at GW1" in capsys.readouterr().out
+    # Caught up (GW1 checked; upstream committed just now): no alert.
+    out_file.unlink()
+    boot = _bootstrap_file(boot, checked=1)
+    assert bootstrap_vaastav.main([*args, "--bootstrap", str(boot)]) == 0
+    assert _outputs(out_file)["freshness_alert"] == "false"
+
+
+def test_main_unreadable_bootstrap_warns_without_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    repo = _fake_vaastav(tmp_path)
+    out_file = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    args = ["--out", str(tmp_path / "raw"), "--repo", str(repo)]
+    args += ["--status-dir", str(tmp_path / "status")]
+    missing = tmp_path / "bootstrap.json"
+    assert bootstrap_vaastav.main([*args, "--bootstrap", str(missing)]) == 0
+    assert "::warning::vaastav freshness not checked" in capsys.readouterr().out
+    assert _outputs(out_file)["freshness_alert"] == "false"
+
+
+def test_resolve_commit_time_is_head_committer_time(tmp_path: Path) -> None:
+    repo = _fake_vaastav(tmp_path)
+    stamp = bootstrap_vaastav.resolve_commit_time(repo)
+    assert stamp.tzinfo is not None
+    assert abs((datetime.now(UTC) - stamp).total_seconds()) < 3600

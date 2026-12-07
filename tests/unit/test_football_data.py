@@ -1,10 +1,13 @@
 """football-data E0 odds stage into match_odds without network."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fplt.data.football_data import (
     PrematchCoverageError,
@@ -32,6 +35,7 @@ from fplt.types import GWKey
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "football_data"
 _CSV = _FIXTURES / "E0.csv"
 _MAP = _FIXTURES / "team_names.yaml"
+_LONDON = ZoneInfo("Europe/London")
 _TEAMS = {
     "Arsenal": 3,
     "Tottenham": 6,
@@ -74,11 +78,81 @@ def test_estimated_prematch_available_at_weekend_and_midweek() -> None:
     assert estimated_prematch_available_at(wednesday) == datetime(
         2024, 8, 20, 16, 0, tzinfo=UTC
     )
-    # Monday kickoff → Tuesday 17:00 (after KO; coverage gate drops it)
+    # Monday kickoff → preceding Friday 17:00 BST = 16:00 UTC
     monday = datetime(2024, 8, 19, 19, 0, tzinfo=UTC)
     assert estimated_prematch_available_at(monday) == datetime(
-        2024, 8, 20, 16, 0, tzinfo=UTC
+        2024, 8, 16, 16, 0, tzinfo=UTC
     )
+
+
+def test_monday_stamp_is_preceding_friday_across_dst_change() -> None:
+    # Clocks go back on Sun 27 Oct 2024: Mon 28 Oct 20:00 GMT kickoff takes the
+    # Friday 25 Oct 17:00 BST collection = 16:00 UTC.
+    monday = datetime(2024, 10, 28, 20, 0, tzinfo=UTC)
+    assert estimated_prematch_available_at(monday) == datetime(
+        2024, 10, 25, 16, 0, tzinfo=UTC
+    )
+
+
+def test_monday_fixture_is_visible_before_its_deadline(tmp_path: Path) -> None:
+    """Regression (bug:calc): a Monday kickoff stamped after kickoff.
+
+    The rule mapped Monday to the following Tuesday 17:00, so no Monday fixture
+    ever had ``prematch_scheduled`` odds at its FPL deadline (0/19 in 2024-25).
+    """
+    csv = tmp_path / "E0.csv"
+    csv.write_text(
+        "Div,Date,Time,HomeTeam,AwayTeam,AvgH,AvgD,AvgA\n"
+        "E0,02/12/2024,20:00,Arsenal,Tottenham,1.55,4.20,6.00\n"
+    )
+    odds = parse_e0_csv(csv, "2024-25", _TEAMS).with_columns(
+        pl.lit(201, dtype=pl.Int64).alias("fixture_id")
+    )
+    fixtures = pl.DataFrame(
+        {
+            "season": ["2024-25"],
+            "fixture_id": [201],
+            # GW deadline: Friday 29 Nov 2024 18:30 GMT, before the Monday game.
+            "deadline_time": [datetime(2024, 11, 29, 18, 30, tzinfo=UTC)],
+        }
+    )
+    board = prematch_board_odds(odds, fixtures)
+    assert board.height == 1
+    assert board["available_at"][0] == datetime(2024, 11, 29, 17, 0, tzinfo=UTC)
+    result = require_prematch_deadline_coverage(fixtures, odds, min_coverage=1.0)
+    assert result.dropped_fixture_ids == ()
+
+
+@pytest.mark.parametrize("weekday", range(7))
+def test_evening_kickoff_stamp_is_strictly_before_kickoff(weekday: int) -> None:
+    # Mon 2 Dec 2024 + weekday days, 19:45 London.
+    local = datetime.combine(
+        date(2024, 12, 2) + timedelta(days=weekday), time(19, 45), tzinfo=_LONDON
+    )
+    assert estimated_prematch_available_at(local) < local
+
+
+@settings(max_examples=300)
+@given(
+    day=st.dates(min_value=date(2016, 7, 1), max_value=date(2030, 6, 30)),
+    minute=st.integers(min_value=11 * 60, max_value=22 * 60),
+)
+def test_estimated_stamp_precedes_kickoff_on_every_weekday(
+    day: date, minute: int
+) -> None:
+    """Kind guard: an estimated collection stamp never lands after kickoff.
+
+    The one exception is a Tuesday or Friday kickoff at or before 17:00 London,
+    which falls on the collection day itself; those stamp at or after kickoff
+    and drop under the deadline coverage gate (never leak).
+    """
+    kickoff = datetime.combine(day, time(minute // 60, minute % 60), tzinfo=_LONDON)
+    stamp = estimated_prematch_available_at(kickoff).astimezone(_LONDON)
+    assert stamp.time() == time(17, 0)
+    assert stamp.weekday() in (1, 4)  # a Tuesday or Friday collection
+    assert timedelta(0) <= kickoff.date() - stamp.date() <= timedelta(days=3)
+    same_day_early = kickoff.weekday() in (1, 4) and kickoff.time() <= time(17, 0)
+    assert (stamp < kickoff) is not same_day_early
 
 
 def test_parse_e0_csv_emits_closing_and_prematch() -> None:
