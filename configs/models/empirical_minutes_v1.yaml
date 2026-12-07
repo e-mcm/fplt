@@ -8,3 +8,10 @@ params:
   availability_recovery_games: 3.0
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures: {columns: [gw], predict_coverage: 0.95}
+  player_fixture_stats: {columns: [gw, minutes, starts], train_coverage: 0.95}
+  player_status:
+    columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, status]
+    predict_coverage: 0.95
+  players: {columns: [position], train_coverage: 0.95}

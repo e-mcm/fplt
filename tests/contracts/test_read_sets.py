@@ -69,7 +69,6 @@ _HORIZON = [_AS_OF]
 # remove a name in the PR that declares its sources.
 _UNDECLARED_SPECS: frozenset[str] = frozenset(
     {
-        "bench_minutes_v1",
         "dc_layered_1x2_prematch_v1",
         "dc_layered_1x2_v1",
         "dc_layered_anchored_tilt_v1",
@@ -116,11 +115,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "dc_layered_v4_twoscale",
         "dc_layered_xg_blend_05_v1",
         "dc_layered_xg_blend_1_v1",
-        "empirical_minutes_v1",
-        "empirical_minutes_v2",
-        "empirical_minutes_v2_injuries",
-        "empirical_minutes_v2_noavail",
-        "empirical_minutes_v2_pre_p1p6",
         "forecast_combine_equal_v1",
         "forecast_combine_pos_v1",
         "forecast_combine_probs_v1",
@@ -134,10 +128,8 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "involvement_xg_setpieces_v1",
         "involvement_xg_v1",
         "involvement_xg_v2",
-        "isotonic_minutes_v1",
         "lgbm_direct_v1",
         "lgbm_direct_v2",
-        "lgbm_minutes_v1",
         "lgbm_probs_v1",
         "lgbm_probs_v2",
         "other_match_conditioned_v1",
