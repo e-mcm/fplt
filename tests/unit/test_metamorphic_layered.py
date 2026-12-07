@@ -309,14 +309,6 @@ def _understat_tables(squad: dict[str, pl.DataFrame]) -> dict[str, pl.DataFrame]
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "C2 finding: involvement_xg reads understat_player_matches with "
-        "view.table(), so duplicated or restaged match rows count twice "
-        "(halving the shrinkage and the window) instead of raising"
-    ),
-)
 def test_involvement_xg_ignores_duplicated_understat_rows(
     tmp_path: Path, squad_tables: dict[str, pl.DataFrame]
 ) -> None:
