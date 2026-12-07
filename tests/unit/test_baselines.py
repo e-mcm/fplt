@@ -36,6 +36,18 @@ def test_registry_matches_the_yaml_specs() -> None:
     assert get_model(specs["ep_next_v1"].kind) is EpNextPredictor
 
 
+def test_ep_next_floor_matches_its_own_coverage_check() -> None:
+    """ep_next_v1 reads only at predict; its ep_next floor is the model's 1.0."""
+    sources = load_model_specs()["ep_next_v1"].data_sources
+    assert {table: src.train_coverage for table, src in sources.items()} == {
+        "player_status": None,
+        "players": None,
+        "fixtures": None,
+    }
+    assert sources["player_status"].predict_coverage == 1.0
+    assert "ep_next" in sources["player_status"].columns
+
+
 def test_rolling_mean_uses_only_visible_appearances(tmp_path: Path) -> None:
     store, data = _view(tmp_path)
     store.write(
