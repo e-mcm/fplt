@@ -36,7 +36,12 @@ def test_loaded_spec_matches_the_object_and_includes_package_version(
     spec = load_model_specs()["rolling_mean_v1"]
     assert spec.kind == "rolling_mean"
     assert spec.params["window"] == 5
-    built = ModelSpec(name="rolling_mean_v1", kind="rolling_mean", params={"window": 5})
+    built = ModelSpec(
+        name="rolling_mean_v1",
+        kind="rolling_mean",
+        params={"window": 5},
+        data_sources=spec.data_sources,
+    )
     original = spec.model_id
     assert original == built.model_id
     monkeypatch.setattr("fplt.models.spec._package_version", lambda: "9.9.9")

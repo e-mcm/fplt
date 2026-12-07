@@ -13,3 +13,5 @@ params:
   promoted_prior_strength: 8.0
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures: {columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score], train_coverage: 0.95}

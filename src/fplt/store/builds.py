@@ -48,9 +48,10 @@ logger = logging.getLogger(__name__)
 #    2019-20 restart GW39–47 remapped to 30–38 (#606).
 # 8: football_data ``prematch_scheduled`` stamps a Monday kickoff at the
 #    preceding Friday 17:00 London (was the following Tuesday, after kickoff).
+# 9: FPL API bootstrap crowd counts → ``player_transfers`` (``source=fpl_api``,
+#    preferred over vaastav per entity).
 # 10: football_data ``prematch_scheduled`` stamps a Tuesday / Friday kickoff at
-#    or before 17:00 London at the previous collection (9 is reserved for FPL
-#    API ``player_transfers``).
+#    or before 17:00 London at the previous collection.
 STAGING_VERSION = 10
 
 _CAPTURED_AT_RE = re.compile(

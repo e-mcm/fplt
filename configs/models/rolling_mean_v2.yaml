@@ -8,3 +8,7 @@ params:
   unique_appearances: true
 refit: every_gw
 seed: 0
+data_sources:
+  player_fixture_stats: {columns: [gw, minutes, total_points], train_coverage: 0.95}
+  fixtures: {columns: [gw, source, team_a_key, team_h_key], predict_coverage: 0.95}
+  players: {columns: [team_key], predict_coverage: 0.95}

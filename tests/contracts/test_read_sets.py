@@ -2,7 +2,12 @@
 
 Every spec in ``configs/models`` (points predictors and standalone
 components) is fitted and then predicted on the D1 tiny world, each phase
-through its own recording view. The tables a phase reads must equal the
+through its own recording view. The world is its ``gw3_checked`` variant at
+the GW5 deadline (horizon: double GW5), so GW1 and GW3 results are visible
+and every player who did not blank has two appearances. With one appearance
+each (the GW3 deadline, where GW2 is not yet checked), the rolling-history
+training paths return early and their reads (the minutes models' fixture
+calendar at fit) went unrecorded. The tables a phase reads must equal the
 spec's effective sources for that phase: those with ``train_coverage`` set
 at fit, those with ``predict_coverage`` set at predict (§5.2). That catches
 undeclared reads and declared-but-unused sources. Columns are not recorded:
@@ -47,10 +52,8 @@ from tests.contracts.test_predictors import (
     _with_contract_params,  # pyright: ignore[reportPrivateUsage]
 )
 from tests.tiny_world import (
-    BLANK_GW,
     DOUBLE_GW,
     TINY_SEASON,
-    TINY_TICK_GW,
     build_tiny_world,
     write_tiny_world_staged,
 )
@@ -58,9 +61,9 @@ from tests.tiny_world import (
 ensure_kinds_registered()
 ensure_features_registered()
 
-_AS_OF = GWKey(TINY_SEASON, TINY_TICK_GW)
-# GW3 deadline: GW3, blank GW4 and double GW5.
-_HORIZON = [GWKey(TINY_SEASON, gw) for gw in (TINY_TICK_GW, BLANK_GW, DOUBLE_GW)]
+# GW5 deadline of the gw3_checked world: GW1 and GW3 results are visible.
+_AS_OF = GWKey(TINY_SEASON, DOUBLE_GW)
+_HORIZON = [_AS_OF]
 
 # Specs that declare no data_sources yet (F1 migration, #28). Only shrinks:
 # remove a name in the PR that declares its sources.
@@ -113,14 +116,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "dc_layered_v4_twoscale",
         "dc_layered_xg_blend_05_v1",
         "dc_layered_xg_blend_1_v1",
-        "dixon_coles_1x2_prematch_v1",
-        "dixon_coles_1x2_v1",
-        "dixon_coles_covariate_v1",
-        "dixon_coles_cs_v1",
-        "dixon_coles_history_v1",
-        "dixon_coles_odds_v1",
-        "dixon_coles_v1",
-        "dixon_coles_v2",
         "empirical_minutes_v1",
         "empirical_minutes_v2",
         "empirical_minutes_v2_injuries",
@@ -146,10 +141,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "lgbm_minutes_v1",
         "lgbm_probs_v1",
         "lgbm_probs_v2",
-        "odds_1x2_v1",
-        "odds_poisson_v1",
-        "openfpl_v1",
-        "openfpl_v2",
         "other_match_conditioned_v1",
         "other_match_conditioned_v2",
         "other_player_defcon_rate_v1",
@@ -157,9 +148,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "other_player_nodefcon_v1",
         "other_player_v1",
         "other_priors_v1",
-        "poisson_score_v1",
-        "rolling_mean_v1",
-        "rolling_mean_v2",
         "stacked_gbm_v1",
     }
 )
@@ -218,9 +206,9 @@ class _Recording:
 
 @pytest.fixture(scope="module")
 def tiny_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
-    """The D1 tiny world, staged once per worker and only read."""
+    """The D1 tiny world (``gw3_checked``), staged once per worker, only read."""
     store = DataStore(tmp_path_factory.mktemp("tiny_world"))
-    write_tiny_world_staged(store, build_tiny_world())
+    write_tiny_world_staged(store, build_tiny_world(gw3_checked=True))
     return store
 
 
@@ -376,7 +364,9 @@ def test_an_undeclared_table_raises_through_the_scope(tiny_store: DataStore) -> 
 
 
 def test_an_unlisted_undeclared_spec_fails(tiny_store: DataStore) -> None:
-    stray = _SPECS["rolling_mean_v1"].model_copy(update={"name": "not_listed_v1"})
+    stray = _SPECS["rolling_mean_v1"].model_copy(
+        update={"name": "not_listed_v1", "data_sources": {}}
+    )
     with pytest.raises(AssertionError, match="declares no data_sources"):
         _check(stray, tiny_store)
 
@@ -451,3 +441,12 @@ def test_components_and_predictors_are_both_covered() -> None:
     assert not _is_score("empirical_minutes_v2")
     assert not _is_score("dc_layered")
     assert set(_KNOWN_VIOLATIONS) <= set(_SPECS)
+
+
+def test_the_tick_runs_the_history_paths(tiny_store: DataStore) -> None:
+    """Players have two visible appearances, so training paths read fixtures."""
+    stats = _view(tiny_store, tiny_store).table("player_fixture_stats").collect()
+    per_player = stats.group_by("player_key").len()
+    assert per_player["len"].max() == 2
+    fit, _ = _reads(_capability_scoped(_SPECS["empirical_minutes_v2"]), tiny_store)
+    assert "fixtures" in fit

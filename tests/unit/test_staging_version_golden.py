@@ -45,10 +45,14 @@ _GOLDEN: dict[int, str] = {
     # 8: football_data Monday prematch_scheduled stamp moves to the preceding
     # Friday; fixture bootstrap output unchanged, only the version moves.
     8: "0ab26c617980ea174d753c989bef1dfc69c7d02a50cb4722bb633c643baff629",
+    # 9: bootstrap crowd counts stage into player_transfers (fixture gained
+    # is_next, total_players and the element transfer fields; earlier
+    # versions ignore them, so their digests still hold).
+    9: "7a9f6a5c7d3a65f8e483be83221ac75ca19e154a270595292fcb5c95e1cc4d22",
     # 10: football_data early Tuesday / Friday kickoffs take the previous
-    # prematch collection; fixture bootstrap output unchanged, only the version
-    # moves (9 is reserved for FPL API player_transfers).
-    10: "1d3788ad4b5ca09dde27b3780663ec33cb45b0e5844770113827ebc9beaa322d",
+    # prematch collection; fixture bootstrap output unchanged, only the
+    # version moves.
+    10: "8aabad0c66a273715d8e442386d372c70a00c2ffd1a47df44c9bdfb01bde42fa",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
