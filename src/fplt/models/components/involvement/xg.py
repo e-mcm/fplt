@@ -38,6 +38,8 @@ from fplt.schemas.components import INVOLVEMENT_COLUMNS
 
 _DEFAULT_OWN_GOAL = 0.05
 _DEFAULT_P_ASSIST = 0.75
+# One Understat player-match entity (``TABLE_KEYS`` minus ``available_at``).
+_UNDERSTAT_MATCH_KEY = ["season", "match_id", "understat_player_id"]
 
 
 class InvolvementXg:
@@ -256,9 +258,16 @@ def _fpl_native_xg_rates(
 def _understat_xg_rates(
     view: PITView, history: pl.DataFrame, window: int, shrinkage: float
 ) -> tuple[dict[int, float], dict[int, float]]:
+    """Understat xG/xA rates from the latest visible row per match entity.
+
+    A restaged or duplicated match row must not count twice (that would halve
+    the shrinkage and the window), so only the last ``available_at`` copy of
+    each ``_UNDERSTAT_MATCH_KEY`` is kept.
+    """
     matches = (
-        view.table("understat_player_matches")
+        view.latest("understat_player_matches", _UNDERSTAT_MATCH_KEY)
         .filter(pl.col("player_key").is_not_null())
+        .sort(_UNDERSTAT_MATCH_KEY)
         .collect()
     )
     if matches.is_empty():

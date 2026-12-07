@@ -425,6 +425,34 @@ def test_understat_only_player_uses_xg_rate(tmp_path: Path) -> None:
     assert weights[2] == pytest.approx(0.0)
 
 
+def test_restaged_understat_row_counts_once_and_latest_wins(tmp_path: Path) -> None:
+    """C2 regression: a restaged Understat match row replaces the earlier copy.
+
+    Before the fix both copies were summed, so player 1 had xG 1.0 + 2.0 over
+    two nineties (rate 1.5, weight 1.5 / 3.5) instead of the corrected 2.0.
+    """
+    store = _store(
+        tmp_path,
+        fpl=[_row(1, "FWD", 1), _row(2, "FWD", 1)],
+        understat=[_ust(1, 1, xg=1.0), _ust(2, 1, xg=2.0)],
+    )
+    corrected = store.read("understat_player_matches").filter(pl.col("player_key") == 1)
+    store.write(
+        "understat_player_matches",
+        corrected.with_columns(
+            pl.lit(2.0).alias("xg"),
+            pl.col("available_at") + timedelta(hours=1),
+        ),
+    )
+    assert store.read("understat_player_matches").height == 3
+    frame = _predict(store, xg_blend=1.0, shrinkage=0)
+    weights = dict(
+        zip(frame["player_key"].to_list(), frame["goal_weight"].to_list(), strict=True)
+    )
+    assert weights[1] == pytest.approx(0.5)
+    assert weights[2] == pytest.approx(0.5)
+
+
 def test_all_own_goals_set_unit_weight(tmp_path: Path) -> None:
     store = _store(
         tmp_path,
