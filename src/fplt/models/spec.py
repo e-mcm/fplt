@@ -70,10 +70,34 @@ class ModelSpec(BaseModel):
 _REGISTRY: dict[str, type[Any]] = {}
 
 
+def _check_capability(kind: str, cls: type[Any]) -> None:
+    """Raise ``TypeError`` unless ``cls`` declares its read capability (F2).
+
+    ``can_read`` is the set of staged tables the kind may read; ``must_read``
+    (default empty) the tables it cannot run without (design §5.2).
+    """
+    for attr, required in (("can_read", True), ("must_read", False)):
+        value: object = getattr(cls, attr, None if required else frozenset[str]())
+        if not isinstance(value, frozenset) or not all(
+            isinstance(table, str) for table in cast(frozenset[object], value)
+        ):
+            raise TypeError(
+                f"kind {kind!r}: {cls.__qualname__} must declare "
+                f"{attr}: ClassVar[frozenset[str]] (design §5.2, F2)"
+            )
+
+
 def register_model(kind: str) -> Any:
-    """Register a predictor class under ``kind`` for YAML specs."""
+    """Register a predictor class under ``kind`` for YAML specs.
+
+    Raises:
+        TypeError: The class does not declare ``can_read`` (or declares a
+            ``can_read`` / ``must_read`` that is not a ``frozenset[str]``).
+        ValueError: Another class is already registered under ``kind``.
+    """
 
     def decorate(cls: type[Any]) -> type[Any]:
+        _check_capability(kind, cls)
         if kind in _REGISTRY and _REGISTRY[kind] is not cls:
             raise ValueError(f"model kind {kind!r} is already registered")
         _REGISTRY[kind] = cls
@@ -103,9 +127,15 @@ def register_component(kind: str) -> Any:
 
     Components are not points predictors, so they stay out of the contract
     suite that walks ``registered_kinds``.
+
+    Raises:
+        TypeError: The class does not declare ``can_read`` (or declares a
+            ``can_read`` / ``must_read`` that is not a ``frozenset[str]``).
+        ValueError: Another class is already registered under ``kind``.
     """
 
     def decorate(cls: type[Any]) -> type[Any]:
+        _check_capability(kind, cls)
         if kind in _COMPONENTS and _COMPONENTS[kind] is not cls:
             raise ValueError(f"component kind {kind!r} is already registered")
         _COMPONENTS[kind] = cls
@@ -125,6 +155,18 @@ def get_component(kind: str) -> type[Any]:
 def registered_components() -> list[str]:
     """Sorted component registry keys."""
     return sorted(_COMPONENTS)
+
+
+def kind_class(kind: str) -> type[Any]:
+    """Return the model or component class registered for ``kind``.
+
+    Raises:
+        KeyError: Neither registry has ``kind``.
+    """
+    cls = _REGISTRY.get(kind, _COMPONENTS.get(kind))
+    if cls is None:
+        raise KeyError(f"no model or component registered for kind {kind!r}")
+    return cls
 
 
 def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:

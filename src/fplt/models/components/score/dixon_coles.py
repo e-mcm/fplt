@@ -40,6 +40,8 @@ vanilla DC (batch MLE unchanged).
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import numpy as np
 import polars as pl
 from scipy.optimize import minimize
@@ -240,6 +242,11 @@ class MatchScoreModel:
       multipliers from the last ``form_window`` current-season residuals
       versus fitted rates (``form_strength`` 0 or ``form_window`` ≤ 0 = off).
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

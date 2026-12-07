@@ -33,7 +33,7 @@ history scores are unchanged; live, a doubtful flag still counts.
 from __future__ import annotations
 
 from collections.abc import Hashable
-from typing import Any
+from typing import Any, ClassVar
 
 import lightgbm as lgb
 import numpy as np
@@ -78,6 +78,13 @@ class LGBMMinutes:
     (``LGBMMinutesParams``) and the seed from ``spec.seed``. See the module
     docstring for the mapping onto minutes buckets.
     """
+
+    # Heads train on training_frame; spec features add their inputs and the
+    # base minutes component its own tables.
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "fixtures", "player_status", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

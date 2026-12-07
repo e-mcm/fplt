@@ -11,6 +11,7 @@ exists, ops skips the work.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import logging
 from collections.abc import Mapping
@@ -19,7 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from fplt.models.spec import ModelSpec
+from fplt.models.spec import ModelSpec, kind_class
 from fplt.models.spec_identity import spec_hash
 from fplt.schemas.manifests import BuildManifest, RunKind, RunMode, RunType
 from fplt.schemas.staged import STAGED_SCHEMAS
@@ -50,128 +51,40 @@ _FIT_EXCLUDE_TABLES: frozenset[str] = frozenset(
     }
 )
 
-# Declared staged inputs per model/component kind (kinds that read PIT tables
-# without going through ``@feature(inputs=…)``). Unioned into required_tables.
-_KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
-    "rolling_mean": frozenset({"player_fixture_stats", "players", "fixtures"}),
-    "ep_next": frozenset({"player_status", "players", "fixtures"}),
-    "openfpl": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_fixture_stats",
-            "player_status",
-            "understat_player_matches",
-            "understat_team_matches",
-        }
-    ),
-    "dc_layered": frozenset(
-        {
-            "players",
-            "teams",
-            "gameweeks",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "understat_player_matches",
-            "understat_team_matches",
-            "match_odds",
-            "player_injuries",
-            "competition_fixtures",
-            "predicted_lineups",
-        }
-    ),
-    "dixon_coles": frozenset(
-        {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
-    ),
-    "dixon_coles_twoscale": frozenset(
-        {"fixtures", "players", "match_odds", "player_fixture_stats", "teams"}
-    ),
-    "empirical_minutes": frozenset(
-        {"players", "fixtures", "player_status", "player_fixture_stats"}
-    ),
-    "empirical_minutes_v2": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "gameweeks",
-            "player_injuries",
-            "competition_fixtures",
-            "predicted_lineups",
-        }
-    ),
-    "empirical_minutes_v3": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "gameweeks",
-            "player_injuries",
-            "competition_fixtures",
-            "predicted_lineups",
-        }
-    ),
-    "bench_minutes": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "gameweeks",
-            "player_injuries",
-            "competition_fixtures",
-            "predicted_lineups",
-        }
-    ),
-    # Wrapper (A2b): its base minutes component adds its own tables.
-    "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
-    # LightGBM heads train on training_frame; spec features add their inputs
-    # and the base minutes component its own tables.
-    "lgbm_minutes": frozenset(
-        {"players", "fixtures", "player_status", "player_fixture_stats"}
-    ),
-    "involvement_xg": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "understat_player_matches",
-        }
-    ),
-    "involvement_xg_gamma": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "understat_player_matches",
-        }
-    ),
-    "involvement_xg_v2": frozenset(
-        {
-            "players",
-            "fixtures",
-            "player_status",
-            "player_fixture_stats",
-            "understat_player_matches",
-        }
-    ),
-    "other_player": frozenset(
-        {"players", "fixtures", "player_fixture_stats", "player_status"}
-    ),
-    "forecast_combine": frozenset({"players", "fixtures"}),
-    # Labels (total_points) and team λ; the layered member and features add
-    # their own inputs through the component / feature walk.
-    "stacked_gbm": frozenset({"players", "fixtures", "player_fixture_stats"}),
-}
-# Mean-anchored layered model reads what dc_layered reads; its anchor
-# component's feature inputs come in through the recursive component walk.
-_KIND_INPUT_TABLES["dc_layered_anchored"] = _KIND_INPUT_TABLES["dc_layered"]
-_KIND_INPUT_TABLES["dc_layered_anchored_tilt"] = _KIND_INPUT_TABLES["dc_layered"]
+# Each registered class declares the staged tables its kind may read as
+# ``can_read`` (F2, design §5.2); they are unioned into required_tables. These
+# kinds had no entry in the pre-F2 per-kind table, so run identity keeps its
+# pre-F2 behaviour for them: they add no tables to required_tables and make
+# component_input_tables hash every staged table. That way no fingerprint or
+# component cache key moves in F2. Dropped when required_tables moves to
+# ``data_sources`` (F1 migration), which also removes the fallback branch.
+_PRE_F2_UNDECLARED_KINDS: frozenset[str] = frozenset(
+    {
+        "involvement_shares",
+        "lgbm_direct",
+        "odds_1x2",
+        "odds_poisson",
+        "other_match_conditioned",
+        "other_priors",
+        "poisson_score",
+    }
+)
+
+
+# Modules whose import registers every shipped model / component kind.
+_KIND_MODULES: tuple[str, ...] = (
+    "fplt.models.baselines",
+    "fplt.models.components.minutes.bench",
+    "fplt.models.components.minutes.isotonic",
+    "fplt.models.components.minutes.lgbm",
+    "fplt.models.components.score.dixon_coles_twoscale",
+    "fplt.models.components.score.odds_1x2",
+    "fplt.models.components.score.odds_poisson",
+    "fplt.models.composite",
+    "fplt.models.direct",
+    "fplt.models.ensemble",
+    "fplt.models.external.openfpl",
+)
 
 
 class FpIndexEntry(BaseModel):
@@ -197,12 +110,18 @@ def ensure_features_registered() -> None:
         raise RuntimeError("availability_v1 did not register")
 
 
+def ensure_kinds_registered() -> None:
+    """Import model and component modules so every kind's class is registered."""
+    for module in _KIND_MODULES:
+        importlib.import_module(module)
+
+
 def required_tables(spec: ModelSpec) -> set[str]:
     """Return staged table names a predict/plan for ``spec`` must read.
 
     Union of ``@feature(inputs=…)`` for every feature the spec (and nested
-    components) declares, kind-declared PIT inputs, and the fixed planner /
-    outcomes set. Every feature input must be a key of ``STAGED_SCHEMAS``.
+    components) declares, each kind's ``can_read`` (F2), and the fixed
+    planner / outcomes set. Every feature input must be a key of ``STAGED_SCHEMAS``.
 
     Args:
         spec: Model spec (features + nested components walked recursively).
@@ -219,7 +138,7 @@ def required_tables(spec: ModelSpec) -> set[str]:
 
     tables = set(PLANNER_AND_OUTCOME_TABLES)
     for item in _iter_specs(spec):
-        tables |= set(_KIND_INPUT_TABLES.get(item.kind, frozenset()))
+        tables |= _kind_can_read(item.kind) or frozenset()
         for feature_id in item.features:
             name, version = _parse_feature(feature_id)
             feature = get_feature(name, version)
@@ -236,8 +155,8 @@ def required_tables(spec: ModelSpec) -> set[str]:
 def component_input_tables(spec: ModelSpec) -> set[str]:
     """Return the staged tables a component's fit may read (cache-key inputs).
 
-    ``required_tables(spec)`` when every kind in the spec tree declares its
-    PIT inputs in ``_KIND_INPUT_TABLES``. Otherwise every staged table: an
+    ``required_tables(spec)`` when every kind in the spec tree is registered
+    and outside ``_PRE_F2_UNDECLARED_KINDS``. Otherwise every staged table: an
     undeclared kind could read anything, and a content-keyed component cache
     must never hit on a table it did not hash.
 
@@ -247,7 +166,7 @@ def component_input_tables(spec: ModelSpec) -> set[str]:
     Returns:
         Set of staged table names.
     """
-    if all(item.kind in _KIND_INPUT_TABLES for item in _iter_specs(spec)):
+    if all(_kind_can_read(item.kind) is not None for item in _iter_specs(spec)):
         return required_tables(spec)
     return set(STAGED_SCHEMAS)
 
@@ -438,6 +357,18 @@ def last_completed_gw(gameweeks: object) -> GWKey | None:
         return None
     latest = done.sort(["season", "gw"]).tail(1)
     return GWKey(str(latest["season"][0]), int(latest["gw"][0]))
+
+
+def _kind_can_read(kind: str) -> frozenset[str] | None:
+    """Return the registered class's ``can_read``; ``None`` when undeclared."""
+    if kind in _PRE_F2_UNDECLARED_KINDS:
+        return None
+    ensure_kinds_registered()
+    try:
+        cls = kind_class(kind)
+    except KeyError:
+        return None
+    return cls.can_read
 
 
 def _iter_specs(spec: ModelSpec) -> list[ModelSpec]:

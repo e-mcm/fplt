@@ -53,6 +53,7 @@ _PLAYERS = 10
 class _ConstMinutes:
     """Stub base: P(played) 0.5 (player 99 hard-zero); records each fit cutoff."""
 
+    can_read: ClassVar[frozenset[str]] = frozenset()
     fits: ClassVar[list[datetime]] = []
 
     def __init__(self, spec: ModelSpec) -> None:

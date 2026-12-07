@@ -12,7 +12,7 @@ RPS / log-loss see the market 1X2 exactly.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import polars as pl
@@ -54,6 +54,9 @@ class Odds1X2Score:
     - ``fallback_p_home`` / ``fallback_p_draw`` / ``fallback_p_away`` — 1X2
       used when a fixture has no usable odds (default flat 1/3).
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset({"match_odds"})
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

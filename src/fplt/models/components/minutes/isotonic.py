@@ -32,7 +32,7 @@ from collections import OrderedDict
 from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import polars as pl
@@ -139,6 +139,12 @@ class IsotonicMinutes:
     ``min_count`` calibration rows (e.g. the first staged season) the wrapper
     is the identity, so predictions equal the base component's.
     """
+
+    # Wrapper (A2b): its base minutes component adds its own tables.
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"gameweeks", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

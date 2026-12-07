@@ -60,7 +60,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import polars as pl
@@ -315,6 +315,9 @@ class TiltedAnchoredPredictor(AnchoredLayeredPredictor):
     ``dc_layered_anchored`` plus ``anchor_max_tilt``. See the module docstring
     for the transform and why it keeps a valid integer points PMF.
     """
+
+    can_read: ClassVar[frozenset[str]] = AnchoredLayeredPredictor.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         # ``@register_model`` types the decorated base as ``Any``.

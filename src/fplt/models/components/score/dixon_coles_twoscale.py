@@ -25,6 +25,8 @@ has a stage-A rating (same fixtures, different weights).
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import numpy as np
 from scipy.optimize import minimize
 
@@ -59,6 +61,9 @@ class TwoScaleMatchScoreModel(MatchScoreModel):
     docstring. ``xi_team == xi_global`` with ``long_prior_strength: 0``
     reproduces the single-scale fit at ``xi``.
     """
+
+    can_read: ClassVar[frozenset[str]] = MatchScoreModel.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         params = parse_component_params(DixonColesTwoScaleParams, spec.params)

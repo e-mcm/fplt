@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import polars as pl
 
@@ -36,6 +36,9 @@ class ForecastCombinePredictor:
     to equal weights. Members live under ``spec.components`` after the YAML
     loader expands ``params.members``.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset({"players", "fixtures"})
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

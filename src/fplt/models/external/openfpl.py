@@ -6,7 +6,7 @@ import json
 import logging
 import subprocess
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import polars as pl
 
@@ -41,6 +41,18 @@ class OpenFPLPredictor:
     Each row carries an OpenFPL feature map built from PIT FPL + Understat
     tables (including Deep/PPDA when ``understat_team_matches`` is staged).
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {
+            "players",
+            "fixtures",
+            "player_fixture_stats",
+            "player_status",
+            "understat_player_matches",
+            "understat_team_matches",
+        }
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

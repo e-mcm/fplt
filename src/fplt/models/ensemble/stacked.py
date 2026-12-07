@@ -30,7 +30,7 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import lightgbm as lgb
 import numpy as np
@@ -89,6 +89,13 @@ class StackedGBMPredictor:
     ``bagging_freq``) are required params. ``features`` are ``name@version``
     feature ids that together supply ``FEATURE_COLUMNS``.
     """
+
+    # Labels (total_points) and team λ; the layered member and features add
+    # their own inputs through the component / feature walk.
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"players", "fixtures", "player_fixture_stats"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

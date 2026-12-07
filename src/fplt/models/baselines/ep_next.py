@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
 import polars as pl
 
@@ -20,6 +21,11 @@ class EpNextPredictor:
     Vaastav seasons have no per-deadline ``ep_next``. This predictor emits a
     row only when both the fixture and the player's status came from ``fpl_api``.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {"player_status", "players", "fixtures"}
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

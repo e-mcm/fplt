@@ -7,7 +7,7 @@ import pickle
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import polars as pl
@@ -78,6 +78,24 @@ class CompositePredictor:
     ``hard_starters``) default to the v1 approximations. The four components
     live under ``components`` in the spec.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset(
+        {
+            "players",
+            "teams",
+            "gameweeks",
+            "fixtures",
+            "player_status",
+            "player_fixture_stats",
+            "understat_player_matches",
+            "understat_team_matches",
+            "match_odds",
+            "player_injuries",
+            "competition_fixtures",
+            "predicted_lineups",
+        }
+    )
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec

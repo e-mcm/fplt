@@ -10,7 +10,7 @@ offsets mainly absorb bonus structure confirmed by FDB-263.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import polars as pl
@@ -38,6 +38,9 @@ class OtherMatchConditioned:
     ``match_delta`` supplies additive offsets once the simulator has drawn
     team goals, clean sheets, and player goals.
     """
+
+    can_read: ClassVar[frozenset[str]] = OtherPlayerPriors.can_read
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     match_conditioned: Literal[True] = True
 

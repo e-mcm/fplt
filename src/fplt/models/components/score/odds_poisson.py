@@ -13,6 +13,7 @@ admitted for the labelled closing-proxy probe — never claim deadline PIT.
 from __future__ import annotations
 
 import logging
+from typing import ClassVar
 
 import numpy as np
 import polars as pl
@@ -43,6 +44,9 @@ class OddsPoissonScore:
     - ``use_over_under`` (bool, default true) — fold O/U 2.5 into the λ fit
       when both sides are present.
     """
+
+    can_read: ClassVar[frozenset[str]] = frozenset({"match_odds"})
+    must_read: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
