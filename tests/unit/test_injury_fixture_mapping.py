@@ -8,8 +8,9 @@ kickoff date and team), but ``rows_from_injuries_payload`` writes
 ``injuries`` reads every row as a player-level tag (``fixture_id`` null) with
 the recovery curve, though each one is scoped to a fixture.
 
-The fix is a model-behaviour change (the injury overlay specs move), so it is
-left to its own PR. Production specs do not read ``player_injuries``. The
+Owner decision 2026-12-07: fix it in staging with a ``STAGING_VERSION`` bump,
+specs unchanged, in its own PR after step 30's PR 3; that PR removes this
+xfail. Production specs do not read ``player_injuries``. The
 F4 guard is the classification: ``player_injuries.fixture_id`` counts null as
 missing (``tests/unit/test_null_is_value.py``), so a spec that declares the
 column fails its coverage check instead of running on a dead column.
