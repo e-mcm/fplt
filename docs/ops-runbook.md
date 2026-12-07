@@ -108,6 +108,14 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
 
+### vaastav stale
+
+| | |
+|---|---|
+| **Means** | The weekly `vaastav.yml` capture found the upstream stalled: in season, its HEAD commit is older than `vaastav_stale_after_days` (`configs/ops/capture_health.yaml`, 8), or vaastav's latest GW for the season is behind the latest GW the FPL API marks `data_checked`. The job stays green ("nothing new" is a healthy capture), prints one `::warning::` per problem, and sends ntfy `fplt vaastav stale` on every weekly run while it lasts. If the run warns `vaastav freshness not checked`, the bootstrap-static fetch failed and nothing was compared. |
+| **Urgency** | **Warning.** Every vaastav-backed staged row for the season (crowd `player_transfers`, per-GW prices, backfilled stats) stops growing until upstream resumes. |
+| **Fix** | Check `https://github.com/vaastav/Fantasy-Premier-League/commits` for recent commits. Nothing to re-run on our side: the alert clears on the first weekly run after upstream catches up (`gh workflow run vaastav.yml` to check sooner). If upstream is abandoned, raise an issue to backfill those GWs from FPL API `event_live` / bootstrap captures. |
+
 ### Fixtures capture stale
 
 | | |
