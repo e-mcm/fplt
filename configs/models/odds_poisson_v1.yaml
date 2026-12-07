@@ -9,3 +9,7 @@ params:
   fallback_lambda_away: 1.1
 refit: never
 seed: 0
+data_sources:
+  match_odds:
+    columns: [away_odds, draw_odds, fixture_id, home_odds, over_25_odds, under_25_odds]
+    predict_coverage: 0.9
