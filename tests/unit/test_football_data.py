@@ -123,36 +123,103 @@ def test_monday_fixture_is_visible_before_its_deadline(tmp_path: Path) -> None:
     assert result.dropped_fixture_ids == ()
 
 
-@pytest.mark.parametrize("weekday", range(7))
-def test_evening_kickoff_stamp_is_strictly_before_kickoff(weekday: int) -> None:
-    # Mon 2 Dec 2024 + weekday days, 19:45 London.
-    local = datetime.combine(
-        date(2024, 12, 2) + timedelta(days=weekday), time(19, 45), tzinfo=_LONDON
+def test_new_years_day_2027_friday_lunchtime_kickoff(tmp_path: Path) -> None:
+    """Regression (bug:calc): an early Friday kickoff stamped after kickoff.
+
+    Fri 1 Jan 2027 15:00 GMT used to take that Friday's 17:00 collection, two
+    hours after kickoff, so the fixture dropped out of every prematch board.
+    It now takes the previous collection, Tue 29 Dec 2026 17:00 GMT.
+    """
+    kickoff = datetime(2027, 1, 1, 15, 0, tzinfo=UTC)
+    assert estimated_prematch_available_at(kickoff) == datetime(
+        2026, 12, 29, 17, 0, tzinfo=UTC
     )
-    assert estimated_prematch_available_at(local) < local
+    csv = tmp_path / "E0.csv"
+    csv.write_text(
+        "Div,Date,Time,HomeTeam,AwayTeam,AvgH,AvgD,AvgA\n"
+        "E0,01/01/2027,15:00,Arsenal,Tottenham,1.55,4.20,6.00\n"
+    )
+    odds = parse_e0_csv(csv, "2026-27", _TEAMS).with_columns(
+        pl.lit(301, dtype=pl.Int64).alias("fixture_id")
+    )
+    fixtures = pl.DataFrame(
+        {
+            "season": ["2026-27"],
+            "fixture_id": [301],
+            # GW deadline 90 minutes before a 12:30 opener that day.
+            "deadline_time": [datetime(2027, 1, 1, 11, 0, tzinfo=UTC)],
+        }
+    )
+    assert prematch_board_odds(odds, fixtures).height == 1
+    result = require_prematch_deadline_coverage(fixtures, odds, min_coverage=1.0)
+    assert result.dropped_fixture_ids == ()
 
 
-@settings(max_examples=300)
+@pytest.mark.parametrize(
+    ("kickoff", "stamp"),
+    [
+        # Tue 26 Dec 2023 12:30 GMT (Boxing Day) → preceding Fri 22 Dec 17:00.
+        (
+            datetime(2023, 12, 26, 12, 30, tzinfo=UTC),
+            datetime(2023, 12, 22, 17, 0, tzinfo=UTC),
+        ),
+        # Exactly 17:00 London on a Tuesday is not after the collection.
+        (
+            datetime(2024, 12, 3, 17, 0, tzinfo=UTC),
+            datetime(2024, 11, 29, 17, 0, tzinfo=UTC),
+        ),
+        # Tue 19:45 and Fri 20:00 keep their own day's collection.
+        (
+            datetime(2024, 12, 3, 19, 45, tzinfo=UTC),
+            datetime(2024, 12, 3, 17, 0, tzinfo=UTC),
+        ),
+        (
+            datetime(2024, 12, 6, 20, 0, tzinfo=UTC),
+            datetime(2024, 12, 6, 17, 0, tzinfo=UTC),
+        ),
+        # Good Friday 18 Apr 2025 15:00 BST → Tue 15 Apr 17:00 BST.
+        (
+            datetime(2025, 4, 18, 14, 0, tzinfo=UTC),
+            datetime(2025, 4, 15, 16, 0, tzinfo=UTC),
+        ),
+    ],
+)
+def test_early_collection_day_kickoff_takes_previous_collection(
+    kickoff: datetime, stamp: datetime
+) -> None:
+    assert estimated_prematch_available_at(kickoff) == stamp
+
+
+def _latest_collection_before(kickoff: datetime) -> datetime:
+    """Brute force: the newest Tue / Fri 17:00 London strictly before kickoff."""
+    day = kickoff.astimezone(_LONDON).date()
+    while True:
+        if day.weekday() in (1, 4):
+            candidate = datetime.combine(day, time(17, 0), tzinfo=_LONDON)
+            if candidate < kickoff:
+                return candidate
+        day -= timedelta(days=1)
+
+
+@settings(max_examples=500)
 @given(
     day=st.dates(min_value=date(2016, 7, 1), max_value=date(2030, 6, 30)),
-    minute=st.integers(min_value=11 * 60, max_value=22 * 60),
+    minute=st.integers(min_value=0, max_value=24 * 60 - 1),
 )
 def test_estimated_stamp_precedes_kickoff_on_every_weekday(
     day: date, minute: int
 ) -> None:
-    """Kind guard: an estimated collection stamp never lands after kickoff.
+    """Kind guard: every stamp is strictly before kickoff, any weekday, any time.
 
-    The one exception is a Tuesday or Friday kickoff at or before 17:00 London,
-    which falls on the collection day itself; those stamp at or after kickoff
-    and drop under the deadline coverage gate (never leak).
+    Identity: the stamp is the newest Tuesday / Friday 17:00 London collection
+    strictly before kickoff, so it is never after kickoff and never skips a
+    collection that could have carried the line.
     """
     kickoff = datetime.combine(day, time(minute // 60, minute % 60), tzinfo=_LONDON)
-    stamp = estimated_prematch_available_at(kickoff).astimezone(_LONDON)
-    assert stamp.time() == time(17, 0)
-    assert stamp.weekday() in (1, 4)  # a Tuesday or Friday collection
-    assert timedelta(0) <= kickoff.date() - stamp.date() <= timedelta(days=3)
-    same_day_early = kickoff.weekday() in (1, 4) and kickoff.time() <= time(17, 0)
-    assert (stamp < kickoff) is not same_day_early
+    stamp = estimated_prematch_available_at(kickoff)
+    assert stamp < kickoff
+    assert kickoff - stamp <= timedelta(days=4)
+    assert stamp == _latest_collection_before(kickoff)
 
 
 def test_parse_e0_csv_emits_closing_and_prematch() -> None:

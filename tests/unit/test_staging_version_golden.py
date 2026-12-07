@@ -45,6 +45,10 @@ _GOLDEN: dict[int, str] = {
     # 8: football_data Monday prematch_scheduled stamp moves to the preceding
     # Friday; fixture bootstrap output unchanged, only the version moves.
     8: "0ab26c617980ea174d753c989bef1dfc69c7d02a50cb4722bb633c643baff629",
+    # 10: football_data early Tuesday / Friday kickoffs take the previous
+    # prematch collection; fixture bootstrap output unchanged, only the version
+    # moves (9 is reserved for FPL API player_transfers).
+    10: "1d3788ad4b5ca09dde27b3780663ec33cb45b0e5844770113827ebc9beaa322d",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
@@ -53,7 +57,7 @@ _GOLDEN: dict[int, str] = {
 # built it, and its parity check would have failed). Record only the current
 # version: the set is what the code stages now.
 _STAGED_TABLES: dict[int, frozenset[str]] = {
-    8: frozenset(
+    10: frozenset(
         {
             "competition_fixtures",
             "fixture_outcomes",

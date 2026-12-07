@@ -271,9 +271,13 @@ def estimated_prematch_available_at(kickoff: datetime) -> datetime:
       2026-12-07; it used to map to the following Tuesday, after kickoff, so
       Monday fixtures never had odds at their deadline).
     - **Tue / Wed / Thu** → that week's **Tuesday 17:00** London.
+    - A kickoff on the collection day itself at or before 17:00 London takes
+      the **previous collection** (owner decision 2026-12-07): an early
+      Tuesday kickoff → the preceding Friday 17:00; an early Friday kickoff →
+      that week's Tuesday 17:00. Its line cannot come from a collection that
+      happens after kickoff.
 
-    Only a Tuesday or Friday kickoff at or before 17:00 London stamps at or
-    after kickoff (it then drops under the deadline coverage gate).
+    So every stamp is strictly before kickoff.
 
     Args:
         kickoff: Aware match kickoff (any zone; converted to London).
@@ -292,6 +296,10 @@ def estimated_prematch_available_at(kickoff: datetime) -> datetime:
     else:
         # Tuesday of the same week (Tue → 0 days back, Wed=1, Thu=2).
         collection_date = local.date() - timedelta(days=weekday - 1)
+    if collection_date == local.date() and local.time() <= _PREMATCH_COLLECTION_LOCAL:
+        # Early kickoff on a collection day: the previous collection
+        # (Tuesday → preceding Friday, Friday → that week's Tuesday).
+        collection_date -= timedelta(days=4 if weekday == 1 else 3)
     stamped = datetime.combine(
         collection_date, _PREMATCH_COLLECTION_LOCAL, tzinfo=_LONDON
     )
