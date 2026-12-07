@@ -37,6 +37,7 @@ def test_odds_1x2_registers_as_component_not_predictor() -> None:
     assert "odds_1x2" not in registered_kinds()
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # closing-proxy-only world
 def test_predict_1x2_margins_match_de_vig(tmp_path: Path) -> None:
     store = _league(DataStore(tmp_path), with_odds=True)
     spec = load_model_specs()["odds_1x2_v1"]

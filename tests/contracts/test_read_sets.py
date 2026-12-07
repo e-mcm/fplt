@@ -136,6 +136,17 @@ class _Recording:
         return self.inner.deadline(gw)
 
 
+@pytest.fixture(autouse=True)
+def _no_coverage_reads(skip_coverage_check: None) -> None:
+    """Record the model's reads only, not the F4 check's schedule reads.
+
+    The coverage check runs on the unscoped view before narrowing it (§5.2)
+    and reads ``gameweeks`` / ``fixtures`` / ``players`` whatever the spec
+    declares. ``test_tiny_world_covers_every_declared_source`` runs it.
+    """
+    del skip_coverage_check
+
+
 @pytest.fixture(scope="module")
 def tiny_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     """The D1 tiny world (``gw3_checked``), staged once per worker, only read."""

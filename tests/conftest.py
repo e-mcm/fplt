@@ -86,3 +86,17 @@ def _strip_host_ci_and_fplt_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def skip_coverage_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn off the F4 coverage check that registered fit / predict run.
+
+    For tests that isolate something else on a world that is deliberately not
+    covered (a closing-proxy-only odds world, Understat-only xG, probe
+    sources), or that record reads and must not see the check's own schedule
+    reads. ``tests/unit/test_coverage_wiring.py`` tests the check itself.
+    """
+    monkeypatch.setattr(
+        "fplt.models.data_sources.check_call_coverage", lambda *_args, **_kwargs: None
+    )

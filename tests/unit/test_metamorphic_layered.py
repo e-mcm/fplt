@@ -311,10 +311,15 @@ def _understat_tables(squad: dict[str, pl.DataFrame]) -> dict[str, pl.DataFrame]
     }
 
 
+@pytest.mark.usefixtures("skip_coverage_check")
 def test_involvement_xg_ignores_duplicated_understat_rows(
     tmp_path: Path, squad_tables: dict[str, pl.DataFrame]
 ) -> None:
-    """Duplicated Understat rows must raise or leave the weights unchanged."""
+    """Duplicated Understat rows must raise or leave the weights unchanged.
+
+    FPL xG is nulled here (a pre-2022-23 season), below the involvement
+    spec's F4 floor, so the coverage check is off: this tests the rows only.
+    """
     tables = _understat_tables(squad_tables)
     involvement = _spec().components["involvement"]
     plain = write_staged_unvalidated(DataStore(tmp_path / "plain"), tables)

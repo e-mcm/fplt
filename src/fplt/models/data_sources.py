@@ -14,6 +14,7 @@ model and component is given.
 
 from __future__ import annotations
 
+from fplt.data.coverage import Phase, check_call_coverage
 from fplt.data.pit import PITView
 from fplt.models.spec import DataSource, ModelSpec, kind_class
 from fplt.schemas.staged import STAGED_SCHEMAS
@@ -76,7 +77,13 @@ def resolved_data_sources(spec: ModelSpec) -> dict[str, DataSource]:
     return dict(sorted(merged.items()))
 
 
-def scope_view(view: PITView, spec: ModelSpec) -> PITView:
+def scope_view(
+    view: PITView,
+    spec: ModelSpec,
+    *,
+    phase: Phase | None = None,
+    asked: object = None,
+) -> PITView:
     """Narrow ``view`` to ``spec``'s effective sources (F3, design §4.4).
 
     ``@register_model`` / ``@register_component`` run this on the view passed
@@ -91,17 +98,33 @@ def scope_view(view: PITView, spec: ModelSpec) -> PITView:
     keeps the undeclared specs on a shrink-only list. Remove this branch once
     the F1 migration (#28) has declared sources on every spec.
 
+    F4 (design §5.2): when ``phase`` is given and ``view`` is not scoped yet
+    (the outermost call), ``check_coverage`` runs on it first, so no caller
+    can skip the coverage check either. A nested component or sub-model gets
+    an already scoped view from that checked call: its sources are a subset
+    of the resolved ones, with floors no stricter than their merged maxima,
+    so it is not re-checked. A ``rewind`` keeps the scope for the same reason.
+
     Args:
         view: The view the caller passes in.
         spec: The spec of the model or component about to read it.
+        phase: ``fit`` or ``predict`` to run the coverage check; ``None``
+            narrows only.
+        asked: At predict, the call's horizon or fixtures frame
+            (``fplt.data.coverage.check_call_coverage``).
 
     Returns:
         ``view.scoped(...)`` owned by ``spec.name``, or ``view`` itself while
         the tree declares nothing.
+
+    Raises:
+        MissingDataError: A declared source is below its floor for ``phase``.
     """
     sources = resolved_data_sources(spec)
     if not sources:
         return view
+    if phase is not None and not view.is_scoped:
+        check_call_coverage(view, spec, phase, asked)
     return view.scoped(
         {table: source.columns for table, source in sources.items()}, owner=spec.name
     )
