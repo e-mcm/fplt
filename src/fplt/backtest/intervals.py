@@ -11,6 +11,7 @@ the bad side may ``drop`` (never a ``keep`` rule).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -700,7 +701,9 @@ def _gw_loss(group: pl.DataFrame, metric: MetricName) -> float | None:
             pl.col("actual_pts").rank().alias("actual_rank"),
         )
         corr = ranked.select(pl.corr("pred_rank", "actual_rank")).item()
-        if corr is None:
+        # Polars returns NaN (not null) for a one-row or constant GW; skip it
+        # like forecast_scores and metrics.summarise do, or the mean is NaN.
+        if corr is None or math.isnan(corr):
             return None
         # Negate so smaller loss is better (aligns with SPA/MCS).
         return -float(corr)
