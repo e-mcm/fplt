@@ -91,6 +91,17 @@ def test_fallback_key_must_be_teams_and_kickoff() -> None:
         CoverageUniverse("fixture", fallback_key=("team_h_key",))
 
 
+def test_only_match_odds_is_measured_on_the_first_target_only() -> None:
+    """Owner decision 2026-12-07: odds exist for about the next round."""
+    first_only = {t for t in STAGED_SCHEMAS if coverage_universe(t).first_target_only}
+    assert first_only == {"match_odds"}
+
+
+def test_first_target_only_rejects_a_result_table() -> None:
+    with pytest.raises(ValueError, match="snapshot tables only"):
+        CoverageUniverse("fixture", timing="result", first_target_only=True)
+
+
 def test_unknown_table_raises_key_error() -> None:
     with pytest.raises(KeyError, match="unknown staged table 'nope'"):
         coverage_universe("nope")

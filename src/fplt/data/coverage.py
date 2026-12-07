@@ -1,6 +1,26 @@
-"""Named error for a declared source with too little data (F4, design §5.2)."""
+"""F4 coverage contract: measure declared sources, raise when short (§5.2).
+
+``check_coverage`` measures each effective source of a spec against the
+coverage universe its staged table declares (``fplt.schemas.coverage``) and
+raises ``MissingDataError`` below the floor. It reads the schedule
+(``gameweeks``, ``fixtures``, ``players``), so it takes the unscoped view.
+"""
 
 from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+import polars as pl
+
+from fplt.data.pit import PITView
+from fplt.schemas.coverage import CoverageUniverse
+from fplt.schemas.staged import NULL_IS_VALUE, coverage_universe, entity_key
+from fplt.types import GWKey
+
+if TYPE_CHECKING:  # pragma: no cover - import for annotations only
+    from fplt.models.spec import ModelSpec
 
 
 class MissingDataError(RuntimeError):
@@ -38,3 +58,230 @@ class MissingDataError(RuntimeError):
         self.gw = gw
         self.coverage = coverage
         self.required = required
+
+
+Phase = Literal["fit", "predict"]
+
+# Column label of the row-presence measure (an entity with any visible row).
+ROWS = "(rows)"
+
+
+@dataclass(frozen=True)
+class CoverageScope:
+    """The gameweeks one coverage check measures.
+
+    Attributes:
+        season: Season measured.
+        gws: Scope gameweeks.
+        report_gw: GW named in ``MissingDataError``: ``None`` at fit, the
+            target GW for a snapshot table, the as-of GW for a result table.
+    """
+
+    season: str
+    gws: tuple[int, ...]
+    report_gw: int | None
+
+
+def train_seasons(as_of: GWKey, seasons_back: int) -> list[str]:
+    """Seasons of a training window, oldest first (as ``allowed_seasons``)."""
+    start = int(as_of.season.split("-")[0])
+    first = start - max(seasons_back, 1) + 1
+    return [f"{year}-{(year + 1) % 100:02d}" for year in range(first, start + 1)]
+
+
+def fit_scopes(view: PITView, seasons: Sequence[str]) -> list[CoverageScope]:
+    """Each season's finished GWs visible at the cutoff.
+
+    "Finished" means ``data_checked``: results are final only then (AGENTS.md
+    §6), so a GW played but not yet checked has no stats to measure. A season
+    with no finished GW is skipped (design §5.2), whether it has not started
+    yet or is absent from the build. A season that has a schedule but lacks a
+    declared source still measures 0 and raises (decision 4).
+    """
+    finished = _gameweeks(view).filter(pl.col("data_checked"))
+    scopes: list[CoverageScope] = []
+    for season in seasons:
+        gws = finished.filter(pl.col("season") == season)["gw"].sort().to_list()
+        if gws:
+            scopes.append(CoverageScope(season, tuple(gws), None))
+    return scopes
+
+
+def predict_scopes(
+    view: PITView, horizon: Sequence[GWKey], universe: CoverageUniverse
+) -> list[CoverageScope]:
+    """Scopes of one table at predict (``CoverageUniverse`` timing rules).
+
+    A ``result`` table is measured over the as-of season's finished GWs. A
+    ``snapshot`` table is measured per target GW (only the first one when
+    ``first_target_only``); a blank target (no ``gameweeks`` row) is skipped.
+    """
+    if universe.timing == "result":
+        return [
+            CoverageScope(scope.season, scope.gws, view.as_of.gw)
+            for scope in fit_scopes(view, [view.as_of.season])
+        ]
+    targets = sorted(horizon)[:1] if universe.first_target_only else sorted(horizon)
+    known = set(_gameweeks(view).select("season", "gw").iter_rows())
+    return [
+        CoverageScope(key.season, (key.gw,), key.gw)
+        for key in targets
+        if (key.season, key.gw) in known
+    ]
+
+
+def measure_coverage(
+    view: PITView, table: str, columns: Collection[str], scope: CoverageScope
+) -> dict[str, float]:
+    """Measure one declared source in one scope (F4, design §5.2).
+
+    Args:
+        view: Unscoped view at the cutoff (the schedule must be readable).
+        table: Staged table.
+        columns: Declared columns. ``NULL_IS_VALUE`` and universe key
+            columns are not counted.
+        scope: Season and GWs measured.
+
+    Returns:
+        ``ROWS`` (share of expected entities with a visible row), then each
+        counted column (share whose latest rows are all non-null), sorted.
+        For a ``season`` universe, ``ROWS`` is 1 or 0 and a column's value is
+        its non-null share of the season's rows.
+    """
+    universe = coverage_universe(table)
+    counted = sorted(
+        set(columns)
+        - NULL_IS_VALUE.get(table, frozenset())
+        - {*universe.key, *universe.fallback_key}
+    )
+    rows = (
+        view.latest(table, by=entity_key(table))
+        .filter(pl.col("season") == scope.season)
+        .collect()
+    )
+    if universe.entity == "season":
+        if rows.is_empty():
+            return dict.fromkeys([ROWS, *counted], 0.0)
+        shares = {c: int(rows[c].is_not_null().sum()) / rows.height for c in counted}
+        return {ROWS: 1.0, **shares}
+    expected = _expected(view, universe.entity, scope)
+    if expected.is_empty():
+        return dict.fromkeys([ROWS, *counted], 0.0)
+    matched = _match(expected, rows, list(universe.key), counted)
+    if universe.fallback_key:
+        date = pl.col("kickoff_time").dt.date().alias("_date")
+        by_date = _match(
+            expected.with_columns(date),
+            rows.with_columns(date),
+            ["team_h_key", "team_a_key", "_date"],
+            counted,
+        )
+        # A fixture with no row on its id takes the rows on its teams + date.
+        measures = ["_n", *counted]
+        fallback = by_date.select(
+            "fixture_id", *[pl.col(m).alias(f"{m}@date") for m in measures]
+        )
+        matched = matched.join(
+            fallback, on="fixture_id", how="left", validate="1:1"
+        ).with_columns(
+            pl.when(pl.col("_n").is_null())
+            .then(pl.col(f"{m}@date"))
+            .otherwise(pl.col(m))
+            .alias(m)
+            for m in measures
+        )
+    total = expected.height
+    out = {ROWS: float(matched["_n"].is_not_null().sum()) / total}
+    for column in counted:
+        out[column] = float(matched[column].fill_null(False).sum()) / total
+    return out
+
+
+def check_coverage(
+    view: PITView, spec: ModelSpec, phase: Phase, gws: Sequence[GWKey] = ()
+) -> None:
+    """Check every effective source of ``spec`` against its floor (F4).
+
+    Args:
+        view: Unscoped view at the cutoff.
+        spec: Spec whose ``resolved_data_sources`` are checked.
+        phase: ``fit`` (``train_coverage`` per training season) or
+            ``predict`` (``predict_coverage`` per scope of ``gws``).
+        gws: The predicted horizon (predict only).
+
+    Raises:
+        MissingDataError: A source is below its floor; the first failing
+            measure (rows before columns) is named.
+        ValueError: ``phase`` is not ``fit`` or ``predict``.
+    """
+    from fplt.models.data_sources import resolved_data_sources
+
+    if phase not in ("fit", "predict"):
+        raise ValueError(f"phase must be 'fit' or 'predict', got {phase!r}")
+    seasons = train_seasons(view.as_of, spec.train_window.seasons_back)
+    fit = fit_scopes(view, seasons) if phase == "fit" else []
+    for table, source in resolved_data_sources(spec).items():
+        floor = source.train_coverage if phase == "fit" else source.predict_coverage
+        if floor is None:
+            continue
+        universe = coverage_universe(table)
+        scopes = fit if phase == "fit" else predict_scopes(view, gws, universe)
+        for scope in scopes:
+            measured = measure_coverage(view, table, source.columns, scope)
+            for column, value in measured.items():
+                if value < floor:
+                    raise MissingDataError(
+                        table, column, scope.season, scope.report_gw, value, floor
+                    )
+
+
+def _gameweeks(view: PITView) -> pl.DataFrame:
+    return (
+        view.latest("gameweeks", by=["season", "gw"])
+        .select("season", "gw", "data_checked")
+        .collect()
+    )
+
+
+def _expected(view: PITView, entity: str, scope: CoverageScope) -> pl.DataFrame:
+    """Expected entities of a scope, from the schedule at the cutoff."""
+    if entity == "gameweek":
+        return pl.DataFrame({"gw": list(scope.gws)}, schema={"gw": pl.Int64})
+    fixtures = (
+        view.latest("fixtures", by=["season", "fixture_id"])
+        .filter((pl.col("season") == scope.season) & pl.col("gw").is_in(scope.gws))
+        .select("fixture_id", "team_h_key", "team_a_key", "kickoff_time")
+        .collect()
+    )
+    if entity == "fixture":
+        return fixtures
+    teams = (
+        pl.concat([fixtures["team_h_key"], fixtures["team_a_key"]])
+        .unique()
+        .alias("team_key")
+    )
+    if entity == "team":
+        return teams.to_frame()
+    players = (
+        view.latest("players", by=["season", "player_key"])
+        .filter(pl.col("season") == scope.season)
+        .collect()
+    )
+    return players.filter(pl.col("team_key").is_in(teams.implode())).select(
+        "player_key"
+    )
+
+
+def _match(
+    expected: pl.DataFrame, rows: pl.DataFrame, keys: list[str], counted: list[str]
+) -> pl.DataFrame:
+    """Per expected entity: ``_n`` matching rows, and per column all non-null."""
+    stats = (
+        rows.filter(pl.all_horizontal(pl.col(k).is_not_null() for k in keys))
+        .group_by(keys)
+        .agg(
+            pl.len().alias("_n"),
+            *[pl.col(c).is_not_null().all().alias(c) for c in counted],
+        )
+    )
+    return expected.join(stats, on=keys, how="left", validate="1:1")
