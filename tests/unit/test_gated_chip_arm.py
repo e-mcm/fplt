@@ -77,8 +77,11 @@ def test_gated_arm_gate_loads_only_for_gated(tmp_path: Path) -> None:
     season_only = write_chip_hold_gate(_gate(5.0, ("season",)), tmp_path / "s.yaml")
     with pytest.raises(ChipGateConfigError, match=r"bboost/first"):
         gated_arm_gate(["gated"], "2025-26", season_only)
-    # The shipped default config covers both rule sets.
-    assert gated_arm_gate(["gated"], "2024-25", None) is not None
+    # The shipped default is fitted under 2025/26 (two-half) chip rules only:
+    # p_landmark is pooled within those windows, so one-window rules refuse it.
+    assert gated_arm_gate(["gated"], "2025-26", None) is not None
+    with pytest.raises(ChipGateConfigError, match=r"bboost/season"):
+        gated_arm_gate(["gated"], "2024-25", None)
 
 
 def test_run_plan_refuses_gated(tmp_path: Path) -> None:
