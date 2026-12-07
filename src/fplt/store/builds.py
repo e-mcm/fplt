@@ -46,7 +46,9 @@ logger = logging.getLogger(__name__)
 # 6: Touchline ``raw/touchline`` → ``predicted_lineups`` staged by curate.
 # 7: vaastav results-only seasons 2016-17..2020-21 (fixtures/teams/gameweeks);
 #    2019-20 restart GW39–47 remapped to 30–38 (#606).
-STAGING_VERSION = 7
+# 8: football_data ``prematch_scheduled`` stamps a Monday kickoff at the
+#    preceding Friday 17:00 London (was the following Tuesday, after kickoff).
+STAGING_VERSION = 8
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

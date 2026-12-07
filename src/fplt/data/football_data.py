@@ -259,16 +259,21 @@ def estimated_prematch_available_at(kickoff: datetime) -> datetime:
     """Conservative football-data collection time for non-closing odds.
 
     football-data states that pre-match odds for weekend games are collected
-    on Friday afternoons, and midweek games on Tuesday afternoons. This helper
-    stamps that window late so early FPL deadlines fail the coverage gate
-    rather than leaking post-deadline lines.
+    on Friday afternoons, and midweek games on Tuesday afternoons; a Monday
+    game closes the weekend round, so its odds come from the Friday
+    collection. This helper stamps that window late so early FPL deadlines
+    fail the coverage gate rather than leaking post-deadline lines.
 
     Rule (Europe/London kickoff calendar day):
 
     - **Fri / Sat / Sun** → that week's **Friday 17:00** London.
-    - **Mon / Tue / Wed / Thu** → that week's **Tuesday 17:00** London
-      (Monday fixtures therefore stamp *after* kickoff and drop under the
-      deadline coverage gate).
+    - **Mon** → the **preceding Friday 17:00** London (owner decision
+      2026-12-07; it used to map to the following Tuesday, after kickoff, so
+      Monday fixtures never had odds at their deadline).
+    - **Tue / Wed / Thu** → that week's **Tuesday 17:00** London.
+
+    Only a Tuesday or Friday kickoff at or before 17:00 London stamps at or
+    after kickoff (it then drops under the deadline coverage gate).
 
     Args:
         kickoff: Aware match kickoff (any zone; converted to London).
@@ -281,8 +286,11 @@ def estimated_prematch_available_at(kickoff: datetime) -> datetime:
     if weekday >= 4:
         # Friday of the same week (Fri=0 days back, Sat=1, Sun=2).
         collection_date = local.date() - timedelta(days=weekday - 4)
+    elif weekday == 0:
+        # Monday closes the weekend round: the preceding Friday's collection.
+        collection_date = local.date() - timedelta(days=3)
     else:
-        # Tuesday of the same week (Mon → +1 day, Tue → 0, Wed/Thu → back).
+        # Tuesday of the same week (Tue → 0 days back, Wed=1, Thu=2).
         collection_date = local.date() - timedelta(days=weekday - 1)
     stamped = datetime.combine(
         collection_date, _PREMATCH_COLLECTION_LOCAL, tzinfo=_LONDON
