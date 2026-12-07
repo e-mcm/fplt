@@ -6,7 +6,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from fplt.data.pit import PITData
+from fplt.data.coverage import MissingDataError
+from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.baselines import EpNextPredictor, RollingMeanPredictor
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
@@ -77,23 +78,114 @@ def test_double_gameweek_emits_two_rows(tmp_path: Path) -> None:
     assert sorted(rows["fixture_id"].to_list()) == [2, 3]
 
 
-def test_ep_next_skips_vaastav_snapshots(tmp_path: Path) -> None:
-    store, data = _view(tmp_path)
-    view = data.view(_AS_OF)
+class _Recording:
+    """``TableSource`` that remembers every table name asked for."""
+
+    def __init__(self, inner: DataStore) -> None:
+        self.inner = inner
+        self.seen: set[str] = set()
+
+    def table(self, name: str) -> pl.LazyFrame:
+        self.seen.add(name)
+        return self.inner.table(name)
+
+    def deadline(self, gw: GWKey) -> datetime:
+        return self.inner.deadline(gw)
+
+
+def _ep_next(view: PITView, horizon: list[GWKey] | None = None) -> pl.DataFrame:
     model = EpNextPredictor(_spec("ep_next"))
     model.fit(view)
+    return model.predict(view, horizon or [_AS_OF]).sort("player_key", "fixture_id")
+
+
+def _vaastav_status(frame: pl.DataFrame) -> pl.DataFrame:
+    return frame.with_columns(
+        pl.lit("vaastav").alias("source"),
+        pl.lit(None).cast(pl.Float64).alias("ep_next"),
+    )
+
+
+def test_ep_next_reads_status_only_at_predict(tmp_path: Path) -> None:
+    # Bug kind meaning: fit used to snapshot ep_next, so a refit-never
+    # backtest or a reused artifact predicted from a stale capture.
+    store, data = _view(tmp_path)
+    cutoff = data.view(_AS_OF).cutoff
+    fit, predict = _Recording(store), _Recording(store)
+    model = EpNextPredictor(_spec("ep_next"))
+    model.fit(PITView(as_of=_AS_OF, cutoff=cutoff, _source=fit))
+    view = PITView(as_of=_AS_OF, cutoff=cutoff, _source=predict)
     got = model.predict(view, [_AS_OF]).sort("player_key")
+    assert fit.seen == set()
+    assert "player_status" in predict.seen
+    assert got["xpts"].to_list() == [6.5, 4.0]
+
+
+def test_ep_next_uses_the_status_visible_at_predict(tmp_path: Path) -> None:
+    store, data = _view(tmp_path)
+    model = EpNextPredictor(_spec("ep_next"))
+    model.fit(data.view(GWKey("2024-25", 1)))
+    store.write(
+        "player_status",
+        store.read("player_status").with_columns(
+            pl.lit(datetime(2024, 8, 20, tzinfo=UTC)).alias("available_at"),
+            pl.lit(1.5).alias("ep_next"),
+        ),
+    )
+    got = model.predict(data.view(_AS_OF), [_AS_OF])
+    assert got["xpts"].to_list() == [1.5, 1.5]
+
+
+def test_ep_next_raises_when_the_latest_status_is_vaastav(tmp_path: Path) -> None:
+    store, data = _view(tmp_path)
+    got = _ep_next(data.view(_AS_OF))
     assert got["xpts"].to_list() == [6.5, 4.0]
     assert got["xpts_sd"].to_list() == [None, None]
 
-    degraded = store.read("player_status").with_columns(
-        pl.lit("vaastav").alias("source"),
+    degraded = _vaastav_status(store.read("player_status")).with_columns(
         pl.lit(_LATER).alias("available_at"),
     )
     store.write("player_status", degraded)
-    hidden = data.view(_AS_OF)
-    model.fit(hidden)
-    assert model.predict(hidden, [_AS_OF]).is_empty()
+    with pytest.raises(MissingDataError) as caught:
+        _ep_next(data.view(_AS_OF))
+    err = caught.value
+    assert (err.table, err.column, err.season, err.gw) == (
+        "player_status",
+        "ep_next",
+        "2024-25",
+        2,
+    )
+    assert (err.coverage, err.required) == (0.0, 1.0)
+
+
+def test_ep_next_raises_on_a_past_vaastav_season(tmp_path: Path) -> None:
+    # Bug kind meaning: every pre-snapshot season returned zero rows silently.
+    store, _data = _view(tmp_path)
+    vaastav = DataStore(tmp_path / "vaastav")
+    for name in ("teams", "players", "gameweeks", "fixtures"):
+        vaastav.write(
+            name, store.read(name).with_columns(pl.lit("vaastav").alias("source"))
+        )
+    vaastav.write("player_status", _vaastav_status(store.read("player_status")))
+    with pytest.raises(MissingDataError, match=r"2024-25 GW2"):
+        _ep_next(PITData(vaastav).view(_AS_OF))
+
+
+def test_ep_next_raises_on_a_null_value(tmp_path: Path) -> None:
+    # Bug kind meaning: fill_null(0) turned a missing ep_next into 0 xpts.
+    store, data = _view(tmp_path)
+    store.write(
+        "player_status",
+        store.read("player_status")
+        .filter(pl.col("player_key") == 200)
+        .with_columns(
+            pl.lit(_LATER).alias("available_at"),
+            pl.lit(None).cast(pl.Float64).alias("ep_next"),
+        ),
+    )
+    with pytest.raises(MissingDataError, match=r"50\.0%") as caught:
+        _ep_next(data.view(_AS_OF))
+    assert caught.value.coverage == 0.5
 
 
 def test_ep_next_ignores_prior_season_snapshots(tmp_path: Path) -> None:
@@ -106,10 +198,7 @@ def test_ep_next_ignores_prior_season_snapshots(tmp_path: Path) -> None:
         pl.lit(1.0).alias("ep_next"),
     )
     store.write("player_status", prior)
-    view = data.view(_AS_OF)
-    model = EpNextPredictor(_spec("ep_next"))
-    model.fit(view)
-    got = model.predict(view, [_AS_OF]).sort("player_key")
+    got = _ep_next(data.view(_AS_OF))
     assert got.select("player_key", "fixture_id", "xpts").to_dicts() == [
         {"player_key": 100, "fixture_id": 2, "xpts": 6.5},
         {"player_key": 200, "fixture_id": 2, "xpts": 4.0},
@@ -117,20 +206,20 @@ def test_ep_next_ignores_prior_season_snapshots(tmp_path: Path) -> None:
 
 
 def test_ep_next_needs_current_season_snapshots(tmp_path: Path) -> None:
-    # Only last season's fpl_api status is visible: no stale ep_next rows.
-    store, data = _view(tmp_path)
+    # Only last season's fpl_api status is visible: raise, never stale rows.
+    store, _data = _view(tmp_path)
     moved = store.read("player_status").with_columns(pl.lit("2023-24").alias("season"))
     other = DataStore(tmp_path / "prior_only")
     for name in ("teams", "players", "gameweeks", "fixtures"):
         other.write(name, store.read(name))
     other.write("player_status", moved)
-    view = PITData(other).view(_AS_OF)
-    model = EpNextPredictor(_spec("ep_next"))
-    model.fit(view)
-    assert model.predict(view, [_AS_OF]).is_empty()
+    with pytest.raises(MissingDataError, match=r"covers 0\.0%"):
+        _ep_next(PITData(other).view(_AS_OF))
 
 
-def test_ep_next_skips_vaastav_fixtures(tmp_path: Path) -> None:
+def test_ep_next_predicts_vaastav_fixtures_from_live_status(tmp_path: Path) -> None:
+    # ep_next comes from the player's status; a fixture's source is no reason
+    # to drop its rows.
     store, data = _view(tmp_path)
     later = (
         store.read("fixtures")
@@ -141,10 +230,53 @@ def test_ep_next_skips_vaastav_fixtures(tmp_path: Path) -> None:
         )
     )
     store.write("fixtures", later)
-    view = data.view(_AS_OF)
-    model = EpNextPredictor(_spec("ep_next"))
-    model.fit(view)
-    assert model.predict(view, [_AS_OF]).is_empty()
+    assert _ep_next(data.view(_AS_OF))["xpts"].to_list() == [6.5, 4.0]
+
+
+def _double_gw2(store: DataStore) -> None:
+    store.write(
+        "fixtures",
+        store.read("fixtures")
+        .filter(pl.col("fixture_id") == 2)
+        .with_columns(pl.lit(3).alias("fixture_id")),
+    )
+
+
+def test_ep_next_splits_a_double_gameweek(tmp_path: Path) -> None:
+    # Bug kind grain: ep_next is one value for the whole gameweek and was
+    # copied onto both fixtures, so the player-GW sum doubled.
+    store, data = _view(tmp_path)
+    _double_gw2(store)
+    got = _ep_next(data.view(_AS_OF))
+    assert got.select("player_key", "fixture_id", "xpts").to_dicts() == [
+        {"player_key": 100, "fixture_id": 2, "xpts": 3.25},
+        {"player_key": 100, "fixture_id": 3, "xpts": 3.25},
+        {"player_key": 200, "fixture_id": 2, "xpts": 2.0},
+        {"player_key": 200, "fixture_id": 3, "xpts": 2.0},
+    ]
+
+
+def test_ep_next_gives_each_target_gameweek_the_same_total(tmp_path: Path) -> None:
+    # GW1 has one fixture and GW2 two: each target gameweek sums to ep_next.
+    store, data = _view(tmp_path)
+    _double_gw2(store)
+    got = _ep_next(data.view(GWKey("2024-25", 1)), [GWKey("2024-25", 1), _AS_OF])
+    totals = (
+        got.group_by("target_gw", "player_key")
+        .agg(pl.col("xpts").sum())
+        .sort("target_gw", "player_key")
+    )
+    assert totals["xpts"].to_list() == [6.5, 4.0, 6.5, 4.0]
+    assert got.height == 6
+
+
+def test_ep_next_blank_horizon_is_empty(tmp_path: Path) -> None:
+    # No fixture to score is not missing data, even with no status at all.
+    store, _data = _view(tmp_path)
+    other = DataStore(tmp_path / "no_status")
+    for name in ("teams", "players", "gameweeks", "fixtures"):
+        other.write(name, store.read(name))
+    assert _ep_next(PITData(other).view(_AS_OF), [GWKey("2024-25", 3)]).is_empty()
 
 
 def test_save_load_and_prediction_write_once(tmp_path: Path) -> None:
