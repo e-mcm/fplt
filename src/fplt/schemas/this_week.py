@@ -35,6 +35,37 @@ class ThisWeekPlayersSchema(pa.DataFrameModel):
         unique = ["player_key"]  # noqa: RUF012
 
 
+class ThisWeekPlayersSingleGwSchema(pa.DataFrameModel):
+    """Horizon-1 players table with opponent and event-prob columns (#783).
+
+    ``xpts_gw{N}`` remains dynamic for the selected GW. ``opp`` joins
+    double-GW fixtures as ``OPP (H); OPP (A)``.
+    """
+
+    player_key: int
+    web_name: str
+    team: str
+    position: str = pa.Field(isin=_POSITIONS)
+    price: float = pa.Field(nullable=True, ge=0)
+    status: str = pa.Field(nullable=True)
+    news: str = pa.Field(nullable=True)
+    p_played: float = probability_field(nullable=True)
+    opp: str = pa.Field(nullable=True)
+    xpts_sd: float = pa.Field(nullable=True, ge=0)
+    p_60: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
+    p_cs: float = probability_field(nullable=True)
+    p_haul: float = probability_field(nullable=True)
+    total_xpts: float
+    in_squad: bool
+
+    class Config(pa.DataFrameModel.Config):
+        strict = False
+        coerce = True
+        unique = ["player_key"]  # noqa: RUF012
+
+
 class ThisWeekTransferSchema(pa.DataFrameModel):
     """One planned transfer pair (out → in) for step 0."""
 
@@ -80,6 +111,44 @@ class ThisWeekFixtureDetailSchema(pa.DataFrameModel):
         unique = ["player_key", "fixture_id"]  # noqa: RUF012
 
 
+class PlayerFixtureNamedSchema(pa.DataFrameModel):
+    """``player_fixture`` joined to latest player / team / opponent labels.
+
+    Fixture grain (double GW → two rows). Used by ``fplt sql`` view
+    ``player_fixture_named`` and single-GW CLI enrichment (#783).
+    """
+
+    player_key: int
+    fixture_id: int
+    target_gw: int = pa.Field(ge=1, le=38)
+    web_name: str
+    team: str
+    position: str = pa.Field(isin=_POSITIONS)
+    team_key: int = pa.Field(nullable=True)
+    opp: str = pa.Field(nullable=True)
+    is_home: bool = pa.Field(nullable=True)
+    xpts: float
+    xpts_sd: float = pa.Field(nullable=True, ge=0)
+    p_played: float = probability_field(nullable=True)
+    p_60: float = probability_field(nullable=True)
+    p_goal: float = probability_field(nullable=True)
+    p_assist: float = probability_field(nullable=True)
+    p_cs: float = probability_field(nullable=True)
+    p_haul: float = probability_field(nullable=True)
+    run_id: str = pa.Field(nullable=True)
+    model_id: str = pa.Field(nullable=True)
+    as_of_season: str = pa.Field(nullable=True)
+    as_of_gw: int = pa.Field(nullable=True, ge=1, le=38)
+    target_season: str = pa.Field(nullable=True)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = False
+        coerce = True
+        # run_id distinguishes concatenated SQL runs; null within a single
+        # predict frame still leaves player_key × fixture_id unique.
+        unique = ["run_id", "player_key", "fixture_id"]  # noqa: RUF012
+
+
 THIS_WEEK_PLAYERS_BASE_COLUMNS: dict[str, pl.DataType] = {
     "player_key": pl.Int64(),
     "web_name": pl.Utf8(),
@@ -122,4 +191,29 @@ THIS_WEEK_FIXTURE_DETAIL_COLUMNS: dict[str, pl.DataType] = {
     "exp_goals": pl.Float64(),
     "exp_assists": pl.Float64(),
     "xpts": pl.Float64(),
+}
+
+PLAYER_FIXTURE_NAMED_COLUMNS: dict[str, pl.DataType] = {
+    "run_id": pl.Utf8(),
+    "model_id": pl.Utf8(),
+    "as_of_season": pl.Utf8(),
+    "as_of_gw": pl.Int64(),
+    "target_season": pl.Utf8(),
+    "target_gw": pl.Int64(),
+    "player_key": pl.Int64(),
+    "fixture_id": pl.Int64(),
+    "web_name": pl.Utf8(),
+    "team": pl.Utf8(),
+    "position": pl.Utf8(),
+    "team_key": pl.Int64(),
+    "opp": pl.Utf8(),
+    "is_home": pl.Boolean(),
+    "xpts": pl.Float64(),
+    "xpts_sd": pl.Float64(),
+    "p_played": pl.Float64(),
+    "p_60": pl.Float64(),
+    "p_goal": pl.Float64(),
+    "p_assist": pl.Float64(),
+    "p_cs": pl.Float64(),
+    "p_haul": pl.Float64(),
 }

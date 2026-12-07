@@ -141,6 +141,7 @@ class EmpiricalMinutesV2:
         self._chance_cal_min_count = params.chance_cal_min_count
         self._play_gate_mode: PlayGateMode = params.play_gate_mode
         self._drop_stale_this_round = params.drop_stale_this_round
+        self._all_competitions = params.use_competition_fixtures
         self._predicted_xi = params.predicted_xi
         self._xi_window_hours = params.predicted_xi_window_hours
         self._xi_strength = params.predicted_xi_strength
@@ -208,7 +209,11 @@ class EmpiricalMinutesV2:
                 sub_counts.get(position), SUB_FALLBACK
             )
         training = _training_rows(
-            view, tagged, self._windows, order_by=self._training_order
+            view,
+            tagged,
+            self._windows,
+            order_by=self._training_order,
+            all_competitions=self._all_competitions,
         )
         if training.height > 0:
             start_x = np.column_stack(
@@ -314,7 +319,7 @@ class EmpiricalMinutesV2:
         keys = player_fixtures.select("player_key", "fixture_id")
         if keys.is_empty():
             return np.zeros(0, dtype=np.float64)
-        context = _predict_context(view, keys)
+        context = _predict_context(view, keys, all_competitions=self._all_competitions)
         chance_map = self._availability(view)
         injury_map = injuries(view) if self._use_injury_overlay else {}
         injury_by_fixture = fixture_injuries(view) if self._use_injury_overlay else {}
@@ -352,7 +357,7 @@ class EmpiricalMinutesV2:
         keys = player_fixtures.select("player_key", "fixture_id")
         if keys.is_empty():
             return MinutesDist(keys, MINUTE_BINS, np.zeros((0, WIDTH)))
-        context = _predict_context(view, keys)
+        context = _predict_context(view, keys, all_competitions=self._all_competitions)
         chance_map = self._availability(view)
         injury_map = injuries(view) if self._use_injury_overlay else {}
         injury_by_fixture = fixture_injuries(view) if self._use_injury_overlay else {}
@@ -569,6 +574,7 @@ def _training_rows(
     windows: tuple[int, ...],
     *,
     order_by: str = "available_at",
+    all_competitions: bool = True,
 ) -> pl.DataFrame:
     """Shifted rolling features joined to fixture context for logistic fit.
 
@@ -632,7 +638,7 @@ def _training_rows(
     ).drop_nulls(subset=["starts_share_3", "starts_share_5", "starts_share_10"])
     if rolled.is_empty():
         return empty
-    context = _fixture_context(view)
+    context = _fixture_context(view, all_competitions=all_competitions)
     players = (
         view.latest("players", ["season", "player_key"])
         .select("season", "player_key", "team_key", "position")
@@ -765,7 +771,8 @@ def _shifted_return_features(ordered: pl.DataFrame) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _fixture_context(view: PITView) -> pl.DataFrame:
+def _fixture_context(view: PITView, *, all_competitions: bool = True) -> pl.DataFrame:
+    # all_competitions=False keeps PL kickoffs only: competition_fixtures unread.
     fixtures = (
         view.latest("fixtures", ["season", "fixture_id"])
         .select(
@@ -809,7 +816,8 @@ def _fixture_context(view: PITView) -> pl.DataFrame:
         .filter(pl.col("len") > 1)
         .select("season", "gw", "team_key", pl.lit(1.0).alias("is_dgw_team"))
     )
-    schedule = team_schedule_features(fixtures, competition_team_kickoffs(view))
+    extra = competition_team_kickoffs(view) if all_competitions else None
+    schedule = team_schedule_features(fixtures, extra)
     rest = (
         fixtures.select(
             "season", "fixture_id", "gw", "team_h_key", "team_a_key", "kickoff_time"
@@ -900,7 +908,9 @@ def _opponent_ratings(view: PITView) -> pl.DataFrame:
     )
 
 
-def _predict_context(view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
+def _predict_context(
+    view: PITView, keys: pl.DataFrame, *, all_competitions: bool = True
+) -> pl.DataFrame:
     players = (
         view.latest("players", ["season", "player_key"])
         .select("season", "player_key", "team_key", "position")
@@ -911,7 +921,7 @@ def _predict_context(view: PITView, keys: pl.DataFrame) -> pl.DataFrame:
         .select("season", "player_key", "price")
         .collect()
     )
-    fixtures = _fixture_context(view)
+    fixtures = _fixture_context(view, all_competitions=all_competitions)
     ratings = _opponent_ratings(view)
     season = view.as_of.season
     framed = keys.with_columns(pl.lit(season).alias("season"))
