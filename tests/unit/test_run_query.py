@@ -14,11 +14,13 @@ import polars as pl
 import pytest
 from pydantic import SecretStr
 
+from fplt.cli import main
 from fplt.data import remote as remote_mod
 from fplt.data.remote import Remote, RemoteError
 from fplt.schemas.catalog import CATALOG_RUN_COLUMNS
-from fplt.settings import Settings
+from fplt.settings import Settings, get_settings
 from fplt.store.catalog import catalog_inbox_dir, catalog_runs_path
+from fplt.store.pull_official import RunPullResult
 from fplt.store.run_query import (
     RunQuery,
     filter_runs,
@@ -318,3 +320,111 @@ def test_require_catalog_remotes_missing_credentials(
 ) -> None:
     with pytest.raises(RemoteError, match=needle):
         require_catalog_remotes(bucket, _settings(**overrides))  # type: ignore[arg-type]
+
+
+# --- CLI ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def cli_buckets(
+    buckets: tuple[Path, Path, Remote, Remote],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> dict[str, object]:
+    data_dir, lab_dir, data, lab = buckets
+    _write_compacted(data_dir, [_row("r_data", hours=1, horizon=1)])
+    _write_compacted(lab_dir, [_row("r_lab_old", hours=2), _row("r_lab_new", hours=3)])
+    seen: dict[str, object] = {"pulled": []}
+
+    def fake_remotes(bucket: str, settings: Settings | None = None) -> list[Remote]:
+        seen["bucket"] = bucket
+        return {"data": [data], "lab": [lab], "both": [data, lab]}[bucket]
+
+    def fake_pull_run(
+        data_root: Path, remotes: list[Remote], run_id: str, **kwargs: object
+    ) -> RunPullResult:
+        seen["pulled"].append((data_root, run_id, kwargs["build_remote"]))  # type: ignore[union-attr]
+        return RunPullResult(
+            run_id=run_id, parent_run_id=None, build_ids=(), n_written=2
+        )
+
+    monkeypatch.setattr("fplt.store.run_query.require_catalog_remotes", fake_remotes)
+    monkeypatch.setattr(
+        "fplt.store.pull_official.require_run_pull_remotes",
+        lambda settings=None: (data, [data, lab]),
+    )
+    monkeypatch.setattr("fplt.store.pull_official.pull_run", fake_pull_run)
+    seen["data"] = data
+    seen["local"] = tmp_path / "local"
+    return seen
+
+
+def test_cli_data_runs_prints_table(
+    cli_buckets: dict[str, object], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["data", "runs", "--run-type", "predict", "--spec", "dc_layered_v4_native"])
+    out = capsys.readouterr().out.splitlines()
+    assert cli_buckets["bucket"] == "both"
+    assert [line.split()[0] for line in out] == [
+        "run_id",
+        "r_lab_new",
+        "r_lab_old",
+        "r_data",
+    ]
+    assert cli_buckets["pulled"] == []
+
+
+def test_cli_data_runs_latest_pull(
+    cli_buckets: dict[str, object], capsys: pytest.CaptureFixture[str]
+) -> None:
+    local = cli_buckets["local"]
+    main(
+        ["data", "runs", "--bucket", "lab", "--season", "2025-26"]
+        + ["--min-as-of", "20", "--min-horizon", "3", "--latest", "--pull"]
+        + ["--data-dir", str(local)]
+    )
+    out = capsys.readouterr().out
+    assert cli_buckets["bucket"] == "lab"
+    assert "r_lab_old" not in out
+    assert "run pull: run=r_lab_new new_files=2" in out
+    assert cli_buckets["pulled"] == [(local, "r_lab_new", cli_buckets["data"])]
+
+
+def test_cli_data_runs_pull_defaults_to_settings_data_dir(
+    cli_buckets: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path / "mirror"))
+    get_settings.cache_clear()
+    try:
+        main(["data", "runs", "--bucket", "data", "--pull"])
+    finally:
+        get_settings.cache_clear()
+    pulled = cli_buckets["pulled"]
+    assert [(p[0], p[1]) for p in pulled] == [(tmp_path / "mirror", "r_data")]  # type: ignore[union-attr]
+
+
+def test_cli_data_runs_no_match_skips_pull(
+    cli_buckets: dict[str, object], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["data", "runs", "--spec", "nope", "--pull"])
+    assert capsys.readouterr().out.strip() == "no matching runs"
+    assert cli_buckets["pulled"] == []
+
+
+def test_cli_data_runs_remote_error_exits_1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_BUCKET", "")
+    monkeypatch.setenv("FPLT_LAB_BUCKET", "")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            main(["data", "runs", "--bucket", "lab"])
+    finally:
+        get_settings.cache_clear()
+    assert exc.value.code == 1
+    assert "fplt data runs --bucket lab requires FPLT_LAB_BUCKET" in (
+        capsys.readouterr().err
+    )
