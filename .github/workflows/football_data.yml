@@ -4,9 +4,11 @@ on:
   schedule:
     # Monthly: growing E0 CSV for the current season (write-once captured_at=day).
     - cron: "0 6 1 * *"
-    # Every 3 h: fixtures.csv (upcoming matches, pre-match odds) so match_odds
-    # covers the next gameweek before its deadline.
-    - cron: "20 */3 * * *"
+    # Every 15 min: fixtures.csv (upcoming matches, pre-match odds) when due.
+    # The script throttles to every 3 h plus the ops-tick deadline checkpoints
+    # (T-24h / T-6h / T-90m), so a delayed or dropped run is caught up next
+    # time; a sparse 3-hourly cron left GW13 (2026-12-01) without odds.
+    - cron: "12,27,42,57 * * * *"
   workflow_dispatch:
     inputs:
       season:
@@ -36,6 +38,8 @@ jobs:
     outputs:
       uploaded: ${{ steps.upload.outputs.uploaded }}
       source_ok: ${{ steps.capture.outputs.source_ok }}
+      fixtures_stale: ${{ steps.capture.outputs.fixtures_stale }}
+      fixtures_stale_message: ${{ steps.capture.outputs.fixtures_stale_message }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -76,6 +80,28 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           DATA_BUCKET: ${{ vars.DATA_BUCKET }}
 
+      # The capture runs in an empty dir, so tell the throttle what R2 holds.
+      # A failed listing leaves no file: the script then captures and skips
+      # the staleness check rather than alerting on an unknown history.
+      - name: List existing fixtures.csv captures
+        env:
+          RCLONE_CONFIG_FPLT_TYPE: s3
+          RCLONE_CONFIG_FPLT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_FPLT_NO_CHECK_BUCKET: "true"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          RCLONE_CONFIG_FPLT_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_FPLT_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          set -uo pipefail
+          export RCLONE_CONFIG_FPLT_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          known="$RUNNER_TEMP/known_football_data.txt"
+          if ! rclone lsf -R --files-only --include "fixtures.csv" \
+            "fplt:${DATA_BUCKET}/raw/football_data/" > "$known"; then
+            echo "::warning::could not list existing fixtures.csv captures; capturing as if due"
+            rm -f "$known"
+          fi
+
       - name: Capture football-data CSVs
         id: capture
         env:
@@ -86,8 +112,11 @@ jobs:
           # Always the real capture day, also for a past-season backfill.
           CAPTURED_AT="$(date -u +%Y-%m-%d)"
           EXTRA=()
-          # The 3-hourly cron captures fixtures.csv only; monthly / dispatch add E0.
-          if [ "$SCHEDULE" = "20 */3 * * *" ]; then EXTRA=(--no-e0); fi
+          # The 15-minute cron captures fixtures.csv only, when due; monthly /
+          # dispatch add E0 and always capture.
+          if [ "$SCHEDULE" = "12,27,42,57 * * * *" ]; then
+            EXTRA=(--no-e0 --only-if-due --known "$RUNNER_TEMP/known_football_data.txt")
+          fi
           # Dispatch backfill: the script validates the label (YYYY-YY).
           if [ -n "${SEASON_INPUT:-}" ]; then EXTRA+=(--season "$SEASON_INPUT"); fi
           python scripts/fetch_football_data.py \
@@ -141,6 +170,31 @@ jobs:
         uses: ./.github/actions/heartbeat
         with:
           ping_url: ${{ secrets.HC_PING_URL_FOOTBALL_DATA }}
+
+      - name: Notify stale fixtures.csv
+        if: needs.capture.outputs.fixtures_stale == 'true'
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          MESSAGE: ${{ needs.capture.outputs.fixtures_stale_message }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_URL:-}" ]; then
+            echo "soft skip: NTFY_URL unset"
+            exit 0
+          fi
+          body="${MESSAGE}
+          The next gameweek may have no pre-match odds at its deadline.
+
+          Runbook: docs/ops-runbook.md#fixtures-capture-stale"
+          # Never echo NTFY_URL; report only the HTTP status.
+          code="$(
+            curl -sS -o /dev/null -w "%{http_code}" -m 10 \
+              -H "Title: fplt football_data fixtures.csv stale" \
+              -H "Tags: warning" \
+              -d "${body}" \
+              -- "$NTFY_URL" 2>/dev/null || echo "000"
+          )"
+          echo "ntfy fixtures stale alert (http ${code})"
 
       - name: Notify failure
         if: needs.capture.result == 'failure' || needs.capture.result == 'cancelled'
