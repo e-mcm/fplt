@@ -32,6 +32,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +52,7 @@ from fplt.optimise.chip_windows import ChipArm, ChipUseWindows, chip_arm_model_i
 from fplt.optimise.decisions import (
     actual_rows_from_ledger,
     candidates_as_of,
+    fixture_cutoffs_for,
     prediction_rows_from_ledger,
     simulate_decisions,
 )
@@ -458,6 +460,7 @@ def run_simulated_season_eval(
     oracle_pin: OraclePin | None = None,
     pairs: Sequence[tuple[str, str]] | None = None,
     fixtures: pl.DataFrame | None = None,
+    fixture_cutoffs: Mapping[int, datetime] | None = None,
 ) -> SimulatedSeasonReport:
     """Run every policy on shared outcome paths and report paired SEs.
 
@@ -493,6 +496,9 @@ def run_simulated_season_eval(
         fixtures: Staged fixtures for rule-based landmarks / optimised
             ``schedule_chip_windows`` (required when any policy or the
             oracle pin is not chips-off).
+        fixture_cutoffs: Optional deadline per gameweek; the policies'
+            weekly chip scheduler sees only fixture rows published by then
+            (``simulate_decisions``).
 
     Returns:
         ``SimulatedSeasonReport`` with path totals and pairwise SEs.
@@ -587,6 +593,7 @@ def run_simulated_season_eval(
                 chip_rules_season=policy.chip_rules_season,
                 chip_windows=policy.chip_windows,
                 fixtures=fixtures,
+                fixture_cutoffs=fixture_cutoffs,
                 force_play=policy.force_play,
             )
             summary = summarise_decisions(decisions)
@@ -722,6 +729,7 @@ def run_chip_arm_sim_season(
         truth_rates=truth_rates_from_actuals(week_actuals),
         with_attainable=with_attainable,
         fixtures=fixtures,
+        fixture_cutoffs=fixture_cutoffs_for(store, season, gameweeks),
     )
 
 

@@ -23,6 +23,11 @@ from fplt.optimise.chip_windows import (
 )
 from fplt.optimise.decisions import read_chip_windows, write_chip_windows
 from fplt.scoring.chips import ChipRules
+from tests.builders import (
+    staged_fixtures,
+    with_duplicated_rows,
+    with_shuffled_rows,
+)
 
 
 def test_forced_must_subset_allowed_and_not_collide() -> None:
@@ -107,13 +112,15 @@ def test_chip_windows_ledger_round_trip(tmp_path: Path) -> None:
 
 
 def test_team_fixture_counts_and_landmarks() -> None:
-    fixtures = pl.DataFrame(
-        {
-            "season": ["2024-25"] * 5,
-            "gw": [10, 10, 10, 11, 11],
-            "team_h_key": [1, 1, 3, 1, 2],
-            "team_a_key": [2, 3, 4, 2, 3],
-        }
+    fixtures = staged_fixtures(
+        pl.DataFrame(
+            {
+                "season": ["2024-25"] * 5,
+                "gw": [10, 10, 10, 11, 11],
+                "team_h_key": [1, 1, 3, 1, 2],
+                "team_a_key": [2, 3, 4, 2, 3],
+            }
+        )
     )
     counts = team_fixture_counts(fixtures, season="2024-25")
     assert (
@@ -127,11 +134,6 @@ def test_team_fixture_counts_and_landmarks() -> None:
     assert gw11["n_blank_teams"] >= 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known grain bug: team_fixture_counts counts every staged snapshot; "
-    "the fix changes production chip windows, so the owner decides",
-)
 def test_team_fixture_counts_count_each_fixture_once() -> None:
     """Staged fixtures keep every capture; count each fixture's latest row (grain).
 
@@ -156,6 +158,15 @@ def test_team_fixture_counts_count_each_fixture_once() -> None:
     landmarks = gameweek_landmarks(counts)
     assert landmarks["n_double_teams"].to_list() == [0, 0]
     assert landmarks["n_blank_teams"].to_list() == [2, 2]
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_team_fixture_counts_ignore_restaged_copies_and_row_order(seed: int) -> None:
+    """Kind guard (grain): re-captured and shuffled rows leave counts unchanged."""
+    fixtures = _landmark_fixtures()
+    expected = team_fixture_counts(fixtures, season="2024-25")
+    noisy = with_shuffled_rows(with_duplicated_rows(fixtures), seed)
+    assert team_fixture_counts(noisy, season="2024-25").equals(expected)
 
 
 def test_rule_based_assigns_one_chip_per_landmark() -> None:
@@ -227,4 +238,4 @@ def _landmark_fixtures() -> pl.DataFrame:
             {"season": "2024-25", "gw": 30, "team_h_key": 1, "team_a_key": 3},
         ]
     )
-    return pl.DataFrame(rows)
+    return staged_fixtures(rows)

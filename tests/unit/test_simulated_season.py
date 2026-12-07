@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import numpy as np
@@ -33,7 +34,9 @@ from fplt.schemas.simulated_season import (
     SimulatedSeasonPathSchema,
     TruthRateSchema,
 )
-from tests.builders import nominal_window
+from tests.builders import nominal_window, staged_fixtures
+
+_CUTOFFS = {1: datetime(2025, 8, 15, 17, 30, tzinfo=UTC)}
 
 
 def test_path_seed_is_stable_and_varies_by_path() -> None:
@@ -756,6 +759,10 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
         ),
         patch("fplt.backtest.simulated_season.DataStore", return_value=_Store()),
         patch(
+            "fplt.backtest.simulated_season.fixture_cutoffs_for",
+            return_value=_CUTOFFS,
+        ) as cutoffs_fn,
+        patch(
             "fplt.backtest.simulated_season.PITData",
             **{"return_value.window.side_effect": nominal_window},
         ) as pit_cls,
@@ -799,6 +806,9 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
     assert kwargs["n_paths"] == 2
     assert kwargs["seed"] == 3
     assert kwargs["fixtures"].equals(fixtures)
+    # Weekly chip scheduling sees only fixtures published by each deadline.
+    assert kwargs["fixture_cutoffs"] is _CUTOFFS
+    assert cutoffs_fn.call_args.args[1:] == ("2025-26", [1, 2])
     policies = eval_mock.call_args.args[1]
     assert [p.chip_arm for p in policies] == ["off", "optimised"]
     assert all(p.force_play for p in policies)
@@ -859,6 +869,10 @@ def test_run_chip_arm_sim_season_forwards_force_play(tmp_path) -> None:
             return_value=_state(),
         ),
         patch("fplt.backtest.simulated_season.DataStore", return_value=_Store()),
+        patch(
+            "fplt.backtest.simulated_season.fixture_cutoffs_for",
+            return_value=_CUTOFFS,
+        ),
         patch(
             "fplt.backtest.simulated_season.PITData",
             **{"return_value.window.side_effect": nominal_window},
@@ -1305,13 +1319,15 @@ def _chip_toy_season() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.Dat
                     }
                 )
             player += 1
-    fixtures = pl.DataFrame(
-        {
-            "season": ["2024-25", "2024-25"],
-            "gw": [2, 2],
-            "team_h_key": [1, 1],
-            "team_a_key": [2, 3],
-        }
+    fixtures = staged_fixtures(
+        pl.DataFrame(
+            {
+                "season": ["2024-25", "2024-25"],
+                "gw": [2, 2],
+                "team_h_key": [1, 1],
+                "team_a_key": [2, 3],
+            }
+        )
     )
     return (
         pl.DataFrame(cand_rows),

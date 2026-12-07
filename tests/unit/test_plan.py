@@ -680,6 +680,37 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
         get_settings.cache_clear()
 
 
+@pytest.mark.parametrize("chip_arm", ["off", "optimised"])
+def test_run_decisions_passes_pit_fixture_cutoffs_when_chips_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chip_arm: str
+) -> None:
+    """Chips-on decision sims hand each deadline to the weekly chip scheduler."""
+    from fplt.data.pit import PITData
+    from fplt.optimise.decisions import _empty_decisions
+
+    _stage(tmp_path)
+    _score(tmp_path, target_gws=(1, 2))
+    seen: dict[str, object] = {}
+
+    def fake_simulate(*_args: object, **kwargs: object) -> pl.DataFrame:
+        seen.update(kwargs)
+        return _empty_decisions()
+
+    monkeypatch.setattr("fplt.optimise.decisions.simulate_decisions", fake_simulate)
+    run_decisions(
+        tmp_path,
+        "rolling_mean_v1",
+        "2024-25",
+        1,
+        2,
+        1,
+        chip_arm=chip_arm,  # type: ignore[arg-type]
+    )
+    pit = PITData(DataStore(tmp_path))
+    expected = {gw: pit.view(GWKey("2024-25", gw)).cutoff for gw in (1, 2)}
+    assert seen["fixture_cutoffs"] == (None if chip_arm == "off" else expected)
+
+
 def test_decisions_cli_default_horizon_is_three(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -782,6 +813,37 @@ def test_run_plan_chip_arm_off_skips_chip_wiring(
     assert len(plan_runs) == 1
     assert plan_runs[0].run_type == "plan"
     assert (tmp_path / "runs" / f"run={plan_runs[0].run_id}" / "_SUCCESS").exists()
+
+
+def test_run_plan_chip_scheduler_ignores_rearrangements_after_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PIT: a fixture move captured after the GW1 deadline is hidden at GW1."""
+    _stage(tmp_path)
+    _score(tmp_path)
+    store = DataStore(tmp_path)
+    moved = (
+        store.read("fixtures")
+        .filter(pl.col("fixture_id") == 1)
+        .with_columns(
+            pl.lit(2).alias("gw"),
+            pl.lit(datetime(2024, 8, 20, tzinfo=UTC)).alias("available_at"),
+        )
+    )
+    store.write("fixtures", moved)
+    seen: dict[str, object] = {}
+
+    def spy_windows(**kwargs: object):
+        seen.update(kwargs)
+        from fplt.optimise.chip_windows import ChipUseWindows
+
+        return ChipUseWindows()
+
+    monkeypatch.setattr("fplt.optimise.decisions._scheduled_windows", spy_windows)
+    run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+    fixtures = seen["fixtures"]
+    assert isinstance(fixtures, pl.DataFrame)
+    assert fixtures.filter(pl.col("fixture_id") == 1)["gw"].to_list() == [1]
 
 
 def test_run_plan_forwards_force_play_to_scheduler(

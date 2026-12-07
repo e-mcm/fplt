@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
 
-from fplt.optimise.chip_windows import ChipUseWindows, rule_based_chip_windows
+from fplt.optimise.chip_windows import (
+    ChipUseWindows,
+    rule_based_chip_windows,
+    team_fixture_counts,
+)
 from fplt.optimise.decisions import (
+    _visible_fixtures,
+    fixture_cutoffs_for,
     format_chip_decision_scoreboard,
     simulate_decisions,
     summarise_chip_decisions,
@@ -17,6 +24,8 @@ from fplt.optimise.decisions import (
 from fplt.optimise.plan import plan_squad
 from fplt.optimise.state import ChipInventory, SquadState
 from fplt.scoring.chips import ChipRules
+from fplt.types import GWKey
+from tests.builders import staged_fixtures
 
 
 def test_three_arms_produce_distinct_ledger_ids_and_labels() -> None:
@@ -73,6 +82,76 @@ def test_three_arms_produce_distinct_ledger_ids_and_labels() -> None:
     table = format_chip_decision_scoreboard(board)
     assert "counterfactual" in table
     assert "rule_based" in table
+
+
+def test_weekly_scheduler_sees_only_fixtures_published_by_each_deadline() -> None:
+    """PIT: a rearrangement captured after GW1's deadline is hidden at GW1.
+
+    Fixture 1 was first scheduled in GW2, then moved to GW3 by a capture
+    published between the GW1 and GW2 deadlines. GW1's scheduler must count
+    it in GW2; from GW2 on it counts in GW3.
+    """
+    candidates, predictions, actuals, _ = _toy_season()
+    early = datetime(2024, 8, 1, tzinfo=UTC)
+    moved = datetime(2024, 8, 20, tzinfo=UTC)
+    fixtures = pl.DataFrame(
+        {
+            "season": ["2024-25"] * 3,
+            "fixture_id": [1, 2, 1],
+            "gw": [2, 3, 3],
+            "team_h_key": [1, 3, 1],
+            "team_a_key": [2, 4, 2],
+            "available_at": [early, early, moved],
+        }
+    )
+    cutoffs = {
+        1: datetime(2024, 8, 16, 17, 30, tzinfo=UTC),
+        2: datetime(2024, 8, 23, 17, 30, tzinfo=UTC),
+    }
+    with patch(
+        "fplt.optimise.decisions.schedule_chip_windows",
+        return_value=ChipUseWindows(),
+    ) as scheduler:
+        simulate_decisions(
+            candidates,
+            predictions,
+            actuals,
+            _draft(),
+            model_id="toy::chip_optimised",
+            season="2024-25",
+            gameweeks=[1, 2],
+            horizon=1,
+            chip_arm="optimised",
+            chip_rules_season="2025-26",
+            fixtures=fixtures,
+            fixture_cutoffs=cutoffs,
+        )
+    seen = {
+        call.kwargs["as_of_gw"]: team_fixture_counts(
+            call.args[0], season="2024-25"
+        ).rows()
+        for call in scheduler.call_args_list
+    }
+    assert seen[1] == [(2, 1, 1), (2, 2, 1), (3, 3, 1), (3, 4, 1)]
+    assert seen[2] == [(3, 1, 1), (3, 2, 1), (3, 3, 1), (3, 4, 1)]
+
+
+def test_visible_fixtures_without_cutoffs_keeps_every_row() -> None:
+    fixtures = staged_fixtures(
+        [{"season": "2024-25", "gw": 2, "team_h_key": 1, "team_a_key": 2}]
+    )
+    assert _visible_fixtures(fixtures, None, 1) is fixtures
+    assert _visible_fixtures(None, {1: datetime(2024, 8, 16, tzinfo=UTC)}, 1) is None
+
+
+def test_fixture_cutoffs_for_reads_each_pit_deadline() -> None:
+    deadline = datetime(2024, 8, 16, 17, 30, tzinfo=UTC)
+    with patch("fplt.optimise.decisions.PITData") as pit_cls:
+        pit_cls.return_value.view.return_value.cutoff = deadline
+        cutoffs = fixture_cutoffs_for(MagicMock(), "2024-25", [1, 2])
+    assert cutoffs == {1: deadline, 2: deadline}
+    keys = [call.args[0] for call in pit_cls.return_value.view.call_args_list]
+    assert keys == [GWKey("2024-25", 1), GWKey("2024-25", 2)]
 
 
 def test_decision_rows_accept_chip_after_leading_nulls() -> None:
@@ -435,13 +514,15 @@ def _toy_season() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFram
                     }
                 )
             player += 1
-    fixtures = pl.DataFrame(
-        {
-            "season": ["2024-25", "2024-25", "2024-25", "2024-25"],
-            "gw": [2, 2, 3, 3],
-            "team_h_key": [1, 1, 2, 3],
-            "team_a_key": [2, 3, 4, 5],
-        }
+    fixtures = staged_fixtures(
+        pl.DataFrame(
+            {
+                "season": ["2024-25", "2024-25", "2024-25", "2024-25"],
+                "gw": [2, 2, 3, 3],
+                "team_h_key": [1, 1, 2, 3],
+                "team_a_key": [2, 3, 4, 5],
+            }
+        )
     )
     return (
         pl.DataFrame(cand_rows),
