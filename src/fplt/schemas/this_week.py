@@ -51,6 +51,7 @@ class ThisWeekTransferSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["player_key_out", "player_key_in"]  # noqa: RUF012
 
 
 class ThisWeekFixtureDetailSchema(pa.DataFrameModel):

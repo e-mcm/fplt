@@ -55,6 +55,7 @@ class LastWeekSkillSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["metric", "slice"]  # noqa: RUF012
 
 
 class LastWeekPitHistSchema(pa.DataFrameModel):
@@ -68,6 +69,7 @@ class LastWeekPitHistSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["label"]  # noqa: RUF012
 
 
 class LastWeekReliabilitySchema(pa.DataFrameModel):
@@ -82,6 +84,7 @@ class LastWeekReliabilitySchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["event", "pred_bin"]  # noqa: RUF012
 
 
 class LastWeekSelectionBiasSchema(pa.DataFrameModel):
@@ -97,6 +100,7 @@ class LastWeekSelectionBiasSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["line", "metric"]  # noqa: RUF012
 
 
 class LastWeekRankContextSchema(pa.DataFrameModel):

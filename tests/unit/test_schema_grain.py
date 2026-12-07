@@ -29,6 +29,8 @@ import pytest
 import fplt.schemas
 from fplt.schemas.experiment_results import ArmMetricsSchema, PerUnitDiffSchema
 from fplt.schemas.forecast_scores import ForecastScoreAggSchema
+from fplt.schemas.last_week import LastWeekReliabilitySchema
+from fplt.schemas.this_week import ThisWeekTransferSchema
 
 _ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
 
@@ -213,3 +215,29 @@ def test_null_gw_season_to_date_rows_are_one_key() -> None:
     }
     _assert_grain_rejects_duplicate(ForecastScoreAggSchema, std)
     ForecastScoreAggSchema.validate(pl.DataFrame([std, {**std, "gw": 3}]))
+
+
+def test_report_tables_reject_duplicate_rows() -> None:
+    reliability = {
+        "event": "played",
+        "pred_bin": "0.9-1.0",
+        "mean_pred": 0.95,
+        "observed": 0.9,
+        "n": 40,
+    }
+    _assert_grain_rejects_duplicate(LastWeekReliabilitySchema, reliability)
+    LastWeekReliabilitySchema.validate(
+        pl.DataFrame([reliability, {**reliability, "event": "goal"}])
+    )
+    pair = {
+        "player_key_out": 1,
+        "player_key_in": 2,
+        "name_out": "A",
+        "name_in": "B",
+        "price_out": 5.0,
+        "price_in": 6.0,
+        "xpts_out": 3.0,
+        "xpts_in": 4.0,
+        "delta_xpts": 1.0,
+    }
+    _assert_grain_rejects_duplicate(ThisWeekTransferSchema, pair)
