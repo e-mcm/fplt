@@ -58,6 +58,7 @@ class ResponseCurveSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm"]  # noqa: RUF012
 
 
 class HeatmapSchema(pa.DataFrameModel):
@@ -83,6 +84,7 @@ class HeatmapSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm"]  # noqa: RUF012
 
 
 __all__ = [

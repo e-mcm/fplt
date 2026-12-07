@@ -41,6 +41,7 @@ class SignalCovariatesSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "player_key", "fixture_id"]  # noqa: RUF012
 
 
 SIGNAL_COVARIATE_COLUMNS: dict[str, pl.DataType] = {

@@ -31,6 +31,7 @@ class PromotedSideRowSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "fixture_id", "team_key"]  # noqa: RUF012
 
 
 class PromotedBiasSchema(pa.DataFrameModel):
@@ -55,6 +56,7 @@ class PromotedBiasSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "cohort"]  # noqa: RUF012
 
 
 class PromotedMetricSchema(pa.DataFrameModel):
@@ -69,6 +71,7 @@ class PromotedMetricSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "cohort", "metric"]  # noqa: RUF012
 
 
 class EffectiveCountSchema(pa.DataFrameModel):
@@ -91,6 +94,7 @@ class EffectiveCountSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "team_key"]  # noqa: RUF012
 
 
 PROMOTED_SIDE_COLUMNS: dict[str, pl.DataType] = {

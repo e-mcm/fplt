@@ -50,6 +50,7 @@ class CatalogRunSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["run_id"]  # noqa: RUF012
 
 
 CATALOG_RUN_COLUMNS: dict[str, pl.DataType] = {

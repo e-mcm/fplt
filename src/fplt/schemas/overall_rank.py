@@ -26,6 +26,7 @@ class OverallRankLadderSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "captured_at", "league_id", "target_rank"]  # noqa: RUF012
 
 
 OVERALL_RANK_LADDER_COLUMNS: dict[str, pl.DataType] = {

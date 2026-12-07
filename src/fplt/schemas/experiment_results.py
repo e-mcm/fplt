@@ -20,6 +20,7 @@ class ArmMetricsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm", "window", "metric", "stage"]  # noqa: RUF012
 
 
 class ArmMetricsByGwSchema(pa.DataFrameModel):
@@ -42,6 +43,7 @@ class ArmMetricsByGwSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm", "season", "gw", "metric", "stage"]  # noqa: RUF012
 
 
 class PairedMetricsSchema(pa.DataFrameModel):
@@ -62,6 +64,7 @@ class PairedMetricsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["treatment_arm", "control_arm", "window", "metric", "stage"]  # noqa: RUF012
 
 
 class PerUnitDiffSchema(pa.DataFrameModel):
@@ -81,3 +84,13 @@ class PerUnitDiffSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = [  # noqa: RUF012
+            "treatment_arm",
+            "control_arm",
+            "window",
+            "metric",
+            "stage",
+            "unit_season",
+            "unit_gw",
+            "player_key",
+        ]

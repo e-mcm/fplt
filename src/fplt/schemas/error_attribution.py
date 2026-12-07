@@ -45,6 +45,15 @@ class ErrorAttributionSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = [  # noqa: RUF012
+            "model_id",
+            "season",
+            "gw",
+            "position",
+            "price_band",
+            "component",
+            "metric",
+        ]
 
 
 ERROR_ATTRIBUTION_COLUMNS: dict[str, pl.DataType] = {

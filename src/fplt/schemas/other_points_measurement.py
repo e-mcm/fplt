@@ -23,6 +23,7 @@ class OtherPointsMeasurementSummarySchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["model_name", "metric", "slice"]  # noqa: RUF012
 
 
 class OtherPointsCaptainRegretSchema(pa.DataFrameModel):
@@ -41,6 +42,7 @@ class OtherPointsCaptainRegretSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw"]  # noqa: RUF012
 
 
 OTHER_POINTS_MEASUREMENT_SUMMARY_COLUMNS: dict[str, pl.DataType] = {
