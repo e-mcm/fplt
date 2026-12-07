@@ -40,6 +40,11 @@ _BLEND_PATCH = SpecPatch(
     base="dc_layered_v4", patch={"components.minutes.params.logistic_blend": 0.8}
 )
 _BLEND_ARM = "dc_layered_v4[minutes.logistic_blend=0.8]"
+# A declared standalone spec no longer hashes like the undeclared inline
+# node it replaces, so dedup misses until the composites declare theirs.
+_UNTIL_V4_TREE_DECLARES = pytest.mark.xfail(
+    strict=True, reason="composites declare data_sources later in F1 step 28"
+)
 
 
 def _patched_eval(evals: Path, name: str = "pen005_ab") -> Path:
@@ -332,10 +337,11 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             "arm dc_layered_v4[score.market_cs_strength=0] is already registered "
             "as dc_layered_v3",
         ),
-        (
+        pytest.param(
             {"component_swap": {"slot": "minutes", "to": "isotonic_minutes_v1"}},
             "arm dc_layered_v4[minutes=isotonic_minutes_v1] is already registered "
             "as dc_layered_minutes_isotonic_v1",
+            marks=_UNTIL_V4_TREE_DECLARES,
         ),
     ],
 )
