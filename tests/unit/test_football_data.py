@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from fplt.data.football_data import (
@@ -206,6 +206,9 @@ def _latest_collection_before(kickoff: datetime) -> datetime:
     day=st.dates(min_value=date(2016, 7, 1), max_value=date(2030, 6, 30)),
     minute=st.integers(min_value=0, max_value=24 * 60 - 1),
 )
+# Tue 16:01 GMT two days after the clocks go back: the Fri 17:00 BST stamp is
+# 4 days + 1 minute earlier in elapsed time but under 4 days of London clock.
+@example(day=date(2021, 11, 2), minute=961)
 def test_estimated_stamp_precedes_kickoff_on_every_weekday(
     day: date, minute: int
 ) -> None:
@@ -218,7 +221,12 @@ def test_estimated_stamp_precedes_kickoff_on_every_weekday(
     kickoff = datetime.combine(day, time(minute // 60, minute % 60), tzinfo=_LONDON)
     stamp = estimated_prematch_available_at(kickoff)
     assert stamp < kickoff
-    assert kickoff - stamp <= timedelta(days=4)
+    # Collections are on the London clock, so bound the gap in wall-clock time:
+    # elapsed time gains an hour across the October DST change.
+    wall_gap = kickoff.replace(tzinfo=None) - stamp.astimezone(_LONDON).replace(
+        tzinfo=None
+    )
+    assert wall_gap <= timedelta(days=4)
     assert stamp == _latest_collection_before(kickoff)
 
 
