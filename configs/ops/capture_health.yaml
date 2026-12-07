@@ -3,6 +3,11 @@
 # Override per job with --unavailable-threshold or FPLT_CAPTURE_UNAVAILABLE_THRESHOLD.
 unavailable_threshold: 3
 
+# vaastav freshness (vaastav.yml, fplt.data.vaastav_freshness): in season, ntfy
+# when the upstream HEAD commit is older than this many days, or when vaastav's
+# latest GW is behind the latest GW the FPL API marks data_checked.
+vaastav_stale_after_days: 8
+
 # football_data fixtures.csv: within T-24h of a deadline, a capture run that
 # finds no fixtures.csv capture newer than this sends an ntfy (runbook
 # #fixtures-capture-stale). Captures land every 3 h plus at T-24h / T-6h / T-90m.
