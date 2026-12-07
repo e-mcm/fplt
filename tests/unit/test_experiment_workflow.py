@@ -117,3 +117,18 @@ def test_challenger_job_mints_and_opens_pr_with_least_privilege() -> None:
         assert "${{" not in run
         if "\n" in run.strip():
             assert "set -euo pipefail" in run
+
+
+def test_control_runs_pull_reads_the_lab_before_the_power_gate() -> None:
+    steps = _run_job()["steps"]
+    runs = _runs()
+    build = runs.index("fplt data pull --build latest")
+    control = runs.index('fplt exp pull-control-runs "$SPEC"')
+    run = runs.index('fplt exp run "$SPEC" 2>&1')
+    # The power gate is the first step of `fplt exp run`; it needs the runs.
+    assert build < control < run
+    step = next(s for s in steps if "pull-control-runs" in s.get("run", ""))
+    assert step["env"]["FPLT_LAB_BUCKET"] == "${{ vars.LAB_BUCKET }}"
+    assert "FPLT_DATA_BUCKET" not in step["env"]  # lab-only, read-only pull
+    assert step["env"]["SPEC"] == "${{ inputs.spec }}"
+    assert "set -euo pipefail" in step["run"]
