@@ -19,6 +19,7 @@ from fplt.optimise.decisions import (
     _next_free_after_chip,
     _normalize_price_forecast_method,
     _prediction_rows,
+    _rule_based_windows,
     _scheduled_windows,
     _static_windows_for_arm,
     _window_points,
@@ -37,6 +38,7 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.state import ChipInventory, SquadState
 from fplt.scoring.chips import ChipRules
+from tests.builders import staged_fixtures
 
 
 def _inventory(**remaining: int) -> ChipInventory:
@@ -323,55 +325,90 @@ def test_consume_chip_errors() -> None:
     assert updated.played[0].gw == 5
 
 
-def test_static_windows_rule_based_requires_rules_and_fixtures() -> None:
-    preds = pl.DataFrame(
-        {"target_gw": [1], "player_key": [1], "xpts": [1.0], "as_of_gw": [1]}
-    )
-    with pytest.raises(ValueError, match="requires chip rules"):
-        _static_windows_for_arm(
-            "rule_based",
-            fixtures=None,
-            season="2024-25",
-            rules=None,
-            predictions=preds,
-            gameweeks=[1],
-            chip_windows=None,
-        )
-    with pytest.raises(ValueError, match="requires fixtures"):
-        _static_windows_for_arm(
-            "rule_based",
-            fixtures=pl.DataFrame(),
-            season="2024-25",
-            rules=_rules(),
-            predictions=preds,
-            gameweeks=[1],
-            chip_windows=None,
-        )
-    assert (
-        _static_windows_for_arm(
-            "optimised",
-            fixtures=None,
-            season="2024-25",
-            rules=_rules(),
-            predictions=preds,
-            gameweeks=[1],
-            chip_windows=None,
-        )
-        is None
-    )
+def test_static_windows_only_pass_through_precomputed_windows() -> None:
     pre = ChipUseWindows(allowed={"bboost": frozenset({1})})
-    assert (
-        _static_windows_for_arm(
-            "rule_based",
-            fixtures=None,
-            season="2024-25",
-            rules=None,
-            predictions=preds,
-            gameweeks=[1],
-            chip_windows=pre,
-        )
-        is pre
+    assert _static_windows_for_arm("rule_based", chip_windows=pre) is pre
+    assert _static_windows_for_arm("optimised", chip_windows=None) is None
+    assert _static_windows_for_arm("rule_based", chip_windows=None) is None
+    assert _static_windows_for_arm("off", chip_windows=pre) is None
+
+
+def _rule_based_state() -> SquadState:
+    return SquadState.model_validate(
+        {
+            "bank": 0,
+            "free_transfers": 1,
+            "ft_bank_cap": 5,
+            "hit_cost": 4,
+            "decay": 0.9,
+            "bench_weight": 0.0,
+            "owned": [],
+            "chips": _inventory().model_dump(),
+        }
     )
+
+
+def test_rule_based_windows_requires_fixtures_and_forecast_deadline() -> None:
+    fixtures = staged_fixtures(
+        [{"season": "2024-25", "gw": 2, "team_h_key": 1, "team_a_key": 2}]
+    )
+    preds = pl.DataFrame({"target_gw": [2], "player_key": [1], "xpts": [1.0]})
+    for bad in (None, pl.DataFrame()):
+        with pytest.raises(ValueError, match="requires fixtures"):
+            _rule_based_windows(
+                fixtures=bad,
+                season="2024-25",
+                rules=_rules(),
+                as_of_gw=2,
+                predictions=preds,
+                state=_rule_based_state(),
+                gameweeks=[2],
+            )
+    with pytest.raises(ValueError, match="as_of_gw on predictions"):
+        _rule_based_windows(
+            fixtures=fixtures,
+            season="2024-25",
+            rules=_rules(),
+            as_of_gw=2,
+            predictions=preds,
+            state=_rule_based_state(),
+            gameweeks=[2],
+        )
+
+
+def test_rule_based_windows_rank_tc_on_this_deadlines_forecasts_only() -> None:
+    """Regression (grain): TC ranking took the max over every forecast deadline.
+
+    GW10 and GW12 have equal doubles. Forecasts made at GW2 prefer GW12; a
+    later (GW9) forecast prefers GW10 and must not be seen at GW2.
+    """
+    rows = [
+        {"season": "2024-25", "gw": gw, "team_h_key": home, "team_a_key": away}
+        for gw in (10, 12)
+        for home, away in ((1, 2), (1, 3))
+    ]
+    fixtures = staged_fixtures(rows)
+    preds = pl.DataFrame(
+        {
+            "as_of_gw": [2, 2, 9, 9],
+            "target_gw": [10, 12, 10, 12],
+            "player_key": [1, 1, 1, 1],
+            "xpts": [5.0, 9.0, 30.0, 1.0],
+        }
+    )
+    rules = ChipRules.for_season("2025-26")
+    windows = _rule_based_windows(
+        fixtures=fixtures,
+        season="2024-25",
+        rules=rules,
+        as_of_gw=2,
+        predictions=preds,
+        state=_rule_based_state(),
+        gameweeks=list(range(1, 39)),
+    )
+    # BB takes the first-ranked double; TC the next. GW12 ranks first at GW2.
+    assert windows.forced["bboost"] == frozenset({12})
+    assert windows.forced["3xc"] == frozenset({10})
 
 
 def test_scheduled_windows_requires_fixtures() -> None:

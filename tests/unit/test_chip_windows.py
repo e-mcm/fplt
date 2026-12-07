@@ -18,9 +18,9 @@ from fplt.optimise.chip_windows import (
     is_counterfactual_rules,
     parse_chip_arm_model_id,
     rule_based_chip_windows,
-    window_uses_left,
     rules_label,
     team_fixture_counts,
+    window_uses_left,
 )
 from fplt.optimise.decisions import read_chip_windows, write_chip_windows
 from fplt.optimise.state import ChipInventory, ChipPlay
