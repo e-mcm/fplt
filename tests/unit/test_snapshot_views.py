@@ -13,7 +13,7 @@ from fplt.data.store import DataStore
 from fplt.store.builds import build_from_staged
 from fplt.store.snapshot_views import (
     SNAPSHOT_TABLES,
-    entity_keys,
+    entity_key,
     latest_rows,
     parse_as_of,
     resolve_cutoff,
@@ -34,14 +34,14 @@ def _fixture_one(frame: pl.DataFrame) -> dict[str, object]:
     return rows.row(0, named=True)
 
 
-def test_entity_keys_drop_available_at() -> None:
-    assert entity_keys("fixtures") == ["season", "fixture_id"]
-    assert entity_keys("player_fixture_stats") == [
+def test_entity_key_drops_available_at() -> None:
+    assert entity_key("fixtures") == ["season", "fixture_id"]
+    assert entity_key("player_fixture_stats") == [
         "season",
         "player_key",
         "fixture_id",
     ]
-    assert entity_keys("match_odds") == [
+    assert entity_key("match_odds") == [
         "season",
         "team_h_key",
         "team_a_key",
@@ -49,7 +49,7 @@ def test_entity_keys_drop_available_at() -> None:
         "odds_kind",
     ]
     with pytest.raises(KeyError, match="unknown staged table"):
-        entity_keys("nope")
+        entity_key("nope")
 
 
 def test_latest_rows_cutoffs_match_pit_view(tmp_path: Path) -> None:
@@ -70,7 +70,7 @@ def test_latest_rows_cutoffs_match_pit_view(tmp_path: Path) -> None:
         ours = latest_rows("fixtures", tmp_path, as_of=GWKey("2024-25", gw))
         theirs = (
             pit.view(GWKey("2024-25", gw))
-            .latest("fixtures", entity_keys("fixtures"))
+            .latest("fixtures", entity_key("fixtures"))
             .collect()
         )
         assert ours.sort("fixture_id").equals(theirs.sort("fixture_id"))

@@ -24,7 +24,7 @@ import duckdb
 import polars as pl
 
 from fplt.data.store import DataStore
-from fplt.schemas.staged import POLARS_SCHEMAS, TABLE_KEYS
+from fplt.schemas.staged import POLARS_SCHEMAS, TABLE_KEYS, entity_key
 from fplt.store.builds import (
     CuratedBuildSource,
     latest_build_id,
@@ -34,25 +34,6 @@ from fplt.store.builds import (
 from fplt.types import GWKey
 
 SNAPSHOT_TABLES: tuple[str, ...] = tuple(TABLE_KEYS)
-
-
-def entity_keys(name: str) -> list[str]:
-    """Key columns that identify one entity of a staged table across snapshots.
-
-    Args:
-        name: Staged table name.
-
-    Returns:
-        ``TABLE_KEYS[name]`` without ``available_at``.
-
-    Raises:
-        KeyError: ``name`` is not a staged table.
-    """
-    try:
-        keys = TABLE_KEYS[name]
-    except KeyError:
-        raise KeyError(f"unknown staged table {name!r}") from None
-    return [key for key in keys if key != "available_at"]
 
 
 @dataclass(frozen=True)
@@ -129,7 +110,7 @@ def latest_rows(
 ) -> pl.DataFrame:
     """Newest visible row per entity of a staged table.
 
-    Same rule as ``PITView.latest(name, entity_keys(name))``: drop rows with
+    Same rule as ``PITView.latest(name, entity_key(name))``: drop rows with
     ``available_at`` after the cutoff, then keep the last per key.
 
     Args:
@@ -146,7 +127,7 @@ def latest_rows(
         KeyError: Unknown table, or ``as_of`` missing from ``gameweeks``.
         ValueError: Both ``as_of`` and ``at`` are given.
     """
-    keys = entity_keys(name)
+    keys = entity_key(name)
     source = snapshot_source(data_dir, build_id)
     cutoff = resolve_cutoff(source, as_of=as_of, at=at)
     frame = source.frame(name)
@@ -191,7 +172,7 @@ def register_snapshot_views(
         if cutoff is not None:
             stamp = cutoff.astimezone(UTC).isoformat()
             scan += f" WHERE available_at <= TIMESTAMPTZ '{stamp}'"
-        keys = ", ".join(entity_keys(table))
+        keys = ", ".join(entity_key(table))
         # Identifiers come from TABLE_KEYS and paths are quote-escaped.
         con.execute(f"CREATE OR REPLACE VIEW {history} AS {scan}")  # noqa: S608
         con.execute(

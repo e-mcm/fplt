@@ -224,7 +224,10 @@ def _post_deadline_capture(store: DataStore) -> None:
 def _pre_deadline_capture(store: DataStore) -> None:
     """A backfill: changed player_status rows before the GW1 deadline."""
     cutoff = store.deadline(_AS_OF)
-    early = store.read("player_status").with_columns(
+    # Restamp only the rows visible at the deadline: one per player, so the
+    # backfill stays unique on (season, player_key, available_at).
+    visible = store.read("player_status").filter(pl.col("available_at") <= cutoff)
+    early = visible.with_columns(
         pl.lit(cutoff - timedelta(hours=1))
         .cast(pl.Datetime("us", "UTC"))
         .alias("available_at"),
