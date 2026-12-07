@@ -450,6 +450,13 @@ accepted. Defaults: `--with-parent` on for plan runs, `--with-build` on
 (curated UI tables for the run's `build_id`).
 
 ```bash
+# Find run ids in the data + lab catalogs (newest first; read-only)
+uv run fplt data runs --run-type predict --spec dc_layered_v4_native \
+  --season 2025-26 --min-as-of 20 --min-horizon 3
+# … keep the newest per (spec, season, horizon) and pull those runs
+uv run fplt data runs --run-type predict --spec dc_layered_v4_native \
+  --season 2025-26 --latest --pull
+
 # Plan run + its parent predict run + curated players/teams/fixtures/…
 uv run fplt data pull --run r_20261207T005400Z_eb6456
 

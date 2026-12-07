@@ -1830,6 +1830,34 @@ def main(argv: list[str] | None = None) -> None:
     )
     data_pull.add_argument("--line", help="Line filter (default: all at checkpoint)")
     data_pull.add_argument("--data-dir", type=Path, help="Override FPLT_DATA_DIR")
+    data_runs = data_sub.add_parser(
+        "runs",
+        parents=[log_flags],
+        help="Query the fplt-data / fplt-lab run catalogs (read-only)",
+    )
+    data_runs.add_argument("--bucket", choices=["data", "lab", "both"], default="both")
+    data_runs.add_argument("--run-type", help="e.g. predict, plan, eval")
+    data_runs.add_argument("--spec", help="spec_label, e.g. dc_layered_v4_native")
+    data_runs.add_argument("--model-id", help="Exact model_id")
+    data_runs.add_argument("--season", help="as_of_season, e.g. 2025-26")
+    data_runs.add_argument("--kind", help="official, adhoc, experiment, ...")
+    data_runs.add_argument(
+        "--status", default="succeeded", help="Run status (default succeeded)"
+    )
+    data_runs.add_argument("--min-as-of", type=int, help="Minimum n_as_of")
+    data_runs.add_argument("--min-horizon", type=int, help="Minimum horizon")
+    data_runs.add_argument("--purpose", help="Substring of purpose")
+    data_runs.add_argument(
+        "--latest",
+        action="store_true",
+        help="Keep the newest run per (spec_label, season, horizon)",
+    )
+    data_runs.add_argument(
+        "--pull",
+        action="store_true",
+        help="Pull the selected runs as `fplt data pull --run` does",
+    )
+    data_runs.add_argument("--data-dir", type=Path, help="Override FPLT_DATA_DIR")
     data_curate = data_sub.add_parser(
         "curate",
         parents=[log_flags],
@@ -2765,7 +2793,51 @@ def _data(args: argparse.Namespace) -> None:
     if command == "audit":
         _data_audit(args)
         return
+    if command == "runs":
+        _data_runs(args)
+        return
     raise SystemExit(_not_implemented(f"data {command}"))
+
+
+def _data_runs(args: argparse.Namespace) -> None:
+    from fplt.data.remote import RemoteError
+    from fplt.store.pull_official import (
+        OfficialPullError,
+        RunPullError,
+        pull_run,
+        require_run_pull_remotes,
+    )
+    from fplt.store.run_query import (
+        RunQuery,
+        format_runs_table,
+        query_runs,
+        require_catalog_remotes,
+    )
+
+    query = RunQuery(
+        run_type=args.run_type,
+        spec_label=args.spec,
+        model_id=args.model_id,
+        season=args.season,
+        kind=args.kind,
+        status=args.status,
+        min_n_as_of=args.min_as_of,
+        min_horizon=args.min_horizon,
+        purpose=args.purpose,
+        latest=bool(args.latest),
+    )
+    try:
+        runs = query_runs(require_catalog_remotes(args.bucket), query)
+        print(format_runs_table(runs) if runs.height else "no matching runs")
+        if args.pull and runs.height:
+            data_dir = args.data_dir or get_settings().data_dir
+            data_remote, remotes = require_run_pull_remotes()
+            for run_id in runs["run_id"].to_list():
+                result = pull_run(data_dir, remotes, run_id, build_remote=data_remote)
+                print(f"run pull: run={run_id} new_files={result.n_written}")
+    except (RemoteError, OfficialPullError, RunPullError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 def _data_curate(args: argparse.Namespace) -> None:

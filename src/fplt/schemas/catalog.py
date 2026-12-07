@@ -86,3 +86,13 @@ CATALOG_RUN_COLUMNS: dict[str, pl.DataType] = {
     "status": pl.Utf8(),
     "parent_run_id": pl.Utf8(),
 }
+
+
+class RemoteRunSchema(CatalogRunSchema):
+    """Catalog rows read from the R2 buckets, tagged with their source bucket.
+
+    Returned by ``fplt.store.run_query.query_runs`` (``fplt data runs``). A run
+    found in both buckets appears once (``unique = ["run_id"]`` is inherited).
+    """
+
+    bucket: str = pa.Field(isin=["data", "lab"])
