@@ -27,15 +27,31 @@ expire unused. Mid-window deadlines stay optional under the option-value
 cut; packing triggers when the window's ``stop_event`` falls inside the
 short horizon, or when remaining chips outnumber remaining gameweeks in
 the window. Chips already spent in the window are omitted.
+
+**Points hold gate (opt-in).** With ``hold_gate`` set, Bench Boost, Triple
+Captain and Free Hit are scored in expected points (``fplt.optimise.chip_gate``)
+and allowed in a near week only when that gain is at least the calibrated
+value of holding the chip to a later week of its half (an optimal-stopping
+threshold); there is no option-value force, and far weeks are not allowed.
+Wildcard keeps the option-value cut. Force-play packing is unchanged, but
+ranks gated chips by points and Wildcard by its heuristic score (mixed
+units, tie-break only).
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import polars as pl
 
+from fplt.optimise.chip_gate import (
+    LANDMARK_OF,
+    ChipHoldGate,
+    deadline_chip_gain,
+    landmark_gameweeks,
+)
 from fplt.optimise.chip_windows import (
     ChipUseWindows,
     gameweek_landmarks,
@@ -46,6 +62,7 @@ from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, ChipWindow
 
 _CHIP_ORDER: tuple[ChipName, ...] = ("bboost", "3xc", "freehit", "wildcard")
+logger = logging.getLogger(__name__)
 _SCORE_EPS = 1e-9
 
 
@@ -77,6 +94,7 @@ def schedule_chip_windows(
     inventory: ChipInventory | None = None,
     gameweeks: Sequence[int] | None = None,
     force_play: bool = True,
+    hold_gate: ChipHoldGate | None = None,
 ) -> ChipUseWindows:
     """Build allowed / forced / no-chip windows for the rest of the half.
 
@@ -98,6 +116,8 @@ def schedule_chip_windows(
             when present, must equal it).
         player_teams: Optional ``player_key`` / ``team_key`` map (from
             candidates). Required for squad continuity when owned keys are set.
+            The hold gate also needs ``position``; its rows are the Free Hit
+            pool.
         owned_player_keys: Current squad; empty / omitted uses league landmarks
             only.
         inventory: Remaining chip uses. When omitted, every grant in ``rules``
@@ -106,6 +126,8 @@ def schedule_chip_windows(
         force_play: When true (default), pack remaining half-window chips onto
             the last eligible gameweeks. When false, only the option-value cut
             may force a unique near-horizon best.
+        hold_gate: When set, gate BB / TC / FH on expected-points gains
+            (see module docstring). ``None`` (default) keeps the heuristic.
 
     Returns:
         ``ChipUseWindows`` ready for ``plan_squad(..., chip_windows=...)``.
@@ -113,6 +135,9 @@ def schedule_chip_windows(
     Raises:
         ValueError: ``as_of_gw`` or ``short_horizon`` is out of range, or
             ``predictions`` mixes forecast deadlines / repeats a player × GW.
+            With ``hold_gate``: no ``position`` column, no
+            forecasts for a near-horizon gameweek, or no calibration for a
+            grant's window (``ChipGateConfigError``).
     """
     if as_of_gw < 1 or as_of_gw > 38:
         raise ValueError(f"as_of_gw must be in 1..38, got {as_of_gw}")
@@ -129,13 +154,104 @@ def schedule_chip_windows(
         inventory=inventory,
         gameweeks=gameweeks,
     )
+    thresholds = None
+    if hold_gate is not None:
+        opportunities, thresholds = _points_gated(
+            opportunities,
+            hold_gate=hold_gate,
+            fixtures=fixtures,
+            season=season,
+            rules=rules,
+            as_of_gw=as_of_gw,
+            near_end=min(38, as_of_gw + short_horizon - 1),
+            predictions=predictions,
+            player_teams=player_teams,
+            owned_player_keys=owned_player_keys,
+        )
     return windows_from_opportunities(
         opportunities,
         as_of_gw=as_of_gw,
         short_horizon=short_horizon,
         rules=rules,
         force_play=force_play,
+        thresholds=thresholds,
     )
+
+
+def _points_gated(
+    opportunities: Sequence[ChipOpportunity],
+    *,
+    hold_gate: ChipHoldGate,
+    fixtures: pl.DataFrame,
+    season: str,
+    rules: ChipRules,
+    as_of_gw: int,
+    near_end: int,
+    predictions: pl.DataFrame | None,
+    player_teams: pl.DataFrame | None,
+    owned_player_keys: Sequence[int] | None,
+) -> tuple[tuple[ChipOpportunity, ...], dict[ChipGrant, dict[int, float]]]:
+    """Rescore BB / TC / FH in points and build per-grant near-week thresholds.
+
+    Far weeks without forecasts score 0 (used only to rank force-play packing).
+    """
+    owned = list(owned_player_keys or ())
+    if not owned:
+        # A draft deadline has no squad to value a chip on: hold BB / TC / FH
+        # (the next deadline re-plans with the drafted fifteen); force-play
+        # packing still applies.
+        logger.info("chip hold gate gw=%s: no owned squad, holding BB/TC/FH", as_of_gw)
+        held = tuple(
+            row if row.chip == "wildcard" else replace(row, score=0.0)
+            for row in opportunities
+        )
+        return held, {row.grant: {} for row in held if row.chip != "wildcard"}
+    if player_teams is None or "position" not in player_teams.columns:
+        raise ValueError(f"chip hold gate at GW{as_of_gw} needs player positions")
+    positions = {
+        int(key): str(position)
+        for key, position in player_teams.select("player_key", "position").iter_rows()
+    }
+    xpts_by_gw: dict[int, dict[int, float]] = {}
+    for gw, key, xpts in _normalise_predictions(predictions, as_of_gw).iter_rows():
+        xpts_by_gw.setdefault(int(gw), {})[int(key)] = float(xpts)
+    landmarks = landmark_gameweeks(fixtures, season=season)
+    stops = {window.id: window.stop_event for window in rules.windows}
+    rows: list[ChipOpportunity] = []
+    thresholds: dict[ChipGrant, dict[int, float]] = {}
+    for row in opportunities:
+        chip = row.chip
+        if chip == "wildcard":
+            rows.append(row)
+            continue
+        gate = thresholds.setdefault(row.grant, {})
+        week = xpts_by_gw.get(row.gameweek, {})
+        if row.gameweek <= near_end:
+            if not week:
+                raise ValueError(
+                    f"chip hold gate at GW{as_of_gw} has no forecasts for "
+                    f"GW{row.gameweek} inside the short horizon"
+                )
+            gate[row.gameweek] = hold_gate.threshold(
+                chip,
+                row.window,
+                gameweek=row.gameweek,
+                stop=stops[row.window],
+                visible_landmarks=landmarks[LANDMARK_OF[chip]],
+            )
+        gain = 0.0
+        if week:
+            gain = deadline_chip_gain(chip, week=week, positions=positions, owned=owned)
+        logger.debug(
+            "chip gate gw=%s chip=%s target_gw=%s gain=%.2f threshold=%s",
+            as_of_gw,
+            chip,
+            row.gameweek,
+            gain,
+            gate.get(row.gameweek),
+        )
+        rows.append(replace(row, score=gain))
+    return tuple(rows), thresholds
 
 
 def score_chip_opportunities(
@@ -233,6 +349,7 @@ def windows_from_opportunities(
     short_horizon: int = DEFAULT_PLAN_HORIZON,
     rules: ChipRules | None = None,
     force_play: bool = True,
+    thresholds: Mapping[ChipGrant, Mapping[int, float]] | None = None,
 ) -> ChipUseWindows:
     """Apply the option-value cut and emit ``ChipUseWindows``.
 
@@ -245,6 +362,10 @@ def windows_from_opportunities(
             gameweeks of each half.
         force_play: When false, skip half-window force-packing even if
             ``rules`` is set. Option-value unique-best forces still apply.
+        thresholds: Optional hold gate per grant: near gameweek → minimum
+            score. A listed grant skips the option-value cut and is allowed
+            only in its listed weeks whose score clears the threshold (an
+            empty map holds it everywhere); force-play packing still applies.
 
     Returns:
         Allowed / forced / no-chip hooks for the short-horizon MILP.
@@ -262,6 +383,13 @@ def windows_from_opportunities(
     for grant, rows in by_grant.items():
         scores = {row.gameweek: row.score for row in rows}
         if not scores:
+            continue
+        if thresholds is not None and grant in thresholds:
+            allowed.setdefault(grant.name, set()).update(
+                gw
+                for gw, limit in thresholds[grant].items()
+                if gw in scores and scores[gw] + _SCORE_EPS >= limit
+            )
             continue
         best_score = max(scores.values())
         later = {gw: score for gw, score in scores.items() if gw > near_end}
@@ -311,8 +439,11 @@ def windows_from_opportunities(
     for gameweek in forced.values():
         no_chip.discard(gameweek)
 
+    # Keep empty sets: a missing key would leave a held chip unrestricted.
+    # The option-value cut always keeps a best week, so only gated chips
+    # can be empty here.
     return ChipUseWindows(
-        allowed={chip: frozenset(weeks) for chip, weeks in allowed.items() if weeks},
+        allowed={chip: frozenset(weeks) for chip, weeks in allowed.items()},
         forced={chip: frozenset({gw}) for chip, gw in forced.items()},
         no_chip=frozenset(no_chip),
     )

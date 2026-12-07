@@ -41,7 +41,7 @@ Each E0 match stages up to two `match_odds` rows:
 | `odds_kind` | Columns | `available_at` |
 |---|---|---|
 | `closing_proxy` | Closing averages (`AvgCH`/`AvgCD`/`AvgCA`, O/U `AvgC>2.5`…), falling back to opening when close is missing | kickoff |
-| `prematch_scheduled` | Non-closing only (`AvgH`/`AvgD`/`AvgA`, `B365H`…, O/U `Avg>2.5`…). Closing columns are **not** relabelled | Conservative collection: **Friday 17:00 London** for Fri–Sun kickoffs and Monday kickoffs (the preceding Friday); **Tuesday 17:00 London** for Tue–Thu |
+| `prematch_scheduled` | Non-closing only (`AvgH`/`AvgD`/`AvgA`, `B365H`…, O/U `Avg>2.5`…). Closing columns are **not** relabelled | Conservative collection: **Friday 17:00 London** for Fri–Sun kickoffs and Monday kickoffs (the preceding Friday); **Tuesday 17:00 London** for Tue–Thu. A Tuesday / Friday kickoff at or before 17:00 London takes the previous collection (Tue → preceding Friday, Fri → that week's Tuesday), so every stamp is strictly before kickoff |
 
 Closing ≠ FPL deadline — do not claim deadline PIT. Prematch is usually closer to deadline-legal but still needs
 `check_prematch_deadline_coverage` / `require_prematch_deadline_coverage`: any fixture whose FPL deadline falls before the estimated collection time drops out of prematch boards.
