@@ -2,6 +2,8 @@
 
 import polars as pl
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fplt.optimise.realised import (
     assert_sane_mean_ppg,
@@ -53,6 +55,49 @@ def test_vice_receives_armband_when_captain_blanks() -> None:
     )
     # captain blanked (no eligible autosub); vice (5 pts) already in XI → +5 for ×2
     assert score_gameweek(picks, hit=0) == 25
+
+
+def test_vice_inherits_triple_captain_when_captain_blanks() -> None:
+    """Regression: FPL gives the vice the ×3 armband when the captain blanks."""
+    picks = _squad(
+        xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 8],
+        xi_mins=[90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 0],
+        captain_index=10,
+        vice_index=3,
+    )
+    # XI sum 20 + vice (5 pts) ×3 → +10
+    assert score_gameweek(picks, chip="3xc") == 30
+    assert "vice armband extra (+10)" in explain_gameweek(picks, chip="3xc")
+
+
+@given(
+    xi_pts=st.lists(st.integers(min_value=-3, max_value=20), min_size=11, max_size=11),
+    xi_played=st.lists(st.booleans(), min_size=11, max_size=11),
+    armband=st.permutations(list(range(11))).map(lambda idx: idx[:2]),
+)
+@settings(max_examples=60, deadline=None)
+def test_triple_captain_adds_one_armband_copy(
+    xi_pts: list[int], xi_played: list[bool], armband: list[int]
+) -> None:
+    """Kind guard: TC adds the armband holder's points once more, nothing else.
+
+    The holder is the captain if they played, else the vice if they played.
+    """
+    captain, vice = armband
+    picks = _squad(
+        xi_pts=xi_pts,
+        xi_mins=[90 if played else 0 for played in xi_played],
+        captain_index=captain,
+        vice_index=vice,
+    )
+    if xi_played[captain]:
+        holder_pts = xi_pts[captain]
+    elif xi_played[vice]:
+        holder_pts = xi_pts[vice]
+    else:
+        holder_pts = 0
+    gain = score_gameweek(picks, chip="3xc") - score_gameweek(picks, chip=None)
+    assert gain == holder_pts
 
 
 def test_bench_vice_scores_double_when_captain_blanks() -> None:
