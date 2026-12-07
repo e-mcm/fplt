@@ -19,6 +19,7 @@ import polars as pl
 
 from fplt.optimise.scenarios import ScenarioBundle, mean_realised_lineup
 from fplt.optimise.squad_integrity import locked_fifteen_issue
+from fplt.scoring.chips import armband_multiplier
 
 _XI_MIN = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 _XI_MAX = {"GK": 1, "DEF": 5, "MID": 5, "FWD": 3}
@@ -335,14 +336,15 @@ def _finish_one_sim(
 ) -> float:
     """Add captain/vice armband and optional bench boost to an autosub state."""
     total = state.xi_sum
+    multiplier = float(armband_multiplier(chip))
     if int(mins[captain_i]) > 0:
-        extra = 2.0 * float(pts[captain_i]) if chip == "3xc" else float(pts[captain_i])
-        total += extra
+        total += (multiplier - 1.0) * float(pts[captain_i])
     elif int(mins[vice_i]) > 0:
+        # The vice inherits the whole armband, Triple Captain included.
         if vice_i in state.active:
-            total += float(pts[vice_i])
+            total += (multiplier - 1.0) * float(pts[vice_i])
         else:
-            total += 2.0 * float(pts[vice_i])
+            total += multiplier * float(pts[vice_i])
     if chip == "bboost":
         for sub in bench_idx:
             if sub not in state.used_bench and int(mins[sub]) > 0:
