@@ -9,7 +9,14 @@ from fplt.schemas.probability import probability_field
 
 
 class LedgerSchema(pa.DataFrameModel):
-    """Predictions joined to actuals once the target gameweek is checked."""
+    """Predictions joined to actuals once the target gameweek is checked.
+
+    One row per model, run kind, deadline (``as_of_season``, ``as_of_gw``)
+    and player-fixture: ``Store.ledger()`` keeps only the latest run of each
+    model and run kind at a deadline, so a re-run never doubles a row.
+    ``run_kind`` is in the grain because drift pairs a model's live rows
+    with its own backtest rows at the same deadline.
+    """
 
     model_id: str
     run_kind: str
@@ -38,6 +45,14 @@ class LedgerSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = [  # noqa: RUF012
+            "model_id",
+            "run_kind",
+            "as_of_season",
+            "as_of_gw",
+            "player_key",
+            "fixture_id",
+        ]
 
 
 LEDGER_COLUMNS: dict[str, pl.DataType] = {
