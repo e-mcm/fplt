@@ -394,7 +394,9 @@ def test_exp_run_e2e_schema_cache_and_resume(tmp_path: Path) -> None:
     data_dir = _league(tmp_path)
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals)
+    # Until every composite declares data_sources (F1 step 28), both arms
+    # must be declared ones so their shared slots keep equal cache keys.
+    _write_eval(evals, control="dc_layered_v3")
     first = run_experiment(
         data_dir,
         "minutes_stage1",

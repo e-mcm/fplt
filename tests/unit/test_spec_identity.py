@@ -41,7 +41,8 @@ from fplt.models.spec_identity import (
 _KNOWN_ALIAS_GROUPS: frozenset[frozenset[str]] = frozenset(
     {
         frozenset({"dc_layered_cs_v1", "dc_layered_defcon_rate_v1", "dc_layered_v4"}),
-        frozenset({"dc_layered_nocs_v1", "dc_layered_v3"}),
+        # The fork of the v4 tree that equals the frozen v3 stack rejoins
+        # this set once the v4 tree declares data_sources (F1 step 28).
     }
 )
 

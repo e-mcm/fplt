@@ -12,6 +12,10 @@ components:
       xi: 0.0065
       home_advantage: 1.3
       rho: -0.1
+    data_sources:
+      fixtures:
+        columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
   minutes:
     name: empirical_minutes_v1
     kind: empirical_minutes
@@ -19,6 +23,13 @@ components:
       window: 5
       shrinkage: 5
       doubtful_chance: 0.5
+    data_sources:
+      fixtures: {columns: [gw], predict_coverage: 0.95}
+      player_fixture_stats: {columns: [gw, minutes, starts], train_coverage: 0.95}
+      player_status:
+        columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, status]
+        predict_coverage: 0.95
+      players: {columns: [position], train_coverage: 0.95}
   involvement:
     name: involvement_shares_v1
     kind: involvement_shares
@@ -26,9 +37,30 @@ components:
       window: 10
       shrinkage: 5
       penalty_bonus: 0.3
+    data_sources:
+      player_fixture_stats:
+        columns: [assists, goals_scored, gw, minutes, penalties_missed]
+        train_coverage: 0.95
+      player_status:
+        columns: [corners_and_indirect_freekicks_order, direct_freekicks_order, penalties_order]
+        train_coverage: 0.95
+      players:
+        columns: [position, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
   other:
     name: other_priors_v1
     kind: other_priors
     params: {}
+    data_sources:
+      player_fixture_stats:
+        columns: [bonus, clean_sheets, clearances_blocks_interceptions, defensive_contribution, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+        train_coverage: 0.95
+      players: {columns: [position], train_coverage: 0.95, predict_coverage: 0.95}
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures:
+    columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    predict_coverage: 0.95
+  players: {columns: [element_id, position, source, team_key], predict_coverage: 0.95}

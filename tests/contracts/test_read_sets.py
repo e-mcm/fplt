@@ -70,7 +70,6 @@ _HORIZON = [_AS_OF]
 _UNDECLARED_SPECS: frozenset[str] = frozenset(
     {
         "dc_layered_1x2_prematch_v1",
-        "dc_layered_1x2_v1",
         "dc_layered_anchored_tilt_v1",
         "dc_layered_anchored_v1",
         "dc_layered_bench_match_other_v1",
@@ -81,7 +80,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "dc_layered_defcon_mean_v1",
         "dc_layered_defcon_minutes_v1",
         "dc_layered_defcon_rate_v1",
-        "dc_layered_history_v1",
         "dc_layered_injuries_v1",
         "dc_layered_lgbm_crowd_v1",
         "dc_layered_lgbm_crowd_v2",
@@ -106,9 +104,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "dc_layered_rate_unc_v1",
         "dc_layered_setpieces_v1",
         "dc_layered_shares_v2",
-        "dc_layered_v1",
-        "dc_layered_v2",
-        "dc_layered_v3",
         "dc_layered_v4",
         "dc_layered_v4_e2e",
         "dc_layered_v4_native",
