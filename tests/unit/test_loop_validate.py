@@ -676,18 +676,107 @@ def test_power_rule_notes_when_not_checkable(tmp_path: Path) -> None:
         rmse, data_dir=None, loop_config=config, base_loader=loader
     )
     assert "no data dir" in note
-    _, note = proposal_power_check(
+    issues, note = proposal_power_check(
         rmse, data_dir=tmp_path, loop_config=config, base_loader=loader
     )
-    assert "no earlier backtest run" in note
+    # CI: no runs catalog to read, so the rule is noted, not failed.
+    assert issues == []
+    assert note == f"power: not checked (no runs catalog under {tmp_path})"
     bad_window = ProposalSpec.model_validate(
         {**_rmse_payload(), "windows": {"primary": "not-a-window"}}
     )
     (tmp_path / "runs").mkdir()
-    _, note = proposal_power_check(
+    issues, note = proposal_power_check(
         bad_window, data_dir=tmp_path, loop_config=config, base_loader=loader
     )
-    assert "no earlier backtest run" in note
+    assert issues == []
+    assert "primary window or base does not resolve" in note
+
+
+def test_power_rule_fails_a_catalog_without_base_runs(tmp_path: Path) -> None:
+    """E2: a runs catalog with no base-model run on the window fails."""
+    (tmp_path / "runs").mkdir()
+    issues, note = proposal_power_check(
+        ProposalSpec.model_validate(_rmse_payload()),
+        data_dir=tmp_path,
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+    )
+    assert [i.rule for i in issues] == ["power"]
+    message = issues[0].message
+    assert message.startswith(
+        "no power estimate: no earlier backtest run of base model 'dc_layered_v4' "
+        "covers >= 2 GWs of 2023-24"
+    )
+    assert (
+        "`fplt backtest --season 2023-24 --from-gw 1 --to-gw 38 "
+        "--models dc_layered_v4`" in message
+    )
+    assert "gates.allow_underpowered" in message
+    assert note.startswith("power: no estimate (no earlier backtest run")
+
+
+def test_power_rule_fails_a_one_gw_window_without_reading_runs(
+    tmp_path: Path,
+) -> None:
+    payload = {**_rmse_payload(), "windows": {"primary": "2023-24:5-5"}}
+    issues, _ = proposal_power_check(
+        ProposalSpec.model_validate(payload),
+        data_dir=tmp_path,  # no runs catalog: the window alone decides
+        loop_config=LoopConfig(),
+        base_loader=lambda _: _base_pipeline(),
+    )
+    assert len(issues) == 1
+    assert "primary window 2023-24:5-5 has 1 GW" in issues[0].message
+
+
+def test_power_rule_requires_an_estimate_at_run_time(tmp_path: Path) -> None:
+    rmse = ProposalSpec.model_validate(_rmse_payload())
+    loader = lambda _: _base_pipeline()  # noqa: E731
+    for data_dir, reason in (
+        (None, "no data dir with earlier backtest runs"),
+        (tmp_path, f"no runs catalog under {tmp_path}"),
+    ):
+        issues, note = proposal_power_check(
+            rmse,
+            data_dir=data_dir,
+            loop_config=LoopConfig(),
+            base_loader=loader,
+            require_estimate=True,
+        )
+        assert [i.message.split(". ")[0] for i in issues] == [
+            f"no power estimate: {reason}"
+        ]
+        assert note == f"power: no estimate ({reason})"
+    season = ProposalSpec.model_validate(_payload())
+    issues, _ = proposal_power_check(
+        season,
+        data_dir=None,
+        loop_config=LoopConfig(),
+        base_loader=loader,
+        require_estimate=True,
+    )
+    assert issues == []  # no per-GW series: still not checked
+
+
+def test_allow_underpowered_turns_power_failures_into_notes(tmp_path: Path) -> None:
+    """E4 / E5: a knowingly underpowered proposal validates, capped."""
+    (tmp_path / "runs").mkdir()
+    reg = _empty_register(tmp_path)
+    refused = _validate(_rmse_payload(), register_path=reg, data_dir=tmp_path)
+    assert [i.rule for i in refused.issues] == ["power"]
+    payload = _rmse_payload()
+    payload["gates"]["allow_underpowered"] = "exploratory; no control backtest yet"
+    accepted = _validate(payload, register_path=reg, data_dir=tmp_path)
+    assert accepted.ok
+    assert any(
+        n.startswith(
+            "power: accepted under gates.allow_underpowered (exploratory; no "
+            "control backtest yet); verdict capped at inconclusive: no power "
+            "estimate"
+        )
+        for n in accepted.notes
+    )
 
 
 def test_power_rule_fails_undetectable_expected_effect(
@@ -734,8 +823,9 @@ def test_power_rule_survives_unreadable_runs(
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
     )
-    assert issues == []
-    assert "no earlier backtest run" in note
+    assert [i.rule for i in issues] == ["power"]
+    assert "runs catalog unreadable (corrupt catalog)" in issues[0].message
+    assert note == "power: no estimate (runs catalog unreadable (corrupt catalog))"
     assert "corrupt catalog" in caplog.text
 
 

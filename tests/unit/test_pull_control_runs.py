@@ -20,6 +20,7 @@ import yaml
 from fplt.backtest.power import window_power_estimate
 from fplt.backtest.power_gate import (
     NoPowerEstimateError,
+    UnderpoweredExperimentError,
     eval_window_estimator,
     require_gate_power,
 )
@@ -27,6 +28,8 @@ from fplt.cli import main
 from fplt.data import remote as remote_mod
 from fplt.data.remote import Remote, RemoteError
 from fplt.data.store import DataStore
+from fplt.loop.ideas import load_proposal_spec
+from fplt.loop.proposal_run import require_proposal_power
 from fplt.schemas.manifests import AsOfDeadline
 from fplt.store import Store
 from fplt.store import pull_experiments as pull_experiments_mod
@@ -399,6 +402,24 @@ def test_the_gha_power_gate_refuses_before_the_pull_and_checks_after_it(
 
     assert len(pulled) == 2
     assert require_gate_power(spec, eval_window_estimator(spec, local)) == []
+
+
+def test_the_gha_proposal_gate_refuses_before_the_pull_and_passes_after_it(
+    lab_local: tuple[Path, Remote, Path],
+) -> None:
+    """Same order for a proposal: the run-time check requires an estimate (E5)."""
+    lab_dir, lab, local = lab_local
+    _outcomes(local, [1, 2, 3])
+    # Tiny, steady per-GW losses: rough_size 0.01 is well above the bound.
+    _run(lab_dir, label="dc_layered_nocs_v1", error=0.0001)
+    proposal = load_proposal_spec(_PROPOSAL)
+
+    with pytest.raises(UnderpoweredExperimentError, match="no power estimate"):
+        require_proposal_power(proposal, _PROPOSAL.stem, local)
+    pulled = pull_control_runs(local, lab, power_run_targets(str(_PROPOSAL)))
+
+    assert len(pulled) == 1
+    require_proposal_power(proposal, _PROPOSAL.stem, local)  # no raise
 
 
 # --- CLI --------------------------------------------------------------------

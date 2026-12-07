@@ -31,7 +31,12 @@ PR. Do not change library code, scoring rules, production lines, or data.
 ## Hard rules
 
 - Propose at most `max_proposals` experiments for this GW. `fplt exp validate` fails every proposal of the GW when there are more.
-- Never propose an arm equal to the base (validate fails it as `inert`), and state `expected_effect.rough_size` on the primary metric: when that metric has a per-GW series, validate fails an effect the window cannot detect (`power`).
+- Never propose an arm equal to the base (validate fails it as `inert`, and `fplt exp run` refuses it before submitting), and state `expected_effect.rough_size` on the primary metric. When that metric has a per-GW series, validate fails (`power`):
+  - an effect (or `gates.margin`) below what the primary window detects;
+  - a primary window of fewer than 2 GWs;
+  - with a runs catalog under the data dir, no earlier backtest run of the base model on the window (the message names the `fplt backtest` runs that give one). Without a runs catalog (CI, the scheduled job) the rule is only noted, and `fplt exp run` refuses the proposal later instead.
+
+  Do not propose what the window cannot resolve. Pick a longer window or a higher-power metric. `gates.allow_underpowered: <reason>` turns these failures into a note but caps the verdict at `inconclusive`, so set it only when an exploratory run is the point and say why.
 - Every proposal is a **PipelineSpec patch**: scalar override, component swap,
   or sweep grid. Ideas that need new code become a normal issue/PR first; only
   propose once that code is on `main`.
