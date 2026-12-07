@@ -18,6 +18,7 @@ from fplt.models.distributions import ScorelineDist
 from fplt.models.spec import ModelSpec
 from fplt.schemas.ledger import COMPONENT_COLUMNS, ComponentSchema
 from fplt.utils.frames import require_dataframe
+from fplt.utils.locked_io import update_parquet
 
 
 class _ScoreComponent(Protocol):
@@ -93,11 +94,15 @@ def append_components(root: Path, frame: pl.DataFrame) -> None:
         return
     checked = ComponentSchema.validate(frame)
     checked = require_dataframe(checked)
-    path = component_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        checked = pl.concat([pl.read_parquet(path), checked], how="vertical_relaxed")
-    checked.write_parquet(path)
+    rows = checked
+
+    def merge(existing: pl.DataFrame | None) -> pl.DataFrame:
+        if existing is None:
+            return rows
+        return pl.concat([existing, rows], how="vertical_relaxed")
+
+    # Locked + atomic: concurrent backtests sharing a data dir keep every row.
+    update_parquet(component_path(root), merge)
 
 
 def read_components(root: Path) -> pl.DataFrame:
@@ -116,7 +121,6 @@ def fill_scoreline_actuals(root: Path, store: DataStore) -> None:
     path = component_path(root)
     if not path.exists():
         return
-    ledger = pl.read_parquet(path).drop("actual_home", "actual_away", "rps")
     scores = (
         store.read("fixtures")
         .sort("available_at")
@@ -138,6 +142,21 @@ def fill_scoreline_actuals(root: Path, store: DataStore) -> None:
         .unique()
         .with_columns(pl.lit(True).alias("checked"))
     )
+
+    def merge(existing: pl.DataFrame | None) -> pl.DataFrame:
+        if existing is None:
+            raise FileNotFoundError(f"{path} disappeared before scoring")
+        return _with_scoreline_actuals(existing, scores, checked)
+
+    # Locked + atomic: a concurrent append is never overwritten.
+    update_parquet(path, merge)
+
+
+def _with_scoreline_actuals(
+    stored: pl.DataFrame, scores: pl.DataFrame, checked: pl.DataFrame
+) -> pl.DataFrame:
+    """Return ``stored`` component rows with scores and RPS for checked GWs."""
+    ledger = stored.drop("actual_home", "actual_away", "rps")
     joined = (
         ledger.join(
             scores, on=["target_season", "fixture_id"], how="left", validate="m:1"
@@ -177,8 +196,7 @@ def fill_scoreline_actuals(root: Path, store: DataStore) -> None:
         pl.when(pl.col("rps").is_nan()).then(None).otherwise(pl.col("rps")).alias("rps")
     )
     validated = ComponentSchema.validate(filled.select(list(COMPONENT_COLUMNS)))
-    validated = require_dataframe(validated)
-    validated.write_parquet(path)
+    return require_dataframe(validated)
 
 
 def ranked_probability_score(

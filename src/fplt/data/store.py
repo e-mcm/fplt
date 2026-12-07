@@ -17,6 +17,7 @@ from fplt.schemas.staged import (
 )
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
+from fplt.utils.locked_io import update_parquet
 
 
 def _ensure_utc(frame: pl.LazyFrame) -> pl.LazyFrame:
@@ -122,19 +123,23 @@ class DataStore:
         checked = _ensure_utc(checked.lazy()).collect()
         order = list(POLARS_SCHEMAS[name])
         checked = checked.select(order)
-        path = self.path(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            existing = _ensure_utc(pl.read_parquet(path).lazy()).collect()
-            existing = _with_schema_columns(existing, name).select(order)
-            checked = pl.concat([existing, checked], how="vertical_relaxed")
         keys = TABLE_KEYS[name]
-        checked = checked.unique(subset=keys, keep="last").sort(keys)
         entity = COLLAPSE_UNCHANGED_KEYS.get(name)
-        if entity is not None:
-            checked = collapse_unchanged(checked, entity).sort(keys)
-        checked.write_parquet(path)
-        return checked
+        incoming = checked
+
+        def merge(stored: pl.DataFrame | None) -> pl.DataFrame:
+            rows = incoming
+            if stored is not None:
+                existing = _ensure_utc(stored.lazy()).collect()
+                existing = _with_schema_columns(existing, name).select(order)
+                rows = pl.concat([existing, rows], how="vertical_relaxed")
+            rows = rows.unique(subset=keys, keep="last").sort(keys)
+            if entity is not None:
+                rows = collapse_unchanged(rows, entity).sort(keys)
+            return rows
+
+        # Locked + atomic: concurrent stagers never drop each other's rows.
+        return update_parquet(self.path(name), merge)
 
     def table(self, name: str) -> pl.LazyFrame:
         """Lazy scan of a staged table. Missing tables are empty and typed."""

@@ -371,11 +371,14 @@ def test_player_fixture_named_view_labels_and_opp(tmp_path: Path) -> None:
     preds = pl.DataFrame(
         {
             "model_id": ["deadbeef", "deadbeef"],
+            "run_kind": ["live", "live"],
             "as_of_season": [season, season],
             "as_of_gw": [12, 12],
             "target_season": [season, season],
             "target_gw": [12, 12],
+            "horizon": [1, 1],
             "player_key": [100, 100],
+            "position": ["MID", "MID"],
             "fixture_id": [1, 2],
             "xpts": [4.0, 3.0],
             "xpts_sd": [1.0, 1.0],
