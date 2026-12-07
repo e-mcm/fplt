@@ -144,6 +144,9 @@ class PlayerFixtureNamedSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = False
         coerce = True
+        # run_id distinguishes concatenated SQL runs; null within a single
+        # predict frame still leaves player_key × fixture_id unique.
+        unique = ["run_id", "player_key", "fixture_id"]  # noqa: RUF012
 
 
 THIS_WEEK_PLAYERS_BASE_COLUMNS: dict[str, pl.DataType] = {

@@ -516,3 +516,40 @@ def test_snapshot_collect_cutoff_and_missing(
     }
     con.close()
     assert "player_fixture_named" in names
+
+
+def test_concat_stamps_run_id_when_missing(tmp_path: Path) -> None:
+    run_id = "r_20261124T125601Z_sqlrid"
+    preds = pl.DataFrame(
+        {
+            "model_id": ["deadbeef"],
+            "as_of_season": ["2026-27"],
+            "as_of_gw": [12],
+            "target_season": ["2026-27"],
+            "target_gw": [12],
+            "player_key": [100],
+            "fixture_id": [1],
+            "xpts": [4.0],
+            "xpts_sd": [1.0],
+            "p_played": [0.9],
+            "p_60": [0.7],
+            "p_goal": [0.3],
+            "p_assist": [0.2],
+            "p_cs": [0.4],
+            "p_haul": [0.1],
+        }
+    )
+    assert "run_id" not in preds.columns
+    with _writer(tmp_path, run_id) as writer:
+        writer.write_parquet("predictions/player_fixture.parquet", preds)
+    rebuild_runs_catalog(tmp_path)
+    frame = _concat_run_tables(tmp_path, "predictions/player_fixture.parquet")
+    assert frame["run_id"].to_list() == [run_id]
+    # fill_null path: parquet already has a null run_id column.
+    with_null = preds.with_columns(pl.lit(None).cast(pl.Utf8()).alias("run_id"))
+    path = (
+        tmp_path / "runs" / f"run={run_id}" / "predictions" / "player_fixture.parquet"
+    )
+    with_null.write_parquet(path)
+    filled = _concat_run_tables(tmp_path, "predictions/player_fixture.parquet")
+    assert filled["run_id"].to_list() == [run_id]

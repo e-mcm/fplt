@@ -209,7 +209,13 @@ def _concat_run_tables(data_dir: Path, relative: str) -> pl.DataFrame:
             continue
         target = path / relative
         if target.is_file():
-            frames.append(pl.read_parquet(target))
+            frame = pl.read_parquet(target)
+            rid = str(run_id)
+            if "run_id" not in frame.columns:
+                frame = frame.with_columns(pl.lit(rid).alias("run_id"))
+            else:
+                frame = frame.with_columns(pl.col("run_id").fill_null(rid))
+            frames.append(frame)
     if not frames:
         return pl.DataFrame(schema={"run_id": pl.Utf8()})
     return pl.concat(frames, how="diagonal_relaxed")
