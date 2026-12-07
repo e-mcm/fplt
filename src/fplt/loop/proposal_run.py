@@ -44,6 +44,7 @@ from fplt.loop.validate import (
     proposal_power_check,
 )
 from fplt.models.pipeline_patch import ResolvedArm
+from fplt.models.pipeline_spec import behaviour_pipeline_hash
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_ideas import ProposalSpec
 
@@ -171,30 +172,38 @@ def validate_proposal_ref(
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
-    require_live_arms(path.stem, control, treatments)
+    require_live_arms(path.stem, control, treatments, specs=specs)
     return slot
 
 
 def require_live_arms(
-    name: str, control: ResolvedArm, treatments: Sequence[ResolvedArm]
+    name: str,
+    control: ResolvedArm,
+    treatments: Sequence[ResolvedArm],
+    *,
+    specs: dict[str, ModelSpec] | None = None,
 ) -> None:
     """Refuse a proposal with an arm that resolves to the base (E3 / E5).
 
     Same rule as ``fplt exp validate``'s ``inert`` check, applied again before
     submit so a proposal run without validation cannot spend a stage 1 on an
-    arm that cannot differ from control.
+    arm that cannot differ from control. An arm that changes only
+    ``data_sources`` counts as the base (``behaviour_pipeline_hash``).
 
     Raises:
         ProposalValidationError: A treatment arm has the control's
-            ``pipeline_hash``.
+            ``behaviour_pipeline_hash``.
     """
+    base = behaviour_pipeline_hash(control.pipeline, specs=specs)
     inert = [
-        arm.label for arm in treatments if arm.pipeline_hash == control.pipeline_hash
+        arm.label
+        for arm in treatments
+        if behaviour_pipeline_hash(arm.pipeline, specs=specs) == base
     ]
     if inert:
         raise ProposalValidationError(
             f"proposal {name!r} is inert before compute: arm(s) {inert} resolve "
-            f"to the base pipeline (pipeline_hash {control.pipeline_hash[:12]}) "
+            f"to the base pipeline (behaviour_pipeline_hash {base[:12]}) "
             "and cannot differ from control"
         )
 
@@ -293,7 +302,7 @@ def run_proposal_experiment(
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
-    require_live_arms(path.stem, control, treatments)
+    require_live_arms(path.stem, control, treatments, specs=specs)
     require_proposal_power(proposal, path.stem, data_dir, base_loader=base_loader)
     cheap_sims = (
         stage1_n_sims if stage1_n_sims is not None else load_loop_config().stage1_n_sims

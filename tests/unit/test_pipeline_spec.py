@@ -19,13 +19,14 @@ from fplt.models.pipeline_spec import (
     PipelineSpec,
     PlannerSpec,
     PolicySpec,
+    behaviour_pipeline_hash,
     live_pipeline_defaults,
     pipeline_hash,
     resolve_pipeline_model,
     resolved_pipeline_payload,
 )
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import spec_hash
+from fplt.models.spec_identity import spec_hash, without_data_sources
 from fplt.optimise.candidate_prune import DEFAULT_TARGET_POOL
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
@@ -52,6 +53,19 @@ def test_pipeline_hash_excludes_name_and_expands_model() -> None:
         == resolved_pipeline_payload(PipelineSpec(model=model))["model"]
     )
     assert pipeline_hash(left) != spec_hash(model)
+
+
+def test_behaviour_pipeline_hash_ignores_only_the_model_data_sources() -> None:
+    named = live_pipeline_defaults(model="dc_layered_v4")
+    bare = named.model_copy(
+        update={"model": without_data_sources(resolve_pipeline_model(named))}
+    )
+    assert pipeline_hash(named) != pipeline_hash(bare)
+    assert behaviour_pipeline_hash(named) == behaviour_pipeline_hash(bare)
+    assert behaviour_pipeline_hash(bare) == pipeline_hash(bare)
+    planner = PlannerSpec(horizon=named.planner.horizon + 2)
+    longer = named.model_copy(update={"planner": planner})
+    assert behaviour_pipeline_hash(longer) != behaviour_pipeline_hash(named)
 
 
 def test_pipeline_hash_changes_when_planner_or_policy_changes() -> None:

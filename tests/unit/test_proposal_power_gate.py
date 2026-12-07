@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from pathlib import Path
 from typing import Any
@@ -14,8 +15,13 @@ from fplt.backtest.power_gate import UnderpoweredExperimentError
 from fplt.loop import proposal_run
 from fplt.loop.proposal_submit import decision_from_gates
 from fplt.loop.validate import ProposalValidationError, ValidationIssue
-from fplt.models.pipeline_patch import ResolvedArm
-from fplt.models.pipeline_spec import PipelineSpec, live_pipeline_defaults
+from fplt.models.pipeline_patch import ResolvedArm, apply_patch
+from fplt.models.pipeline_spec import (
+    PipelineSpec,
+    behaviour_pipeline_hash,
+    live_pipeline_defaults,
+    pipeline_hash,
+)
 from fplt.models.spec import load_model_specs
 from fplt.schemas.loop_ideas import ProposalGates, ProposalSpec
 
@@ -123,7 +129,7 @@ def test_run_proposal_experiment_refuses_before_submitting(
     monkeypatch.setattr(
         proposal_run,
         "resolve_proposal_arms",
-        lambda *_a, **_kw: (_arm("control", "a" * 64), [_arm("t", "b" * 64)]),
+        lambda *_a, **_kw: _live_arms(),
     )
     monkeypatch.setattr(proposal_run, "submit_proposal", no_submit)
     with pytest.raises(UnderpoweredExperimentError):
@@ -151,23 +157,32 @@ def _base_pipeline() -> PipelineSpec:
     )
 
 
-def _arm(label: str, digest: str) -> ResolvedArm:
-    return ResolvedArm(
-        patch={}, pipeline=_base_pipeline(), pipeline_hash=digest, label=label
+_BLEND = "model.components.minutes.params.logistic_blend"
+
+
+def _live_arms() -> tuple[ResolvedArm, list[ResolvedArm]]:
+    base = _base_pipeline()
+    control = ResolvedArm(
+        patch={}, pipeline=base, pipeline_hash=pipeline_hash(base), label="control"
     )
+    return control, [apply_patch(base, {_BLEND: 0.8})]
 
 
 def test_require_live_arms_refuses_an_arm_equal_to_the_base() -> None:
-    control = _arm("control", "a" * 64)
-    proposal_run.require_live_arms("p1", control, [_arm("blend=0.8", "b" * 64)])
+    base = _base_pipeline()
+    control, [live] = _live_arms()
+    proposal_run.require_live_arms("p1", control, [live])
+    same = dataclasses.replace(live, pipeline=base, label="blend=0.5")
+    # Declarations alone never change predictions (owner decision 2026-12-07).
+    sources = "model.components.score.data_sources.match_odds.predict_coverage"
+    declared = apply_patch(base, {sources: 0.95})
+    assert declared.pipeline_hash != control.pipeline_hash
     with pytest.raises(ProposalValidationError) as excinfo:
-        proposal_run.require_live_arms(
-            "p1", control, [_arm("blend=0.8", "b" * 64), _arm("blend=0.5", "a" * 64)]
-        )
+        proposal_run.require_live_arms("p1", control, [live, same, declared])
     message = str(excinfo.value)
     assert "proposal 'p1' is inert before compute" in message
-    assert "['blend=0.5']" in message
-    assert "pipeline_hash aaaaaaaaaaaa" in message
+    assert f"['blend=0.5', {declared.label!r}]" in message
+    assert f"behaviour_pipeline_hash {behaviour_pipeline_hash(base)[:12]}" in message
 
 
 def _noop_proposal(tmp_path: Path) -> Path:

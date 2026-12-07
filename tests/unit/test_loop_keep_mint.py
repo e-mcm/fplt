@@ -327,17 +327,12 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             "proposal arm cannot be minted: arm 'dc_layered_v4[score=s]' does "
             "not map onto a ModelSpec patch",
         ),
-        pytest.param(
+        # The arm keeps the score's inherited match_odds declaration, which
+        # the frozen stack lacks; dedup ignores data_sources (owner decision).
+        (
             {"patch": {"model.components.score.params.market_cs_strength": 0.0}},
             "arm dc_layered_v4[score.market_cs_strength=0] is already registered "
             "as dc_layered_v3",
-            # A param lever that stops a read keeps the declaration it
-            # inherits (here the score's match_odds), so since F1 (step 28)
-            # the arm no longer hashes like the frozen stack. Open question.
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="param levers do not drop inherited data_sources",
-            ),
         ),
         (
             {"component_swap": {"slot": "minutes", "to": "isotonic_minutes_v1"}},
@@ -355,7 +350,7 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
         (
             {"component_swap": {"slot": "score", "to": "dixon_coles_cs_v1"}},
             "proposal arm cannot be minted: patch on 'dc_layered_v4' does not "
-            "change the resolved spec (no-op arm)",
+            "change what the spec predicts (no-op arm)",
         ),
     ],
 )

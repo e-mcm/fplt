@@ -485,6 +485,20 @@ def without_data_sources(spec: ModelSpec) -> ModelSpec:
     )
 
 
+def behaviour_hash(spec: ModelSpec) -> str:
+    """Return the ``spec_hash`` of ``spec`` with ``data_sources`` cleared.
+
+    The loop's sameness checks (keep-mint dedup, no-op and inert arms,
+    duplicate proposals, eval-to-proposal matching) compare this, not
+    ``spec_hash`` or ``model_id``. Declarations scope reads and never change
+    predictions: a read outside them raises and a missed floor fails the run,
+    so two specs that differ only in ``data_sources`` predict the same and
+    count as one arm (owner decision 2026-12-07). ``model_id`` and
+    ``spec_hash`` still include ``data_sources``.
+    """
+    return spec_hash(without_data_sources(spec))
+
+
 def expected_model_id_alias(
     name: str, spec: ModelSpec, pre_f1: ModelSpec | None = None
 ) -> ModelIdAlias:

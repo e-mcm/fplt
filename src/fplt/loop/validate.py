@@ -35,11 +35,11 @@ from fplt.loop.ideas import (
 from fplt.models.pipeline_patch import PatchError, apply_patch, expand_grid
 from fplt.models.pipeline_spec import (
     PipelineSpec,
-    pipeline_hash,
+    behaviour_pipeline_hash,
     resolve_pipeline_model,
 )
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import spec_hash
+from fplt.models.spec_identity import behaviour_hash
 from fplt.schemas.loop_brief import LoopBrief
 from fplt.schemas.loop_ideas import IdeaRegister, InterventionSpec, ProposalSpec
 
@@ -194,13 +194,14 @@ def validate_proposal(
     8. gates convert to a frozen ``DecisionSpec`` (e.g. a superiority proposal
        needs a primary metric)
     9. a ``component:<slot>`` gate metric is one the slot emits (#601)
-    10. no arm resolves to the base pipeline (``inert``, model review B1)
+    10. no arm resolves to the base pipeline, ``data_sources`` aside
+        (``inert``, model review B1)
     11. the expected effect is detectable on the primary window (``power``,
         model review B5 / E1): with a runs catalog under ``data_dir``, no
         earlier backtest run of the base model on the window fails too (E2).
         ``gates.allow_underpowered`` turns the failure into a note (E4)
     12. no arm repeats the content (normalised lever or patched-arm
-        ``spec_hash``) of a register idea or an open proposal PR
+        ``behaviour_hash``) of a register idea or an open proposal PR
         (``duplicate_content``, B4; unless ``rerun_reason``)
 
     Args:
@@ -408,10 +409,11 @@ def proposal_content_keys(
 
     Two keys per arm: ``("lever", base, levers)`` from the YAML alone (each
     lever is ``(dotted path, canonical value)``, so slot, param path and value
-    all count), and ``("spec_hash", <arm ModelSpec hash>, non-model levers)``
-    when the arm resolves. The second catches the same model change written
-    another way (a component swap vs the same inline node). A proposal that
-    does not resolve keeps only its lever keys.
+    all count), and ``("behaviour_hash", <arm model behaviour_hash>, non-model
+    levers)`` when the arm resolves. The second catches the same model change
+    written another way (a component swap vs the same inline node, with or
+    without ``data_sources``). A proposal that does not resolve keeps only its
+    lever keys.
     """
     keys: set[tuple[Any, ...]] = {
         ("lever", proposal.base, _levers(patch))
@@ -432,7 +434,7 @@ def proposal_content_keys(
         for arm in arms:
             model = resolve_pipeline_model(arm.pipeline, specs=loaded)
             rest = _levers(arm.patch, model=False)
-            keys.add(("spec_hash", spec_hash(model), rest))
+            keys.add(("behaviour_hash", behaviour_hash(model), rest))
     except (PatchError, KeyError, ValidationError, ValueError):
         pass
     return keys
@@ -516,10 +518,11 @@ def inert_arm_issues(
 ) -> list[ValidationIssue]:
     """Flag arms whose resolved pipeline equals the base (B1, config only).
 
-    A patch that sets a value the base already has, or a sweep point at the
-    current value, resolves to the control's ``pipeline_hash``: that arm
-    cannot differ from control and would only burn a run before the inert
-    abort stops it. Resolution failures are left to ``patch_resolves``.
+    A patch that sets a value the base already has, a sweep point at the
+    current value, or a change to ``data_sources`` alone resolves to the
+    control's ``behaviour_pipeline_hash``: that arm cannot differ from control
+    and would only burn a run before the inert abort stops it. Resolution
+    failures are left to ``patch_resolves``.
 
     Args:
         proposal: Validated proposal document.
@@ -532,19 +535,21 @@ def inert_arm_issues(
     loader = base_loader if base_loader is not None else _load_base
     try:
         base = loader(proposal.base)
-        control = pipeline_hash(base, specs=specs)
+        control = behaviour_pipeline_hash(base, specs=specs)
         intervention = proposal.intervention
         arms: list[tuple[str, str]]
         if intervention.sweep is not None:
             arms = [
-                (arm.label, arm.pipeline_hash)
+                (arm.label, behaviour_pipeline_hash(arm.pipeline, specs=specs))
                 for arm in expand_grid(base, intervention.sweep, specs=specs)
             ]
         else:
             arms = []
             for patch in intervention_to_patches(intervention):
                 arm = apply_patch(base, patch, specs=specs)
-                arms.append((arm.label, arm.pipeline_hash))
+                arms.append(
+                    (arm.label, behaviour_pipeline_hash(arm.pipeline, specs=specs))
+                )
     except (PatchError, KeyError, ValidationError, ValueError):
         return []
     return [
@@ -552,7 +557,8 @@ def inert_arm_issues(
             rule="inert",
             message=(
                 f"arm {label!r} resolves to the base pipeline "
-                f"(pipeline_hash {digest[:12]}); it cannot differ from control"
+                f"(behaviour_pipeline_hash {digest[:12]}); it cannot differ "
+                "from control"
             ),
         )
         for label, digest in arms

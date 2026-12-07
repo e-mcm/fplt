@@ -49,7 +49,7 @@ PR. Do not change library code, scoring rules, production lines, or data.
 - `fplt exp validate` also fails `duplicate_content` when an arm repeats a
   register idea or an open proposal PR (`--open-proposals <dir>`; the scheduled
   workflow fetches them): the same lever path and value on the same base, or
-  the same patched-arm `spec_hash`. Drop such an idea, or set `rerun_reason`
+  the same patched-arm `behaviour_hash`. Drop such an idea, or set `rerun_reason`
   for a deliberate re-run. The same lever with a new value is fine.
 
 ## Steps

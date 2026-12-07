@@ -22,6 +22,7 @@ from fplt.models.component_params import (
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import (
     SPEC_HASH_VERSION,
+    behaviour_hash,
     canonical_spec_json,
     check_registry_lock,
     drop_new_defaults,
@@ -149,6 +150,20 @@ def test_inline_nodes_equal_the_standalone_spec_they_copy() -> None:
         and spec_hash(standalone) != spec_hash(node)
     )
     assert drifted == []
+
+
+def test_behaviour_hash_ignores_data_sources_but_not_params() -> None:
+    """Owner decision 2026-12-07: declarations never change predictions."""
+    v4 = load_model_specs()["dc_layered_v4"]
+    bare = without_data_sources(v4)
+    assert spec_hash(bare) != spec_hash(v4)
+    assert behaviour_hash(v4) == behaviour_hash(bare) == spec_hash(bare)
+    minutes = v4.components["minutes"]
+    tweaked = minutes.model_copy(
+        update={"params": {**minutes.params, "logistic_blend": 0.123}}
+    )
+    other = v4.model_copy(update={"components": {**v4.components, "minutes": tweaked}})
+    assert behaviour_hash(other) != behaviour_hash(v4)
 
 
 def test_check_registry_lock_detects_drift(tmp_path: Path) -> None:
