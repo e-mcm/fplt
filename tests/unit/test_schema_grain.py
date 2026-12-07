@@ -1,0 +1,152 @@
+"""Meta-test: every pandera model under ``fplt.schemas`` declares its grain.
+
+A frame with no stated row identity lets a duplicate through validation, and
+the duplicate is found later as a multiplied sum (#62, #115, #379, #609).
+Design §4 "Declared grain (A2)": every ``pa.DataFrameModel`` declares its
+grain as ``Config.unique``, so a duplicate fails where the table is produced.
+
+``schema_grain_allowlist.txt`` holds the models that predate this test and
+must only shrink. A listed model that gains ``Config.unique`` must leave the
+list (the stale check fails until it does).
+
+Not yet enforced here: ``grain_exempt`` and staged ``entity_key``. Design
+§4 spells both as public ``ClassVar`` attributes on the model, which pandera
+rejects (``SchemaInitError``: every public class attribute must be a
+``Field``), so their spelling waits for an owner decision.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import pkgutil
+from pathlib import Path
+
+import pandera.polars as pa
+import pytest
+
+import fplt.schemas
+
+_ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
+
+ModelKey = str  # "<module under fplt.schemas>::<ClassName>"
+
+
+def _models() -> dict[ModelKey, type[pa.DataFrameModel]]:
+    """Every ``DataFrameModel`` subclass defined in a module of ``fplt.schemas``."""
+    found: dict[ModelKey, type[pa.DataFrameModel]] = {}
+    prefix = f"{fplt.schemas.__name__}."
+    for info in pkgutil.walk_packages(fplt.schemas.__path__, prefix):
+        module = importlib.import_module(info.name)
+        for name, obj in vars(module).items():
+            if (
+                inspect.isclass(obj)
+                and issubclass(obj, pa.DataFrameModel)
+                and obj is not pa.DataFrameModel
+                and obj.__module__ == module.__name__
+            ):
+                found[f"{info.name.removeprefix(prefix)}::{name}"] = obj
+    return found
+
+
+def _grain(model: type[pa.DataFrameModel]) -> list[str]:
+    """``Config.unique`` as a list (pandera allows a bare column name)."""
+    unique = model.to_schema().unique
+    if unique is None:
+        return []
+    return [unique] if isinstance(unique, str) else list(unique)
+
+
+def _load_allowlist(text: str) -> set[ModelKey]:
+    """Parse ``<module>::<ClassName>`` lines; ``#`` starts a comment."""
+    allowed: set[ModelKey] = set()
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        module, sep, name = line.partition("::")
+        if not sep or not module or not name.isidentifier():
+            raise ValueError(f"line {lineno}: expected '<module>::<ClassName>'")
+        if line in allowed:
+            raise ValueError(f"line {lineno}: duplicate entry {line}")
+        allowed.add(line)
+    return allowed
+
+
+def _problems(
+    models: dict[ModelKey, type[pa.DataFrameModel]], allowed: set[ModelKey]
+) -> list[str]:
+    """Explain every model without a grain and every stale allowlist entry."""
+    problems: list[str] = []
+    for key in sorted(models.keys() | allowed):
+        if key not in models:
+            problems.append(f"{key}: no such model. Remove it from {_ALLOWLIST.name}.")
+        elif _grain(models[key]) and key in allowed:
+            problems.append(
+                f"{key}: declares Config.unique now. Remove it from {_ALLOWLIST.name}."
+            )
+        elif not _grain(models[key]) and key not in allowed:
+            problems.append(
+                f"{key}: no grain. Declare the row identity as Config.unique."
+            )
+    return problems
+
+
+def test_discovery_finds_models() -> None:
+    models = _models()
+    assert "predictions::PredictionSchema" in models
+    assert "staged::PlayersSchema" in models
+    # Subclasses inherit their parent's grain through Config.
+    assert _grain(models["run_components::ComponentMinutesSchema"])
+
+
+def test_every_schema_declares_grain() -> None:
+    problems = _problems(_models(), _load_allowlist(_ALLOWLIST.read_text("utf-8")))
+    assert not problems, "\n".join(problems)
+
+
+def test_grain_columns_exist() -> None:
+    bad = [
+        f"{key}: Config.unique names {sorted(missing)}, not columns"
+        for key, model in sorted(_models().items())
+        if (missing := set(_grain(model)) - set(model.to_schema().columns))
+    ]
+    assert not bad, "\n".join(bad)
+
+
+class _Keyed(pa.DataFrameModel):
+    a: int
+
+    class Config(pa.DataFrameModel.Config):
+        unique = "a"
+
+
+class _Bare(pa.DataFrameModel):
+    a: int
+
+
+def test_grain_accepts_bare_column_name() -> None:
+    assert _grain(_Keyed) == ["a"]
+    assert _grain(_Bare) == []
+
+
+def test_problems_flag_missing_stale_and_unknown() -> None:
+    models: dict[ModelKey, type[pa.DataFrameModel]] = {
+        "m::Keyed": _Keyed,
+        "m::Bare": _Bare,
+    }
+    assert _problems(models, {"m::Bare"}) == []
+    assert _problems(models, set()) == [
+        "m::Bare: no grain. Declare the row identity as Config.unique."
+    ]
+    stale = _problems(models, {"m::Bare", "m::Keyed", "m::Gone"})
+    assert [line.split(":", 3)[2].strip() for line in stale] == ["Gone", "Keyed"]
+
+
+def test_load_allowlist_parses_and_rejects() -> None:
+    text = "# header\n\nstaged::PlayersSchema  # reason\nl2::L2StandardKeys\n"
+    assert _load_allowlist(text) == {"staged::PlayersSchema", "l2::L2StandardKeys"}
+    with pytest.raises(ValueError, match="line 1"):
+        _load_allowlist("PlayersSchema\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        _load_allowlist("a::B\na::B\n")
