@@ -433,6 +433,29 @@ produce two distinct `manual-*` stamps (second-resolution). Unchanged curated
 fingerprints (#346 skip-if-done) reuse the prior run and still write a new
 manual pointer.
 
+### Preview an ad-hoc / pre-checkpoint run
+
+When there is no official pointer yet (or you want a specific lab / data run
+id from `status/status.json` `last_plans` / the catalog), pull by run id.
+Tries `fplt-data` then `fplt-lab`; only complete runs (`_SUCCESS`) are
+accepted. Defaults: `--with-parent` on for plan runs, `--with-build` on
+(curated UI tables for the run's `build_id`).
+
+```bash
+# Plan run + its parent predict run + curated players/teams/fixtures/…
+uv run fplt data pull --run r_20261207T005400Z_eb6456
+
+# Predict-only, or skip parent / build
+uv run fplt data pull --run r_20261207T005327Z_d313e7 --no-with-parent
+uv run fplt data pull --run r_20261207T005400Z_eb6456 --no-with-build
+
+uv run fplt ui
+```
+
+Needs the same R2 env as `--official`, plus `FPLT_LAB_BUCKET=fplt-lab` for
+lab runs. Idempotent (`--immutable`). Missing from both buckets or incomplete
+fails loudly.
+
 ---
 
 ## Run a gameweek by hand

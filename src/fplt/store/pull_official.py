@@ -40,10 +40,18 @@ _CRED_MSG = (
     "fplt data pull --official requires FPLT_DATA_BUCKET and "
     "FPLT_R2_ACCOUNT_ID, FPLT_R2_ACCESS_KEY_ID, FPLT_R2_SECRET_ACCESS_KEY"
 )
+_RUN_CRED_MSG = (
+    "fplt data pull --run requires FPLT_DATA_BUCKET and "
+    "FPLT_R2_ACCOUNT_ID, FPLT_R2_ACCESS_KEY_ID, FPLT_R2_SECRET_ACCESS_KEY"
+)
 
 
 class OfficialPullError(RuntimeError):
     """Official pointer resolution or pull failed."""
+
+
+class RunPullError(RuntimeError):
+    """Ad-hoc / by-id run pull failed (missing, incomplete, or missing deps)."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,16 @@ class OfficialPullResult:
     n_written: int
 
 
+@dataclass(frozen=True)
+class RunPullResult:
+    """Summary of one ``pull_run`` invocation."""
+
+    run_id: str
+    parent_run_id: str | None
+    build_ids: tuple[str, ...]
+    n_written: int
+
+
 def require_data_remote(settings: Settings | None = None) -> Remote:
     """Build the data remote; raise naming ``FPLT_R2_*`` when incomplete."""
     cfg = settings if settings is not None else get_settings()
@@ -69,6 +87,37 @@ def require_data_remote(settings: Settings | None = None) -> Remote:
     if remote is None:
         raise RemoteError(_CRED_MSG)
     return remote
+
+
+def require_run_pull_remotes(
+    settings: Settings | None = None,
+) -> tuple[Remote, list[Remote]]:
+    """Build data then lab remotes for ``fplt data pull --run``.
+
+    Credentials fail the same way as ``--official`` (no soft skip). Lab is
+    included when ``FPLT_LAB_BUCKET`` is set so ad-hoc runs can be found.
+
+    Args:
+        settings: Process settings; defaults to ``get_settings()``.
+
+    Returns:
+        ``(data_remote, [data, lab?])`` — data first for run lookup and builds.
+
+    Raises:
+        RemoteError: ``FPLT_DATA_BUCKET`` or ``FPLT_R2_*`` incomplete.
+    """
+    cfg = settings if settings is not None else get_settings()
+    if not cfg.data_bucket or not r2_credentials_complete(cfg):
+        raise RemoteError(_RUN_CRED_MSG)
+    data = Remote.from_settings(cfg)
+    if data is None:  # pragma: no cover - guarded by the checks above
+        raise RemoteError(_RUN_CRED_MSG)
+    remotes: list[Remote] = [data]
+    if cfg.lab_bucket and cfg.lab_bucket != cfg.data_bucket:
+        lab = Remote.from_settings(cfg, bucket=cfg.lab_bucket)
+        if lab is not None:
+            remotes.append(lab)
+    return data, remotes
 
 
 def list_official_availability(official_root: Path, *, season: str) -> list[str]:
@@ -393,10 +442,32 @@ def _safe_pull(remote: Remote, prefix: str, dest: Path) -> int:
         raise
 
 
-def _pull_run(data_dir: Path, remotes: Sequence[Remote], run_id: str) -> int:
-    """Pull ``runs/run=<id>`` from the first remote that has it complete."""
+def _pull_run(
+    data_dir: Path,
+    remotes: Sequence[Remote],
+    run_id: str,
+    *,
+    error: type[Exception] = OfficialPullError,
+    missing_msg: str | None = None,
+) -> int:
+    """Pull ``runs/run=<id>`` from the first remote that has it complete.
+
+    Args:
+        data_dir: Local data root.
+        remotes: Remotes to try in order.
+        run_id: Run folder id.
+        error: Exception type raised when the run is missing or incomplete.
+        missing_msg: Override for the missing-run message.
+
+    Returns:
+        Count of newly written local objects.
+
+    Raises:
+        error: Run missing from every remote, or present without ``_SUCCESS``.
+    """
     dest = run_dir(data_dir, run_id)
     n = 0
+    found_incomplete = False
     for remote in remotes:
         try:
             n += len(pull(remote, f"runs/run={run_id}", dest))
@@ -406,9 +477,116 @@ def _pull_run(data_dir: Path, remotes: Sequence[Remote], run_id: str) -> int:
             continue
         if (dest / "_SUCCESS").is_file():
             return n
-    raise OfficialPullError(
-        f"run {run_id} missing in the data bucket (referenced by an official pointer)"
+        found_incomplete = True
+    if found_incomplete:
+        raise error(f"run {run_id} is incomplete (missing _SUCCESS)")
+    raise error(
+        missing_msg
+        or (
+            f"run {run_id} missing in the data bucket "
+            "(referenced by an official pointer)"
+        )
     )
+
+
+@grouped_transfers("pull_run")
+def pull_run(
+    data_dir: Path,
+    remotes: Sequence[Remote],
+    run_id: str,
+    *,
+    with_parent: bool | None = None,
+    with_build: bool = True,
+    build_remote: Remote | None = None,
+) -> RunPullResult:
+    """Pull one complete run, optionally its parent predict run and UI tables.
+
+    Tries ``remotes`` in order (data then lab). Only a run with ``_SUCCESS``
+    is accepted. ``with_parent`` defaults to on when the pulled run's
+    ``run_type`` is ``plan``. Curated builds always come from the data
+    bucket (``build_remote`` or the first ``kind="data"`` remote).
+
+    Args:
+        data_dir: Local data root.
+        remotes: Remotes to try for run folders.
+        run_id: Run id under ``runs/run=<id>/``.
+        with_parent: Also pull ``parent_run_id``. ``None`` → on for plans.
+        with_build: Pull curated manifest + UI tables for each run's
+            ``build_id``.
+        build_remote: Data-bucket remote for curated tables.
+
+    Returns:
+        Pull summary.
+
+    Raises:
+        RunPullError: Missing / incomplete run, missing parent, or no data
+            remote when ``with_build`` needs curated tables.
+        OfficialPullError: Curated build / table missing (via ``pull_build``).
+    """
+    written = _pull_run(
+        data_dir,
+        remotes,
+        run_id,
+        error=RunPullError,
+        missing_msg=(
+            f"run {run_id} missing in data and lab buckets "
+            "(no complete runs/run=<id>/ with _SUCCESS)"
+        ),
+    )
+    manifest = load_run_manifest(data_dir, run_id)
+    parent_id: str | None = None
+    pull_parent = (
+        with_parent if with_parent is not None else manifest.run_type == "plan"
+    )
+    if pull_parent:
+        parent_id = manifest.parent_run_id
+        if not parent_id:
+            raise RunPullError(
+                f"run {run_id} has run_type={manifest.run_type} but no "
+                "parent_run_id; cannot --with-parent"
+            )
+        written += _pull_run(
+            data_dir,
+            remotes,
+            parent_id,
+            error=RunPullError,
+            missing_msg=(
+                f"parent run {parent_id} of {run_id} missing in data and "
+                "lab buckets (no complete runs/run=<id>/ with _SUCCESS)"
+            ),
+        )
+
+    build_ids: list[str] = []
+    if with_build:
+        data = build_remote or next((r for r in remotes if r.kind == "data"), None)
+        if data is None:
+            raise RunPullError(
+                f"run {run_id}: --with-build needs a data-bucket remote "
+                "for curated tables"
+            )
+        ids_for_build = [run_id]
+        if parent_id is not None:
+            ids_for_build.append(parent_id)
+        for rid in dict.fromkeys(ids_for_build):
+            build_id = load_run_manifest(data_dir, rid).build_id
+            if build_id:
+                build_ids.append(build_id)
+                written += pull_build(data_dir, data, build_id, tables=_UI_TABLES)
+
+    result = RunPullResult(
+        run_id=run_id,
+        parent_run_id=parent_id,
+        build_ids=tuple(dict.fromkeys(build_ids)),
+        n_written=written,
+    )
+    logger.info(
+        "pulled run=%s parent=%s builds=%s new=%d",
+        result.run_id,
+        result.parent_run_id,
+        result.build_ids,
+        written,
+    )
+    return result
 
 
 @grouped_transfers("pull_build")

@@ -1751,12 +1751,40 @@ def main(argv: list[str] | None = None) -> None:
     data_pull = data_sub.add_parser(
         "pull",
         parents=[log_flags],
-        help="Pull from FPLT_DATA_BUCKET (--official latest | --gw N)",
+        help=(
+            "Pull from FPLT_DATA_BUCKET / FPLT_LAB_BUCKET "
+            "(--official | --run | --experiments | --build)"
+        ),
     )
     data_pull.add_argument(
         "--official",
         action="store_true",
         help="Pull official pointers, runs, and curated UI tables",
+    )
+    data_pull.add_argument(
+        "--run",
+        metavar="RUN_ID",
+        help=(
+            "Pull one complete run id from data then lab (plus parent/build by default)"
+        ),
+    )
+    data_pull.add_argument(
+        "--with-parent",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "With --run: also pull parent_run_id "
+            "(default: on for plan runs, off otherwise)"
+        ),
+    )
+    data_pull.add_argument(
+        "--with-build",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "With --run: also pull curated UI tables for the run's "
+            "build_id (default: on)"
+        ),
     )
     data_pull.add_argument(
         "--experiments",
@@ -2780,24 +2808,57 @@ def _data_pull(args: argparse.Namespace) -> None:
     from fplt.data.remote import RemoteError
     from fplt.store.pull_official import (
         OfficialPullError,
+        RunPullError,
         infer_official_season,
         mirror_official_index,
         pull_official,
+        pull_run,
         require_data_remote,
+        require_run_pull_remotes,
         resolve_checkpoint_target,
     )
 
-    if not (args.official or args.experiments or args.build):
+    if not (args.official or args.experiments or args.build or args.run):
         print(
-            "fplt data pull: pass --official, --experiments and/or --build latest",
+            "fplt data pull: pass --official, --run, --experiments "
+            "and/or --build latest",
             file=sys.stderr,
         )
         raise SystemExit(2)
     if args.hydrate_staged and not args.build:
         print("fplt data pull: --hydrate-staged needs --build latest", file=sys.stderr)
         raise SystemExit(2)
+    if (args.with_parent is not None or args.with_build is False) and not args.run:
+        print(
+            "fplt data pull: --with-parent / --with-build need --run",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     if args.experiments or args.build:
         _data_pull_lab_and_build(args)
+    if args.run:
+        data_dir = (
+            Path(args.data_dir)
+            if args.data_dir is not None
+            else get_settings().data_dir
+        )
+        try:
+            data_remote, remotes = require_run_pull_remotes()
+            result = pull_run(
+                data_dir,
+                remotes,
+                str(args.run),
+                with_parent=args.with_parent,
+                with_build=bool(args.with_build),
+                build_remote=data_remote,
+            )
+        except (RemoteError, OfficialPullError, RunPullError) as exc:
+            print(str(exc), file=sys.stderr)
+            raise SystemExit(1) from exc
+        print(
+            f"run pull: run={result.run_id} parent={result.parent_run_id} "
+            f"builds={list(result.build_ids)} new_files={result.n_written}"
+        )
     if not args.official:
         return
     checkpoint_arg = str(args.checkpoint)
