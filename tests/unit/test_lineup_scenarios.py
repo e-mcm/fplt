@@ -257,6 +257,77 @@ def test_autosub_then_armband_matches_realised_lineup() -> None:
     assert (13 - 1) in state.active  # MID 13 autosubs for blank FWD 11
 
 
+def test_finish_one_sim_vice_inherits_triple_captain() -> None:
+    """Regression: a blank captain passes the ×3 armband to the vice."""
+    active = frozenset({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11})
+    state = _AutosubState(active=active, used_bench=frozenset({11}), xi_sum=20.0)
+    pts = np.asarray([1.0] * 15, dtype=np.float64)
+    pts[1] = 4.0  # vice, in the XI
+    mins = np.asarray([90] * 15, dtype=np.int64)
+    mins[10] = 0  # captain blanks
+    score = _finish_one_sim(
+        state, captain_i=10, vice_i=1, pts=pts, mins=mins, chip="3xc", bench_idx=[]
+    )
+    assert score == pytest.approx(20.0 + 2.0 * 4.0)
+
+
+@given(
+    pts=st.lists(st.integers(min_value=-3, max_value=20), min_size=15, max_size=15),
+    played=st.lists(st.booleans(), min_size=15, max_size=15),
+    armband=st.permutations(list(range(1, 12))).map(lambda keys: keys[:2]),
+    chip=st.sampled_from([None, "3xc", "bboost"]),
+)
+@settings(max_examples=60, deadline=None)
+def test_finish_one_sim_matches_realised_scorer(
+    pts: list[int],
+    played: list[bool],
+    armband: list[int],
+    chip: str | None,
+) -> None:
+    """Kind guard: the fast per-sim scorer equals ``score_gameweek``.
+
+    Both implement autosub + captain / vice armband + chips; any divergence
+    (e.g. a chip multiplier applied to the captain but not the vice) breaks
+    this for some draw.
+    """
+    squad = _squad()
+    keys = squad["player_key"].to_list()
+    xi_keys = tuple(range(1, 12))
+    bench_keys = (13, 14, 15, 12)
+    pos_by_key = {
+        int(row["player_key"]): str(row["position"])
+        for row in squad.iter_rows(named=True)
+    }
+    points = np.asarray(pts, dtype=np.float64).reshape(15, 1)
+    minutes = np.asarray([90 if p else 0 for p in played], dtype=np.int64).reshape(
+        15, 1
+    )
+    bench_idx = [key - 1 for key in bench_keys]
+    state = _autosub_state(
+        xi_idx=[key - 1 for key in xi_keys],
+        xi_pos=[pos_by_key[key] for key in xi_keys],
+        bench_idx=bench_idx,
+        bench_pos=[pos_by_key[key] for key in bench_keys],
+        pts=points[:, 0],
+        mins=minutes[:, 0],
+    )
+    captain, vice = armband
+    fast = _finish_one_sim(
+        state,
+        captain_i=captain - 1,
+        vice_i=vice - 1,
+        pts=points[:, 0],
+        mins=minutes[:, 0],
+        chip=chip,
+        bench_idx=bench_idx,
+    )
+    annotated = _annotate_trial(squad, xi_keys, bench_keys, captain=captain, vice=vice)
+    bundle = ScenarioBundle(
+        player_keys=np.asarray(keys, dtype=np.int64), points=points, minutes=minutes
+    )
+    assert fast == pytest.approx(mean_realised_lineup(annotated, bundle, chip=chip))
+
+
 @given(
     blank_player=st.sampled_from([9, 10, 11, 13]),
     blank_sim=st.sampled_from([0, 1]),

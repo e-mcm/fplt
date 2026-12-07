@@ -2,7 +2,10 @@
 
 Mirrors upstream ``data/`` trees write-once and writes ``_source.json``
 (``VaastavSourceManifest``). Unchanged seasons are skipped by comparing
-sha256 digests against prior captures. Requires ``git`` on ``PATH``.
+sha256 digests against prior captures: local ones under ``--out`` and, on
+GHA (empty ``--out``), the ``_source.json`` manifests pulled from R2 into
+``--known-raw``. With ``--bootstrap`` it also checks vaastav freshness
+(``fplt.data.vaastav_freshness``). Requires ``git`` on ``PATH``.
 """
 
 from __future__ import annotations
@@ -17,8 +20,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fplt.data.capture_health import record_capture_outcome
+from fplt.data.capture_health import (
+    emit_github_warning,
+    record_capture_outcome,
+    set_github_output,
+)
 from fplt.data.vaastav import is_complete_vaastav_capture, sha256_file
+from fplt.data.vaastav_freshness import check_vaastav_freshness, load_stale_after
 from fplt.schemas.vaastav_source import VaastavSourceFile, VaastavSourceManifest
 from fplt.utils.process import run_command
 
@@ -132,19 +140,32 @@ def iter_capture_dirs(raw_root: Path) -> list[Path]:
     return [p for _, p in sorted(found)]
 
 
-def load_prior_file_hashes(raw_root: Path) -> dict[str, str]:
-    """Merge ``path → sha256`` from prior complete manifests (latest wins).
+def load_prior_file_hashes(raw_root: Path, known: Path | None = None) -> dict[str, str]:
+    """Merge ``path → sha256`` from prior manifests (latest capture wins).
 
-    Incomplete captures (missing ``_source.json`` or a listed file / digest
-    mismatch) are skipped so the next run re-captures those seasons (#353).
+    Local incomplete captures (missing ``_source.json`` or a listed file /
+    digest mismatch) are skipped so the next run re-captures those seasons
+    (#353). ``known`` is a raw root holding only ``vaastav/captured_at=*/
+    _source.json`` pulled from R2: the upload writes ``_source.json`` last
+    (#353), so each one marks a complete capture. GHA captures into an empty
+    ``--out``, so without it every run looked like a first run.
     """
+    manifests = [
+        capture / _SOURCE
+        for capture in iter_capture_dirs(raw_root)
+        if is_complete_vaastav_capture(capture)
+    ]
+    if known is not None:
+        manifests += [
+            capture / _SOURCE
+            for capture in iter_capture_dirs(known)
+            if (capture / _SOURCE).is_file()
+        ]
     hashes: dict[str, str] = {}
-    for capture in iter_capture_dirs(raw_root):
-        if not is_complete_vaastav_capture(capture):
-            continue
-        manifest_path = capture / _SOURCE
+    # captured_at= names sort chronologically, so later manifests win.
+    for path in sorted(manifests, key=lambda found: found.parent.name):
         manifest = VaastavSourceManifest.model_validate(
-            json.loads(manifest_path.read_text(encoding="utf-8"))
+            json.loads(path.read_text(encoding="utf-8"))
         )
         for entry in manifest.files:
             hashes[entry.path] = entry.sha256
@@ -273,9 +294,11 @@ def capture_vaastav(
     repo_url: str = REPO_URL,
     full: bool = False,
     captured_at: datetime | None = None,
+    known: Path | None = None,
 ) -> Path | None:
     """Capture changed vaastav seasons into ``raw_root/vaastav/``.
 
+    ``known`` is a raw root of prior R2 manifests (``load_prior_file_hashes``).
     Returns the new capture directory, or ``None`` when nothing changed.
     """
     if repo_path is None:
@@ -296,7 +319,7 @@ def capture_vaastav(
     data_dir = repo / "data"
     if not data_dir.is_dir():
         raise FileNotFoundError(f"vaastav data/ missing under {repo}")
-    prior = load_prior_file_hashes(raw_root)
+    prior = load_prior_file_hashes(raw_root, known)
     seasons = seasons_needing_capture(data_dir, prior, full=full)
     top_changed = _top_level_changed(data_dir, prior)
     if not seasons and not top_changed:
@@ -311,6 +334,43 @@ def capture_vaastav(
         captured_at=captured_at if captured_at is not None else datetime.now(UTC),
         include_top_level=full or not prior or top_changed,
     )
+
+
+def resolve_commit_time(repo: Path) -> datetime:
+    """Return the committer time of ``HEAD`` in ``repo`` (UTC)."""
+    stamp = _run_git(["log", "-1", "--format=%cI"], cwd=repo)
+    return datetime.fromisoformat(stamp).astimezone(UTC)
+
+
+def report_freshness(repo: Path, bootstrap: Path, now: datetime) -> list[str]:
+    """Check vaastav freshness; warn per problem and set GitHub outputs.
+
+    Sets ``freshness_alert`` (``true`` / ``false``) and ``freshness_message``
+    for the workflow's ntfy step. An unreadable ``bootstrap`` (the fetch
+    failed) warns that nothing was checked instead of failing the capture.
+
+    Returns:
+        The problems found (empty when fresh or unchecked).
+    """
+    try:
+        payload = json.loads(bootstrap.read_text(encoding="utf-8"))
+        result = check_vaastav_freshness(
+            data_dir=repo / "data",
+            bootstrap=payload,
+            upstream_committed_at=resolve_commit_time(repo),
+            now=now,
+            stale_after=load_stale_after(),
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        emit_github_warning(f"vaastav freshness not checked: {exc}")
+        set_github_output("freshness_alert", "false")
+        return []
+    problems = result.problems
+    for problem in problems:
+        emit_github_warning(problem)
+    set_github_output("freshness_alert", "true" if problems else "false")
+    set_github_output("freshness_message", "; ".join(problems))
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -331,6 +391,18 @@ def main(argv: list[str] | None = None) -> int:
         "--captured-at", default=None, help="UTC stamp YYYY-MM-DDTHH-MM-SSZ."
     )
     parser.add_argument("--repo-url", default=REPO_URL, help="Upstream git remote.")
+    parser.add_argument(
+        "--known-raw",
+        type=Path,
+        default=None,
+        help="Raw root of prior vaastav/captured_at=*/_source.json pulled from R2.",
+    )
+    parser.add_argument(
+        "--bootstrap",
+        type=Path,
+        default=None,
+        help="FPL bootstrap-static JSON; enables the vaastav freshness check.",
+    )
     parser.add_argument(
         "--status-dir",
         type=Path,
@@ -376,6 +448,7 @@ def main(argv: list[str] | None = None) -> int:
             repo_url=args.repo_url,
             full=bool(args.full),
             captured_at=captured_at,
+            known=args.known_raw,
         )
     except RuntimeError as exc:
         # Upstream git unreachable / clone-pull failure (#338).
@@ -399,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
         threshold=args.unavailable_threshold,
         now=moment,
     )
+    if args.bootstrap is not None:
+        repo = args.repo or args.cache_dir or default_vaastav_cache_dir(out)
+        report_freshness(repo, args.bootstrap, moment)
     if written is None:
         print(f"nothing new under {out.resolve()}")
         return int(outcome.exit_code)

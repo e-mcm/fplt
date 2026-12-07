@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import polars as pl
 
+from fplt.scoring.chips import armband_multiplier
+
 _POS_ORDER = {"GK": 0, "DEF": 1, "MID": 2, "FWD": 3}
 _XI_MIN = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 _XI_SIZE = 11
@@ -222,17 +224,19 @@ def _score_parts(
     vice_extra = 0
     armband_key = 0
     total = xi_sum
+    multiplier = armband_multiplier(chip)
     if captain is not None and captain.minutes > 0:
-        # Triple Captain adds two extras on top of the XI copy (×3 total).
-        captain_extra = 2 * captain.pts if chip == "3xc" else captain.pts
+        # The XI copy is already in ``xi_sum``; add the remaining copies.
+        captain_extra = (multiplier - 1) * captain.pts
         armband_key = captain.player_key
         total += captain_extra
     elif vice is not None and vice.minutes > 0:
+        # The vice inherits the whole armband, Triple Captain included.
         armband_key = vice.player_key
         if vice.player_key in active_keys:
-            vice_extra = vice.pts
+            vice_extra = (multiplier - 1) * vice.pts
         else:
-            vice_extra = 2 * vice.pts
+            vice_extra = multiplier * vice.pts
         total += vice_extra
     inactive_bench = tuple(row for row in bench if row.player_key not in used_bench)
     bench_boost = 0
