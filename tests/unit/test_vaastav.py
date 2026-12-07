@@ -6,7 +6,6 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pandera.polars as pa
 import polars as pl
 import pytest
 from pandera.errors import SchemaError
@@ -15,6 +14,7 @@ from fplt.data.outcomes import stage_outcomes
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.data.vaastav import (
+    AmbiguousFixtureError,
     _transfers,  # pyright: ignore[reportPrivateUsage]
     import_available,
     import_season,
@@ -237,17 +237,12 @@ def test_transfers_staged_at_each_gw_deadline(tmp_path: Path) -> None:
     assert sorted(gw2.collect()["gw"].to_list()) == [1, 2]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pa.errors.SchemaError,
-    reason=(
-        "found bug (A2 grain): vaastav _stats looks fixtures up by "
-        "(team, GW, was_home), so two GW home fixtures of one numeric team "
-        "map to one fixture_id; the duplicate player-fixture row used to be "
-        "dropped silently by DataStore.write"
-    ),
-)
-def test_double_home_gameweek_keeps_both_fixtures(tmp_path: Path) -> None:
+def _double_home_gameweek(tmp_path: Path, *, row_fixture: int = 52) -> Path:
+    """Team 1 plays two home fixtures (50 and 52) in GW1; player A plays both.
+
+    A's second ``merged_gw`` row names ``row_fixture`` (52, or an id that is
+    missing from ``fixtures.csv``).
+    """
     season = _write_season(tmp_path)
     fixtures = pl.read_csv(season / "fixtures.csv")
     second_kickoff = (_KICKOFF + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -257,12 +252,47 @@ def test_double_home_gameweek_keeps_both_fixtures(tmp_path: Path) -> None:
     )
     pl.concat([fixtures, extra]).write_csv(season / "fixtures.csv")
     gw = pl.read_csv(season / "gws" / "merged_gw.csv")
-    again = gw.head(1).with_columns(pl.lit(52, dtype=pl.Int64).alias("fixture"))
+    again = gw.head(1).with_columns(
+        pl.lit(row_fixture, dtype=pl.Int64).alias("fixture")
+    )
     pl.concat([gw, again]).write_csv(season / "gws" / "merged_gw.csv")
+    return season
+
+
+def test_double_home_gameweek_keeps_both_fixtures(tmp_path: Path) -> None:
+    """Regression (grain): the (team, GW, was_home) lookup gave both rows 52.
+
+    The duplicate player-fixture row used to be dropped silently by
+    ``DataStore.write``; since A2 it fails the staged grain instead.
+    """
+    season = _double_home_gameweek(tmp_path)
     store = DataStore(tmp_path / "store")
     import_season(store, season, "2021-22")
     stats = store.read("player_fixture_stats").filter(pl.col("player_key") == 100)
     assert sorted(stats["fixture_id"].to_list()) == [50, 52]
+    second = _KICKOFF + timedelta(days=3, hours=3)  # kickoff + result lag
+    assert stats.sort("fixture_id")["available_at"][1] == second
+
+
+def test_unknown_row_fixture_falls_back_to_the_team_key(tmp_path: Path) -> None:
+    """A row id missing from fixtures.csv uses the one (team, GW, home) match."""
+    season = _write_season(tmp_path)
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv")
+    gw.with_columns(pl.Series("fixture", [99, 51])).write_csv(
+        season / "gws" / "merged_gw.csv"
+    )
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2021-22")
+    stats = store.read("player_fixture_stats").sort("gw")
+    assert stats["fixture_id"].to_list() == [50, 51]
+
+
+def test_ambiguous_team_lookup_raises(tmp_path: Path) -> None:
+    """A row whose id is unknown cannot pick between two home fixtures."""
+    season = _double_home_gameweek(tmp_path, row_fixture=99)
+    store = DataStore(tmp_path / "store")
+    with pytest.raises(AmbiguousFixtureError, match=r"2021-22 GW1.*\[50, 52\]"):
+        import_season(store, season, "2021-22")
 
 
 def test_transfers_empty_without_columns_or_deadline(tmp_path: Path) -> None:
