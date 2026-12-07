@@ -3,8 +3,11 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import fplt.models.components.involvement  # noqa: F401 — registers the component
 import fplt.models.components.other  # noqa: F401 — registers the component
@@ -12,16 +15,20 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.components.involvement.rates import (
     appearance_history,
+    mean_nineties,
     penalty_takers,
+    team_weights,
 )
 from fplt.models.components.involvement.shares import InvolvementShares
 from fplt.models.components.other.priors import OtherPointsPriors
+from fplt.models.simulation import simulate_match
 from fplt.models.spec import (
     ModelSpec,
     get_component,
     load_model_specs,
     registered_kinds,
 )
+from fplt.scoring.rules import Rules
 from fplt.types import GWKey
 
 _SEASON = "2024-25"
@@ -336,6 +343,144 @@ def test_a_season_without_rules_raises(tmp_path: Path) -> None:
     view = PITData(store).view(GWKey("1999-00", 3))
     with pytest.raises(FileNotFoundError, match="1999-00"):
         OtherPointsPriors(_prior_spec()).fit(view)
+
+
+@pytest.mark.parametrize("shrinkage", [0, 5])
+def test_a_squad_member_who_never_plays_does_not_dilute_teammates(
+    tmp_path: Path, shrinkage: int
+) -> None:
+    """C2 regression: listing a zero-minute player left teammates' weights.
+
+    He gets the forward prior rate (no nineties to shrink), and the old
+    listed-squad normaliser gave him a share of the team, so player 1 fell
+    from 1.0 to 2/3 at ``shrinkage=0``. He adds nothing to the expected
+    on-pitch total now, but keeps his own weight in case he does play.
+    """
+    store = _store(
+        tmp_path,
+        [
+            _row(1, "FWD", 1, goals=2),
+            _row(2, "FWD", 1, goals=0),
+            _row(3, "FWD", 1, minutes=0),
+        ],
+    )
+    view = PITData(store).view(GWKey(_SEASON, 3))
+    model = InvolvementShares(_share_spec(shrinkage=shrinkage))
+    model.fit(view)
+    ghost = pl.DataFrame({"player_key": [3], "fixture_id": [9]})
+    alone = _weights(model.predict(view, _ASK))
+    together = _weights(model.predict(view, pl.concat([_ASK, ghost])))
+    assert together[1] == pytest.approx(alone[1], abs=1e-12)
+    assert together[2] == pytest.approx(alone[2], abs=1e-12)
+    assert together[3] > 0
+    if shrinkage == 0:
+        assert alone[1] == pytest.approx(1.0)
+        assert together[3] == pytest.approx(0.5)  # FWD prior 1.0 / on-pitch 2.0
+
+
+def test_mean_nineties_averages_the_window_including_zero_minute_rows(
+    tmp_path: Path,
+) -> None:
+    store = _store(
+        tmp_path,
+        [
+            _row(1, "FWD", 1, gw=1, minutes=0),
+            _row(1, "FWD", 1, gw=2, minutes=90),
+            _row(2, "FWD", 1, gw=1, minutes=45),
+            _row(3, "FWD", 1, gw=1, minutes=0),
+        ],
+    )
+    history = appearance_history(PITData(store).view(GWKey(_SEASON, 3)))
+    assert mean_nineties(history, 10) == pytest.approx({1: 0.5, 2: 0.5, 3: 0.0})
+    assert mean_nineties(history, 1) == pytest.approx({1: 1.0, 2: 0.5, 3: 0.0})
+    assert mean_nineties(history.clear(), 10) == {}
+
+
+def _team_frame(
+    rates: list[float], nineties: list[float], *, team: int = 1
+) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "player_key": list(range(1, len(rates) + 1)),
+            "fixture_id": [9] * len(rates),
+            "team_key": [team] * len(rates),
+            "goal_rate": rates,
+            "assist_rate": [rate / 2 for rate in rates],
+            "nineties": nineties,
+        }
+    )
+
+
+def test_team_weights_normalise_by_expected_on_pitch_involvement() -> None:
+    frame = team_weights(_team_frame([0.6, 0.2, 0.4], [1.0, 0.5, 0.0]))
+    # on-pitch total 0.6 * 1 + 0.2 * 0.5 + 0.4 * 0 = 0.7
+    assert frame["goal_weight"].to_list() == pytest.approx([6 / 7, 2 / 7, 4 / 7])
+    assert frame["assist_weight"].to_list() == pytest.approx([6 / 7, 2 / 7, 4 / 7])
+
+
+def test_team_weights_without_window_minutes_fall_back_to_rate_shares() -> None:
+    frame = team_weights(_team_frame([0.3, 0.1], [0.0, 0.0]))
+    assert frame["goal_weight"].to_list() == pytest.approx([0.75, 0.25])
+
+
+def test_team_weights_without_rates_split_evenly() -> None:
+    frame = team_weights(_team_frame([0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]))
+    assert frame["goal_weight"].to_list() == pytest.approx([0.25] * 4)
+
+
+# Exact zeros plus realistic magnitudes (a subnormal rate is not a real input).
+_RATE = st.one_of(st.just(0.0), st.floats(min_value=1e-3, max_value=2.0))
+_NINETIES = st.one_of(st.just(0.0), st.floats(min_value=1e-3, max_value=1.0))
+_RULES = Rules.for_season(_SEASON)
+
+
+@given(
+    team=st.lists(st.tuples(_RATE, _NINETIES), min_size=1, max_size=8),
+    ghosts=st.lists(_RATE, min_size=0, max_size=4),
+    goals=st.lists(st.integers(min_value=0, max_value=5), min_size=1, max_size=20),
+    seed=st.integers(min_value=0, max_value=2**32 - 1),
+)
+def test_team_weights_conserve_expected_involvement_and_goals(
+    team: list[tuple[float, float]], ghosts: list[float], goals: list[int], seed: int
+) -> None:
+    """Property: on-pitch weights total 1, zero-minute rows are inert, and the
+    simulator still hands out every team goal (scorers + unattributed)."""
+    rates = [rate for rate, _ in team]
+    nineties = [ninety for _, ninety in team]
+    base = team_weights(_team_frame(rates, nineties))
+    weights = base["goal_weight"].to_numpy()
+    assert np.all(weights >= 0)
+    on_pitch = float(np.dot(rates, nineties))
+    if on_pitch > 0:
+        assert float(np.dot(weights, nineties)) == pytest.approx(1.0, rel=1e-9)
+    padded = team_weights(_team_frame(rates + ghosts, nineties + [0.0] * len(ghosts)))
+    if on_pitch > 0:
+        np.testing.assert_allclose(
+            padded["goal_weight"].to_numpy()[: len(rates)], weights, rtol=1e-12
+        )
+    players = padded.select(
+        "player_key",
+        pl.lit("home").alias("side"),
+        pl.lit("FWD").alias("position"),
+        "goal_weight",
+        "assist_weight",
+    )
+    rng = np.random.default_rng(seed)
+    n_players = padded.height
+    minutes = rng.choice([0, 30, 90], size=(n_players, len(goals)))
+    scorelines = np.column_stack([goals, np.zeros(len(goals), dtype=np.int64)])
+    result = simulate_match(
+        scorelines,
+        players,
+        minutes,
+        np.zeros((n_players, 3)),
+        _RULES,
+        rng,
+        own_goal_weight=0.05,
+    )
+    np.testing.assert_array_equal(
+        result.goals.sum(axis=0) + result.unattributed_home, goals
+    )
 
 
 def _weights(frame: pl.DataFrame) -> dict[int, float]:

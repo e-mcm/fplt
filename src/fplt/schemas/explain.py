@@ -74,7 +74,7 @@ class PlayerDepthSchema(pa.DataFrameModel):
     the player's expected share of team goals / assists:
     ``weight · xmins`` renormalised over the team in that fixture, as the
     simulator allocates over players on the pitch. The raw involvement
-    weights sum to 1 over the whole squad, so they understated starters.
+    weights are per-90 rates, not shares of team goals.
     """
 
     player_key: int

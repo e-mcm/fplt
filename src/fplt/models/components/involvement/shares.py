@@ -18,11 +18,12 @@ from fplt.models.components.involvement.rates import (
     appearance_history,
     current_teams,
     latest_rows,
+    mean_nineties,
     penalty_takers,
     position_goal_assist_rates,
     set_piece_takers,
     shrunk_rate,
-    team_share,
+    team_weights,
     validated_involvement,
 )
 from fplt.models.spec import ModelSpec, register_component
@@ -62,6 +63,7 @@ class InvolvementShares:
         self._fitted = False
         self._goal: dict[int, float] = {}
         self._assist: dict[int, float] = {}
+        self._nineties: dict[int, float] = {}
 
     def fit(self, view: PITView) -> None:
         """Estimate per-90 rates from appearances visible on ``view``."""
@@ -71,6 +73,7 @@ class InvolvementShares:
         self.p_penalty = 0.0
         self.penalty_taker_keys = set()
         history = appearance_history(view)
+        self._nineties = mean_nineties(history, self._window)
         if history.is_empty():
             return
         prior = position_goal_assist_rates(history)
@@ -136,21 +139,15 @@ class InvolvementShares:
         frame = asked.join(
             teams, on="player_key", how="left", validate="m:1"
         ).with_columns(pl.col("team_key").fill_null(-pl.col("player_key")))
-        goal = frame["player_key"].replace_strict(self._goal, default=0.0)
-        assist = frame["player_key"].replace_strict(self._assist, default=0.0)
-        frame = frame.with_columns(goal.alias("goal_rate"), assist.alias("assist_rate"))
+        keys = frame["player_key"]
         frame = frame.with_columns(
-            pl.col("goal_rate").sum().over("fixture_id", "team_key").alias("goal_sum"),
-            pl.col("assist_rate")
-            .sum()
-            .over("fixture_id", "team_key")
-            .alias("assist_sum"),
-            pl.len().over("fixture_id", "team_key").alias("squad"),
+            keys.replace_strict(self._goal, default=0.0).alias("goal_rate"),
+            keys.replace_strict(self._assist, default=0.0).alias("assist_rate"),
+            keys.replace_strict(
+                self._nineties, default=0.0, return_dtype=pl.Float64
+            ).alias("nineties"),
         )
-        frame = frame.with_columns(
-            team_share("goal_rate", "goal_sum").alias("goal_weight"),
-            team_share("assist_rate", "assist_sum").alias("assist_weight"),
-        )
+        frame = team_weights(frame)
         return validated_involvement(frame.select(list(INVOLVEMENT_COLUMNS)))
 
 

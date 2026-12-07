@@ -924,8 +924,8 @@ def effective_shares(xmins: pl.DataFrame, weights: pl.DataFrame) -> pl.DataFrame
     """Turn squad-wide involvement weights into expected on-pitch shares.
 
     The simulator picks each team goal's scorer in proportion to
-    ``goal_weight · minutes / 90`` among players on the pitch, but the raw
-    weights sum to 1 over the whole squad (fringe players included). The
+    ``goal_weight · minutes / 90`` among players on the pitch, and the raw
+    weights are per-90 rates, not shares of team goals. The
     share of team goals a player can expect is approximately
     ``w · xmins / Σ_team w · xmins`` in that fixture. The small own-goal
     bucket is ignored, so ``team_eg · goal_share`` slightly overstates

@@ -9,12 +9,13 @@ eleven-starter step does not force anyone on):
   later ``available_at``, the #609 shape) without changing predictions.
 - **Row order.** A seeded shuffle of any staged table changes nothing.
 - **Zero-minutes player.** Adding a squad member who never plays and is
-  flagged unavailable leaves every other player unchanged. Minutes and other
-  points components are exactly inert. Involvement components are not
-  (team-share dilution, see ``test_zero_minutes_player_leaves_involvement_weights``).
-  The full Monte Carlo path draws one RNG stream per fixture (``seed_for``),
-  so a new row shifts the draws made after it: minutes stay exact when the
-  new row sorts last, points agree within Monte Carlo error.
+  flagged unavailable leaves every other player unchanged. Minutes, other
+  points and involvement components are exactly inert (involvement weights
+  are normalised over expected on-pitch involvement, so a player with no
+  window minutes adds nothing to his team's total). The full Monte Carlo
+  path draws one RNG stream per fixture (``seed_for``), so a new row shifts
+  the draws made after it: minutes stay exact when the new row sorts last,
+  points agree within Monte Carlo error.
 """
 
 from __future__ import annotations
@@ -239,15 +240,6 @@ def test_zero_minutes_player_leaves_other_points_unchanged(
     assert after.equals(before)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "C2 finding: involvement weights are shares of the listed squad. A "
-        "player with zero minutes everywhere gets the position-prior rate "
-        "(shrunk_rate with no nineties), so his share dilutes every "
-        "teammate's goal / assist weight"
-    ),
-)
 @pytest.mark.parametrize(
     "component_spec", _component_specs("involvement"), ids=lambda item: item.kind
 )
