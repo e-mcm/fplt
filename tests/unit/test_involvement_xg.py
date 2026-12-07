@@ -8,7 +8,7 @@ import pytest
 
 import fplt.models.components.involvement  # noqa: F401 — registers the component
 import fplt.models.composite  # noqa: F401 — registers the layered predictor
-from fplt.data.pit import PITData
+from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.components.involvement.rates import (
     current_teams,
@@ -59,6 +59,65 @@ def test_pure_xg_gives_the_high_xg_player_the_share(tmp_path: Path) -> None:
     assert by_player[2]["goal_weight"] == pytest.approx(0.0)
     assert by_player[1]["assist_weight"] == pytest.approx(0.0)
     assert by_player[2]["assist_weight"] == pytest.approx(1.0)
+
+
+class _Recording:
+    """``TableSource`` that remembers every table name asked for."""
+
+    def __init__(self, inner: DataStore) -> None:
+        self.inner = inner
+        self.seen: set[str] = set()
+
+    def table(self, name: str) -> pl.LazyFrame:
+        self.seen.add(name)
+        return self.inner.table(name)
+
+    def deadline(self, gw: GWKey) -> datetime:
+        return self.inner.deadline(gw)
+
+
+def test_use_understat_false_never_reads_understat(tmp_path: Path) -> None:
+    """The F6 gate: no Understat read, so FPL goals decide (design §5.2)."""
+    store = _store(
+        tmp_path,
+        fpl=[_row(1, "FWD", 1, goals=0), _row(2, "FWD", 1, goals=2)],
+        understat=[_ust(1, 1, xg=1.0, xa=0.0), _ust(2, 1, xg=0.0, xa=0.5)],
+    )
+    as_of = GWKey(_SEASON, 3)
+    frames: dict[bool, pl.DataFrame] = {}
+    for flag in (True, False):
+        source = _Recording(store)
+        view = PITView(as_of=as_of, cutoff=store.deadline(as_of), _source=source)
+        model = InvolvementXg(_xg_spec(use_understat=flag))
+        model.fit(view)
+        frames[flag] = model.predict(view, _ASK)
+        assert ("understat_player_matches" in source.seen) is flag
+    goal = {
+        flag: dict(
+            zip(
+                frame["player_key"].to_list(),
+                frame["goal_weight"].to_list(),
+                strict=True,
+            )
+        )
+        for flag, frame in frames.items()
+    }
+    assert goal[True] == pytest.approx({1: 1.0, 2: 0.0})
+    assert goal[False] == pytest.approx({1: 0.0, 2: 1.0})
+
+
+def test_use_understat_is_a_no_op_when_understat_is_empty(tmp_path: Path) -> None:
+    store = _store(
+        tmp_path,
+        fpl=[
+            _row(1, "FWD", 1, goals=1, expected_goals=0.4, expected_assists=0.1),
+            _row(2, "MID", 1, assists=1, expected_goals=0.2, expected_assists=0.6),
+        ],
+        understat=[],
+    )
+    on = _predict(store, xg_blend=0.7)
+    off = _predict(store, xg_blend=0.7, use_understat=False)
+    assert on.equals(off)
 
 
 def test_missing_understat_falls_back_to_fpl(tmp_path: Path) -> None:
