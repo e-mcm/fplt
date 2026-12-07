@@ -18,8 +18,8 @@ from the normal-week one. ``p_w`` is 1 when the deadline's fixtures already
 show the landmark, else the historical per-GW rate. Each distribution is a
 fixed set of empirical quantiles fitted on past seasons (a calibration
 step; follow-up); the threshold is ``margin * V``. The calibration lives
-in ``configs/optimise/chip_hold_gate.yaml``. Wiring the gate into the
-season chip scheduler is a follow-up.
+in ``configs/optimise/chip_hold_gate.yaml``; the gate is used only when
+a ``ChipHoldGate`` is passed to ``schedule_chip_windows``.
 """
 
 from __future__ import annotations
@@ -430,7 +430,7 @@ def deadline_chip_gain(
     """Return the gate's gain for ``chip`` in one week, as the scheduler sees it.
 
     The Free Hit pool is every forecast player with a known position. The
-    scheduler wiring and the calibration (follow-ups) both use this, so the
+    scheduler calls this and the calibration (follow-up) will too, so the
     calibration is fitted on exactly the gain the gate compares.
 
     Args:

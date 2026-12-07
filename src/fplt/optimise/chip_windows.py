@@ -10,7 +10,7 @@ contract with option-value scoring over the rest of the half-season.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Literal, cast, get_args
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipName, ChipRules, ChipWindow
 
-ChipArm = Literal["off", "rule_based", "optimised"]
+ChipArm = Literal["off", "rule_based", "optimised", "gated"]
+"""``gated`` is the optimised arm with the points hold gate (backtests only)."""
 _CHIP_ORDER: tuple[ChipName, ...] = ("wildcard", "freehit", "bboost", "3xc")
 
 
@@ -320,12 +321,9 @@ def parse_chip_arm_model_id(model_id: str) -> tuple[str, ChipArm | None]:
     if marker not in model_id:
         return model_id, None
     base, _, suffix = model_id.partition(marker)
-    if suffix == "off":
-        return base, "off"
-    if suffix == "rule_based":
-        return base, "rule_based"
-    if suffix == "optimised":
-        return base, "optimised"
+    for arm in get_args(ChipArm):
+        if suffix == arm:
+            return base, cast(ChipArm, arm)
     return model_id, None
 
 
