@@ -133,6 +133,7 @@ def test_sql_official_and_rebuild_flag(tmp_path: Path) -> None:
         "runs",
         "official",
         "player_fixture",
+        "player_fixture_named",
         "minutes",
         "plans",
         "outcomes",
@@ -287,3 +288,117 @@ def test_outcomes_frame_falls_back_when_build_empty(
     )
     monkeypatch.setattr("fplt.data.store.DataStore", _Store)
     assert _outcomes_frame(tmp_path).equals(staged)
+
+
+def test_player_fixture_named_view_labels_and_opp(tmp_path: Path) -> None:
+    from fplt.data.store import DataStore
+    from fplt.store.builds import build_from_staged
+
+    season = "2026-27"
+    store = DataStore(tmp_path)
+    store.write(
+        "players",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "player_key": [100],
+                "element_id": [10],
+                "team_key": [3],
+                "position": ["MID"],
+                "web_name": ["Saka"],
+                "available_at": [_TS],
+                "source": ["test"],
+            }
+        ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
+    )
+    store.write(
+        "teams",
+        pl.DataFrame(
+            {
+                "season": [season, season],
+                "team_key": [3, 7],
+                "team_id": [1, 2],
+                "name": ["Arsenal", "Spurs"],
+                "short_name": ["ARS", "TOT"],
+                "available_at": [_TS, _TS],
+                "source": ["test", "test"],
+            }
+        ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
+    )
+    store.write(
+        "fixtures",
+        pl.DataFrame(
+            {
+                "season": [season, season],
+                "fixture_id": [1, 2],
+                "gw": [12, 12],
+                "team_h_key": [3, 7],
+                "team_a_key": [7, 3],
+                "kickoff_time": [_TS, _TS],
+                "team_h_score": [None, None],
+                "team_a_score": [None, None],
+                "finished": [False, False],
+                "available_at": [_TS, _TS],
+                "source": ["test", "test"],
+            }
+        ).with_columns(
+            pl.col("available_at").cast(pl.Datetime("us", "UTC")),
+            pl.col("kickoff_time").cast(pl.Datetime("us", "UTC")),
+        ),
+    )
+    store.write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "gw": [12],
+                "deadline_time": [_TS],
+                "finished": [False],
+                "data_checked": [False],
+                "available_at": [_TS],
+                "source": ["test"],
+            }
+        ).with_columns(
+            pl.col("available_at").cast(pl.Datetime("us", "UTC")),
+            pl.col("deadline_time").cast(pl.Datetime("us", "UTC")),
+        ),
+    )
+    build_from_staged(tmp_path, code_sha="test", push=False)
+
+    run_id = "r_20261124T125601Z_sqlnamed"
+    preds = empty_predictions()
+    # empty_predictions is schema-only; write two DGW rows manually.
+    preds = pl.DataFrame(
+        {
+            "model_id": ["deadbeef", "deadbeef"],
+            "as_of_season": [season, season],
+            "as_of_gw": [12, 12],
+            "target_season": [season, season],
+            "target_gw": [12, 12],
+            "player_key": [100, 100],
+            "fixture_id": [1, 2],
+            "xpts": [4.0, 3.0],
+            "xpts_sd": [1.0, 1.0],
+            "p_played": [0.9, 0.8],
+            "p_60": [0.7, 0.6],
+            "p_goal": [0.3, 0.2],
+            "p_assist": [0.2, 0.1],
+            "p_cs": [0.4, 0.3],
+            "p_haul": [0.1, 0.1],
+        }
+    )
+    with _writer(tmp_path, run_id) as writer:
+        writer.write_parquet("predictions/player_fixture.parquet", preds)
+    rebuild_runs_catalog(tmp_path)
+
+    frame = run_sql(
+        "SELECT web_name, team, opp, is_home, xpts FROM player_fixture_named "
+        "WHERE target_gw = 12 ORDER BY fixture_id",
+        tmp_path,
+    )
+    assert frame.height == 2
+    assert frame["web_name"].to_list() == ["Saka", "Saka"]
+    assert frame["team"].to_list() == ["ARS", "ARS"]
+    assert frame["opp"].to_list() == ["TOT", "TOT"]
+    assert frame["is_home"].to_list() == [True, False]
+    assert frame["xpts"].sum() == pytest.approx(7.0)

@@ -26,6 +26,7 @@ from fplt.store.builds import CuratedBuildSource, latest_build_id
 from fplt.store.catalog import read_runs_catalog, rebuild_runs_catalog
 from fplt.store.runs import run_dir
 from fplt.store.snapshot_views import (
+    SnapshotSource,
     register_snapshot_views,
     resolve_cutoff,
     snapshot_source,
@@ -44,6 +45,7 @@ _VIEW_NAMES = (
     "runs",
     "official",
     "player_fixture",
+    "player_fixture_named",
     "minutes",
     "plans",
     "outcomes",
@@ -69,8 +71,8 @@ def open_sql(
 
     Returns:
         DuckDB connection with views ``runs``, ``official``, ``player_fixture``,
-        ``minutes``, ``plans``, ``outcomes``, and ``ledger``, plus
-        ``<table>`` / ``<table>_history`` for every staged table.
+        ``player_fixture_named``, ``minutes``, ``plans``, ``outcomes``, and
+        ``ledger``, plus ``<table>`` / ``<table>_history`` for every staged table.
 
     Raises:
         ValueError: Both ``as_of`` and ``at`` are given.
@@ -85,10 +87,12 @@ def open_sql(
     store = Store(root)
     _register_frame(con, "runs", read_runs_catalog(root))
     _register_frame(con, "official", _official_frame(root))
+    player_fixture = _concat_run_tables(root, "predictions/player_fixture.parquet")
+    _register_frame(con, "player_fixture", player_fixture)
     _register_frame(
         con,
-        "player_fixture",
-        _concat_run_tables(root, "predictions/player_fixture.parquet"),
+        "player_fixture_named",
+        _player_fixture_named_frame(source, player_fixture, cutoff=cutoff),
     )
     _register_frame(
         con,
@@ -279,3 +283,43 @@ def _outcomes_frame(data_dir: Path) -> pl.DataFrame:
     from fplt.data.store import DataStore
 
     return DataStore(data_dir).read("player_fixture_outcomes")
+
+
+def _player_fixture_named_frame(
+    source: SnapshotSource,
+    player_fixture: pl.DataFrame,
+    *,
+    cutoff: datetime | None,
+) -> pl.DataFrame:
+    """Label ``player_fixture`` with the same helper as ``fplt players`` / UI."""
+    from fplt.analysis.this_week import player_fixture_named
+    from fplt.schemas.this_week import PLAYER_FIXTURE_NAMED_COLUMNS
+
+    if player_fixture.is_empty() or "player_key" not in player_fixture.columns:
+        return pl.DataFrame(schema=PLAYER_FIXTURE_NAMED_COLUMNS)
+    players = _snapshot_collect(source, "players", cutoff=cutoff)
+    teams = _snapshot_collect(source, "teams", cutoff=cutoff)
+    fixtures = _snapshot_collect(source, "fixtures", cutoff=cutoff)
+    return player_fixture_named(
+        player_fixture,
+        players=players,
+        teams=teams,
+        fixtures=fixtures,
+        as_of=cutoff,
+    )
+
+
+def _snapshot_collect(
+    source: SnapshotSource, name: str, *, cutoff: datetime | None
+) -> pl.DataFrame:
+    frame = source.frame(name)
+    if cutoff is not None:
+        # Match staged snapshot view cut-off when ``available_at`` is present.
+        schema = frame.collect_schema()
+        if "available_at" in schema:
+            cut = pl.lit(cutoff).cast(schema["available_at"])
+            frame = frame.filter(pl.col("available_at") <= cut)
+    try:
+        return frame.collect()
+    except FileNotFoundError:
+        return pl.DataFrame()

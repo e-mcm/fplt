@@ -108,7 +108,7 @@ def plan_panel(
     When ``chip`` is omitted, step-0 ``PlanSchema.chip`` is used (Free Hit /
     Wildcard / etc. when the solver played one).
     """
-    labels = _player_labels(players, teams, status, season=season, as_of=as_of)
+    labels = player_labels(players, teams, status, season=season, as_of=as_of)
     empty = pl.DataFrame(schema=THIS_WEEK_TRANSFER_COLUMNS)
     empty_panel = PlanPanel(
         transfers=empty,
@@ -200,7 +200,7 @@ def players_table(
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")
     target_gws = horizon_gameweeks(as_of_gw, horizon)
-    labels = _player_labels(players, teams, status, season=season, as_of=as_of)
+    labels = player_labels(players, teams, status, season=season, as_of=as_of)
     squad = {int(k) for k in (squad_keys or ())}
     if predictions.is_empty():
         return _empty_players_table(target_gws)
@@ -271,6 +271,258 @@ def players_table(
         "total_xpts",
         "in_squad",
     ).sort("total_xpts", descending=True)
+
+
+def player_fixture_named(
+    predictions: pl.DataFrame,
+    *,
+    players: pl.DataFrame,
+    teams: pl.DataFrame,
+    fixtures: pl.DataFrame,
+    season: str | None = None,
+    as_of: datetime | None = None,
+) -> pl.DataFrame:
+    """Label ``player_fixture`` rows with name, team, and opponent (H/A).
+
+    One output row per prediction row (double GW → two rows). Labels use the
+    latest curated player / team / fixture rows (#379). Players missing from
+    curated ``players`` keep placeholder ``web_name`` / ``team``. Joins use
+    ``validate=``. See ``PlayerFixtureNamedSchema``.
+
+    Args:
+        predictions: ``PredictionSchema`` (or compatible) player–fixture rows.
+        players: Curated ``players`` (possibly versioned).
+        teams: Curated ``teams``.
+        fixtures: Curated ``fixtures``.
+        season: Season for latest-row reduction, or ``None`` for all.
+        as_of: Optional PIT cut-off for curated tables.
+
+    Returns:
+        Fixture-grain frame with ``web_name``, ``team``, ``position``, ``opp``,
+        ``is_home`` plus the prediction columns.
+    """
+    from fplt.schemas.this_week import (
+        PLAYER_FIXTURE_NAMED_COLUMNS,
+        PlayerFixtureNamedSchema,
+    )
+
+    empty = pl.DataFrame(schema=PLAYER_FIXTURE_NAMED_COLUMNS)
+    if predictions.is_empty():
+        return empty
+    # Labels without status/price — SQL/CLI join status via players_table.
+    labels = player_labels(
+        players,
+        teams,
+        pl.DataFrame(
+            schema={
+                "player_key": pl.Int64(),
+                "price": pl.Float64(),
+                "status": pl.Utf8(),
+                "news": pl.Utf8(),
+            }
+        ),
+        season=season,
+        as_of=as_of,
+    ).select("player_key", "web_name", "team", "team_key", "position")
+    fx = latest_rows(fixtures, "fixture_id", season=season, as_of=as_of)
+    team_names = latest_rows(teams, "team_key", season=season, as_of=as_of)
+    if team_names.is_empty() or "short_name" not in team_names.columns:
+        team_names = pl.DataFrame(
+            schema={"team_key": pl.Int64(), "short_name": pl.Utf8()}
+        )
+    else:
+        team_names = team_names.select("team_key", "short_name")
+
+    keep_pred = [
+        c
+        for c in (
+            "run_id",
+            "model_id",
+            "as_of_season",
+            "as_of_gw",
+            "target_season",
+            "target_gw",
+            "player_key",
+            "fixture_id",
+            "xpts",
+            "xpts_sd",
+            "p_played",
+            "p_60",
+            "p_goal",
+            "p_assist",
+            "p_cs",
+            "p_haul",
+        )
+        if c in predictions.columns
+    ]
+    base = predictions.select(keep_pred).join(
+        labels, on="player_key", how="left", validate="m:1"
+    )
+    base = base.with_columns(
+        pl.col("web_name").fill_null(_PLACEHOLDER),
+        pl.col("team").fill_null("?"),
+        pl.col("position").fill_null("MID"),
+    )
+    if fx.is_empty() or "team_h_key" not in fx.columns:
+        out = base.with_columns(
+            pl.lit(None).cast(pl.Utf8()).alias("opp"),
+            pl.lit(None).cast(pl.Boolean()).alias("is_home"),
+        )
+    else:
+        fx_cols = fx.select("fixture_id", "team_h_key", "team_a_key")
+        out = base.join(fx_cols, on="fixture_id", how="left", validate="m:1")
+        out = out.with_columns(
+            pl.when(pl.col("team_key").is_not_null())
+            .then(pl.col("team_key") == pl.col("team_h_key"))
+            .otherwise(None)
+            .alias("is_home")
+        )
+        out = out.with_columns(
+            pl.when(pl.col("is_home"))
+            .then(pl.col("team_a_key"))
+            .when(~pl.col("is_home"))
+            .then(pl.col("team_h_key"))
+            .otherwise(None)
+            .alias("_opp_key")
+        ).join(
+            team_names.rename({"team_key": "_opp_key", "short_name": "opp"}),
+            on="_opp_key",
+            how="left",
+            validate="m:1",
+        )
+        out = out.with_columns(
+            pl.when(pl.col("opp").is_null() & pl.col("_opp_key").is_not_null())
+            .then(pl.col("_opp_key").cast(pl.Utf8()))
+            .otherwise(pl.col("opp"))
+            .alias("opp")
+        ).drop("team_h_key", "team_a_key", "_opp_key")
+
+    # Ensure required schema columns exist even when predictions omit optionals.
+    for col, dtype in PLAYER_FIXTURE_NAMED_COLUMNS.items():
+        if col not in out.columns:
+            out = out.with_columns(pl.lit(None).cast(dtype).alias(col))
+    ordered = out.select(list(PLAYER_FIXTURE_NAMED_COLUMNS))
+    checked = PlayerFixtureNamedSchema.validate(ordered)
+    return require_dataframe(checked)
+
+
+def players_table_single_gw(
+    predictions: pl.DataFrame,
+    *,
+    players: pl.DataFrame,
+    teams: pl.DataFrame,
+    status: pl.DataFrame,
+    fixtures: pl.DataFrame,
+    as_of_gw: int,
+    squad_keys: Sequence[int] | None = None,
+    positions: Sequence[str] | None = None,
+    team_keys: Sequence[int] | None = None,
+    price_min: float | None = None,
+    price_max: float | None = None,
+    min_p_played: float | None = None,
+    my_squad_only: bool = False,
+    season: str | None = None,
+    as_of: datetime | None = None,
+) -> pl.DataFrame:
+    """Horizon-1 ``players_table`` plus fixture labels and event probs.
+
+    Double-GW opponents are joined as ``OPP (H); OPP (A)``. Event probs and
+    ``xpts_sd`` are means across that GW's fixtures. Blank GW → ``opp`` null
+    and null event columns with ``xpts_gw`` / ``total_xpts`` still 0.
+    """
+    from fplt.schemas.this_week import ThisWeekPlayersSingleGwSchema
+
+    table = players_table(
+        predictions,
+        players=players,
+        teams=teams,
+        status=status,
+        as_of_gw=as_of_gw,
+        horizon=1,
+        squad_keys=squad_keys,
+        positions=positions,
+        team_keys=team_keys,
+        price_min=price_min,
+        price_max=price_max,
+        min_p_played=min_p_played,
+        my_squad_only=my_squad_only,
+        season=season,
+        as_of=as_of,
+    )
+    named = player_fixture_named(
+        predictions,
+        players=players,
+        teams=teams,
+        fixtures=fixtures,
+        season=season,
+        as_of=as_of,
+    ).filter(pl.col("target_gw") == as_of_gw)
+    if named.is_empty():
+        enriched = table.with_columns(
+            pl.lit(None).cast(pl.Utf8()).alias("opp"),
+            pl.lit(None).cast(pl.Float64()).alias("xpts_sd"),
+            pl.lit(None).cast(pl.Float64()).alias("p_60"),
+            pl.lit(None).cast(pl.Float64()).alias("p_goal"),
+            pl.lit(None).cast(pl.Float64()).alias("p_assist"),
+            pl.lit(None).cast(pl.Float64()).alias("p_cs"),
+            pl.lit(None).cast(pl.Float64()).alias("p_haul"),
+        )
+    else:
+        opp_parts = (
+            pl.when(pl.col("opp").is_not_null() & pl.col("is_home").is_not_null())
+            .then(
+                pl.concat_str(
+                    [
+                        pl.col("opp"),
+                        pl.lit(" ("),
+                        pl.when(pl.col("is_home"))
+                        .then(pl.lit("H"))
+                        .otherwise(pl.lit("A")),
+                        pl.lit(")"),
+                    ]
+                )
+            )
+            .otherwise(pl.col("opp"))
+            .alias("_opp_label")
+        )
+        agg = (
+            named.with_columns(opp_parts)
+            .group_by("player_key")
+            .agg(
+                pl.col("_opp_label").drop_nulls().str.join("; ").alias("opp"),
+                pl.col("xpts_sd").mean().alias("xpts_sd"),
+                pl.col("p_60").mean().alias("p_60"),
+                pl.col("p_goal").mean().alias("p_goal"),
+                pl.col("p_assist").mean().alias("p_assist"),
+                pl.col("p_cs").mean().alias("p_cs"),
+                pl.col("p_haul").mean().alias("p_haul"),
+            )
+        )
+        enriched = table.join(agg, on="player_key", how="left", validate="1:1")
+    xpts_col = f"xpts_gw{as_of_gw}"
+    cols = [
+        "player_key",
+        "web_name",
+        "team",
+        "position",
+        "price",
+        "status",
+        "news",
+        "p_played",
+        "opp",
+        "xpts_sd",
+        "p_60",
+        "p_goal",
+        "p_assist",
+        "p_cs",
+        "p_haul",
+        xpts_col,
+        "total_xpts",
+        "in_squad",
+    ]
+    out = enriched.select([c for c in cols if c in enriched.columns])
+    checked = ThisWeekPlayersSingleGwSchema.validate(out)
+    return require_dataframe(checked)
 
 
 def player_drilldown(
@@ -458,7 +710,7 @@ def latest_rows(
     return out.unique(subset=[key], keep="last", maintain_order=True)
 
 
-def _player_labels(
+def player_labels(
     players: pl.DataFrame,
     teams: pl.DataFrame,
     status: pl.DataFrame,
@@ -466,7 +718,11 @@ def _player_labels(
     season: str | None = None,
     as_of: datetime | None = None,
 ) -> pl.DataFrame:
-    """Join curated name / team / price / status for labelling (one row/player)."""
+    """Join curated name / team / price / status for labelling (one row/player).
+
+    Latest curated row per player for ``season`` / ``as_of`` (#379). Shared by
+    the This-week UI, ``fplt players``, and the ``player_fixture_named`` SQL view.
+    """
     empty = pl.DataFrame(
         schema={
             "player_key": pl.Int64(),
@@ -675,6 +931,9 @@ __all__ = [
     "latest_rows",
     "plan_panel",
     "player_drilldown",
+    "player_fixture_named",
+    "player_labels",
     "players_table",
+    "players_table_single_gw",
     "squad_keys_from_plan",
 ]

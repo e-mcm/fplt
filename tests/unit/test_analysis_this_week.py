@@ -772,3 +772,77 @@ def test_drilldown_reads_this_seasons_latest_fixture_row() -> None:
     }
     assert rows[1] == (True, "TOT")
     assert rows[3] == (True, "TOT")
+
+
+def test_player_fixture_named_dgw_blank_and_placeholder() -> None:
+    from fplt.analysis.this_week import player_fixture_named
+
+    named = player_fixture_named(
+        _predictions(),
+        players=_players(),
+        teams=_teams(),
+        fixtures=_fixtures(),
+        season=_SEASON,
+    )
+    saka_gw13 = named.filter(
+        (pl.col("player_key") == 100) & (pl.col("target_gw") == 13)
+    ).sort("fixture_id")
+    assert saka_gw13.height == 2  # DGW → two fixture rows
+    assert saka_gw13["opp"].to_list() == ["TOT", "TOT"]
+    assert saka_gw13["is_home"].to_list() == [True, False]
+    assert saka_gw13["web_name"].to_list() == ["Saka", "Saka"]
+    assert saka_gw13["xpts"].sum() == pytest.approx(7.0)
+
+    blank = named.filter((pl.col("player_key") == 100) & (pl.col("target_gw") == 14))
+    assert blank.height == 0  # blank GW → no fixture rows
+
+    orphan = named.filter(pl.col("player_key") == 999)
+    assert orphan["web_name"].unique().to_list() == ["Unknown"]
+    assert orphan["team"].unique().to_list() == ["?"]
+
+
+def test_players_table_single_gw_opp_and_filters() -> None:
+    from fplt.analysis.this_week import players_table_single_gw
+
+    table = players_table_single_gw(
+        _predictions(),
+        players=_players(),
+        teams=_teams(),
+        status=_status(),
+        fixtures=_fixtures(),
+        as_of_gw=13,
+        squad_keys=[100],
+        positions=["MID"],
+        season=_SEASON,
+    )
+    saka = table.filter(pl.col("player_key") == 100).to_dicts()[0]
+    assert saka["xpts_gw13"] == pytest.approx(7.0)
+    assert saka["total_xpts"] == pytest.approx(7.0)
+    assert "TOT (H)" in saka["opp"]
+    assert "TOT (A)" in saka["opp"]
+    assert saka["p_60"] == pytest.approx(0.65)  # mean of 0.7, 0.6
+    assert saka["in_squad"] is True
+
+    blank = players_table_single_gw(
+        _predictions(),
+        players=_players(),
+        teams=_teams(),
+        status=_status(),
+        fixtures=_fixtures(),
+        as_of_gw=14,
+        season=_SEASON,
+    )
+    saka_blank = blank.filter(pl.col("player_key") == 100).to_dicts()[0]
+    assert saka_blank["xpts_gw14"] == pytest.approx(0.0)
+    assert saka_blank["opp"] is None
+
+    top = players_table_single_gw(
+        _predictions(),
+        players=_players(),
+        teams=_teams(),
+        status=_status(),
+        fixtures=_fixtures(),
+        as_of_gw=13,
+        season=_SEASON,
+    ).head(1)
+    assert top["player_key"].to_list() == [100]
