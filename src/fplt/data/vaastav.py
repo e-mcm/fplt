@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -682,12 +683,10 @@ def _stats(
     fixtures: pl.DataFrame | None,
     season: str,
 ) -> pl.DataFrame:
-    fixture_by_team_gw = _fixture_index(fixtures)
+    index = _fixture_index(fixtures, season)
     rows: list[dict[str, Any]] = []
     for row in gw.iter_rows(named=True):
-        team = _as_int(row.get("team"))
-        was_home = bool(row.get("was_home"))
-        found = fixture_by_team_gw.get((team, _as_int(row.get("GW")), was_home))
+        found = index.lookup(row)
         if found is None:
             fixture_id = _as_int(row.get("fixture"))
             raw_kick = row.get("kickoff_time")
@@ -745,10 +744,50 @@ def _stats(
     return pl.DataFrame(rows).with_columns(pl.col("available_at").cast(_UTC))
 
 
-def _fixture_index(
-    fixtures: pl.DataFrame | None,
-) -> dict[tuple[int, int, bool], tuple[int, datetime]]:
-    index: dict[tuple[int, int, bool], tuple[int, datetime]] = {}
+class AmbiguousFixtureError(ValueError):
+    """A vaastav ``merged_gw`` row matches several fixtures of ``fixtures.csv``."""
+
+
+@dataclass(frozen=True)
+class _FixtureIndex:
+    """``fixtures.csv`` lookups: by fixture id, then by (team, GW, was_home).
+
+    The team key is not unique: a team with two home fixtures in one GW (a
+    double gameweek) has two. Looking rows up by it alone gave both rows the
+    later fixture's id, so a player-fixture row was silently lost (A2 grain).
+    Rows are therefore matched on their own ``fixture`` id first, and the team
+    key serves only rows whose id is not in ``fixtures.csv``.
+    """
+
+    season: str
+    by_id: dict[int, tuple[int, datetime]]
+    by_team: dict[tuple[int, int, bool], list[tuple[int, datetime]]]
+
+    def lookup(self, row: dict[str, Any]) -> tuple[int, datetime] | None:
+        """Return ``(fixture_id, kickoff)`` for a ``merged_gw`` row, or ``None``.
+
+        Raises:
+            AmbiguousFixtureError: The row's id is not in ``fixtures.csv`` and
+                its (team, GW, was_home) key matches several fixtures.
+        """
+        found = self.by_id.get(_as_int(row.get("fixture"), -1))
+        if found is not None:
+            return found
+        gw = _as_int(row.get("GW"))
+        key = (_as_int(row.get("team")), gw, bool(row.get("was_home")))
+        candidates = self.by_team.get(key, [])
+        if len(candidates) > 1:
+            ids = sorted(fixture_id for fixture_id, _ in candidates)
+            raise AmbiguousFixtureError(
+                f"vaastav {self.season} GW{gw}: merged_gw row for team {key[0]} "
+                f"(was_home={key[2]}) has fixture {row.get('fixture')!r}, not in "
+                f"fixtures.csv, and its team key matches fixtures {ids}"
+            )
+        return candidates[0] if candidates else None
+
+
+def _fixture_index(fixtures: pl.DataFrame | None, season: str) -> _FixtureIndex:
+    index = _FixtureIndex(season=season, by_id={}, by_team={})
     if fixtures is None:
         return index
     for row in fixtures.iter_rows(named=True):
@@ -757,6 +796,8 @@ def _fixture_index(
         kickoff = _kickoff(row["kickoff_time"])
         gw_id = _as_int(row["event"])
         fixture_id = _as_int(row["id"])
-        index[(int(row["team_h"]), gw_id, True)] = (fixture_id, kickoff)
-        index[(int(row["team_a"]), gw_id, False)] = (fixture_id, kickoff)
+        found = (fixture_id, kickoff)
+        index.by_id[fixture_id] = found
+        index.by_team.setdefault((int(row["team_h"]), gw_id, True), []).append(found)
+        index.by_team.setdefault((int(row["team_a"]), gw_id, False), []).append(found)
     return index

@@ -8,4 +8,3 @@
 # Format: <module under fplt.schemas>::<ClassName>
 
 last_week::LastWeekOpsReviewSchema  # (section, key) not unique: caller-supplied freshness / alarm keys
-ui_experiments::ExperimentCumulativeCiSchema  # bug: drops unit_season, so rows repeat across seasons
