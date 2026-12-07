@@ -181,6 +181,43 @@ def test_spearman_loss_is_negated() -> None:
     assert losses["loss"][0] == pytest.approx(-1.0)
 
 
+def _spearman_row(gw: int, player: int, xpts: float, actual: int) -> dict[str, object]:
+    return {
+        "model_id": "m",
+        "run_kind": "walk_forward",
+        "as_of_season": "2024-25",
+        "as_of_gw": gw,
+        "target_season": "2024-25",
+        "target_gw": gw,
+        "horizon": 1,
+        "player_key": player,
+        "position": "MID",
+        "fixture_id": gw,
+        "xpts": xpts,
+        "xpts_sd": None,
+        "p_haul": None,
+        "p_60": None,
+        "actual_pts": actual,
+        "actual_minutes": 90,
+    }
+
+
+def test_spearman_skips_degenerate_gws_instead_of_returning_nan() -> None:
+    """A one-row or constant GW has no rank correlation (polars gives NaN).
+
+    Regression: the NaN loss was kept, so the series mean and every interval
+    built on it were NaN.
+    """
+    rows = [_spearman_row(1, p, float(p), p) for p in range(4)]  # rho 1
+    rows.append(_spearman_row(2, 0, 3.0, 5))  # one row
+    rows += [_spearman_row(3, p, 2.0, p) for p in range(4)]  # constant xpts
+    rows += [_spearman_row(4, p, float(p), 7) for p in range(4)]  # constant actual
+    losses = per_gw_losses(pl.DataFrame(rows), model_id="m", metric="spearman")
+    assert losses["target_gw"].to_list() == [1]
+    assert losses["loss"].to_list() == pytest.approx([-1.0])
+    assert not losses["loss"].is_nan().any()
+
+
 def test_spa_and_mcs_multi_arm() -> None:
     rng = np.random.default_rng(0)
     t = 40
