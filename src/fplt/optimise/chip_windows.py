@@ -15,7 +15,8 @@ from typing import Literal
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from fplt.scoring.chips import ChipName, ChipRules
+from fplt.optimise.state import ChipInventory
+from fplt.scoring.chips import ChipName, ChipRules, ChipWindow
 
 ChipArm = Literal["off", "rule_based", "optimised"]
 _CHIP_ORDER: tuple[ChipName, ...] = ("wildcard", "freehit", "bboost", "3xc")
@@ -205,6 +206,7 @@ def rule_based_chip_windows(
     rules: ChipRules,
     predictions: pl.DataFrame | None = None,
     gameweeks: Sequence[int] | None = None,
+    inventory: ChipInventory | None = None,
 ) -> ChipUseWindows:
     """Build forced chip weeks from doubles / blanks (eval §5.5 baseline).
 
@@ -220,6 +222,9 @@ def rule_based_chip_windows(
         predictions: Optional ``gw`` / ``player_key`` / ``xpts`` (or
             ``target_gw``) rows for TC ranking among doubles.
         gameweeks: Optional deadline filter; landmarks outside are ignored.
+        inventory: Optional remaining chip uses. A chip with no use left in a
+            window is not forced there, so a baseline rebuilt each deadline
+            never re-forces a chip already played in that half.
 
     Returns:
         Windows with ``allowed`` and ``forced`` set to the chosen weeks.
@@ -236,7 +241,11 @@ def rule_based_chip_windows(
         part = landmarks.filter(
             (pl.col("gw") >= window.start_event) & (pl.col("gw") <= window.stop_event)
         )
-        grants = {grant.name for grant in rules.grants_for_window(window.id)}
+        grants = {
+            grant.name
+            for grant in rules.grants_for_window(window.id)
+            if window_uses_left(rules, inventory, grant.name, window) > 0
+        }
         double_gws = _ranked_doubles(part, captain_by_gw)
         blank_gws = _ranked_blanks(part)
         if "bboost" in grants and double_gws:
@@ -259,6 +268,40 @@ def rule_based_chip_windows(
         chip: frozenset(weeks) for chip, weeks in forced.items() if weeks
     }
     return ChipUseWindows(allowed=allowed, forced=forced_frozen)
+
+
+def window_uses_left(
+    rules: ChipRules,
+    inventory: ChipInventory | None,
+    chip: ChipName,
+    window: ChipWindow,
+) -> int:
+    """Return how many uses of ``chip`` are left inside ``window``.
+
+    Args:
+        rules: Chip allotment defining the window's grants.
+        inventory: Remaining uses and chips already played; ``None`` means
+            every grant is still available.
+        chip: Chip to count.
+        window: Half-season window to count within.
+
+    Returns:
+        Grants of ``chip`` in ``window`` minus plays inside it, or 0 when the
+        inventory has no use of ``chip`` left at all.
+    """
+    granted = sum(
+        1 for grant in rules.grants if grant.name == chip and grant.window == window.id
+    )
+    if inventory is None:
+        return granted
+    if inventory.remaining.get(chip, 0) <= 0:
+        return 0
+    played = sum(
+        1
+        for play in inventory.played
+        if play.name == chip and window.start_event <= play.gw <= window.stop_event
+    )
+    return max(0, granted - played)
 
 
 def chip_arm_model_id(model_id: str, arm: ChipArm) -> str:

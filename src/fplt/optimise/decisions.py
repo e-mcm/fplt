@@ -314,13 +314,15 @@ def simulate_decisions(
             chips), or ``optimised`` (MILP chooses under chip rules).
         chip_rules_season: Season whose ``configs/chips`` file to load when
             chips are on. Defaults to ``season``.
-        chip_windows: Optional precomputed windows; when omitted, rule-based
-            builds landmarks from ``fixtures`` and optimised rebuilds
-            ``schedule_chip_windows`` each deadline.
+        chip_windows: Optional precomputed windows; when omitted, both chip
+            arms rebuild their windows at each deadline from that deadline's
+            fixtures, forecasts (``as_of_gw == gw``) and chip inventory:
+            rule-based via ``rule_based_chip_windows``, optimised via
+            ``schedule_chip_windows``.
         fixtures: Staged fixtures for rule-based / scheduled windows.
         fixture_cutoffs: Optional deadline per gameweek (``PITView.cutoff``).
-            When set, the optimised arm's weekly scheduler sees only fixture
-            rows with ``available_at`` at or before that deadline, so later
+            When set, each deadline's chip windows see only fixture rows with
+            ``available_at`` at or before that deadline, so later
             rearrangements do not leak backwards. ``None`` uses every row.
         force_play: When true (default), the optimised arm force-packs
             remaining half-window chips. Ignored for ``off`` / ``rule_based``.
@@ -361,18 +363,10 @@ def simulate_decisions(
         raise ValueError("mean_gw_delta price forecasts require a DataStore")
     rules_season = chip_rules_season if chip_rules_season is not None else season
     rules = ChipRules.for_season(rules_season) if chip_arm != "off" else None
-    static_windows = _static_windows_for_arm(
-        chip_arm,
-        fixtures=fixtures,
-        season=season,
-        rules=rules,
-        predictions=predictions,
-        gameweeks=gameweeks,
-        chip_windows=chip_windows,
-    )
-    schedule_each_week = (
-        chip_arm == "optimised" and chip_windows is None and static_windows is None
-    )
+    static_windows = _static_windows_for_arm(chip_arm, chip_windows=chip_windows)
+    # Rule-based and optimised windows are rebuilt at every deadline from
+    # what that deadline can see; precomputed ``chip_windows`` stay fixed.
+    schedule_each_week = chip_arm != "off" and chip_windows is None
     current = _ensure_chip_inventory(state, rules) if rules is not None else state
     scored = _actuals(actuals)
     check_player_gw_actuals(scored, season)
@@ -388,19 +382,31 @@ def simulate_decisions(
         active_windows = static_windows
         if schedule_each_week:
             rules = require_not_none(rules, what="rules")
+            visible = _visible_fixtures(fixtures, fixture_cutoffs, gameweek)
             with timed_phase("plan/chips"):
-                active_windows = _scheduled_windows(
-                    fixtures=_visible_fixtures(fixtures, fixture_cutoffs, gameweek),
-                    season=season,
-                    rules=rules,
-                    as_of_gw=gameweek,
-                    short_horizon=len(window),
-                    predictions=predictions,
-                    pool=pool,
-                    state=current,
-                    gameweeks=gameweeks,
-                    force_play=force_play,
-                )
+                if chip_arm == "rule_based":
+                    active_windows = _rule_based_windows(
+                        fixtures=visible,
+                        season=season,
+                        rules=rules,
+                        as_of_gw=gameweek,
+                        predictions=predictions,
+                        state=current,
+                        gameweeks=gameweeks,
+                    )
+                else:
+                    active_windows = _scheduled_windows(
+                        fixtures=visible,
+                        season=season,
+                        rules=rules,
+                        as_of_gw=gameweek,
+                        short_horizon=len(window),
+                        predictions=predictions,
+                        pool=pool,
+                        state=current,
+                        gameweeks=gameweeks,
+                        force_play=force_play,
+                    )
         if active_windows is not None:
             logger.info(
                 "chip windows gw=%s %s",
@@ -887,14 +893,14 @@ def run_plan(
                         force_play=force_play,
                     )
                 else:
-                    plan_windows = _static_windows_for_arm(
-                        chip_arm,
+                    plan_windows = _rule_based_windows(
                         fixtures=fixtures,
                         season=season,
                         rules=rules,
+                        as_of_gw=gameweek,
                         predictions=predictions,
+                        state=state,
                         gameweeks=rest_of_season,
-                        chip_windows=None,
                     )
                 plan_season = season
                 plan_gameweeks = window
@@ -2078,29 +2084,43 @@ def _visible_fixtures(
 
 
 def _static_windows_for_arm(
-    arm: ChipArm,
+    arm: ChipArm, *, chip_windows: ChipUseWindows | None
+) -> ChipUseWindows | None:
+    """Return precomputed windows, or ``None`` when the arm rebuilds weekly."""
+    if arm == "off":
+        return None
+    return chip_windows
+
+
+def _rule_based_windows(
     *,
     fixtures: pl.DataFrame | None,
     season: str,
-    rules: ChipRules | None,
+    rules: ChipRules,
+    as_of_gw: int,
     predictions: pl.DataFrame,
-    gameweeks: list[int],
-    chip_windows: ChipUseWindows | None,
-) -> ChipUseWindows | None:
-    """Return precomputed windows, or ``None`` when optimised schedules weekly."""
-    if arm == "off":
-        return None
-    if chip_windows is not None:
-        return chip_windows
-    if arm == "optimised":
-        # Rebuilt each deadline in ``simulate_decisions`` via
-        # ``schedule_chip_windows`` (option value + squad continuity).
-        return None
-    if rules is None:
-        raise ValueError("rule_based chip arm requires chip rules")
+    state: SquadState,
+    gameweeks: Sequence[int],
+) -> ChipUseWindows:
+    """Build the rule-based baseline's windows for one deadline.
+
+    Uses only what the deadline can see, so the baseline is a fair control
+    for the optimised arm: ``fixtures`` already cut to the deadline, the
+    forecasts made at ``as_of_gw`` (``predictions`` is the season's ledger
+    slice, every ``as_of_gw``), the weeks from ``as_of_gw`` on, and the
+    chips still unplayed in each half.
+
+    Raises:
+        ValueError: No fixtures, or ``predictions`` lacks ``as_of_gw``.
+    """
     if fixtures is None or fixtures.is_empty():
         raise ValueError("rule_based chip arm requires fixtures")
-    pred = predictions
+    if "as_of_gw" not in predictions.columns:
+        raise ValueError(
+            "rule_based chip arm needs as_of_gw on predictions to keep only "
+            f"forecasts made at the GW{as_of_gw} deadline"
+        )
+    pred = predictions.filter(pl.col("as_of_gw") == as_of_gw)
     if "gw" not in pred.columns and "target_gw" in pred.columns:
         pred = pred.rename({"target_gw": "gw"})
     return rule_based_chip_windows(
@@ -2108,7 +2128,8 @@ def _static_windows_for_arm(
         season=season,
         rules=rules,
         predictions=pred,
-        gameweeks=gameweeks,
+        gameweeks=[gw for gw in gameweeks if gw >= as_of_gw],
+        inventory=state.chips,
     )
 
 
@@ -2125,10 +2146,23 @@ def _scheduled_windows(
     gameweeks: list[int],
     force_play: bool = True,
 ) -> ChipUseWindows:
-    """Build season-level windows for one deadline of the optimised arm."""
+    """Build season-level windows for one deadline of the optimised arm.
+
+    ``predictions`` is the season's ledger slice (every ``as_of_gw``). Only
+    forecasts made at ``as_of_gw`` are scheduled: later ones leak
+    post-deadline information into backtests, earlier ones are stale live.
+
+    Raises:
+        ValueError: No fixtures, or ``predictions`` lacks ``as_of_gw``.
+    """
     if fixtures is None or fixtures.is_empty():
         raise ValueError("optimised chip arm requires fixtures for the scheduler")
-    pred = predictions
+    if "as_of_gw" not in predictions.columns:
+        raise ValueError(
+            "optimised chip scheduler needs as_of_gw on predictions to keep "
+            f"only forecasts made at the GW{as_of_gw} deadline"
+        )
+    pred = predictions.filter(pl.col("as_of_gw") == as_of_gw)
     if "gw" not in pred.columns and "target_gw" in pred.columns:
         pred = pred.rename({"target_gw": "gw"})
     player_teams = pool.select("player_key", "team_key")
