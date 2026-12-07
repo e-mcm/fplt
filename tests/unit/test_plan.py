@@ -11,6 +11,7 @@ from fplt.backtest.ledger import align_ledger_columns, ledger_path
 from fplt.cli import main
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.chip_windows import ChipUseWindows, rule_based_chip_windows
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
     _require_usable_points,
@@ -813,6 +814,36 @@ def test_run_plan_chip_arm_off_skips_chip_wiring(
     assert len(plan_runs) == 1
     assert plan_runs[0].run_type == "plan"
     assert (tmp_path / "runs" / f"run={plan_runs[0].run_id}" / "_SUCCESS").exists()
+
+
+def test_run_plan_rule_based_sees_only_this_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live rule-based windows use this deadline's forecasts and chip inventory."""
+    _stage(tmp_path)
+    _score(tmp_path)
+    seen: dict[str, object] = {}
+    real = rule_based_chip_windows
+
+    def spy(*args: object, **kwargs: object) -> ChipUseWindows:
+        seen.update(kwargs)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("fplt.optimise.decisions.rule_based_chip_windows", spy)
+    run_plan(
+        tmp_path,
+        "rolling_mean_v1",
+        "2024-25",
+        1,
+        1,
+        squad=_state(),
+        chip_arm="rule_based",
+    )
+    predictions = seen["predictions"]
+    assert isinstance(predictions, pl.DataFrame)
+    assert set(predictions["as_of_gw"].to_list()) <= {1}
+    assert seen["gameweeks"] == list(range(1, 39))
+    assert seen["inventory"] is not None
 
 
 def test_run_plan_chip_scheduler_ignores_rearrangements_after_deadline(

@@ -464,6 +464,30 @@ COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
     )
 }
 
+# Nullable columns whose null is a value, not missing data (F4 coverage,
+# design §5.2). The coverage check leaves them out; a source whose declared
+# columns are all listed here is measured by row presence instead. Every other
+# nullable staged column counts null as missing.
+NULL_IS_VALUE: dict[str, frozenset[str]] = {
+    # Null until the match is played.
+    "fixtures": frozenset({"team_h_score", "team_a_score"}),
+    "player_status": frozenset(
+        {
+            # FPL leaves both chances null for a fully available player.
+            "chance_of_playing",
+            "chance_of_playing_this_round",
+            # Null when the player has no news.
+            "news_added",
+            # Null when the player is not on that set-piece order.
+            "penalties_order",
+            "corners_and_indirect_freekicks_order",
+            "direct_freekicks_order",
+        }
+    ),
+    # Null when the cup / Europe opponent is not a Premier League club.
+    "competition_fixtures": frozenset({"team_h_key", "team_a_key"}),
+}
+
 POLARS_SCHEMAS: dict[str, dict[str, pl.DataType]] = {
     "players": {
         "season": pl.Utf8(),
