@@ -1,6 +1,6 @@
 # Fail-loud correctness programme
 
-Status: proposed 2026-12-06; owner decisions recorded 2026-12-06 (§Decisions). **T−90m fails when a declared input is missing. No fallback line, no degraded run** (§F6). One decision is still open (G1 non-inferiority margins). The design PR (§Sequencing #20) writes the accepted contracts into `docs/design.md` §4.4, §4.6, §5.2, §7.4 and `docs/eval-protocol.md` §2.8–§2.9 before any implementation (AGENTS.md §1, §7).
+Status: proposed 2026-12-06; owner decisions recorded 2026-12-06 (§Decisions). **T−90m fails when a declared input is missing. No fallback line, no degraded run** (§F6). All decisions are recorded; the last ones on 2026-12-07. The design PR (§Sequencing #20) writes the accepted contracts into `docs/design.md` §4.4, §4.6, §5.2, §7.4 and `docs/eval-protocol.md` §2.8–§2.9 before any implementation (AGENTS.md §1, §7).
 
 ## Problem
 
@@ -126,7 +126,7 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 17 | 1 | C2 metamorphic tests (series) | — | no |
 | 18 | 1 | D1 tiny-world builder | — | no |
 | 19 | 1 | D2 CLI chain tests incl. T−90m missing-input failure (the missing-input case once #30 lands) | 18, 30 | no |
-| 20 | 2 | Design PR: `docs/design.md` §4.4, §4.6, §5.2, §7.4 + `docs/eval-protocol.md` covering A2, A3, F1–F4, F6, F7, G1 (decisions recorded; margins pending) | 1 | review |
+| 20 | 2 | Design PR: `docs/design.md` §4.4, §4.6, §5.2, §7.4 + `docs/eval-protocol.md` covering A2, A3, F1–F4, F6, F7, G1 (decisions recorded) | 1 | review |
 | 21 | 3 | A2: grain meta-test + staged keys + entity keys | 20 | — |
 | 22 | 3 | A3: `table()` latest-by-default, `history()`; migrate callers (series) | 21 | — |
 | 23 | 3 | B1 description meta-test + xG-family descriptions (B2); B3 data dictionary | 20 | — |
@@ -139,9 +139,9 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 31 | 3 | E3 data part: null / constant treatment inputs | 28 | — |
 | 32 | 3 | F5 fallback audit, a few components per PR (series) | 29 | — |
 | 33 | 3 | C3 differential, C4 prediction sanity | — | — |
-| 34 | 3 | G1–G3 promotion tracks in loader / verdicts + regularise flips | 20, margins decided | — |
+| 34 | 3 | G1–G3 promotion tracks in loader / verdicts + regularise flips | 20 | — |
 
-## Decisions (owner, 2026-12-06)
+## Decisions (owner, 2026-12-06 and 2026-12-07)
 
 | # | Question | Decision |
 |---|---|---|
@@ -151,11 +151,18 @@ Each row is one PR (≲200 non-test lines, AGENTS.md §4) unless marked as a ser
 | 3 | Rename xG columns, or descriptions only (B2) | Descriptions only |
 | 4 | Training / evaluation season lacks a declared source (F4) | Raise loudly; the person reformulates the experiment. No partial-coverage rule |
 | 5 | post_gw degradation (F7) | Fail too |
-| 6 | Non-inferiority margins for the correctness track (G1) | **Open.** Recommendation in §G1 |
+| 6 | Non-inferiority margins for the correctness track (G1) | **The recommended values** (owner, 2026-12-07): 0.001 for `brier_60` / `log_60` / `log_played` / `log_goal`, 0.002 for `log_haul`, 0.005 for player RMSE; revisit after two runs |
 | 7 | F6 before `data_sources` exists: patch the pre-predict check onto `required_tables` now (1a), or wait for F1 `data_sources` (1b) | **Wait for `data_sources`** (owner answer 1b). The T−90m gate turns on with F4 (#30); row 6 is folded into it |
 | 8 | Shadow lines whose specs read sources the live build lacks (Understat ×2, `player_injuries`, `competition_fixtures`) | **Drop them** (owner answer 2b). Production specs declare `data_sources` without those four sources. `openfpl_h1`, `dc_v3_h1`, `dc_v2_h1` and `forecast_combine_h1` are removed from `production.yaml` `lines:` when the gate turns on |
 | 9 | What post_gw (F7) does for a GW whose T−90m slate failed | **Slate-failed marker** (owner answer 4). The failed slate writes a write-once slate-failed marker per decision line (outside the pointer path, so a retry can still run). post_gw records "no decision this GW" for that line instead of failing every later GW (design §5.2) |
 | 10 | Season bug in the minutes return feature | **Fixed in place** (owner decision 2026-12-06, exception to §5.2): no version bump |
+| 11 | A *candidate* line's declared source is missing at T−90m | **Fail only that candidate** (owner, 2026-12-07): slate-failed marker for it; the primary still decides |
+| 12 | `None` coverage floor | **Means "this phase does not read the source"** (owner, 2026-12-07); at least one floor is set |
+| 13 | Production `model_id`s during the F1 migration | **Let them change through the alias map** (owner, 2026-12-07); no versioned copy or promotion |
+| 14 | Power estimate in GHA experiments (E1 skipped silently) | **`experiment.yml` pulls the control line's backtest runs** (owner, 2026-12-07); E2 / E5 land on top |
+| 15 | Chip-window snapshot over-count | **Fix it with the unpriced-first-step Free Hit crash, one PR** (owner, 2026-12-07); production chip windows change |
+| 16 | C2 production findings: clean-sheet rescale, involvement dilution, Understat duplicates | **Fix all three in place** (owner, 2026-12-07; exceptions to §5.2 recorded with each fix) |
+| 17 | Spearman definition in `metrics.summarise` | **Mean of per-GW Spearman**, matching intervals, gates and `forecast_scores` (owner, 2026-12-07) |
 
 ## Done when
 

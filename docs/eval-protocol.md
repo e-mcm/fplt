@@ -196,7 +196,7 @@ Without `protocol: confirm`, the re-test runs on the standing holdout season (GW
 
 ### 2.8 Promotion tracks (G1)
 
-*Accepted 2026-12-06 (fail-loud proposal §G1). The margins are **pending owner decision**. Implementation is sequencing #34. Design §7.4.*
+*Accepted 2026-12-06 (fail-loud proposal §G1). Margins decided 2026-12-07. Implementation is sequencing #34. Design §7.4.*
 
 A spec declares `track: correctness` or `track: improvement` (the default).
 
@@ -207,15 +207,15 @@ A spec declares `track: correctness` or `track: improvement` (the default).
 
 A buggy model is wrong whatever its RMSE says, so a fix does not have to win. It only must not get clearly worse. This replaces owner-approved one-off bug-fix flips such as `minutes_gate_relative_ab` (§2.4). `allow_underpowered` caps either track at `inconclusive`. Confirmation (§1), the declared-source coverage check (§2.9) and the inert check (§2.5) apply to both tracks.
 
-**Margins (pending owner decision; recommendation).** One margin per metric in `configs/loop.yaml` under `non_inferiority_margin`, starting from the guardrail margins EvalSpecs already use:
+**Margins (owner decision 2026-12-07).** One margin per metric in `configs/loop.yaml` under `non_inferiority_margin`, starting from the guardrail margins EvalSpecs already use:
 
-| Metric | Recommended margin |
+| Metric | Margin |
 |---|---|
 | `brier_60`, `log_60`, `log_played`, `log_goal` | 0.001 |
 | `log_haul` | 0.002 |
 | player RMSE | 0.005 (about 0.25% of RMSE ≈ 2.0) |
 
-Revisit the values after the first two correctness-track runs. Until the owner decides, no correctness-track keep can be written. G3 then files the provisional rows of §2.4 under the track each belongs to, with their existing evidence.
+Revisit the values after the first two correctness-track runs. G3 then files the provisional rows of §2.4 under the track each belongs to, with their existing evidence.
 
 ### 2.9 Declared-source coverage (F4)
 
