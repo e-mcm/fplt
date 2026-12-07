@@ -26,7 +26,7 @@ _GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "staging_golden"
 
 # Two-source tables with no precedence yet. THIS SET MUST ONLY SHRINK: their
 # vaastav rows for the live season interleave with FPL snapshots by
-# available_at, and the rule waits on their A2 entity keys (design §4.6).
+# available_at; the §4.6 rule (FPL API preferred) is not built for them yet.
 _NO_PRECEDENCE_YET = frozenset(
     {
         "fixtures",

@@ -15,6 +15,7 @@ from fplt.schemas.staged import (
     SOURCE_PRECEDENCE,
     STAGED_SCHEMAS,
     TABLE_KEYS,
+    entity_key,
 )
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
@@ -147,9 +148,16 @@ class DataStore:
     def write(self, name: str, frame: pl.DataFrame) -> pl.DataFrame:
         """Validate ``frame``, append it, and collapse exact key duplicates.
 
-        Tables in ``SOURCE_PRECEDENCE`` keep only the preferred source's rows
-        per entity. Tables in ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged
-        copies whose values match the previous copy of the same entity (D2).
+        ``frame`` itself must be unique on the table's grain (``TABLE_KEYS``,
+        the schema's ``Config.unique``); a key already stored is replaced by
+        the new row. Tables in ``SOURCE_PRECEDENCE`` then keep only the
+        preferred source's rows per entity. Tables in
+        ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged copies whose values
+        match the previous copy of the same entity (D2).
+
+        Raises:
+            pandera.errors.SchemaError: ``frame`` fails its staged schema,
+                including two rows with one grain key.
         """
         schema = STAGED_SCHEMAS[name]
         frame = _ensure_utc(_with_schema_columns(frame, name).lazy()).collect()
@@ -168,8 +176,7 @@ class DataStore:
         checked = checked.unique(subset=keys, keep="last").sort(keys)
         sources = SOURCE_PRECEDENCE.get(name)
         if sources is not None:
-            entity_keys = [key for key in keys if key != "available_at"]
-            checked = prefer_sources(checked, entity_keys, sources, table=name)
+            checked = prefer_sources(checked, entity_key(name), sources, table=name)
         entity = COLLAPSE_UNCHANGED_KEYS.get(name)
         if entity is not None:
             checked = collapse_unchanged(checked, entity).sort(keys)

@@ -37,6 +37,9 @@ class L2AsOfTargetKeys(pa.DataFrameModel):
     fixture_id: int
     schema_version: int = pa.Field(ge=1)
 
+    # Key mixin, not a table: each concrete subclass declares its own grain.
+    _grain_exempt = True
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
@@ -53,6 +56,8 @@ class L2StandardKeys(L2AsOfTargetKeys):
     player_key: int
     team_key: int
 
+    _grain_exempt = True  # key mixin, not a table
+
     class Config(L2AsOfTargetKeys.Config):
         pass
 
@@ -65,6 +70,8 @@ class L2TeamFixtureKeys(L2AsOfTargetKeys):
     """
 
     team_key: int
+
+    _grain_exempt = True  # key mixin, not a table
 
     class Config(L2AsOfTargetKeys.Config):
         pass
