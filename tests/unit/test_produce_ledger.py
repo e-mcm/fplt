@@ -470,13 +470,14 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST],
-                    "player_key": [100],
-                    "element_id": [10],
-                    "team_key": [1],
-                    "web_name": ["A"],
-                    "position": ["MID"],
-                    "available_at": [_START],
+                    # Player 200 gives club 2 a squad (F4 players coverage).
+                    "season": [_TEST, _TEST],
+                    "player_key": [100, 200],
+                    "element_id": [10, 20],
+                    "team_key": [1, 2],
+                    "web_name": ["A", "B"],
+                    "position": ["MID", "MID"],
+                    "available_at": [_START, _START],
                 }
             )
         ),
@@ -501,19 +502,23 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_PRIOR, _TEST, _TEST],
-                    "gw": [1, 1, 2],
+                    # GW1 is checked only once its result lands (an honest
+                    # world for the F4 fit scope, design §5.2).
+                    "season": [_PRIOR, _TEST, _TEST, _TEST],
+                    "gw": [1, 1, 2, 1],
                     "deadline_time": [
                         _PRIOR_RESULT.replace(hour=11),
                         _GW1,
                         _GW2,
+                        _GW1,
                     ],
-                    "finished": [True, True, True],
-                    "data_checked": [True, True, True],
+                    "finished": [True, False, True, True],
+                    "data_checked": [True, False, True, True],
                     "available_at": [
                         _PRIOR_RESULT.replace(hour=11),
                         _GW1,
                         _GW2,
+                        _GW1_RESULT,
                     ],
                 }
             )
@@ -524,17 +529,19 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_PRIOR, _TEST, _TEST],
-                    "fixture_id": [1, 10, 20],
-                    "event": [1, 1, 2],
-                    "gw": [1, 1, 2],
-                    "kickoff_time": [_PRIOR_RESULT, _GW1_RESULT, _GW2],
-                    "team_h_key": [1, 1, 1],
-                    "team_a_key": [2, 2, 2],
-                    "team_h_score": [1, 2, 0],
-                    "team_a_score": [0, 1, 0],
-                    "finished": [True, True, True],
-                    "available_at": [_PRIOR_RESULT, _GW1_RESULT, _GW2],
+                    # Fixture 10 is scheduled at the GW1 deadline and scored
+                    # at its result (F4 predict coverage, design §5.2).
+                    "season": [_PRIOR, _TEST, _TEST, _TEST],
+                    "fixture_id": [1, 10, 20, 10],
+                    "event": [1, 1, 2, 1],
+                    "gw": [1, 1, 2, 1],
+                    "kickoff_time": [_PRIOR_RESULT, _GW1_RESULT, _GW2, _GW1_RESULT],
+                    "team_h_key": [1, 1, 1, 1],
+                    "team_a_key": [2, 2, 2, 2],
+                    "team_h_score": [1, 2, 0, None],
+                    "team_a_score": [0, 1, 0, None],
+                    "finished": [True, True, True, False],
+                    "available_at": [_PRIOR_RESULT, _GW1_RESULT, _GW2, _GW1],
                 }
             )
         ),
@@ -564,17 +571,17 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST, _TEST],
-                    "gw": [1, 2],
-                    "player_key": [100, 100],
-                    "status": ["a", "a"],
-                    "chance_of_playing": [100, 100],
-                    "news": ["", ""],
-                    "ep_this": [0.0, 0.0],
-                    "ep_next": [0.0, 0.0],
-                    "now_cost": [50, 50],
-                    "available_at": [_GW1, _GW2],
-                    "source": [source, source],
+                    "season": [_TEST] * 4,
+                    "gw": [1, 2, 1, 2],
+                    "player_key": [100, 100, 200, 200],
+                    "status": ["a"] * 4,
+                    "chance_of_playing": [100] * 4,
+                    "news": [""] * 4,
+                    "ep_this": [0.0] * 4,
+                    "ep_next": [0.0] * 4,
+                    "now_cost": [50] * 4,
+                    "available_at": [_GW1, _GW2, _GW1, _GW2],
+                    "source": [source] * 4,
                 }
             )
         ),

@@ -154,6 +154,7 @@ def seed_e2e_curated(
     from fplt.schemas.manifests import CuratedLatestPointer
     from fplt.store.builds import build_from_staged
     from fplt.store.push import push_build
+    from tests.builders import add_declared_sources
 
     # ``import_available`` reads ``data_dir/raw/vaastav/`` only.
     raw_dest = data_dir / "raw"
@@ -163,6 +164,9 @@ def seed_e2e_curated(
     store = DataStore(data_dir)
     ingest_raw(store, raw_dest)
     import_available(store, data_dir)
+    # The raw captures hold FPL and vaastav only: stage the side sources the
+    # production spec declares, so its F4 coverage check holds (§5.2).
+    add_declared_sources(store)
     # push=False: the default pushes to whatever FPLT_DATA_BUCKET names, which
     # outside the conftest env strip is the real data bucket. Push only to
     # the test ``remote``.

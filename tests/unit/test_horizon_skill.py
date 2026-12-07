@@ -213,14 +213,15 @@ def _store(root: Path) -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST],
-                    "player_key": [100],
-                    "element_id": [10],
-                    "team_key": [1],
-                    "position": ["MID"],
-                    "web_name": ["A"],
-                    "available_at": [_START],
-                    "source": ["fpl_api"],
+                    # Player 200 gives club 2 a squad (F4 players coverage).
+                    "season": [_TEST, _TEST],
+                    "player_key": [100, 200],
+                    "element_id": [10, 20],
+                    "team_key": [1, 2],
+                    "position": ["MID", "MID"],
+                    "web_name": ["A", "B"],
+                    "available_at": [_START, _START],
+                    "source": ["fpl_api"] * 2,
                 }
             )
         ),
@@ -230,13 +231,15 @@ def _store(root: Path) -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST, _TEST, _TEST],
-                    "gw": [1, 2, 3],
-                    "deadline_time": [_GW1, _GW2, _GW3],
-                    "finished": [True, True, False],
-                    "data_checked": [True, True, False],
-                    "available_at": [_START, _START, _START],
-                    "source": ["fpl_api"] * 3,
+                    # A GW is checked only once its result lands (an honest
+                    # world for the F4 fit scope, design §5.2).
+                    "season": [_TEST] * 5,
+                    "gw": [1, 2, 3, 1, 2],
+                    "deadline_time": [_GW1, _GW2, _GW3, _GW1, _GW2],
+                    "finished": [False, False, False, True, True],
+                    "data_checked": [False, False, False, True, True],
+                    "available_at": [_START, _START, _START, _GW1_RESULT, _GW2_RESULT],
+                    "source": ["fpl_api"] * 5,
                 }
             )
         ),
@@ -266,17 +269,17 @@ def _store(root: Path) -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST],
-                    "player_key": [100],
-                    "status": ["a"],
-                    "news": [""],
-                    "price": [50],
-                    "ep_next": pl.Series("ep_next", [None], dtype=pl.Float64),
+                    "season": [_TEST, _TEST],
+                    "player_key": [100, 200],
+                    "status": ["a", "a"],
+                    "news": ["", ""],
+                    "price": [50, 50],
+                    "ep_next": pl.Series("ep_next", [None, None], dtype=pl.Float64),
                     "chance_of_playing": pl.Series(
-                        "chance_of_playing", [None], dtype=pl.Float64
+                        "chance_of_playing", [None, None], dtype=pl.Float64
                     ),
-                    "available_at": [_START],
-                    "source": ["fpl_api"],
+                    "available_at": [_START, _START],
+                    "source": ["fpl_api"] * 2,
                 }
             )
         ),

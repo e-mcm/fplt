@@ -30,6 +30,7 @@ import pandera.polars as pa
 import polars as pl
 import pytest
 
+from fplt.automation import curate as curate_module
 from fplt.automation import ops_tick as ops_tick_module
 from fplt.automation.checkpoints import (
     write_notified_marker,
@@ -40,6 +41,7 @@ from fplt.automation.official_slate import run_official_checkpoint
 from fplt.automation.post_gw_inputs import GwContext
 from fplt.cli import main
 from fplt.data.remote import Remote
+from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.schemas.forecast_scores import ForecastScoreAggSchema, ForecastScoresSchema
 from fplt.schemas.ledger import LedgerSchema
@@ -60,7 +62,7 @@ from fplt.settings import get_settings
 from fplt.store.api import Store
 from fplt.store.builds import load_build_manifest
 from fplt.types import GWKey
-from tests.builders import write_test_plan_run
+from tests.builders import add_declared_sources, write_test_plan_run
 from tests.builders_e2e import (
     E2E_LINE,
     E2E_MODEL,
@@ -190,6 +192,16 @@ def _configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, P
     monkeypatch.setattr(
         "fplt.automation.cycle.archive_if_missing", lambda *a, **k: None
     )
+    # The tiny world's raw/ holds FPL captures only: each curate also stages
+    # the side sources the production spec declares, so its F4 coverage check
+    # holds (§5.2). The rows are deterministic, so rebuild parity still holds.
+    stage_derived = curate_module._stage_derived  # pyright: ignore[reportPrivateUsage]
+
+    def _stage(store: DataStore) -> None:
+        stage_derived(store)
+        add_declared_sources(store)
+
+    monkeypatch.setattr(curate_module, "_stage_derived", _stage)
     monkeypatch.setattr(
         "fplt.automation.post_gw.fetch_gw_context", lambda *a, **k: GwContext()
     )

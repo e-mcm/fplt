@@ -30,7 +30,7 @@ from fplt.schemas.predictions import PredictionSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _GW1 = GWKey("2024-25", 1)
 _GW2 = GWKey("2024-25", 2)
@@ -60,7 +60,7 @@ def _spec(**params: object) -> ModelSpec:
 
 @pytest.fixture
 def league(tmp_path: Path) -> DataStore:
-    return build_league(DataStore(tmp_path / "league"))
+    return add_declared_sources(build_league(DataStore(tmp_path / "league")))
 
 
 def _fit_predict(
@@ -296,7 +296,10 @@ def test_save_load_of_an_unfitted_model(tmp_path: Path) -> None:
     assert loaded.train_rows == 0
     with pytest.raises(RuntimeError, match="fit"):
         loaded.predict(
-            PITData(build_league(DataStore(tmp_path / "l"))).view(_GW1), [_GW1]
+            PITData(add_declared_sources(build_league(DataStore(tmp_path / "l")))).view(
+                _GW1
+            ),
+            [_GW1],
         )
 
 

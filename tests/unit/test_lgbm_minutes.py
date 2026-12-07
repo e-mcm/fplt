@@ -36,7 +36,7 @@ from fplt.models.spec import ModelSpec, get_component, get_model, load_model_spe
 from fplt.schemas.predictions import PredictionSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.test_minutes_v2 import _SEASON, _kick, _spec, _store, _utc
 
 _FEATURES = ["context@1", "rolling_form@2", "opponent_strength@1"]
@@ -496,7 +496,7 @@ def test_required_tables_cover_training_and_feature_inputs() -> None:
 
 @pytest.mark.skipif(not native_kernel_available(), reason="fplt-mc wheel missing")
 def test_full_spec_predicts_on_a_synthetic_league(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     spec = load_model_specs()["dc_layered_lgbm_minutes_v1"]
     spec = spec.model_copy(update={"params": {**spec.params, "n_sims": 40}})
     model = get_model(spec.kind)(spec)
