@@ -9,7 +9,7 @@ content-addressed curated build via ``PITView.from_build`` /
 from __future__ import annotations
 
 import logging
-from collections.abc import Hashable, Iterable
+from collections.abc import Collection, Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,9 +17,30 @@ from typing import Protocol, cast
 
 import polars as pl
 
+from fplt.schemas.staged import TABLE_KEYS
 from fplt.types import GWKey
 
 logger = logging.getLogger(__name__)
+
+
+class UndeclaredTableError(RuntimeError):
+    """A scoped view was asked for a table its owner does not declare (F3).
+
+    A ``RuntimeError``, not a ``ValueError`` / ``KeyError``, so broad error
+    handlers in model code cannot swallow it (design §4.4).
+
+    Attributes:
+        table: Staged table that was read.
+        owner: Spec name or ``feature@version`` the view is scoped to.
+    """
+
+    def __init__(self, table: str, owner: str) -> None:
+        super().__init__(
+            f"{owner} read table {table!r}, which it does not declare "
+            "(ModelSpec.data_sources / @feature inputs)"
+        )
+        self.table = table
+        self.owner = owner
 
 
 class TableSource(Protocol):
@@ -42,6 +63,38 @@ class _SeasonWindow:
         if "season" not in frame.collect_schema().names():
             return frame
         return frame.filter(pl.col("season").is_in(sorted(self.seasons)))
+
+    def deadline(self, gw: GWKey) -> datetime:
+        return self.inner.deadline(gw)
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """Expose only declared tables, each projected to its declared columns.
+
+    ``columns`` holds ``(table, kept columns)`` pairs sorted by table; ``None``
+    keeps every column the inner source exposes (a feature view narrows
+    tables only). Grain-key columns are always kept. Stacked scopes compose:
+    the outer one checks first, then the inner one, so a nested view sees the
+    intersection.
+    """
+
+    inner: TableSource
+    owner: str
+    columns: tuple[tuple[str, frozenset[str] | None], ...]
+
+    def table(self, name: str) -> pl.LazyFrame:
+        allowed = dict(self.columns)
+        if name not in allowed:
+            raise UndeclaredTableError(name, self.owner)
+        frame = self.inner.table(name)
+        declared = allowed[name]
+        if declared is None:
+            return frame
+        keep = declared | {"season", "available_at", *TABLE_KEYS.get(name, ())}
+        return frame.select(
+            [column for column in frame.collect_schema().names() if column in keep]
+        )
 
     def deadline(self, gw: GWKey) -> datetime:
         return self.inner.deadline(gw)
@@ -101,6 +154,47 @@ class PITView:
             build_id=self.build_id,
         )
 
+    def scoped(
+        self, sources: Mapping[str, Collection[str] | None], owner: str
+    ) -> PITView:
+        """A view that exposes only ``sources`` (F3 scoped view, design §4.4).
+
+        Reading any other table (``table``, ``latest`` or
+        ``closing_proxy_match_odds`` without ``match_odds``) raises
+        ``UndeclaredTableError``. Frames are projected to the declared columns
+        plus the grain-key columns (``season``, the entity key,
+        ``available_at``), so an undeclared column is not there to read.
+        ``rewind`` and ``within_seasons`` keep the scope. Scoping a scoped view
+        narrows it further; repeating the same scope returns this view.
+
+        Args:
+            sources: Declared columns per staged table; ``None`` keeps every
+                column the view already exposes (tables-only narrowing).
+            owner: Spec name or ``feature@version``, named in the error.
+
+        Returns:
+            The scoped view (same cutoff, season window and build).
+        """
+        columns = tuple(
+            sorted(
+                (table, None if cols is None else frozenset(cols))
+                for table, cols in sources.items()
+            )
+        )
+        source = self._source
+        if (
+            isinstance(source, _Scope)
+            and source.owner == owner
+            and source.columns == columns
+        ):
+            return self
+        return PITView(
+            as_of=self.as_of,
+            cutoff=self.cutoff,
+            _source=_Scope(source, owner, columns),
+            build_id=self.build_id,
+        )
+
     def rewind(self, as_of: GWKey, cutoff: datetime | None = None) -> PITView:
         """The same source (and season window) seen at an earlier deadline.
 
@@ -135,7 +229,8 @@ class PITView:
     def cache_identity(self) -> Hashable:
         """Opaque, hashable identity of the backing source (and season window).
 
-        Two views over the same store and season window compare equal, so an
+        Two views over the same store, season window and scope compare equal
+        (a differently scoped view never shares a cache entry), so an
         in-process cache of results that do not depend on the cutoff can be
         shared across deadlines. The returned object keeps the source alive
         while a cache holds it. Never read tables through it.
@@ -159,7 +254,8 @@ class PITView:
         Closing lines are staged with ``available_at = kickoff`` (after the FPL
         deadline). This escape hatch is for the labelled closing-proxy scoreline
         baseline and DC market prior only — never claim deadline-safe PIT.
-        Season windows from ``within_seasons`` still apply.
+        Season windows from ``within_seasons`` still apply, and a scoped view
+        raises ``UndeclaredTableError`` unless it declares ``match_odds``.
         """
         frame = self._source.table("match_odds")
         return frame.filter(pl.col("odds_kind") == "closing_proxy")
