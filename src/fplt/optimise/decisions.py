@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import polars as pl
 
@@ -35,6 +35,7 @@ from fplt.data.fpl_client import (
 from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.chip_windows import (
     ChipArm,
@@ -111,13 +112,16 @@ logger = logging.getLogger(__name__)
 # A blank gameweek drops a couple of clubs. Below half the candidate pool,
 # the missing rows are being treated as zero and the plan is not usable.
 _MIN_COVERAGE = 0.5
-_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
+_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
+# Default board arms and the arms live ``run_plan`` accepts. ``gated`` (the
+# optimised arm with the points hold gate) is opt-in and backtest-only.
+DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
 # after the C6 three-arm board (optimised > chips-off > rule-based on
 # 2025-26 H=3). Keep ``DEFAULT_PLAN_HORIZON`` at 3; do not flip from this.
 # Catch-up past GWs is predict-only (#381) and never reaches this arm.
-DEFAULT_LIVE_CHIP_ARM: ChipArm = "optimised"
+DEFAULT_LIVE_CHIP_ARM: Literal["off", "rule_based", "optimised"] = "optimised"
 
 # Live within-horizon list prices. Kept off until the FDB-218 season-points
 # promote (both seasons ≥ control); ``mean_gw_delta`` is the kept treatment.
@@ -297,6 +301,7 @@ def simulate_decisions(
     shrinkage: float = 0.0,
     objective: PlannerObjectiveName = "mean",
     risk_lambda: float = 0.0,
+    chip_hold_gate: ChipHoldGate | None = None,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
@@ -312,7 +317,9 @@ def simulate_decisions(
         gameweeks: Deadlines to play, in order.
         horizon: How many weeks each plan looks ahead, capped at gameweek 38.
         chip_arm: ``off`` (chips disabled), ``rule_based`` (forced landmark
-            chips), or ``optimised`` (MILP chooses under chip rules).
+            chips), ``optimised`` (MILP chooses under chip rules), or
+            ``gated`` (optimised with the points hold gate; needs
+            ``chip_hold_gate``).
         chip_rules_season: Season whose ``configs/chips`` file to load when
             chips are on. Defaults to ``season``.
         chip_windows: Optional precomputed windows; when omitted, both chip
@@ -347,18 +354,31 @@ def simulate_decisions(
         shrinkage: EB prior strength κ from ``PlannerSpec.shrinkage``.
         objective: ``mean`` or ``mean_minus_sd`` from ``PlannerSpec.objective``.
         risk_lambda: λ for mean − λ·sd from ``PlannerSpec.risk_lambda``.
+        chip_hold_gate: Points hold gate for the ``gated`` arm's weekly
+            scheduler (``load_chip_hold_gate``); required for ``gated`` and
+            refused for every other arm.
 
     Returns:
         A frame matching ``DecisionSchema``.
 
     Raises:
         ValueError: A week has no candidates, the squad rules cannot be met,
-            or ``mean_gw_delta`` is set without ``store``.
+            ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
+            ``gated`` without ``chip_hold_gate`` (or with precomputed
+            ``chip_windows``) or another arm with it.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(f"unknown chip_arm {chip_arm!r}")
+    if (chip_arm == "gated") != (chip_hold_gate is not None) or (
+        chip_arm == "gated" and chip_windows is not None
+    ):
+        raise ValueError(
+            "chip_arm='gated' needs chip_hold_gate and no precomputed "
+            f"chip_windows; chip_hold_gate needs chip_arm='gated' (got "
+            f"chip_arm={chip_arm!r})"
+        )
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
         raise ValueError("mean_gw_delta price forecasts require a DataStore")
@@ -407,6 +427,7 @@ def simulate_decisions(
                         state=current,
                         gameweeks=gameweeks,
                         force_play=force_play,
+                        hold_gate=chip_hold_gate,
                     )
         if active_windows is not None:
             logger.info(
@@ -812,8 +833,11 @@ def run_plan(
             candidates, ``chip_arm`` is unknown, or optimised / rule-based
             chips lack staged fixtures.
     """
-    if chip_arm not in _CHIP_ARMS:
-        raise ValueError(f"unknown chip_arm {chip_arm!r}")
+    if chip_arm not in DEFAULT_CHIP_ARMS:
+        raise ValueError(
+            f"unknown chip_arm {chip_arm!r} for run_plan: supports "
+            f"{list(DEFAULT_CHIP_ARMS)} (gated is backtest-only)"
+        )
     logger.info(
         "run_plan model=%s season=%s gw=%s horizon=%s chip_arm=%s force_play=%s "
         "joint_scenarios=%s price_forecast=%s skill_shrink=%s",
@@ -1234,6 +1258,7 @@ def run_decisions(
     step_weights: Sequence[float] | None = None,
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
+    chip_hold_gate: ChipHoldGate | None = None,
 ) -> Path:
     """Simulate an optimal GW1 squad across a season and append the ledger.
 
@@ -1261,6 +1286,7 @@ def run_decisions(
             joint MC samples into step-0 lineup SAA (FDB-241; opt-in).
         n_scenario_sims: Draw count for joint SAA (default
             ``DEFAULT_SAA_SIMS``).
+        chip_hold_gate: Points hold gate; required for ``chip_arm='gated'``.
 
     Returns:
         The decision parquet path.
@@ -1342,6 +1368,7 @@ def run_decisions(
             highs_options=highs_options,
             step_weights=step_weights,
             scenario_for_gw=scenario_for_gw,
+            chip_hold_gate=chip_hold_gate,
         )
         path = write_decisions(data_dir, frame)
         if windows_log:
@@ -1363,6 +1390,30 @@ def run_decisions(
     return path
 
 
+def gated_arm_gate(
+    arms: Sequence[ChipArm], chip_rules_season: str, path: Path | None
+) -> ChipHoldGate | None:
+    """Load the hold gate when ``arms`` include ``gated``, else return ``None``.
+
+    Args:
+        arms: Requested chip arms.
+        chip_rules_season: Chip rules the gated scheduler will run under.
+        path: Calibration YAML (``None``: the default config file).
+
+    Returns:
+        The validated gate, or ``None`` without a ``gated`` arm.
+
+    Raises:
+        FileNotFoundError: ``gated`` is requested and the file is missing.
+        ChipGateConfigError: A chip-rules window has no quantiles.
+    """
+    if "gated" not in arms:
+        return None
+    gate = load_chip_hold_gate(path)
+    gate.require_windows(ChipRules.for_season(chip_rules_season))
+    return gate
+
+
 def run_chip_decision_board(
     data_dir: Path,
     models: list[str],
@@ -1371,7 +1422,7 @@ def run_chip_decision_board(
     to_gw: int,
     horizon: int,
     *,
-    arms: Sequence[ChipArm] = _CHIP_ARMS,
+    arms: Sequence[ChipArm] = DEFAULT_CHIP_ARMS,
     chip_rules_season: str | None = None,
     simulate: bool = True,
     max_mean_ppg: float | None = None,
@@ -1382,10 +1433,12 @@ def run_chip_decision_board(
     step_weights: Sequence[float] | None = None,
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
+    chip_hold_gate_path: Path | None = None,
 ) -> pl.DataFrame:
-    """Run the three-arm chip decision board and return a season scoreboard.
+    """Run the chip decision board and return a season scoreboard.
 
-    Arms are chips-off, rule-based landmarks, and optimised MILP chips. Season
+    Default arms are chips-off, rule-based landmarks, and optimised MILP
+    chips; ``gated`` (optimised with the points hold gate) is opt-in. Season
     points use current chip scoring (TC ×3, BB bench). When
     ``chip_rules_season`` differs from ``season``, rows are labelled as a
     counterfactual (e.g. 2024-25 under 2025/26 rules).
@@ -1397,7 +1450,7 @@ def run_chip_decision_board(
         from_gw: First gameweek.
         to_gw: Last gameweek, inclusive.
         horizon: Planner horizon.
-        arms: Chip arms to include (default all three).
+        arms: Chip arms to include (default off / rule_based / optimised).
         chip_rules_season: Chip-rules year (default ``season``).
         simulate: When true, simulate each model × arm first.
         max_mean_ppg: Optional mean pts/GW sanity gate.
@@ -1414,12 +1467,18 @@ def run_chip_decision_board(
         step_weights: Optional per-step objective weights (skill shrink).
         joint_scenarios: Opt-in joint MC samples for step-0 SAA (FDB-241).
         n_scenario_sims: Draw count when ``joint_scenarios`` is on.
+        chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
+            (default ``configs/optimise/chip_hold_gate.yaml``).
 
     Returns:
         Scoreboard from ``summarise_chip_decisions``.
 
     Raises:
         ValueError: ``models`` or ``arms`` is empty.
+        FileNotFoundError: ``gated`` is requested and the calibration file
+            is missing.
+        ChipGateConfigError: The calibration lacks quantiles for a window
+            of the chip rules.
     """
     if not models:
         raise ValueError("models must be non-empty")
@@ -1431,6 +1490,7 @@ def run_chip_decision_board(
         if highs_options is None
         else highs_options
     )
+    gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
     if simulate:
         for name in models:
             for arm in arms:
@@ -1467,6 +1527,7 @@ def run_chip_decision_board(
                     step_weights=step_weights,
                     joint_scenarios=joint_scenarios,
                     n_scenario_sims=n_scenario_sims,
+                    chip_hold_gate=gate if arm == "gated" else None,
                 )
     specs = load_model_specs()
     id_to_name = {specs[name].model_id: name for name in models}
@@ -2152,6 +2213,7 @@ def _scheduled_windows(
     state: SquadState,
     gameweeks: list[int],
     force_play: bool = True,
+    hold_gate: ChipHoldGate | None = None,
 ) -> ChipUseWindows:
     """Build season-level windows for one deadline of the optimised arm.
 
@@ -2172,7 +2234,10 @@ def _scheduled_windows(
     pred = predictions.filter(pl.col("as_of_gw") == as_of_gw)
     if "gw" not in pred.columns and "target_gw" in pred.columns:
         pred = pred.rename({"target_gw": "gw"})
-    player_teams = pool.select("player_key", "team_key")
+    # ``position`` (always on candidates) feeds the optional hold gate.
+    player_teams = pool.select(
+        [c for c in ("player_key", "team_key", "position") if c in pool.columns]
+    )
     return schedule_chip_windows(
         fixtures,
         season=season,
@@ -2185,6 +2250,7 @@ def _scheduled_windows(
         inventory=state.chips,
         gameweeks=gameweeks,
         force_play=force_play,
+        hold_gate=hold_gate,
     )
 
 

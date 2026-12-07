@@ -50,7 +50,9 @@ logger = logging.getLogger(__name__)
 #    preceding Friday 17:00 London (was the following Tuesday, after kickoff).
 # 9: FPL API bootstrap crowd counts → ``player_transfers`` (``source=fpl_api``,
 #    preferred over vaastav per entity).
-STAGING_VERSION = 9
+# 10: football_data ``prematch_scheduled`` stamps a Tuesday / Friday kickoff at
+#    or before 17:00 London at the previous collection.
+STAGING_VERSION = 10
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

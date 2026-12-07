@@ -8,8 +8,11 @@ from pathlib import Path
 import pytest
 
 from fplt.automation.governance import (
+    ALIASES_RELPATH,
+    LOCK_RELPATH,
     PRODUCTION_RELPATH,
     GovernanceResult,
+    IdentityFiles,
     check_git_production_governance,
     check_production_governance,
     extract_promote_eval_runs,
@@ -557,3 +560,156 @@ def test_verdict_from_summary_reads_experiment_overall(tmp_path: Path) -> None:
     assert _verdict_from_summary(path) == "keep"
     path.write_text('{"overall": "  "}', encoding="utf-8")
     assert _verdict_from_summary(path) is None
+
+
+_OLD_HASH = "a" * 64
+_NEW_HASH = "b" * 64
+
+
+def _aliases(*rows: tuple[str, str, str]) -> str:
+    body = "".join(
+        f"  - name: {name}\n    old_model_id: x\n    old_spec_hash: {old}\n"
+        f"    new_model_id: y\n    new_spec_hash: {new}\n"
+        for name, old, new in rows
+    )
+    return f"schema_version: 1\naliases:\n{body}" if rows else "aliases: []\n"
+
+
+def _lock(**hashes: str) -> str:
+    return "schema_version: 1\nhashes:\n" + "".join(
+        f"  {name}: {digest}\n" for name, digest in hashes.items()
+    )
+
+
+def _identity_move(**overrides: str | None) -> IdentityFiles:
+    files: dict[str, str | None] = {
+        "base_aliases": _aliases(),
+        "head_aliases": _aliases(("dc_prod_v1", _OLD_HASH, _NEW_HASH)),
+        "base_lock": _lock(dc_prod_v1=_OLD_HASH),
+        "head_lock": _lock(dc_prod_v1=_NEW_HASH),
+    }
+    files.update(overrides)
+    return IdentityFiles(**files)
+
+
+def _edit(identity: IdentityFiles | None, *, pr_body: str = "") -> GovernanceResult:
+    rel = model_spec_relpath("dc_prod_v1")
+    return check_production_governance(
+        changed_paths=[rel, ALIASES_RELPATH, LOCK_RELPATH],
+        base_production_yaml=_PROD,
+        head_production_yaml=_PROD,
+        base_model_specs={rel: _SPEC_V1},
+        head_model_specs={rel: _SPEC_V1_EDITED},
+        pr_body=pr_body,
+        identity=identity,
+    )
+
+
+def test_audited_identity_move_passes_without_link() -> None:
+    """F1: a new alias row plus the matching lock move is not an in-place edit."""
+    result = _edit(_identity_move())
+    rel = model_spec_relpath("dc_prod_v1")
+    assert result.passed, result.reasons
+    assert result.identity_moves == (rel,)
+    assert result.in_place_edits == ()
+    assert result.gated_paths == ()
+
+
+@pytest.mark.parametrize(
+    ("label", "overrides"),
+    [
+        ("no identity files", None),
+        (
+            "row already at base",
+            {"base_aliases": _aliases(("dc_prod_v1", _OLD_HASH, _NEW_HASH))},
+        ),
+        ("lock not moved", {"head_lock": _lock(dc_prod_v1=_OLD_HASH)}),
+        ("lock moved elsewhere", {"head_lock": _lock(dc_prod_v1="c" * 64)}),
+        ("base lock differs", {"base_lock": _lock(dc_prod_v1="c" * 64)}),
+        (
+            "row for another spec",
+            {"head_aliases": _aliases(("other_v1", _OLD_HASH, _NEW_HASH))},
+        ),
+        (
+            "row with no move",
+            {"head_aliases": _aliases(("dc_prod_v1", _OLD_HASH, _OLD_HASH))},
+        ),
+        ("garbled alias file", {"head_aliases": "- not a mapping\n"}),
+        ("non-mapping alias row", {"head_aliases": "aliases: [dc_prod_v1]\n"}),
+        ("garbled lock", {"head_lock": "hashes: [1, 2]\n"}),
+    ],
+)
+def test_edit_without_audited_move_still_fails(
+    label: str, overrides: dict[str, str] | None
+) -> None:
+    identity = None if overrides is None else _identity_move(**overrides)
+    result = _edit(identity, pr_body="promote-eval-run: pe-keep-1\n")
+    assert not result.passed, label
+    assert result.in_place_edits == (model_spec_relpath("dc_prod_v1"),), label
+    assert result.identity_moves == (), label
+
+
+def test_audited_move_of_deleted_spec_still_fails() -> None:
+    rel = model_spec_relpath("dc_prod_v1")
+    result = check_production_governance(
+        changed_paths=[rel],
+        base_production_yaml=_PROD,
+        head_production_yaml=_PROD,
+        base_model_specs={rel: _SPEC_V1},
+        head_model_specs={},
+        pr_body="",
+        identity=_identity_move(),
+    )
+    assert not result.passed
+    assert result.in_place_edits == (rel,)
+
+
+def test_audited_move_does_not_excuse_a_slate_retarget() -> None:
+    rel = model_spec_relpath("dc_prod_v1")
+    result = check_production_governance(
+        changed_paths=[rel, PRODUCTION_RELPATH],
+        base_production_yaml=_PROD,
+        head_production_yaml=_PROD.replace("plan_horizon: 3", "plan_horizon: 4"),
+        base_model_specs={rel: _SPEC_V1},
+        head_model_specs={rel: _SPEC_V1_EDITED},
+        pr_body="",
+        identity=_identity_move(),
+    )
+    assert not result.passed
+    assert result.gated_paths == (PRODUCTION_RELPATH,)
+
+
+def test_git_governance_reads_alias_and_lock(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    files = {
+        PRODUCTION_RELPATH: _PROD,
+        model_spec_relpath("dc_prod_v1"): _SPEC_V1,
+        ALIASES_RELPATH: _aliases(),
+        LOCK_RELPATH: _lock(dc_prod_v1=_OLD_HASH),
+    }
+
+    def commit(message: str) -> str:
+        for rel, text in files.items():
+            path = repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", message], cwd=repo, check=True)
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    base = commit("base")
+    files[model_spec_relpath("dc_prod_v1")] = _SPEC_V1_EDITED
+    files[ALIASES_RELPATH] = _aliases(("dc_prod_v1", _OLD_HASH, _NEW_HASH))
+    files[LOCK_RELPATH] = _lock(dc_prod_v1=_NEW_HASH)
+    commit("move")
+    result = check_git_production_governance(repo=repo, base_ref=base)
+    assert result.passed, result.reasons
+    assert result.identity_moves == (model_spec_relpath("dc_prod_v1"),)

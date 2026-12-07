@@ -9,7 +9,10 @@ Adding ordinary ``candidate`` / ``shadow_predict`` lines alone does not gate
 does gate and must cite a ``keep`` experiment. Additive ops keys
 (e.g. ``min_prior_seasons``) do not require a linked keep. Production
 ModelSpecs are immutable: an in-place edit of a listed YAML always fails —
-bump the name.
+bump the name. The one exception is an audited identity move (F1, owner
+decision 2026-12-07): the same PR adds that spec's row to
+``model_id_aliases.yaml`` and rewrites its ``registry.lock.yaml`` line to the
+row's new hash, from the row's old hash at base.
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ from fplt.utils.process import run_command
 
 PRODUCTION_RELPATH = "configs/ops/production.yaml"
 MODELS_PREFIX = "configs/models/"
+ALIASES_RELPATH = "configs/models/model_id_aliases.yaml"
+LOCK_RELPATH = "configs/models/registry.lock.yaml"
 # Prefer experiment-run; promote-eval-run kept for historical PR bodies (#463).
 PROMOTE_EVAL_RUN_RE = re.compile(
     r"(?:experiment-run|promote-eval-run):\s*([A-Za-z0-9._/-]+)",
@@ -50,6 +55,7 @@ class GovernanceResult:
     promote_eval_runs: tuple[str, ...] = ()
     in_place_edits: tuple[str, ...] = ()
     gated_paths: tuple[str, ...] = ()
+    identity_moves: tuple[str, ...] = ()
 
     @property
     def failures(self) -> tuple[str, ...]:
@@ -66,6 +72,17 @@ class _DiffSnapshot:
     head_production: str | None
     base_specs: Mapping[str, str]
     head_specs: Mapping[str, str]
+    identity: IdentityFiles
+
+
+@dataclass(frozen=True)
+class IdentityFiles:
+    """Base/head texts of the alias map and registry lock (None = absent)."""
+
+    base_aliases: str | None = None
+    head_aliases: str | None = None
+    base_lock: str | None = None
+    head_lock: str | None = None
 
 
 @dataclass
@@ -75,6 +92,7 @@ class _GateState:
     reasons: list[str] = field(default_factory=list[str])
     in_place: list[str] = field(default_factory=list[str])
     gated: list[str] = field(default_factory=list[str])
+    identity_moves: list[str] = field(default_factory=list[str])
 
 
 def model_spec_relpath(name: str) -> str:
@@ -183,6 +201,7 @@ def check_production_governance(
     pr_body: str,
     verdict_for_run: VerdictLookup | None = None,
     data_dir: Path | None = None,
+    identity: IdentityFiles | None = None,
 ) -> GovernanceResult:
     """Evaluate production governance for one PR diff.
 
@@ -195,6 +214,9 @@ def check_production_governance(
         pr_body: Pull-request description (may be empty).
         verdict_for_run: Optional override for promote-eval verdict lookup.
         data_dir: Optional data root for default verdict resolution.
+        identity: Alias map and registry lock texts; an edited listed spec
+            whose alias row and lock line move together is an audited
+            identity move (``identity_moves``), not an in-place edit.
 
     Returns:
         ``GovernanceResult`` with pass/fail and reasons.
@@ -212,6 +234,7 @@ def check_production_governance(
         listed_at_base=listed_at_base,
         base_model_specs=base_model_specs,
         head_model_specs=head_model_specs,
+        moved=_audited_identity_moves(identity or IdentityFiles()),
     )
     _collect_gated_paths(
         state,
@@ -223,7 +246,7 @@ def check_production_governance(
     )
 
     if not state.gated and not state.in_place:
-        return GovernanceResult(passed=True)
+        return GovernanceResult(passed=True, identity_moves=tuple(state.identity_moves))
 
     if state.in_place:
         state.reasons.append(
@@ -248,6 +271,7 @@ def check_production_governance(
         promote_eval_runs=tuple(runs),
         in_place_edits=tuple(state.in_place),
         gated_paths=tuple(state.gated),
+        identity_moves=tuple(state.identity_moves),
     )
 
 
@@ -283,6 +307,7 @@ def check_git_production_governance(
         pr_body=pr_body,
         verdict_for_run=verdict_for_run,
         data_dir=data_dir,
+        identity=snap.identity,
     )
 
 
@@ -293,6 +318,7 @@ def _collect_in_place_edits(
     listed_at_base: set[str],
     base_model_specs: Mapping[str, str],
     head_model_specs: Mapping[str, str],
+    moved: frozenset[str],
 ) -> None:
     for name in sorted(listed_at_base):
         rel = model_spec_relpath(name)
@@ -301,6 +327,10 @@ def _collect_in_place_edits(
         base_text = base_model_specs.get(rel)
         head_text = head_model_specs.get(rel)
         if base_text is None:
+            continue
+        if head_text is not None and name in moved:
+            # Audited identity move: neither an in-place edit nor a retarget.
+            state.identity_moves.append(rel)
             continue
         if head_text is None or head_text != base_text:
             state.in_place.append(rel)
@@ -323,6 +353,8 @@ def _collect_gated_paths(
         state.gated.append(PRODUCTION_RELPATH)
     for name in sorted(listed_at_base | listed_at_head):
         rel = model_spec_relpath(name)
+        if rel in state.identity_moves:
+            continue
         if rel in changed and rel not in state.gated:
             state.gated.append(rel)
 
@@ -435,6 +467,59 @@ def _require_passing_promote_eval(
         )
 
 
+def _yaml_mapping(yaml_text: str | None) -> dict[str, Any]:
+    """Parse YAML text to a mapping; {} when absent or not a mapping."""
+    raw: object = yaml.safe_load(yaml_text) if yaml_text else None
+    return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+
+
+def _alias_rows(yaml_text: str | None) -> dict[str, tuple[str, str]]:
+    """Map alias row name → (old_spec_hash, new_spec_hash); {} when absent."""
+    rows: object = _yaml_mapping(yaml_text).get("aliases")
+    found: dict[str, tuple[str, str]] = {}
+    for row in cast(list[object], rows) if isinstance(rows, list) else []:
+        if isinstance(row, dict):
+            entry = cast(dict[str, Any], row)
+            found[str(entry.get("name"))] = (
+                str(entry.get("old_spec_hash")),
+                str(entry.get("new_spec_hash")),
+            )
+    return found
+
+
+def _lock_hashes(yaml_text: str | None) -> dict[str, str]:
+    """Map spec name → locked ``spec_hash``; {} when absent."""
+    hashes: object = _yaml_mapping(yaml_text).get("hashes")
+    if not isinstance(hashes, dict):
+        return {}
+    return {
+        str(name): str(digest)
+        for name, digest in cast(dict[object, object], hashes).items()
+    }
+
+
+def _audited_identity_moves(identity: IdentityFiles) -> frozenset[str]:
+    """Names whose identity moves through a new alias row in this PR.
+
+    A name qualifies when the head alias map gains its row (absent at base)
+    and the lock moves from the row's old hash at base to its new hash at
+    head. The alias and lock tests (``tests/unit/test_model_id_aliases.py``,
+    ``test_spec_identity.py``) prove both hashes match the specs, so the move
+    is the audited one the owner allowed for F1, not a free edit.
+    """
+    base_rows = _alias_rows(identity.base_aliases)
+    base_lock = _lock_hashes(identity.base_lock)
+    head_lock = _lock_hashes(identity.head_lock)
+    return frozenset(
+        name
+        for name, (old, new) in _alias_rows(identity.head_aliases).items()
+        if name not in base_rows
+        and base_lock.get(name) == old
+        and head_lock.get(name) == new
+        and old != new
+    )
+
+
 def _models_or_empty(yaml_text: str | None) -> list[str]:
     if yaml_text is None:
         return []
@@ -473,6 +558,12 @@ def _diff_snapshot(repo: Path, *, base_ref: str, head_ref: str) -> _DiffSnapshot
         head_production=head_models_text,
         base_specs=base_specs,
         head_specs=head_specs,
+        identity=IdentityFiles(
+            base_aliases=_git_show(repo, base_ref, ALIASES_RELPATH),
+            head_aliases=_git_show(repo, head_ref, ALIASES_RELPATH),
+            base_lock=_git_show(repo, base_ref, LOCK_RELPATH),
+            head_lock=_git_show(repo, head_ref, LOCK_RELPATH),
+        ),
     )
 
 
