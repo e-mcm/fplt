@@ -344,11 +344,22 @@ def test_hold_value_bounded(
 # --- config ------------------------------------------------------------------------
 
 
-def test_default_config_loads() -> None:
-    gate = load_chip_hold_gate()
+def test_default_config_loads(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING", logger="fplt.optimise.chip_gate"):
+        gate = load_chip_hold_gate()
+    assert "placeholder" not in caplog.text
+    assert gate.provenance.placeholder is False
+    assert gate.provenance.seasons == ("2024-25", "2025-26")
+    assert gate.provenance.chip_rules_season == "2025-26"
     assert set(gate.quantiles) == {"bboost", "3xc", "freehit"}
-    assert gate.margin > 0.0
-    assert {"first", "second", "season"} <= set(gate.quantiles["bboost"])
+    assert gate.margin == 1.0
+    gate.require_windows(ChipRules.for_season("2025-26"))
+
+
+def test_default_config_refuses_one_window_rules() -> None:
+    gate = load_chip_hold_gate()
+    with pytest.raises(ChipGateConfigError, match="season"):
+        gate.require_windows(ChipRules.for_season("2024-25"))
 
 
 def test_placeholder_logs_warning(
