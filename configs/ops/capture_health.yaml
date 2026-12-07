@@ -2,3 +2,8 @@
 # notify-failure). Default 3 ≈ a day and a half on Understat's Sat/Sun/Mon cron.
 # Override per job with --unavailable-threshold or FPLT_CAPTURE_UNAVAILABLE_THRESHOLD.
 unavailable_threshold: 3
+
+# football_data fixtures.csv: within T-24h of a deadline, a capture run that
+# finds no fixtures.csv capture newer than this sends an ntfy (runbook
+# #fixtures-capture-stale). Captures land every 3 h plus at T-24h / T-6h / T-90m.
+fixtures_stale_hours: 6

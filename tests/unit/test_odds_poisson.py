@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -67,7 +68,9 @@ def test_predict_uses_closing_proxy_before_kickoff(tmp_path: Path) -> None:
     assert ledger["p_home"][0] > ledger["p_away"][0]
 
 
-def test_missing_odds_uses_fallback_rates(tmp_path: Path) -> None:
+def test_missing_odds_uses_fallback_rates(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     store = _league(DataStore(tmp_path), with_odds=False)
     spec = ModelSpec(
         name="odds_poisson",
@@ -90,7 +93,14 @@ def test_missing_odds_uses_fallback_rates(tmp_path: Path) -> None:
             "team_a_key": [2],
         }
     )
-    dist = OddsPoissonScore(spec).predict(view, fixtures)
+    with caplog.at_level(logging.WARNING):
+        dist = OddsPoissonScore(spec).predict(view, fixtures)
+    # Regression (bug:workflow): the fallback used to be silent.
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        m.startswith("odds_poisson: no usable match_odds for 1/1 fixtures")
+        for m in warned
+    )
     goals = np.arange(dist.pmf.shape[1], dtype=np.float64)
     assert float(dist.marginal("home")[0] @ goals) == pytest.approx(2.0, abs=0.05)
     assert float(dist.marginal("away")[0] @ goals) == pytest.approx(0.5, abs=0.05)

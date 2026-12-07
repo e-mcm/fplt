@@ -42,6 +42,9 @@ _GOLDEN: dict[int, str] = {
     # 7: vaastav results-only 2016-17..2020-21 + 2019-20 GW remap; fixture
     # bootstrap output unchanged, only the version moves.
     7: "4fbd66e3861bb7fd27eda3d4d78de648d17dcfc268765f06e20352df267512bc",
+    # 8: football_data Monday prematch_scheduled stamp moves to the preceding
+    # Friday; fixture bootstrap output unchanged, only the version moves.
+    8: "0ab26c617980ea174d753c989bef1dfc69c7d02a50cb4722bb633c643baff629",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
@@ -50,7 +53,7 @@ _GOLDEN: dict[int, str] = {
 # built it, and its parity check would have failed). Record only the current
 # version: the set is what the code stages now.
 _STAGED_TABLES: dict[int, frozenset[str]] = {
-    7: frozenset(
+    8: frozenset(
         {
             "competition_fixtures",
             "fixture_outcomes",

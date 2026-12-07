@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 
 from fplt.data.capture_health import (
+    DEFAULT_FIXTURES_STALE_HOURS,
     DEFAULT_THRESHOLD,
     STATUS_OK,
     STATUS_SKIPPED_NO_CREDENTIALS,
     STATUS_UNAVAILABLE,
+    load_fixtures_stale_hours,
     load_unavailable_state,
     load_unavailable_threshold,
     record_capture_outcome,
@@ -48,6 +50,22 @@ def test_load_threshold_rejects_non_positive(
     monkeypatch.setenv("FPLT_CAPTURE_UNAVAILABLE_THRESHOLD", "0")
     with pytest.raises(ValueError, match="must be >= 1"):
         load_unavailable_threshold(tmp_path / "x.yaml")
+
+
+def test_load_fixtures_stale_hours(tmp_path: Path) -> None:
+    assert load_fixtures_stale_hours(tmp_path / "missing.yaml") == (
+        DEFAULT_FIXTURES_STALE_HOURS
+    )
+    path = tmp_path / "capture_health.yaml"
+    path.write_text("unavailable_threshold: 3\nfixtures_stale_hours: 4  # h\n")
+    assert load_fixtures_stale_hours(path) == 4
+    path.write_text("unavailable_threshold: 3\n")
+    assert load_fixtures_stale_hours(path) == DEFAULT_FIXTURES_STALE_HOURS
+    path.write_text("fixtures_stale_hours: 0\n")
+    with pytest.raises(ValueError, match="fixtures_stale_hours must be >= 1"):
+        load_fixtures_stale_hours(path)
+    # The repo config sets it explicitly.
+    assert load_fixtures_stale_hours() == 6
 
 
 def test_missing_status_file_starts_at_one(tmp_path: Path) -> None:

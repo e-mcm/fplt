@@ -108,6 +108,14 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
 
+### Fixtures capture stale
+
+| | |
+|---|---|
+| **Means** | Within T-24h of an FPL deadline, a `football_data.yml` run found no `fixtures.csv` capture in R2 newer than `fixtures_stale_hours` (`configs/ops/capture_health.yaml`, 6 h). ntfy `fplt football_data fixtures.csv stale` names the deadline and the newest capture. The 15-minute cron captures every 3 h plus at T-24h / T-6h / T-90m (`scripts/fetch_football_data.py --only-if-due`), so this means runs were delayed or dropped, or captures failed. The alerting run still tries to capture; each run that starts stale alerts again. |
+| **Urgency** | **High before a deadline.** Without a fresh capture the next gameweek has no pre-match odds at T-90m: the market blends fall back to the model's own probabilities (WARNING `no usable match_odds for N/M fixtures` in the run log). |
+| **Fix** | `gh workflow run football_data.yml` (captures `fixtures.csv` and E0 now), then check the run's `wrote …/fixtures.csv` line and `rclone lsf fplt:fplt-data/raw/football_data/season=<season>/fixtures/`. If the source is down see [Source unavailable](#source-unavailable). Curate stages the capture within 15 minutes. |
+
 ### Experiment proposer agent
 
 | | |
@@ -188,7 +196,7 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 |---|---|
 | **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads, so live predictions run **degraded**: the model falls back where the evaluated model had the input (e.g. no `match_odds` → no market clean-sheet prior; no `player_injuries` / `predicted_lineups` → no live availability news). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
 | **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
-| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its 3-hourly `fixtures.csv` capture; E0 has played matches only); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
+| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its `fixtures.csv` capture, every 3 h plus T-24h / T-6h / T-90m; E0 has played matches only; see [Fixtures capture stale](#fixtures-capture-stale)); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
 Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
 
@@ -674,7 +682,7 @@ publish — #461).
 | `fplt-understat` | `understat.yml` | 3 days | 1 day | `30 22 * * 0,1,6` |
 | `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
 | `fplt-touchline` | `touchline.yml` | 3 h | 3 h | `40 */3 * * *` |
-| `fplt-football-data` | `football_data.yml` | 3 h | 3 h | `20 */3 * * *` (fixtures.csv) + `0 6 1 * *` (E0) |
+| `fplt-football-data` | `football_data.yml` | 15 min | 45 min | `12,27,42,57 * * * *` (fixtures.csv when due) + `0 6 1 * *` (E0) |
 | `fplt-ops-tick` | `ops-tick.yml` | 15 min | 45 min | `7,22,37,52 * * * *` |
 | `fplt-secret-rotation` | `secret-rotation-reminder.yml` | 2 days | 1 day | `0 9 * * *` |
 | `fplt-auth-check` | `auth-check.yml` | 1 day | 12 h | `17 8 * * *` |
