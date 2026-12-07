@@ -631,6 +631,16 @@ def test_noop_patch_and_sweep_point_are_inert(tmp_path: Path) -> None:
     assert _validate(_payload(), register_path=reg).ok
 
 
+def test_declaration_only_patch_is_inert(tmp_path: Path) -> None:
+    """data_sources scope reads but never change predictions (2026-12-07)."""
+    sources = "model.components.score.data_sources.match_odds.predict_coverage"
+    result = _validate(
+        _payload(intervention={"patch": {sources: 0.95}}),
+        register_path=_empty_register(tmp_path),
+    )
+    assert [i.rule for i in result.issues] == ["inert"]
+
+
 def test_inert_rule_leaves_unresolvable_patches_to_patch_resolves() -> None:
     proposal = ProposalSpec.model_validate(
         _payload(intervention={"patch": {"model.components.nope.params.x": 1}})
@@ -941,7 +951,7 @@ def test_register_only_duplicate_is_rejected(tmp_path: Path) -> None:
     assert not result.ok
     assert not [i for i in result.issues if i.rule == "duplicate"]
     assert _content_issues(result) == [
-        "same lever and spec_hash as register idea 'blend_gw10'; set "
+        "same behaviour_hash and lever as register idea 'blend_gw10'; set "
         "rerun_reason to allow a deliberate re-run"
     ]
     rerun = _validate(
@@ -964,7 +974,7 @@ def test_exact_duplicate_open_proposal_is_rejected(tmp_path: Path) -> None:
         open_proposals=[junk, other],
     )
     assert _content_issues(result) == [
-        f"same lever and spec_hash as open proposal {other}; set rerun_reason "
+        f"same behaviour_hash and lever as open proposal {other}; set rerun_reason "
         "to allow a deliberate re-run"
     ]
 
@@ -983,6 +993,28 @@ def test_same_lever_with_a_different_value_is_allowed(tmp_path: Path) -> None:
     assert result.ok, result.issues
 
 
+def test_arm_differing_only_in_data_sources_is_a_duplicate(tmp_path: Path) -> None:
+    """The same inline node without its declarations is the same arm."""
+    specs = load_model_specs()
+    node = specs["dc_layered_v4"].model_dump(mode="json")["components"]["minutes"]
+    node["params"]["logistic_blend"] = 0.8
+    node["data_sources"] = {}
+    inline = _write(
+        tmp_path / "open" / "2025-26-gw13-bare.yaml",
+        _payload(intervention={"sweep": {"model.components.minutes": [node]}}),
+    )
+    result = _validate(
+        _payload(),
+        register_path=_empty_register(tmp_path),
+        open_proposals=[inline],
+        specs=specs,
+    )
+    assert _content_issues(result) == [
+        f"same behaviour_hash as open proposal {inline}; set rerun_reason to allow a "
+        "deliberate re-run"
+    ]
+
+
 def test_same_arm_written_another_way_matches_on_spec_hash(tmp_path: Path) -> None:
     """An inline minutes node equal to the patched one shares the spec_hash."""
     specs = load_model_specs()
@@ -999,7 +1031,7 @@ def test_same_arm_written_another_way_matches_on_spec_hash(tmp_path: Path) -> No
         specs=specs,
     )
     assert _content_issues(result) == [
-        f"same spec_hash as open proposal {inline}; set rerun_reason to allow a "
+        f"same behaviour_hash as open proposal {inline}; set rerun_reason to allow a "
         "deliberate re-run"
     ]
 
@@ -1057,7 +1089,7 @@ def test_cli_open_proposals_folder_rejects_a_repeat(
     with pytest.raises(SystemExit) as exited:
         run_exp_validate_cli(args)
     assert exited.value.code == 1
-    assert "duplicate_content: same lever and spec_hash as open proposal" in (
+    assert "duplicate_content: same behaviour_hash and lever as open proposal" in (
         capsys.readouterr().err
     )
 

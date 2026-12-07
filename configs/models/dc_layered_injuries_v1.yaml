@@ -8,3 +8,7 @@ overrides:
       name: empirical_minutes_v2_injuries
       params:
         use_injury_overlay: true
+      data_sources:
+        player_injuries:
+          columns: [category, fixture_id, injury_type, player_key, reason]
+          predict_coverage: 0.95

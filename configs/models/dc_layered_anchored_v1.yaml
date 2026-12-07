@@ -37,3 +37,20 @@ overrides:
         - opponent_strength@1
       refit: every_gw
       seed: 0
+      data_sources:
+        fixtures:
+          columns: [gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        player_fixture_stats:
+          columns: [assists, bonus, clean_sheets, goals_conceded, goals_scored, gw, minutes, saves, source, total_points]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        player_status:
+          columns: [price, source]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        players:
+          columns: [position, source, team_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95

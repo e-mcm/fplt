@@ -33,7 +33,6 @@ from fplt.models.components.minutes.lgbm import LGBMMinutes
 from fplt.models.distributions import MINUTE_BINS, MinutesDist
 from fplt.models.simulation_native import native_kernel_available
 from fplt.models.spec import ModelSpec, get_component, get_model, load_model_specs
-from fplt.models.spec_identity import without_data_sources as _undeclared
 from fplt.schemas.predictions import PredictionSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
@@ -467,9 +466,7 @@ def test_specs_load_register_and_swap_only_the_minutes_slot() -> None:
     for slot in ("score", "involvement", "other"):
         assert treatment.components[slot] == control.components[slot]
     minutes = treatment.components["minutes"]
-    # Until the composites declare data_sources (F1 step 28), compare
-    # the standalone spec without its declarations.
-    assert minutes.model_dump() == _undeclared(component).model_dump()
+    assert minutes.model_dump() == component.model_dump()
     assert (
         minutes.components["base"].model_dump()
         == control.components["minutes"].model_dump()

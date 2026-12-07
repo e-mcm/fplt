@@ -24,7 +24,7 @@ from fplt.models.pipeline_patch import (
     flat_diff,
 )
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import resolved_spec_payload, spec_hash
+from fplt.models.spec_identity import behaviour_hash, resolved_spec_payload
 from fplt.schemas.loop_ideas import (
     ComponentSwap,
     ExpectedEffect,
@@ -123,7 +123,7 @@ def _identity_matches(
     base = load_base_pipeline(control_name, specs=specs)
     want = model_for_pipeline(load_base_pipeline(treatment_name, specs=specs))
     arm = apply_patch(base, patch, specs=specs)
-    return spec_hash(model_for_pipeline(arm.pipeline)) == spec_hash(want)
+    return behaviour_hash(model_for_pipeline(arm.pipeline)) == behaviour_hash(want)
 
 
 def intervention_from_eval(

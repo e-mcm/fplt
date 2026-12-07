@@ -31,7 +31,6 @@ from fplt.models.spec import (
     load_model_specs,
     register_component,
 )
-from fplt.models.spec_identity import without_data_sources as _undeclared
 from fplt.types import GWKey
 
 _ZERO_STATS = (
@@ -370,9 +369,7 @@ def test_isotonic_specs_load_and_register() -> None:
     component = specs["isotonic_minutes_v1"]
     assert component.components["base"].kind == "empirical_minutes_v2"
     fork = specs["dc_layered_minutes_isotonic_v1"]
-    # Until the composites declare data_sources (F1 step 28), compare
-    # the standalone spec without its declarations.
-    assert fork.components["minutes"] == _undeclared(component)
+    assert fork.components["minutes"] == component
     production = specs["dc_layered_v4"]
     assert fork.components["minutes"].components["base"].params == (
         production.components["minutes"].params

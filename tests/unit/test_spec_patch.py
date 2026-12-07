@@ -110,6 +110,10 @@ def test_materialise_patch_errors() -> None:
         materialise_patch(SpecPatch(base="nope", patch={_PATH: 0.0}), specs)
     with pytest.raises(SpecPatchError, match="no-op"):
         materialise_patch(SpecPatch(base="dc_layered_v4", patch={_PATH: 0.3}), specs)
+    # A declaration-only patch predicts the same (owner decision 2026-12-07).
+    sources = "components.score.data_sources.match_odds.predict_coverage"
+    with pytest.raises(SpecPatchError, match="no-op"):
+        materialise_patch(SpecPatch(base="dc_layered_v4", patch={sources: 0.95}), specs)
     with pytest.raises(SpecPatchError, match="invalid"):
         materialise_patch(SpecPatch(base="dc_layered_v4", patch={_PATH: "lots"}), specs)
     with pytest.raises(SpecPatchError, match="invalid"):

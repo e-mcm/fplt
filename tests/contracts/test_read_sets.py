@@ -67,59 +67,7 @@ _HORIZON = [_AS_OF]
 
 # Specs that declare no data_sources yet (F1 migration, #28). Only shrinks:
 # remove a name in the PR that declares its sources.
-_UNDECLARED_SPECS: frozenset[str] = frozenset(
-    {
-        "dc_layered_1x2_prematch_v1",
-        "dc_layered_anchored_tilt_v1",
-        "dc_layered_anchored_v1",
-        "dc_layered_bench_match_other_v1",
-        "dc_layered_bench_minutes_nohard_v1",
-        "dc_layered_bench_minutes_v1",
-        "dc_layered_covariate_v1",
-        "dc_layered_cs_v1",
-        "dc_layered_defcon_mean_v1",
-        "dc_layered_defcon_minutes_v1",
-        "dc_layered_defcon_rate_v1",
-        "dc_layered_injuries_v1",
-        "dc_layered_lgbm_crowd_v1",
-        "dc_layered_lgbm_crowd_v2",
-        "dc_layered_lgbm_minutes_v1",
-        "dc_layered_lgbm_minutes_v2",
-        "dc_layered_lgbm_minutes_v3",
-        "dc_layered_match_other_v1",
-        "dc_layered_minutes_isotonic_v1",
-        "dc_layered_minutes_order_v1",
-        "dc_layered_minutes_pre_p1p6_v1",
-        "dc_layered_noavail_v1",
-        "dc_layered_nocs_v1",
-        "dc_layered_nodefcon_v1",
-        "dc_layered_nohard_v1",
-        "dc_layered_nopens_v1",
-        "dc_layered_odds_v1",
-        "dc_layered_pen_dose_01_v1",
-        "dc_layered_pen_dose_0_v1",
-        "dc_layered_pen_fallback_v1",
-        "dc_layered_penalty_event_v1",
-        "dc_layered_predicted_xi_v1",
-        "dc_layered_rate_unc_v1",
-        "dc_layered_setpieces_v1",
-        "dc_layered_shares_v2",
-        "dc_layered_v4",
-        "dc_layered_v4_e2e",
-        "dc_layered_v4_native",
-        "dc_layered_v4_twoscale",
-        "dc_layered_xg_blend_05_v1",
-        "dc_layered_xg_blend_1_v1",
-        "forecast_combine_equal_v1",
-        "forecast_combine_pos_v1",
-        "forecast_combine_probs_v1",
-        "lgbm_direct_v1",
-        "lgbm_direct_v2",
-        "lgbm_probs_v1",
-        "lgbm_probs_v2",
-        "stacked_gbm_v1",
-    }
-)
+_UNDECLARED_SPECS: frozenset[str] = frozenset({})
 
 _SPECS = load_model_specs()
 _MODEL_KINDS = frozenset(registered_kinds())
@@ -141,8 +89,14 @@ def _is_score(kind: str) -> bool:
 
 
 # Known read-set violations, each a strict xfail removed with its fix (an
-# owner decision, not settled here). None open.
-_KNOWN_VIOLATIONS: dict[str, str] = {}
+# owner decision, not settled here).
+_KNOWN_VIOLATIONS: dict[str, str] = {
+    # The stacked model fits by predicting its member at past deadlines, so
+    # the member's predict-only match_odds read happens in the stacked fit
+    # phase, and no node in the tree may declare a train floor for it.
+    "stacked_gbm_v1": "member match_odds read at the stacked fit has no train "
+    "floor (nested walk-forward phases; owner decision)",
+}
 
 
 def _params() -> list[Any]:
@@ -150,7 +104,13 @@ def _params() -> list[Any]:
     for name in sorted(_SPECS):
         reason = _KNOWN_VIOLATIONS.get(name)
         marks = (
-            [pytest.mark.xfail(raises=UndeclaredTableError, strict=True, reason=reason)]
+            [
+                pytest.mark.xfail(
+                    raises=(UndeclaredTableError, AssertionError),
+                    strict=True,
+                    reason=reason,
+                )
+            ]
             if reason
             else []
         )
@@ -355,15 +315,10 @@ _LIVE_BUILD_LACKS = frozenset(
 _LEAVING_SHADOW_LINES = frozenset(
     {"openfpl_h1", "dc_v3_h1", "dc_v2_h1", "forecast_combine_h1"}
 )
-# Known: both layered production specs read understat_player_matches at fit
-# (involvement xG) and competition_fixtures at predict (minutes congestion).
-# The owner decides whether the specs or the design change.
-_PRODUCTION_VIOLATIONS: dict[str, str] = {
-    "dc_layered_lgbm_minutes_v3": "reads understat_player_matches at fit and "
-    "competition_fixtures at predict, which the live build lacks",
-    "dc_layered_lgbm_crowd_v2": "reads understat_player_matches at fit and "
-    "competition_fixtures at predict, which the live build lacks",
-}
+# Known violations, each a strict xfail removed with its fix. None open: the
+# layered production specs turned their Understat and competition_fixtures
+# reads off in their F1 move (owner decision 2026-12-07).
+_PRODUCTION_VIOLATIONS: dict[str, str] = {}
 
 
 def _production_specs() -> list[Any]:

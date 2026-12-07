@@ -10,3 +10,7 @@ overrides:
         predicted_xi: true
         predicted_xi_window_hours: 72.0
         predicted_xi_strength: 0.75
+      data_sources:
+        predicted_lineups:
+          columns: [confidence, element_id, role, source]
+          predict_coverage: 0.95

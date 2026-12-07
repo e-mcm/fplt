@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from fplt.models.spec import ModelSpec, deep_merge, load_model_specs
 from fplt.models.spec_identity import (
+    behaviour_hash,
     canonical_spec_json,
     default_registry_lock_path,
     load_registry_lock,
@@ -139,7 +140,8 @@ def materialise_patch(patch: SpecPatch, specs: Mapping[str, ModelSpec]) -> Model
 
     Raises:
         SpecPatchError: Unknown base, invalid result (pydantic or typed
-            component params), or a no-op patch (same ``spec_hash`` as base).
+            component params), or a no-op patch (same ``behaviour_hash`` as
+            base: a patch of ``data_sources`` alone predicts the same).
     """
     try:
         base = specs[patch.base]
@@ -149,12 +151,13 @@ def materialise_patch(patch: SpecPatch, specs: Mapping[str, ModelSpec]) -> Model
     merged["name"] = patch.name
     try:
         arm = ModelSpec.model_validate(merged)
-        digest = spec_hash(arm)
+        digest = behaviour_hash(arm)
     except ValueError as exc:  # pydantic ValidationError is a ValueError
         raise SpecPatchError(f"patch on {patch.base!r} is invalid: {exc}") from exc
-    if digest == spec_hash(base):
+    if digest == behaviour_hash(base):
         raise SpecPatchError(
-            f"patch on {patch.base!r} does not change the resolved spec (no-op arm)"
+            f"patch on {patch.base!r} does not change what the spec predicts "
+            "(no-op arm)"
         )
     return arm
 

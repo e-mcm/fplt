@@ -13,7 +13,6 @@ from fplt.data.pit import PITData
 from fplt.models.components.minutes.bench import BenchMinutes
 from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV2
 from fplt.models.spec import ModelSpec, get_component, load_model_specs
-from fplt.models.spec_identity import without_data_sources as _undeclared
 from fplt.types import GWKey
 from tests.unit.test_minutes_v2 import _SEASON, _spec, _store
 
@@ -172,9 +171,7 @@ def test_bench_specs_load_with_hard_starters_ablation() -> None:
     treatment = specs["dc_layered_bench_minutes_v1"]
     no_hard = specs["dc_layered_bench_minutes_nohard_v1"]
     control_no_hard = specs["dc_layered_nohard_v1"]
-    # Until the composites declare data_sources (F1 step 28), compare
-    # the standalone spec without its declarations.
-    assert treatment.components["minutes"] == _undeclared(specs["bench_minutes_v1"])
+    assert treatment.components["minutes"] == specs["bench_minutes_v1"]
     v2_params = production.components["minutes"].params
     bench_params = treatment.components["minutes"].params
     assert {k: bench_params[k] for k in v2_params} == v2_params
