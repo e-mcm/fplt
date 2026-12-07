@@ -405,8 +405,9 @@ def load_model_id_aliases(path: Path | None = None) -> list[ModelIdAlias]:
         The rows (empty before the F1 migration).
 
     Raises:
-        ValueError: Wrong shape, an invalid row, a name or old id listed
-            twice, or a row whose old and new identity are equal.
+        ValueError: Wrong shape, an invalid row, a name or old ``model_id``
+            listed twice, an old ``spec_hash`` mapped to two new ones, or a
+            row whose old and new identity are equal.
     """
     alias_path = path if path is not None else default_model_id_aliases_path()
     raw_obj = yaml.safe_load(alias_path.read_text(encoding="utf-8"))
@@ -418,10 +419,21 @@ def load_model_id_aliases(path: Path | None = None) -> list[ModelIdAlias]:
     if not isinstance(rows_obj, list):
         raise ValueError(f"{alias_path.name} must set an aliases list")
     rows = [ModelIdAlias.model_validate(row) for row in cast(list[Any], rows_obj)]
-    for field in ("name", "old_model_id", "old_spec_hash"):
+    for field in ("name", "old_model_id"):
         values = [getattr(row, field) for row in rows]
         if len(values) != len(set(values)):
             raise ValueError(f"{alias_path.name}: a {field} appears twice")
+    # Names that hashed alike before F1 (known aliases) share an old spec_hash;
+    # they must move together, so canonical_model_id stays a function.
+    new_by_old: dict[str, str] = {}
+    for row in rows:
+        if new_by_old.setdefault(row.old_spec_hash, row.new_spec_hash) != (
+            row.new_spec_hash
+        ):
+            raise ValueError(
+                f"{alias_path.name}: old_spec_hash {row.old_spec_hash} maps to "
+                "two new spec_hashes"
+            )
     for row in rows:
         if (
             row.old_model_id == row.new_model_id
