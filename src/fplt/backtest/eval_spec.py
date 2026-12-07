@@ -94,6 +94,12 @@ CoverageRead = Literal["strict_pit", "closing_proxy_labelled", "prematch_schedul
 Verdict = Literal["keep", "tune", "drop", "inconclusive", "inert"]
 ClaimKind = Literal["forecasts", "squad_points"]
 EvalProtocol = Literal["holdout", "confirm"]
+Track = Literal["correctness", "improvement"]
+
+# ``fixes:`` names the issue or PR carrying the bug's regression test (G1).
+_FIXES_PATTERN = re.compile(
+    r"^(#\d+|https://github\.com/[\w.-]+/[\w.-]+/(issues|pull)/\d+)$"
+)
 
 # Prose that asserts a season / squad points outcome without ``claim: squad_points``.
 _POINTS_CLAIM_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -436,6 +442,24 @@ class EvalSpec(BaseModel):
             "(season, GW) with ``window``. Left out of the dump when unset."
         ),
     )
+    track: Track = Field(
+        default="improvement",
+        description=(
+            "Promotion track (G1, eval-protocol §2.8). ``improvement`` keeps "
+            "the superiority gate; ``correctness`` (a bug fix) decides on "
+            "non-inferiority against ``loop.non_inferiority_margin`` and needs "
+            "``fixes`` and a ``gate:`` block. Left out of the dump when "
+            "``improvement``, so existing eval_spec_hash values do not change."
+        ),
+    )
+    fixes: str | None = Field(
+        default=None,
+        description=(
+            "Correctness track only: the issue or PR (``#N`` or its GitHub "
+            "URL) whose regression test shows the bug. Left out of the dump "
+            "when unset."
+        ),
+    )
     screen_metric: str | None = Field(
         default=None,
         description=(
@@ -460,9 +484,11 @@ class EvalSpec(BaseModel):
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
         data = handler(self)
-        for key in ("gate", "screen_metric", "protocol", "confirm_window"):
+        for key in ("gate", "screen_metric", "protocol", "confirm_window", "fixes"):
             if getattr(self, key) is None:
                 data.pop(key, None)
+        if self.track == "improvement":
+            data.pop("track", None)
         for key in ("dose_arms", "baselines"):
             if not getattr(self, key):
                 data.pop(key, None)
@@ -507,6 +533,33 @@ class EvalSpec(BaseModel):
             )
         if not self.suites.prediction:
             raise ValueError("gate (suite prediction) needs suites.prediction: true")
+        return self
+
+    @model_validator(mode="after")
+    def _track_fields(self) -> EvalSpec:
+        if self.track == "improvement":
+            if self.fixes is not None:
+                raise ValueError("fixes is only for track: correctness")
+            return self
+        if self.fixes is None:
+            raise ValueError(
+                "track: correctness needs fixes: <issue or PR> (the regression test)"
+            )
+        if not _FIXES_PATTERN.match(self.fixes):
+            raise ValueError(
+                f"fixes {self.fixes!r} must be '#<number>' or a GitHub issue / "
+                "pull request URL"
+            )
+        if self.gate is None:
+            raise ValueError(
+                "track: correctness needs a gate: block (metric and guardrails "
+                "to test for non-inferiority)"
+            )
+        if self.gate.min_effect > 0:
+            raise ValueError(
+                "track: correctness decides on non-inferiority; remove "
+                "gate.min_effect (superiority is the improvement track)"
+            )
         return self
 
     @model_validator(mode="before")

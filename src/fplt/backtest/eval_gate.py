@@ -169,6 +169,33 @@ class EvalGateSpec(BaseModel):
         return (self.metric, *(g.metric for g in self.guardrails))
 
 
+def non_inferiority_margins(
+    gate: EvalGateSpec, margins: Mapping[str, float]
+) -> dict[str, float]:
+    """Return the correctness-track margin for each gate metric (G1).
+
+    On the correctness track the gate metric and every guardrail are tested for
+    non-inferiority against ``loop.non_inferiority_margin[metric]``.
+
+    Args:
+        gate: The EvalSpec's ``gate:`` block.
+        margins: ``LoopConfig.non_inferiority_margin``.
+
+    Returns:
+        Metric -> margin, primary metric first, then guardrails.
+
+    Raises:
+        ValueError: A gate metric has no configured margin.
+    """
+    missing = [metric for metric in gate.metrics() if metric not in margins]
+    if missing:
+        raise ValueError(
+            f"track: correctness gate metric(s) {missing} have no "
+            f"non_inferiority_margin in configs/loop.yaml (have {sorted(margins)})"
+        )
+    return {metric: float(margins[metric]) for metric in gate.metrics()}
+
+
 @dataclass(frozen=True)
 class GuardrailOutcome:
     """Non-inferiority readout for one guardrail."""
@@ -399,4 +426,5 @@ __all__ = [
     "decide_gate",
     "gate_series",
     "guardrail_outcome",
+    "non_inferiority_margins",
 ]

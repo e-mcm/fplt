@@ -14,6 +14,8 @@ same specs:
   ``LoopConfig.stage1_min_gws`` (below it stage 1 does not test an arm).
 * A pre-registered ``gate:`` whose window has fewer GWs than the gate needs
   (``gate.min_gws``, default ``stage1_min_gws``) to decide.
+* A ``track: correctness`` gate metric or guardrail with no
+  ``loop.non_inferiority_margin`` (G1): the non-inferiority test has no margin.
 * Under ``protocol: confirm``, a development or confirmation season after the
   standing holdout (the latest complete season): those GWs are sealed
   (eval-protocol §1.1) and ``fplt exp run`` never plays them.
@@ -34,6 +36,7 @@ from collections.abc import Sequence
 from fplt.backtest.component_experiment import parse_component_window
 from fplt.backtest.decision_engine import standing_holdout_season
 from fplt.backtest.equivalence import is_equivalence_kind
+from fplt.backtest.eval_gate import non_inferiority_margins
 from fplt.backtest.eval_spec import EvalSpec, PromoteEvalPlan
 from fplt.backtest.exp_decide import holdout_overlap_reason, holdout_season_for
 from fplt.backtest.exp_run import eval_window_label, window_label
@@ -103,19 +106,28 @@ def structural_eval_failures(
 
 
 def _gate_failures(spec: EvalSpec, stage1_min_gws: int) -> list[str]:
-    """A pre-registered gate the window can never decide (too few GWs)."""
+    """A pre-registered gate the window can never decide.
+
+    Too few GWs, or a correctness-track metric without a margin.
+    """
     gate = spec.gate
     if gate is None:
         return []
+    failures: list[str] = []
+    if spec.track == "correctness":
+        try:
+            non_inferiority_margins(gate, load_loop_config().non_inferiority_margin)
+        except ValueError as exc:
+            failures.append(f"gate: {exc}")
     window = spec.window
     have = len(window.seasons) * (window.to_gw - window.from_gw + 1)
     need = gate.min_gws if gate.min_gws is not None else stage1_min_gws
-    if have >= need:
-        return []
-    return [
-        f"gate: window has {have} GW(s) but the gate needs >= {need} paired GWs "
-        "to decide (gate.min_gws / loop.stage1_min_gws)"
-    ]
+    if have < need:
+        failures.append(
+            f"gate: window has {have} GW(s) but the gate needs >= {need} paired "
+            "GWs to decide (gate.min_gws / loop.stage1_min_gws)"
+        )
+    return failures
 
 
 def holdout_warnings(spec: EvalSpec, *, holdout_season: str | None = None) -> list[str]:
