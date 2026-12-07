@@ -3,3 +3,7 @@ kind: ep_next
 params: {}
 refit: every_gw
 seed: 0
+data_sources:
+  player_status: {columns: [ep_next, source], predict_coverage: 1.0}
+  players: {columns: [team_key], predict_coverage: 0.95}
+  fixtures: {columns: [gw, source, team_a_key, team_h_key], predict_coverage: 0.95}
