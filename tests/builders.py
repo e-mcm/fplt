@@ -1,6 +1,6 @@
 """Synthetic staged seasons for contract tests. No network and no real FPL dumps."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -776,6 +776,24 @@ def with_duplicated_rows(frame: pl.DataFrame) -> pl.DataFrame:
     """
     later = frame.with_columns(pl.col("available_at") + timedelta(seconds=1))
     return pl.concat([frame, frame, later])
+
+
+def staged_fixtures(
+    rows: pl.DataFrame | Sequence[Mapping[str, object]],
+    *,
+    available_at: datetime = _START,
+) -> pl.DataFrame:
+    """Synthetic schedule rows as one staged capture each.
+
+    Adds ``fixture_id`` (1..n in row order) and a shared ``available_at`` so
+    tests that only care about ``season`` / ``gw`` / teams match the staged
+    fixtures grain that ``team_fixture_counts`` dedupes on.
+    """
+    frame = rows if isinstance(rows, pl.DataFrame) else pl.DataFrame(rows)
+    return frame.with_columns(
+        pl.int_range(1, frame.height + 1, dtype=pl.Int64).alias("fixture_id"),
+        pl.lit(available_at).alias("available_at"),
+    )
 
 
 def with_shuffled_rows(frame: pl.DataFrame, seed: int) -> pl.DataFrame:

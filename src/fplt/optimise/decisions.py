@@ -18,7 +18,8 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -130,6 +131,7 @@ __all__ = [
     "assert_sane_mean_ppg",
     "candidates_as_of",
     "explain_decision_gameweek",
+    "fixture_cutoffs_for",
     "format_chip_decision_scoreboard",
     "format_decision_scoreboard",
     "model_board_label",
@@ -282,6 +284,7 @@ def simulate_decisions(
     chip_rules_season: str | None = None,
     chip_windows: ChipUseWindows | None = None,
     fixtures: pl.DataFrame | None = None,
+    fixture_cutoffs: Mapping[int, datetime] | None = None,
     force_play: bool = True,
     lineup_reopt: bool = True,
     chip_windows_log: dict[int, ChipUseWindows] | None = None,
@@ -315,6 +318,10 @@ def simulate_decisions(
             builds landmarks from ``fixtures`` and optimised rebuilds
             ``schedule_chip_windows`` each deadline.
         fixtures: Staged fixtures for rule-based / scheduled windows.
+        fixture_cutoffs: Optional deadline per gameweek (``PITView.cutoff``).
+            When set, the optimised arm's weekly scheduler sees only fixture
+            rows with ``available_at`` at or before that deadline, so later
+            rearrangements do not leak backwards. ``None`` uses every row.
         force_play: When true (default), the optimised arm force-packs
             remaining half-window chips. Ignored for ``off`` / ``rule_based``.
         lineup_reopt: When true (default), re-choose XI / captain / vice after
@@ -383,7 +390,7 @@ def simulate_decisions(
             rules = require_not_none(rules, what="rules")
             with timed_phase("plan/chips"):
                 active_windows = _scheduled_windows(
-                    fixtures=fixtures,
+                    fixtures=_visible_fixtures(fixtures, fixture_cutoffs, gameweek),
                     season=season,
                     rules=rules,
                     as_of_gw=gameweek,
@@ -860,7 +867,10 @@ def run_plan(
             with timed_phase("plan/chips"):
                 rules = ChipRules.for_season(rules_season)
                 state = _ensure_chip_inventory(state, rules)
-                fixtures = store.read("fixtures").filter(pl.col("season") == season)
+                # Deadline-visible captures only: later rearrangements stay hidden.
+                fixtures = (
+                    view.table("fixtures").filter(pl.col("season") == season).collect()
+                )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
                 if chip_arm == "optimised":
@@ -1265,6 +1275,9 @@ def run_decisions(
         )
         for gw in gameweeks
     ]
+    cutoffs = (
+        fixture_cutoffs_for(store, season, gameweeks) if chip_arm != "off" else None
+    )
     ledger = read_predictions(data_dir)
     predictions = _prediction_rows(ledger, spec.model_id, season)
     actuals = _actual_rows(ledger, spec.model_id, season)
@@ -1307,6 +1320,7 @@ def run_decisions(
             chip_arm=chip_arm,
             chip_rules_season=chip_rules_season,
             fixtures=fixtures,
+            fixture_cutoffs=cutoffs,
             force_play=force_play,
             lineup_reopt=lineup_reopt,
             chip_windows_log=windows_log,
@@ -2033,6 +2047,34 @@ def _ensure_chip_inventory(state: SquadState, rules: ChipRules) -> SquadState:
     return state.model_copy(
         update={"chips": ChipInventory(remaining=counts, played=[])}
     )
+
+
+def fixture_cutoffs_for(
+    store: DataStore, season: str, gameweeks: Sequence[int]
+) -> dict[int, datetime]:
+    """Return each gameweek's PIT deadline for ``simulate_decisions``.
+
+    Args:
+        store: Staged tables that know the deadlines.
+        season: Season of ``gameweeks``.
+        gameweeks: Deadlines the decision sim plays.
+
+    Returns:
+        Gameweek → ``PITView.cutoff`` (the FPL deadline, UTC).
+    """
+    pit = PITData(store)
+    return {gw: pit.view(GWKey(season, gw)).cutoff for gw in gameweeks}
+
+
+def _visible_fixtures(
+    fixtures: pl.DataFrame | None,
+    cutoffs: Mapping[int, datetime] | None,
+    gameweek: int,
+) -> pl.DataFrame | None:
+    """Keep fixture rows published by ``gameweek``'s deadline (all if no cutoff)."""
+    if fixtures is None or cutoffs is None:
+        return fixtures
+    return fixtures.filter(pl.col("available_at") <= cutoffs[gameweek])
 
 
 def _static_windows_for_arm(

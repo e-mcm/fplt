@@ -461,6 +461,42 @@ def test_wildcard_remaining_inventory_is_respected() -> None:
     assert plan.chips.count("wildcard") == 0
 
 
+@pytest.mark.parametrize("chip", ["freehit", "wildcard"])
+def test_forced_transfer_chip_on_initial_draft_step_is_skipped(
+    chip: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: a forced FH/WC on the draft (unpriced) step must not crash.
+
+    Once a real blank in the current GW was visible, the scheduler forced a
+    Free Hit on a virtual line's first deadline and ``plan_squad`` raised
+    ``cannot force freehit on unpriced step``. A draft is a free rebuild on
+    which FPL allows no Wildcard / Free Hit, so the force is skipped with a
+    WARNING and the chip stays unspent.
+    """
+    pool = _pool()
+    rows = [
+        {"player_key": key, "step": step, "xpts": float(xpts)}
+        for key, xpts in pool.select("player_key", "xpts").iter_rows()
+        for step in (0, 1)
+    ]
+    windows = ChipUseWindows.model_validate(
+        {"allowed": {chip: frozenset({3})}, "forced": {chip: frozenset({3})}}
+    )
+    with caplog.at_level("WARNING", logger="fplt.optimise.plan"):
+        plan = plan_squad(
+            pool.drop("xpts"),
+            pl.DataFrame(rows),
+            _state(chips=_inventory(**{chip: 1})),
+            initial=True,
+            horizon=2,
+            season="2025-26",
+            gameweeks=[3, 4],
+            chip_windows=windows,
+        )
+    assert plan.chips == (None, None)
+    assert f"skipping forced {chip} on the initial draft step (gw 3)" in caplog.text
+
+
 def _captain_xpts(plan) -> float:
     return float(plan.picks.filter(pl.col("captain"))["xpts"][0])
 

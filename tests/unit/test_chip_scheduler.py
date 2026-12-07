@@ -14,6 +14,7 @@ from fplt.optimise.chip_scheduler import (
 from fplt.optimise.plan import plan_squad
 from fplt.optimise.state import ChipInventory, SquadState
 from fplt.scoring.chips import ChipGrant, ChipRules
+from tests.builders import staged_fixtures
 
 
 def test_option_value_holds_chip_when_better_double_is_later() -> None:
@@ -115,13 +116,15 @@ def test_force_best_chip_inside_short_horizon_when_it_beats_later() -> None:
 
 
 def test_squad_continuity_boosts_free_hit_on_owned_blank() -> None:
-    fixtures = pl.DataFrame(
-        {
-            "season": ["2024-25"] * 3,
-            "gw": [11, 11, 12],
-            "team_h_key": [2, 3, 1],
-            "team_a_key": [3, 4, 2],
-        }
+    fixtures = staged_fixtures(
+        pl.DataFrame(
+            {
+                "season": ["2024-25"] * 3,
+                "gw": [11, 11, 12],
+                "team_h_key": [2, 3, 1],
+                "team_a_key": [3, 4, 2],
+            }
+        )
     )
     # Team 1 blanks GW11; owned players are all on team 1.
     player_teams = pl.DataFrame(
@@ -167,13 +170,15 @@ def test_scheduled_windows_constrain_short_horizon_milp() -> None:
             rows.append({"player_key": key, "step": step, "xpts": float(xpts)})
     # Scheduler output consumed by plan_squad (forced TC only on GW6).
     windows = schedule_chip_windows(
-        pl.DataFrame(
-            {
-                "season": ["2024-25", "2024-25", "2024-25"],
-                "gw": [5, 6, 6],
-                "team_h_key": [1, 1, 1],
-                "team_a_key": [2, 2, 3],
-            }
+        staged_fixtures(
+            pl.DataFrame(
+                {
+                    "season": ["2024-25", "2024-25", "2024-25"],
+                    "gw": [5, 6, 6],
+                    "team_h_key": [1, 1, 1],
+                    "team_a_key": [2, 2, 3],
+                }
+            )
         ),
         season="2024-25",
         rules=ChipRules.for_season("2025-26"),
@@ -446,7 +451,7 @@ def _fixtures_early_weak_late_strong() -> pl.DataFrame:
     )
     for gw in (11, 12, 13, 14):
         rows.append({"season": "2024-25", "gw": gw, "team_h_key": 1, "team_a_key": 2})
-    return pl.DataFrame(rows)
+    return staged_fixtures(rows)
 
 
 def _fixtures_best_now() -> pl.DataFrame:
@@ -459,7 +464,7 @@ def _fixtures_best_now() -> pl.DataFrame:
     ]
     for gw in (11, 12, 13, 14, 15):
         rows.append({"season": "2024-25", "gw": gw, "team_h_key": 1, "team_a_key": 2})
-    return pl.DataFrame(rows)
+    return staged_fixtures(rows)
 
 
 def _fixtures_first_half_and_stronger_second_half() -> pl.DataFrame:
@@ -479,7 +484,7 @@ def _fixtures_first_half_and_stronger_second_half() -> pl.DataFrame:
             {"season": "2024-25", "gw": 25, "team_h_key": 2, "team_a_key": 4},
         ]
     )
-    return pl.DataFrame(rows)
+    return staged_fixtures(rows)
 
 
 def _fixtures_ordinary_first_half() -> pl.DataFrame:
@@ -498,7 +503,7 @@ def _fixtures_ordinary_through(last_gw: int) -> pl.DataFrame:
         }
         for gw in range(2, last_gw + 1)
     ]
-    return pl.DataFrame(rows)
+    return staged_fixtures(rows)
 
 
 def _legal_pool() -> pl.DataFrame:

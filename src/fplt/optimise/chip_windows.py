@@ -128,15 +128,26 @@ def empty_chip_windows() -> ChipUseWindows:
 def team_fixture_counts(fixtures: pl.DataFrame, *, season: str) -> pl.DataFrame:
     """Count fixtures per team per gameweek for ``season``.
 
+    Staged fixtures keep one row per capture, and a rearranged fixture's
+    earlier rows carry its old ``gw``, so only the latest row of each
+    ``(season, fixture_id)`` is counted. Callers pass only the rows visible
+    at the deadline (``PITView.table("fixtures")``) so later rearrangements
+    do not leak backwards.
+
     Args:
-        fixtures: Staged fixtures with ``season``, ``gw``, ``team_h_key``,
-            ``team_a_key``.
+        fixtures: Staged fixtures (every visible snapshot) with ``season``,
+            ``fixture_id``, ``gw``, ``team_h_key``, ``team_a_key`` and
+            ``available_at``.
         season: Season label to keep.
 
     Returns:
         ``gw``, ``team_key``, ``n_fixtures``.
     """
-    part = fixtures.filter(pl.col("season") == season)
+    part = (
+        fixtures.filter(pl.col("season") == season)
+        .sort("available_at")
+        .unique(subset=["season", "fixture_id"], keep="last")
+    )
     if part.is_empty():
         return pl.DataFrame(
             schema={"gw": pl.Int64(), "team_key": pl.Int64(), "n_fixtures": pl.Int64()}

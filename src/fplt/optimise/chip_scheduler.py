@@ -85,8 +85,9 @@ def schedule_chip_windows(
     ``ChipRules`` half-window so grants cannot expire.
 
     Args:
-        fixtures: Staged fixtures (``season``, ``gw``, ``team_h_key``,
-            ``team_a_key``).
+        fixtures: Staged fixtures visible at the deadline (``season``,
+            ``fixture_id``, ``gw``, ``team_h_key``, ``team_a_key``,
+            ``available_at``); see ``team_fixture_counts``.
         season: Fixture season label.
         rules: Chip allotment (often 2025-26 rules).
         as_of_gw: Current deadline; only ``gw >= as_of_gw`` are scheduled.

@@ -25,7 +25,7 @@ from fplt.optimise.realised import format_decision_scoreboard, summarise_decisio
 from fplt.optimise.regret_board import format_regret_report
 from fplt.optimise.state import SquadState
 from fplt.types import GWKey
-from tests.builders import nominal_window
+from tests.builders import nominal_window, staged_fixtures
 
 
 def test_attainable_share_is_realised_over_oracle() -> None:
@@ -338,13 +338,15 @@ def _chip_toy() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
                     }
                 )
             player += 1
-    fixtures = pl.DataFrame(
-        {
-            "season": ["2024-25", "2024-25", "2024-25", "2024-25"],
-            "gw": [2, 2, 3, 3],
-            "team_h_key": [1, 1, 2, 3],
-            "team_a_key": [2, 3, 4, 5],
-        }
+    fixtures = staged_fixtures(
+        pl.DataFrame(
+            {
+                "season": ["2024-25", "2024-25", "2024-25", "2024-25"],
+                "gw": [2, 2, 3, 3],
+                "team_h_key": [1, 1, 2, 3],
+                "team_a_key": [2, 3, 4, 5],
+            }
+        )
     )
     return pl.DataFrame(cand_rows), pl.DataFrame(act_rows), fixtures
 
