@@ -184,15 +184,8 @@ def _is_score(kind: str) -> bool:
 
 
 # Known read-set violations, each a strict xfail removed with its fix (an
-# owner decision, not settled here). The ``dixon_coles`` kind's schedule
-# covariates (rest / congestion) read ``competition_fixtures``, which its
-# ``can_read`` does not list.
-_KNOWN_VIOLATIONS: dict[str, str] = {
-    "dixon_coles_covariate_v1": "dixon_coles reads competition_fixtures "
-    "outside its can_read (schedule covariates)",
-    "dc_layered_covariate_v1": "its dixon_coles score node reads "
-    "competition_fixtures outside the kind's can_read (schedule covariates)",
-}
+# owner decision, not settled here). None open.
+_KNOWN_VIOLATIONS: dict[str, str] = {}
 
 
 def _params() -> list[Any]:

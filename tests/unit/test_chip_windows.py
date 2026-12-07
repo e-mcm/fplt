@@ -20,8 +20,10 @@ from fplt.optimise.chip_windows import (
     rule_based_chip_windows,
     rules_label,
     team_fixture_counts,
+    window_uses_left,
 )
 from fplt.optimise.decisions import read_chip_windows, write_chip_windows
+from fplt.optimise.state import ChipInventory, ChipPlay
 from fplt.scoring.chips import ChipRules
 from tests.builders import (
     staged_fixtures,
@@ -194,6 +196,70 @@ def test_rule_based_assigns_one_chip_per_landmark() -> None:
     assert len(used) == len(set(used))
     for chip, weeks in windows.forced.items():
         assert weeks <= windows.allowed[chip]
+
+
+def test_rule_based_skips_chips_already_spent_in_their_window() -> None:
+    """Regression (workflow): a rebuilt rule-based plan re-forced spent chips.
+
+    Rebuilt each deadline, the baseline must not force Bench Boost again in a
+    half where it was already played; the other half's grant is untouched.
+    """
+    fixtures = _landmark_fixtures()
+    rules = ChipRules.for_season("2025-26")
+    full = rule_based_chip_windows(
+        fixtures, season="2024-25", rules=rules, gameweeks=list(range(1, 39))
+    )
+    assert any(gw <= 19 for gw in full.forced["bboost"])
+    spent = ChipInventory(
+        remaining={"wildcard": 2, "freehit": 2, "bboost": 1, "3xc": 2},
+        played=[ChipPlay(name="bboost", gw=3)],
+    )
+    windows = rule_based_chip_windows(
+        fixtures,
+        season="2024-25",
+        rules=rules,
+        gameweeks=list(range(1, 39)),
+        inventory=spent,
+    )
+    bboost = windows.forced["bboost"]
+    assert not any(gw <= 19 for gw in bboost)
+    assert {gw for gw in full.forced["bboost"] if gw >= 20} == set(bboost)
+    # Triple Captain now takes the biggest first-half double BB left free.
+    assert 10 in windows.forced["3xc"]
+
+
+def test_rule_based_forces_nothing_for_a_chip_with_no_uses_left() -> None:
+    rules = ChipRules.for_season("2025-26")
+    none_left = ChipInventory(
+        remaining={"wildcard": 2, "freehit": 2, "bboost": 0, "3xc": 2},
+        played=[],
+    )
+    windows = rule_based_chip_windows(
+        _landmark_fixtures(),
+        season="2024-25",
+        rules=rules,
+        gameweeks=list(range(1, 39)),
+        inventory=none_left,
+    )
+    assert "bboost" not in windows.forced
+    assert "bboost" not in windows.allowed
+
+
+def test_window_uses_left_counts_plays_inside_the_window_only() -> None:
+    rules = ChipRules.for_season("2025-26")
+    first, second = rules.windows
+    inventory = ChipInventory(
+        remaining={"wildcard": 1, "freehit": 2, "bboost": 2, "3xc": 2},
+        played=[ChipPlay(name="wildcard", gw=5)],
+    )
+    assert window_uses_left(rules, inventory, "wildcard", first) == 0
+    assert window_uses_left(rules, inventory, "wildcard", second) == 1
+    assert window_uses_left(rules, None, "wildcard", first) == 1
+    empty = ChipInventory(
+        remaining={"wildcard": 0, "freehit": 2, "bboost": 2, "3xc": 2},
+        played=[],
+    )
+    assert window_uses_left(rules, empty, "wildcard", second) == 0
 
 
 def test_rules_label_marks_counterfactual() -> None:

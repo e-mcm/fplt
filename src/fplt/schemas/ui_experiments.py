@@ -69,8 +69,13 @@ class ExperimentStage1Schema(pa.DataFrameModel):
 
 
 class ExperimentCumulativeCiSchema(pa.DataFrameModel):
-    """Per-gameweek cumulative paired diff with optional CI ribbon."""
+    """Per-gameweek cumulative paired diff with optional CI ribbon.
 
+    One series per treatment arm, metric and season: the sum restarts each
+    ``unit_season``, so the season is part of the row identity.
+    """
+
+    unit_season: str
     unit_gw: int = pa.Field(ge=1, le=38)
     cum_diff: float
     ci_lo: float = pa.Field(nullable=True)
@@ -81,6 +86,7 @@ class ExperimentCumulativeCiSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["treatment_arm", "metric", "unit_season", "unit_gw"]  # noqa: RUF012
 
 
 EXPERIMENTS_CATALOG_COLUMNS: dict[str, pl.DataType] = {
@@ -121,6 +127,7 @@ EXPERIMENT_STAGE1_COLUMNS: dict[str, pl.DataType] = {
 }
 
 EXPERIMENT_CUMULATIVE_CI_COLUMNS: dict[str, pl.DataType] = {
+    "unit_season": pl.Utf8(),
     "unit_gw": pl.Int64(),
     "cum_diff": pl.Float64(),
     "ci_lo": pl.Float64(),

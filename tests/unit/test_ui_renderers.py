@@ -88,8 +88,9 @@ def test_cumulative_ci_renderer() -> None:
 
     frame = pl.DataFrame(
         {
-            "unit_gw": [1, 2, 3],
-            "cum_diff": [0.5, 0.9, 1.5],
+            "unit_season": ["2023-24", "2024-25", "2024-25"],
+            "unit_gw": [1, 1, 2],
+            "cum_diff": [0.5, 0.4, 1.0],
             "ci_lo": [0.1, 0.2, 0.3],
             "ci_hi": [0.9, 1.2, 2.0],
             "treatment_arm": ["blend", "blend", "blend"],
@@ -98,6 +99,13 @@ def test_cumulative_ci_renderer() -> None:
     )
     fig = renderers.get_renderer("cumulative_ci")(frame)
     assert isinstance(fig, go.Figure)
+    # One line (plus its ribbon) per season: the sum restarts each season.
+    lines = [trace for trace in fig.data if trace.mode == "lines+markers"]
+    assert [trace.name for trace in lines] == [
+        "blend/season_pts 2023-24",
+        "blend/season_pts 2024-25",
+    ]
+    assert list(lines[1].x) == ["GW1", "GW2"]
     assert "cumulative_ci" in renderers.registered_views()
 
 
