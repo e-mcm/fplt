@@ -93,6 +93,7 @@ class InvolvementXg:
         self._p_penalty_param = params.p_penalty
         self._use_set_piece_orders = params.use_set_piece_orders
         self._set_piece_bonus = params.set_piece_bonus
+        self._use_understat = params.use_understat
         self.own_goal_weight = _DEFAULT_OWN_GOAL
         self.p_assist = _DEFAULT_P_ASSIST
         self.p_penalty = 0.0
@@ -114,7 +115,13 @@ class InvolvementXg:
         history = appearance_history(view)
         self._nineties = mean_nineties(history, self._window)
         fpl_goal, fpl_assist = _fpl_rates(history, self._window, self._shrinkage)
-        xg_goal, xg_assist = _xg_rates(view, history, self._window, self._shrinkage)
+        xg_goal, xg_assist = _xg_rates(
+            view,
+            history,
+            self._window,
+            self._shrinkage,
+            use_understat=self._use_understat,
+        )
         takers = penalty_takers(
             view,
             history,
@@ -217,11 +224,23 @@ def _fpl_rates(
 
 
 def _xg_rates(
-    view: PITView, history: pl.DataFrame, window: int, shrinkage: float
+    view: PITView,
+    history: pl.DataFrame,
+    window: int,
+    shrinkage: float,
+    *,
+    use_understat: bool = True,
 ) -> tuple[dict[int, float], dict[int, float]]:
-    """Prefer FPL-native Opta xG; fall back to Understat for gaps."""
+    """Prefer FPL-native Opta xG; fall back to Understat for gaps.
+
+    ``use_understat=False`` skips the fallback without reading Understat.
+    """
     fpl_goal, fpl_assist = _fpl_native_xg_rates(history, window, shrinkage)
-    ust_goal, ust_assist = _understat_xg_rates(view, history, window, shrinkage)
+    ust_goal, ust_assist = (
+        _understat_xg_rates(view, history, window, shrinkage)
+        if use_understat
+        else ({}, {})
+    )
     goal = {**ust_goal, **fpl_goal}
     assist = {**ust_assist, **fpl_assist}
     return goal, assist

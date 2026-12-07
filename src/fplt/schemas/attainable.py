@@ -1,4 +1,4 @@
-"""Pandera schemas for attainable-share and component-regret tables."""
+"""Pandera schemas for attainable-share, component-regret and chip-timing tables."""
 
 from __future__ import annotations
 
@@ -41,3 +41,30 @@ class AttainableShareSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["model_id", "season"]  # noqa: RUF012
+
+
+class ChipTimingSchema(pa.DataFrameModel):
+    """Season chip timing: one row per model × season × chip × chip window.
+
+    Gains are realised points (the ``score_gameweek`` units) that Bench Boost
+    or Triple Captain adds on the policy's own fifteen in a gameweek, against
+    no scoring chip. Built by ``fplt.optimise.chip_timing.chip_timing``.
+    """
+
+    model_id: str
+    season: str
+    chip: str = pa.Field(isin=["bboost", "3xc"])
+    window: str = pa.Field(description="ChipRules window id.")
+    played_gw: int = pa.Field(nullable=True, ge=1, le=38)
+    gain_at_played: int = pa.Field(nullable=True)
+    best_gw: int = pa.Field(ge=1, le=38, description="Earliest best week on ties.")
+    best_gain: int
+    median_gain: float = pa.Field(description="Median gain over eligible weeks.")
+    n_weeks: int = pa.Field(ge=1, description="Eligible weeks in the window.")
+    regret_vs_best: int = pa.Field(nullable=True, ge=0)
+    vs_median: float = pa.Field(nullable=True)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
