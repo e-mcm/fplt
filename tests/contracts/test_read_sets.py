@@ -121,7 +121,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "empirical_minutes_v2_injuries",
         "empirical_minutes_v2_noavail",
         "empirical_minutes_v2_pre_p1p6",
-        "ep_next_v1",
         "forecast_combine_equal_v1",
         "forecast_combine_pos_v1",
         "forecast_combine_probs_v1",

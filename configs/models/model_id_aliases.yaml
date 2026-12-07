@@ -82,3 +82,8 @@ aliases:
     old_spec_hash: 2c394acede31c375e6a7e8427b05fd2a432a1edc7f884c559418b11f1ba4bc21
     new_model_id: 498cd3f350e289de
     new_spec_hash: 03efa12fa953582a4c57fc1875db8394179dc07918825cd310325e8556237dcb
+  - name: ep_next_v1
+    old_model_id: 885043fa0ca46634
+    old_spec_hash: 07142aa264b4062aaa344f34bcf184f2534422139ff5955665a42bee62a815e8
+    new_model_id: 21fe291a0db78b0e
+    new_spec_hash: b1494d9441e3be5a39250d30ef8f01932eb328519df1b9dc07b52b14f4ff7a55
