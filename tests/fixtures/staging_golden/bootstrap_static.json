@@ -28,7 +28,10 @@
       "chance_of_playing_this_round": 100,
       "penalties_order": 1,
       "corners_and_indirect_freekicks_order": null,
-      "direct_freekicks_order": null
+      "direct_freekicks_order": null,
+      "transfers_in_event": 1200,
+      "transfers_out_event": 300,
+      "selected_by_percent": "25.4"
     },
     {
       "id": 20,
@@ -44,7 +47,10 @@
       "chance_of_playing_this_round": null,
       "penalties_order": null,
       "corners_and_indirect_freekicks_order": 2,
-      "direct_freekicks_order": 1
+      "direct_freekicks_order": 1,
+      "transfers_in_event": 40,
+      "transfers_out_event": 900,
+      "selected_by_percent": "3.1"
     }
   ],
   "events": [
@@ -52,13 +58,16 @@
       "id": 1,
       "deadline_time": "2024-08-16T17:30:00Z",
       "finished": true,
-      "data_checked": true
+      "data_checked": true,
+      "is_next": false
     },
     {
       "id": 2,
       "deadline_time": "2024-08-23T17:30:00Z",
       "finished": false,
-      "data_checked": false
+      "data_checked": false,
+      "is_next": true
     }
-  ]
+  ],
+  "total_players": 10000000
 }

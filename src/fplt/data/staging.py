@@ -6,7 +6,9 @@ snapshot that rearranges kickoff/gw keeps a new row with its own
 schedule. Result rows are published at the capture where ``data_checked``
 is true. Opta ``expected_goals`` / ``expected_assists`` /
 ``expected_goal_involvements`` / ``expected_goals_conceded`` stage onto
-``player_fixture_stats`` with that same ``available_at``.
+``player_fixture_stats`` with that same ``available_at``. Crowd transfers
+for the next gameweek (``transfers_in_event`` / ``transfers_out_event`` /
+``selected_by_percent``) stage onto ``player_transfers`` at ``captured_at``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,10 @@ from typing import Any, cast
 import polars as pl
 
 _POSITION = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
+
+
+class BootstrapTransfersError(ValueError):
+    """A bootstrap snapshot with a next gameweek lacks crowd-transfer fields."""
 
 
 def _utc(value: str | datetime) -> datetime:
@@ -50,6 +56,7 @@ def stage_bootstrap(
         "gameweeks": gameweeks,
         "player_status": status,
         "fixtures": fixture_frame,
+        "player_transfers": _transfers(bootstrap, moment, season, source),
     }
 
 
@@ -239,6 +246,68 @@ def _status(
         pl.col("news_added").cast(pl.Datetime("us", "UTC")),
         pl.col("penalties_order").cast(pl.Int64),
     )
+
+
+def _next_event(bootstrap: dict[str, Any]) -> int | None:
+    """Id of the event flagged ``is_next``, or ``None`` (season over)."""
+    for event in bootstrap.get("events", []):
+        if event.get("is_next"):
+            return int(event["id"])
+    return None
+
+
+def _transfers(
+    bootstrap: dict[str, Any], moment: datetime, season: str, source: str
+) -> pl.DataFrame:
+    """Stage crowd transfers into the next gameweek, as seen at ``moment``.
+
+    ``transfers_in_event`` / ``transfers_out_event`` count moves made since the
+    last deadline, which FPL credits to the ``is_next`` event, so ``gw`` is
+    that event and the row is visible from ``captured_at`` (the counts so far,
+    never the final ones). ``selected`` rebuilds a manager count from the
+    one-decimal ``selected_by_percent`` share of ``total_players``. A snapshot
+    with no next event (season over) stages nothing.
+
+    Raises:
+        BootstrapTransfersError: A next event exists but ``total_players`` is
+            not positive or an element lacks a transfer field.
+    """
+    from fplt.schemas.staged import POLARS_SCHEMAS
+
+    gw = _next_event(bootstrap)
+    if gw is None:
+        return pl.DataFrame(schema=POLARS_SCHEMAS["player_transfers"])
+    where = f"bootstrap {season} captured_at={moment.isoformat()} gw={gw}"
+    try:
+        total = int(bootstrap["total_players"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise BootstrapTransfersError(f"{where}: no total_players") from exc
+    if total <= 0:
+        raise BootstrapTransfersError(f"{where}: total_players={total}")
+    rows: list[dict[str, Any]] = []
+    for element in bootstrap.get("elements", []):
+        try:
+            moved_in = int(element["transfers_in_event"])
+            moved_out = int(element["transfers_out_event"])
+            share = float(element["selected_by_percent"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise BootstrapTransfersError(
+                f"{where}: element code={element.get('code')} lacks a transfer field"
+            ) from exc
+        rows.append(
+            {
+                "season": season,
+                "gw": gw,
+                "player_key": int(element["code"]),
+                "transfers_in": moved_in,
+                "transfers_out": moved_out,
+                "transfers_balance": moved_in - moved_out,
+                "selected": round(share / 100 * total),
+                "available_at": moment,
+                "source": source,
+            }
+        )
+    return pl.DataFrame(rows, schema=POLARS_SCHEMAS["player_transfers"])
 
 
 def _fixtures(
