@@ -335,8 +335,18 @@ class PredictionSchema(pa.DataFrameModel):
 | `fixtures` | `season, fixture_id` | `season, fixture_id, available_at` |
 | `player_fixture_stats` | `season, player_key, fixture_id` | `season, player_key, fixture_id, available_at` |
 | `match_odds` | `season, team_h_key, team_a_key, kickoff_time, odds_kind` | entity key + `available_at` |
+| `teams` | `season, team_key` | entity key + `available_at` |
+| `gameweeks` | `season, gw` | entity key + `available_at` |
+| `understat_player_matches` | `season, match_id, understat_player_id` | entity key + `available_at` |
+| `understat_team_matches` | `season, match_id, team_key` | entity key + `available_at` |
+| `player_injuries` | `season, api_player_id, api_fixture_id` | entity key + `available_at` |
+| `player_transfers` | `season, gw, player_key` | entity key + `available_at` |
+| `predicted_lineups` | `season, team_key, fixture_id, player_key` | entity key + `available_at` |
+| `competition_fixtures` | `season, api_fixture_id` | entity key + `available_at` |
+| `player_fixture_outcomes` | `season, fixture_id, player_key` | entity key (unversioned) |
+| `fixture_outcomes` | `season, fixture_id` | entity key (unversioned) |
 
-The other staged tables get their keys in the A2 PR, one row per table in that PR's description. *Open (A2 PR):* whether `source` joins the grain where two sources can stage the same entity (vaastav and FPL API rows for one season). Recommendation: keep `source` out of the entity key and dedupe at staging (FPL API preferred, §4.5), so `table()` sees one entity once.
+Keys approved 2026-12-07. `source` is in no key: two sources staging one entity dedupe at staging (FPL API preferred, §4.5), so `table()` sees one entity once. `TABLE_KEYS` (the write-time dedupe key) is read from each schema's `Config.unique`. `DataStore.write` validates the incoming batch before it merges with the stored rows, so a batch with two rows for one grain key raises instead of keeping the last one.
 
 ---
 

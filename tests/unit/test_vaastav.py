@@ -6,6 +6,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pandera.polars as pa
 import polars as pl
 import pytest
 
@@ -201,8 +202,13 @@ def _with_transfers(season: Path, *, double: bool = False) -> None:
         pl.Series("selected", [9000, 300]),
     )
     if double:
-        # A double gameweek repeats the same counts on a second fixture row.
-        gw = pl.concat([gw, gw.head(1)])
+        # A double gameweek repeats the same counts on a second fixture row
+        # (another fixture: one player-fixture row is unique on the grain).
+        second = gw.head(1).with_columns(
+            pl.lit(52, dtype=pl.Int64).alias("fixture"),
+            pl.lit(False).alias("was_home"),
+        )
+        gw = pl.concat([gw, second])
     gw.write_csv(season / "gws" / "merged_gw.csv")
 
 
@@ -228,6 +234,34 @@ def test_transfers_staged_at_each_gw_deadline(tmp_path: Path) -> None:
     assert gw1.collect()["gw"].to_list() == [1]
     gw2 = PITData(store).view(GWKey("2021-22", 2)).table("player_transfers")
     assert sorted(gw2.collect()["gw"].to_list()) == [1, 2]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=pa.errors.SchemaError,
+    reason=(
+        "found bug (A2 grain): vaastav _stats looks fixtures up by "
+        "(team, GW, was_home), so two GW home fixtures of one numeric team "
+        "map to one fixture_id; the duplicate player-fixture row used to be "
+        "dropped silently by DataStore.write"
+    ),
+)
+def test_double_home_gameweek_keeps_both_fixtures(tmp_path: Path) -> None:
+    season = _write_season(tmp_path)
+    fixtures = pl.read_csv(season / "fixtures.csv")
+    second_kickoff = (_KICKOFF + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    extra = fixtures.head(1).with_columns(
+        pl.lit(52, dtype=pl.Int64).alias("id"),
+        pl.lit(second_kickoff).alias("kickoff_time"),
+    )
+    pl.concat([fixtures, extra]).write_csv(season / "fixtures.csv")
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv")
+    again = gw.head(1).with_columns(pl.lit(52, dtype=pl.Int64).alias("fixture"))
+    pl.concat([gw, again]).write_csv(season / "gws" / "merged_gw.csv")
+    store = DataStore(tmp_path / "store")
+    import_season(store, season, "2021-22")
+    stats = store.read("player_fixture_stats").filter(pl.col("player_key") == 100)
+    assert sorted(stats["fixture_id"].to_list()) == [50, 52]
 
 
 def test_transfers_empty_without_columns_or_deadline(tmp_path: Path) -> None:

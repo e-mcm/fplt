@@ -13,17 +13,4 @@ l2::L2TeamFixtureKeys  # key mixin, not a table: grain_exempt once its spelling 
 last_week::LastWeekOpsReviewSchema  # (section, key) not unique: caller-supplied freshness / alarm keys
 ledger::LedgerSchema  # Store.ledger() stacks every predict run with no run_id: rows repeat per re-run
 run_timing::RunTimingTransferSchema  # one row per transfer record, no identity: grain_exempt candidate
-staged::CompetitionFixturesSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::FixturesSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::GameweeksSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::MatchOddsSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PlayerFixtureStatsSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PlayerInjuriesSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PlayerStatusSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PlayerTransfersSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PlayersSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::PredictedLineupsSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::TeamsSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::UnderstatPlayerMatchSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
-staged::UnderstatTeamMatchSchema  # staged grain lands with the owner-approved entity keys (A2 staged PR)
 ui_experiments::ExperimentCumulativeCiSchema  # bug: drops unit_season, so rows repeat across seasons

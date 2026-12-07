@@ -106,8 +106,14 @@ class DataStore:
     def write(self, name: str, frame: pl.DataFrame) -> pl.DataFrame:
         """Validate ``frame``, append it, and collapse exact key duplicates.
 
-        Tables in ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged copies whose
-        values match the previous copy of the same entity (D2).
+        ``frame`` itself must be unique on the table's grain (``TABLE_KEYS``,
+        the schema's ``Config.unique``); a key already stored is replaced by
+        the new row. Tables in ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged
+        copies whose values match the previous copy of the same entity (D2).
+
+        Raises:
+            pandera.errors.SchemaError: ``frame`` fails its staged schema,
+                including two rows with one grain key.
         """
         schema = STAGED_SCHEMAS[name]
         frame = _ensure_utc(_with_schema_columns(frame, name).lazy()).collect()

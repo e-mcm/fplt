@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandera.polars as pa
@@ -27,9 +28,11 @@ import polars as pl
 import pytest
 
 import fplt.schemas
+from fplt.data.store import DataStore
 from fplt.schemas.experiment_results import ArmMetricsSchema, PerUnitDiffSchema
 from fplt.schemas.forecast_scores import ForecastScoreAggSchema
 from fplt.schemas.last_week import LastWeekReliabilitySchema
+from fplt.schemas.staged import STAGED_SCHEMAS, TABLE_KEYS, grain
 from fplt.schemas.this_week import ThisWeekTransferSchema
 
 _ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
@@ -241,3 +244,86 @@ def test_report_tables_reject_duplicate_rows() -> None:
         "delta_xpts": 1.0,
     }
     _assert_grain_rejects_duplicate(ThisWeekTransferSchema, pair)
+
+
+# TABLE_KEYS as literally written before it was derived from Config.unique.
+_TABLE_KEYS_BEFORE_A2 = {
+    "players": ["season", "player_key", "available_at"],
+    "teams": ["season", "team_key", "available_at"],
+    "gameweeks": ["season", "gw", "available_at"],
+    "fixtures": ["season", "fixture_id", "available_at"],
+    "player_status": ["season", "player_key", "available_at"],
+    "player_fixture_stats": ["season", "player_key", "fixture_id", "available_at"],
+    "understat_player_matches": [
+        "season",
+        "match_id",
+        "understat_player_id",
+        "available_at",
+    ],
+    "understat_team_matches": ["season", "match_id", "team_key", "available_at"],
+    "player_injuries": ["season", "api_player_id", "api_fixture_id", "available_at"],
+    "player_transfers": ["season", "gw", "player_key", "available_at"],
+    "match_odds": [
+        "season",
+        "team_h_key",
+        "team_a_key",
+        "kickoff_time",
+        "odds_kind",
+        "available_at",
+    ],
+    "predicted_lineups": [
+        "season",
+        "team_key",
+        "fixture_id",
+        "player_key",
+        "available_at",
+    ],
+    "competition_fixtures": ["season", "api_fixture_id", "available_at"],
+    "player_fixture_outcomes": ["season", "fixture_id", "player_key"],
+    "fixture_outcomes": ["season", "fixture_id"],
+}
+
+
+def test_table_keys_derived_from_grain_are_unchanged() -> None:
+    """Deriving ``TABLE_KEYS`` from ``Config.unique`` keeps every key and order."""
+    assert TABLE_KEYS == _TABLE_KEYS_BEFORE_A2
+    assert list(TABLE_KEYS) == list(STAGED_SCHEMAS)
+
+
+@pytest.mark.parametrize("name", sorted(STAGED_SCHEMAS))
+def test_staged_grain_is_entity_key_then_available_at(name: str) -> None:
+    """A staged grain is its entity key, plus ``available_at`` last if versioned.
+
+    ``source`` stays out of the entity key: two sources staging one entity
+    dedupe at staging, so ``PITView`` sees the entity once (design §4).
+    """
+    keys = grain(STAGED_SCHEMAS[name])
+    entity = [column for column in keys if column != "available_at"]
+    assert keys in (entity, [*entity, "available_at"])
+    assert entity
+    assert "source" not in entity
+
+
+def test_staged_write_rejects_duplicate_grain(tmp_path: Path) -> None:
+    """A batch with two rows for one player at one capture fails validation."""
+    row = {
+        "season": "2025-26",
+        "player_key": 1,
+        "element_id": 1,
+        "team_key": 3,
+        "position": "MID",
+        "web_name": "A",
+        "available_at": datetime(2025, 8, 1, tzinfo=UTC),
+        "source": "fpl_api",
+    }
+    frame = pl.DataFrame([row, {**row, "web_name": "B"}])
+    with pytest.raises(pa.errors.SchemaError, match="not unique"):
+        DataStore(tmp_path).write("players", frame)
+    assert not DataStore(tmp_path).path("players").exists()
+
+
+def test_grain_reads_config_unique() -> None:
+    assert grain(_Keyed) == ["a"]
+    assert grain(STAGED_SCHEMAS["fixture_outcomes"]) == ["season", "fixture_id"]
+    with pytest.raises(ValueError, match="_Bare declares no Config.unique"):
+        grain(_Bare)

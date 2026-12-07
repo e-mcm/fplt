@@ -31,6 +31,7 @@ class PlayersSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "player_key", "available_at"]  # noqa: RUF012
 
 
 class TeamsSchema(pa.DataFrameModel):
@@ -51,6 +52,7 @@ class TeamsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "team_key", "available_at"]  # noqa: RUF012
 
 
 class GameweeksSchema(pa.DataFrameModel):
@@ -67,6 +69,7 @@ class GameweeksSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "available_at"]  # noqa: RUF012
 
 
 class FixturesSchema(pa.DataFrameModel):
@@ -87,6 +90,7 @@ class FixturesSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "fixture_id", "available_at"]  # noqa: RUF012
 
 
 class PlayerStatusSchema(pa.DataFrameModel):
@@ -115,6 +119,7 @@ class PlayerStatusSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "player_key", "available_at"]  # noqa: RUF012
 
 
 class UnderstatPlayerMatchSchema(pa.DataFrameModel):
@@ -145,6 +150,7 @@ class UnderstatPlayerMatchSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "match_id", "understat_player_id", "available_at"]  # noqa: RUF012
 
 
 class UnderstatTeamMatchSchema(pa.DataFrameModel):
@@ -171,6 +177,7 @@ class UnderstatTeamMatchSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "match_id", "team_key", "available_at"]  # noqa: RUF012
 
 
 class PlayerFixtureStatsSchema(pa.DataFrameModel):
@@ -212,6 +219,7 @@ class PlayerFixtureStatsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "player_key", "fixture_id", "available_at"]  # noqa: RUF012
 
 
 class PlayerInjuriesSchema(pa.DataFrameModel):
@@ -239,6 +247,7 @@ class PlayerInjuriesSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "api_player_id", "api_fixture_id", "available_at"]  # noqa: RUF012
 
 
 class PlayerTransfersSchema(pa.DataFrameModel):
@@ -265,6 +274,7 @@ class PlayerTransfersSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "gw", "player_key", "available_at"]  # noqa: RUF012
 
 
 class MatchOddsSchema(pa.DataFrameModel):
@@ -304,6 +314,14 @@ class MatchOddsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = [  # noqa: RUF012
+            "season",
+            "team_h_key",
+            "team_a_key",
+            "kickoff_time",
+            "odds_kind",
+            "available_at",
+        ]
 
 
 class PredictedLineupsSchema(pa.DataFrameModel):
@@ -330,6 +348,7 @@ class PredictedLineupsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "team_key", "fixture_id", "player_key", "available_at"]  # noqa: RUF012
 
 
 class CompetitionFixturesSchema(pa.DataFrameModel):
@@ -357,6 +376,7 @@ class CompetitionFixturesSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["season", "api_fixture_id", "available_at"]  # noqa: RUF012
 
 
 STAGED_SCHEMAS: dict[str, type[pa.DataFrameModel]] = {
@@ -390,50 +410,30 @@ COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
     "match_odds": ["season", "team_h_key", "team_a_key", "kickoff_time", "odds_kind"],
 }
 
+
+def grain(schema: type[pa.DataFrameModel]) -> list[str]:
+    """Return a schema's declared grain (``Config.unique``) as a list.
+
+    Args:
+        schema: A pandera model that declares ``Config.unique``.
+
+    Returns:
+        The grain columns in declaration order.
+
+    Raises:
+        ValueError: ``schema`` declares no grain.
+    """
+    unique = schema.to_schema().unique
+    if not unique:
+        raise ValueError(f"{schema.__name__} declares no Config.unique")
+    return [unique] if isinstance(unique, str) else list(unique)
+
+
+# Grain of each staged table, read from its schema (design §4 "Declared grain").
+# Versioned tables end in ``available_at``; outcomes replace on their natural
+# key (corrections → new curated build), so theirs has no ``available_at``.
 TABLE_KEYS: dict[str, list[str]] = {
-    "players": ["season", "player_key", "available_at"],
-    "teams": ["season", "team_key", "available_at"],
-    "gameweeks": ["season", "gw", "available_at"],
-    "fixtures": ["season", "fixture_id", "available_at"],
-    "player_status": ["season", "player_key", "available_at"],
-    "player_fixture_stats": ["season", "player_key", "fixture_id", "available_at"],
-    "understat_player_matches": [
-        "season",
-        "match_id",
-        "understat_player_id",
-        "available_at",
-    ],
-    "understat_team_matches": ["season", "match_id", "team_key", "available_at"],
-    "player_injuries": [
-        "season",
-        "api_player_id",
-        "api_fixture_id",
-        "available_at",
-    ],
-    "player_transfers": ["season", "gw", "player_key", "available_at"],
-    "match_odds": [
-        "season",
-        "team_h_key",
-        "team_a_key",
-        "kickoff_time",
-        "odds_kind",
-        "available_at",
-    ],
-    "predicted_lineups": [
-        "season",
-        "team_key",
-        "fixture_id",
-        "player_key",
-        "available_at",
-    ],
-    "competition_fixtures": [
-        "season",
-        "api_fixture_id",
-        "available_at",
-    ],
-    # Outcomes replace on natural key (corrections → new curated build).
-    "player_fixture_outcomes": ["season", "fixture_id", "player_key"],
-    "fixture_outcomes": ["season", "fixture_id"],
+    name: grain(schema) for name, schema in STAGED_SCHEMAS.items()
 }
 
 POLARS_SCHEMAS: dict[str, dict[str, pl.DataType]] = {
