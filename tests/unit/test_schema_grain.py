@@ -5,14 +5,17 @@ the duplicate is found later as a multiplied sum (#62, #115, #379, #609).
 Design §4 "Declared grain (A2)": every ``pa.DataFrameModel`` declares its
 grain as ``Config.unique``, so a duplicate fails where the table is produced.
 
-``schema_grain_allowlist.txt`` holds the models that predate this test and
-must only shrink. A listed model that gains ``Config.unique`` must leave the
-list (the stale check fails until it does).
+A model with no row identity (a key mixin, a record log) sets the private
+class attribute ``_grain_exempt = True`` on itself instead; pandera ignores
+private attributes, and a subclass does not inherit the exemption. A model
+with both ``Config.unique`` and ``_grain_exempt`` fails.
 
-Not yet enforced here: ``grain_exempt`` and staged ``entity_key``. Design
-§4 spells both as public ``ClassVar`` attributes on the model, which pandera
-rejects (``SchemaInitError``: every public class attribute must be a
-``Field``), so their spelling waits for an owner decision.
+``schema_grain_allowlist.txt`` holds the models that predate this test and
+must only shrink. A listed model that gains ``Config.unique`` (or
+``_grain_exempt``) must leave the list (the stale check fails until it does).
+
+Staged schemas declare no separate entity key: it is ``Config.unique``
+without ``available_at`` (``fplt.schemas.staged.entity_key``).
 """
 
 from __future__ import annotations
@@ -32,7 +35,13 @@ from fplt.data.store import DataStore
 from fplt.schemas.experiment_results import ArmMetricsSchema, PerUnitDiffSchema
 from fplt.schemas.forecast_scores import ForecastScoreAggSchema
 from fplt.schemas.last_week import LastWeekReliabilitySchema
-from fplt.schemas.staged import STAGED_SCHEMAS, TABLE_KEYS, grain
+from fplt.schemas.staged import (
+    COLLAPSE_UNCHANGED_KEYS,
+    STAGED_SCHEMAS,
+    TABLE_KEYS,
+    entity_key,
+    grain,
+)
 from fplt.schemas.this_week import ThisWeekTransferSchema
 
 _ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
@@ -65,6 +74,11 @@ def _grain(model: type[pa.DataFrameModel]) -> list[str]:
     return [unique] if isinstance(unique, str) else list(unique)
 
 
+def _exempt(model: type[pa.DataFrameModel]) -> bool:
+    """``_grain_exempt = True`` set on the model itself, not inherited."""
+    return vars(model).get("_grain_exempt") is True
+
+
 def _load_allowlist(text: str) -> set[ModelKey]:
     """Parse ``<module>::<ClassName>`` lines; ``#`` starts a comment."""
     allowed: set[ModelKey] = set()
@@ -89,11 +103,18 @@ def _problems(
     for key in sorted(models.keys() | allowed):
         if key not in models:
             problems.append(f"{key}: no such model. Remove it from {_ALLOWLIST.name}.")
-        elif _grain(models[key]) and key in allowed:
+            continue
+        keyed, exempt = bool(_grain(models[key])), _exempt(models[key])
+        if keyed and exempt:
             problems.append(
-                f"{key}: declares Config.unique now. Remove it from {_ALLOWLIST.name}."
+                f"{key}: declares Config.unique and _grain_exempt. Keep one."
             )
-        elif not _grain(models[key]) and key not in allowed:
+        elif (keyed or exempt) and key in allowed:
+            what = "Config.unique" if keyed else "_grain_exempt"
+            problems.append(
+                f"{key}: declares {what} now. Remove it from {_ALLOWLIST.name}."
+            )
+        elif not (keyed or exempt or key in allowed):
             problems.append(
                 f"{key}: no grain. Declare the row identity as Config.unique."
             )
@@ -133,6 +154,25 @@ class _Bare(pa.DataFrameModel):
     a: int
 
 
+class _Exempt(pa.DataFrameModel):
+    a: int
+
+    _grain_exempt = True
+
+
+class _ExemptChild(_Exempt):
+    b: int
+
+
+class _Both(pa.DataFrameModel):
+    a: int
+
+    _grain_exempt = True
+
+    class Config(pa.DataFrameModel.Config):
+        unique = "a"
+
+
 def test_grain_accepts_bare_column_name() -> None:
     assert _grain(_Keyed) == ["a"]
     assert _grain(_Bare) == []
@@ -149,6 +189,26 @@ def test_problems_flag_missing_stale_and_unknown() -> None:
     ]
     stale = _problems(models, {"m::Bare", "m::Keyed", "m::Gone"})
     assert [line.split(":", 3)[2].strip() for line in stale] == ["Gone", "Keyed"]
+
+
+def test_problems_accept_exempt_and_reject_both() -> None:
+    assert _exempt(_Exempt)
+    assert _Exempt.to_schema().columns.keys() == {"a"}  # pandera ignores it
+    assert not _exempt(_ExemptChild)  # the exemption is not inherited
+    models: dict[ModelKey, type[pa.DataFrameModel]] = {
+        "m::Exempt": _Exempt,
+        "m::Child": _ExemptChild,
+        "m::Both": _Both,
+    }
+    assert _problems(models, {"m::Child"}) == [
+        "m::Both: declares Config.unique and _grain_exempt. Keep one."
+    ]
+    assert _problems({"m::Exempt": _Exempt}, {"m::Exempt"}) == [
+        f"m::Exempt: declares _grain_exempt now. Remove it from {_ALLOWLIST.name}."
+    ]
+    assert _problems({"m::Child": _ExemptChild}, set()) == [
+        "m::Child: no grain. Declare the row identity as Config.unique."
+    ]
 
 
 def test_load_allowlist_parses_and_rejects() -> None:
@@ -298,10 +358,23 @@ def test_staged_grain_is_entity_key_then_available_at(name: str) -> None:
     dedupe at staging, so ``PITView`` sees the entity once (design §4).
     """
     keys = grain(STAGED_SCHEMAS[name])
-    entity = [column for column in keys if column != "available_at"]
+    entity = entity_key(name)
     assert keys in (entity, [*entity, "available_at"])
     assert entity
     assert "source" not in entity
+    assert not _exempt(STAGED_SCHEMAS[name])  # a staged table always has a grain
+
+
+# COLLAPSE_UNCHANGED_KEYS as literally written before it was derived.
+_COLLAPSE_UNCHANGED_KEYS_BEFORE_A2 = {
+    "player_fixture_stats": ["season", "player_key", "fixture_id"],
+    "match_odds": ["season", "team_h_key", "team_a_key", "kickoff_time", "odds_kind"],
+}
+
+
+def test_collapse_keys_derived_from_entity_key_are_unchanged() -> None:
+    assert COLLAPSE_UNCHANGED_KEYS == _COLLAPSE_UNCHANGED_KEYS_BEFORE_A2
+    assert list(COLLAPSE_UNCHANGED_KEYS) == list(_COLLAPSE_UNCHANGED_KEYS_BEFORE_A2)
 
 
 def test_staged_write_rejects_duplicate_grain(tmp_path: Path) -> None:

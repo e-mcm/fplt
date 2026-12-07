@@ -397,19 +397,6 @@ STAGED_SCHEMAS: dict[str, type[pa.DataFrameModel]] = {
     "fixture_outcomes": FixtureOutcomesSchema,
 }
 
-# Tables whose restaged snapshot copies collapse when written (D2 / #609).
-# Live FPL captures restage every played fixture at each capture, so without
-# this a player-fixture held hundreds of identical rows. A row is kept only
-# when its values differ from the previous copy of the same entity (these
-# keys, ordered by ``available_at``): an unchanged recapture adds nothing, the
-# earliest ``available_at`` of each unchanged run survives, and a later FPL
-# correction stays a new row with its own later ``available_at`` (PIT-safe).
-COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
-    "player_fixture_stats": ["season", "player_key", "fixture_id"],
-    # fixtures.csv is captured several times a day; unchanged lines collapse.
-    "match_odds": ["season", "team_h_key", "team_a_key", "kickoff_time", "odds_kind"],
-}
-
 
 def grain(schema: type[pa.DataFrameModel]) -> list[str]:
     """Return a schema's declared grain (``Config.unique``) as a list.
@@ -434,6 +421,47 @@ def grain(schema: type[pa.DataFrameModel]) -> list[str]:
 # key (corrections → new curated build), so theirs has no ``available_at``.
 TABLE_KEYS: dict[str, list[str]] = {
     name: grain(schema) for name, schema in STAGED_SCHEMAS.items()
+}
+
+
+def entity_key(name: str) -> list[str]:
+    """Return the entity key of a staged table: its grain without ``available_at``.
+
+    One entity (a player, a fixture, a player-fixture) has one row per
+    ``available_at`` version; the entity key names it across versions
+    (design §4.4). It is derived, never declared, so it cannot drift from
+    ``Config.unique``.
+
+    Args:
+        name: Staged table name.
+
+    Returns:
+        ``TABLE_KEYS[name]`` without ``available_at``, in grain order.
+
+    Raises:
+        KeyError: ``name`` is not a staged table.
+    """
+    try:
+        keys = TABLE_KEYS[name]
+    except KeyError:
+        raise KeyError(f"unknown staged table {name!r}") from None
+    return [key for key in keys if key != "available_at"]
+
+
+# Tables whose restaged snapshot copies collapse when written (D2 / #609).
+# Live FPL captures restage every played fixture at each capture, so without
+# this a player-fixture held hundreds of identical rows. A row is kept only
+# when its values differ from the previous copy of the same entity (its
+# ``entity_key``, ordered by ``available_at``): an unchanged recapture adds
+# nothing, the earliest ``available_at`` of each unchanged run survives, and a
+# later FPL correction stays a new row with its own later ``available_at``.
+COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
+    name: entity_key(name)
+    for name in (
+        "player_fixture_stats",
+        # fixtures.csv is captured several times a day; unchanged lines collapse.
+        "match_odds",
+    )
 }
 
 POLARS_SCHEMAS: dict[str, dict[str, pl.DataType]] = {

@@ -2,15 +2,11 @@
 # Checked by tests/unit/test_schema_grain.py (design §4 "Declared grain (A2)").
 #
 # THIS LIST MUST ONLY SHRINK. Never add an entry: declare the new model's row
-# identity as Config.unique instead. When a listed model gains Config.unique,
-# delete its line.
+# identity as Config.unique (or mark it _grain_exempt = True if it has no row
+# identity). When a listed model gains either, delete its line.
 #
 # Format: <module under fplt.schemas>::<ClassName>
 
-l2::L2AsOfTargetKeys  # key mixin, not a table: grain_exempt once its spelling is decided
-l2::L2StandardKeys  # key mixin, not a table: grain_exempt once its spelling is decided
-l2::L2TeamFixtureKeys  # key mixin, not a table: grain_exempt once its spelling is decided
 last_week::LastWeekOpsReviewSchema  # (section, key) not unique: caller-supplied freshness / alarm keys
 ledger::LedgerSchema  # Store.ledger() stacks every predict run with no run_id: rows repeat per re-run
-run_timing::RunTimingTransferSchema  # one row per transfer record, no identity: grain_exempt candidate
 ui_experiments::ExperimentCumulativeCiSchema  # bug: drops unit_season, so rows repeat across seasons
