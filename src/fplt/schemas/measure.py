@@ -49,6 +49,7 @@ class MeasureMetricsSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm", "window", "metric", "stage", "slice"]  # noqa: RUF012
 
 
 __all__ = [

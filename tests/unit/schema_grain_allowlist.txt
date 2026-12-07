@@ -16,10 +16,6 @@ dc_promoted::PromotedBiasSchema
 dc_promoted::PromotedMetricSchema
 dc_promoted::PromotedSideRowSchema
 error_attribution::ErrorAttributionSchema
-experiment_results::ArmMetricsByGwSchema
-experiment_results::ArmMetricsSchema
-experiment_results::PairedMetricsSchema
-experiment_results::PerUnitDiffSchema
 explain::TransferDeltaSchema
 forecast_scores::ForecastScoreAggSchema
 horizon_skill::HorizonSkillSchema
@@ -33,7 +29,6 @@ last_week::LastWeekSelectionBiasSchema
 last_week::LastWeekSkillSchema
 ledger::ComponentSchema
 ledger::LedgerSchema
-measure::MeasureMetricsSchema
 minutes_measurement::MinutesMeasurementSummarySchema
 minutes_measurement::MinutesMissSchema
 other_points_measurement::OtherPointsCaptainRegretSchema
@@ -57,9 +52,5 @@ staged::PredictedLineupsSchema
 staged::TeamsSchema
 staged::UnderstatPlayerMatchSchema
 staged::UnderstatTeamMatchSchema
-sweeps::HeatmapSchema
-sweeps::ResponseCurveSchema
 this_week::ThisWeekTransferSchema
-two_stage_screening::TwoStageScreenSchema
 ui_experiments::ExperimentCumulativeCiSchema
-ui_experiments::ExperimentStage1Schema

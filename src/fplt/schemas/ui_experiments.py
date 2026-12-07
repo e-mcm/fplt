@@ -65,6 +65,7 @@ class ExperimentStage1Schema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm", "window", "metric", "stage"]  # noqa: RUF012
 
 
 class ExperimentCumulativeCiSchema(pa.DataFrameModel):

@@ -23,9 +23,11 @@ import pkgutil
 from pathlib import Path
 
 import pandera.polars as pa
+import polars as pl
 import pytest
 
 import fplt.schemas
+from fplt.schemas.experiment_results import ArmMetricsSchema, PerUnitDiffSchema
 
 _ALLOWLIST = Path(__file__).with_name("schema_grain_allowlist.txt")
 
@@ -150,3 +152,45 @@ def test_load_allowlist_parses_and_rejects() -> None:
         _load_allowlist("PlayersSchema\n")
     with pytest.raises(ValueError, match="duplicate"):
         _load_allowlist("a::B\na::B\n")
+
+
+def _assert_grain_rejects_duplicate(
+    model: type[pa.DataFrameModel], row: dict[str, object]
+) -> None:
+    """One row validates; the same row twice fails on ``Config.unique``."""
+    model.validate(pl.DataFrame([row]))
+    with pytest.raises(pa.errors.SchemaError, match="not unique"):
+        model.validate(pl.DataFrame([row, row]))
+
+
+def test_experiment_results_reject_duplicate_rows() -> None:
+    arm = {
+        "arm": "treatment",
+        "window": "primary",
+        "metric": "rmse",
+        "value": 1.0,
+        "se": None,
+        "n": 10,
+        "stage": "prediction",
+        "schema_version": 1,
+    }
+    _assert_grain_rejects_duplicate(ArmMetricsSchema, arm)
+    # The same metric at another stage is another row.
+    ArmMetricsSchema.validate(pl.DataFrame([arm, {**arm, "stage": "components"}]))
+    unit = {
+        "treatment_arm": "treatment",
+        "control_arm": "control",
+        "window": "primary",
+        "metric": "points",
+        "unit_season": "2025-26",
+        "unit_gw": 3,
+        "player_key": None,
+        "diff": 0.5,
+        "stage": "decision",
+        "schema_version": 1,
+    }
+    _assert_grain_rejects_duplicate(PerUnitDiffSchema, unit)
+    # Per-player rows of one GW differ by player_key.
+    PerUnitDiffSchema.validate(
+        pl.DataFrame([{**unit, "player_key": 1}, {**unit, "player_key": 2}])
+    )

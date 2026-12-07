@@ -51,6 +51,7 @@ class TwoStageScreenSchema(pa.DataFrameModel):
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True
+        unique = ["arm"]  # noqa: RUF012
 
 
 __all__ = [
