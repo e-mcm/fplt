@@ -2,7 +2,8 @@ name: experiment
 
 # Loop 7 (#447, docs/proposals/experiment-loop.md §5): run one experiment spec.
 # Validate the spec (config only), pull the latest curated build (read-only
-# from fplt-data), `fplt exp run`, then
+# from fplt-data) and the control's backtest runs for the power gate
+# (read-only from fplt-lab), `fplt exp run`, then
 # `fplt exp publish` (library: push to fplt-lab ONLY, weekly budget ledger,
 # idea-register update log, ntfy one-liner). Logic lives in fplt.loop.runner.
 # Never builds fplt-mc (locked wheel only), never writes fplt-data, never
@@ -113,6 +114,20 @@ jobs:
           set -euo pipefail
           mkdir -p "$FPLT_DATA_DIR"
           uv run fplt data pull --build latest --hydrate-staged
+
+      # The power gate estimates the window from earlier backtest runs of the
+      # control (fplt.store.pull_control_runs); without them it has no estimate.
+      - name: Pull the control's backtest runs for the power gate (read-only)
+        env:
+          FPLT_DATA_DIR: ${{ github.workspace }}/data
+          FPLT_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          FPLT_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          FPLT_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          FPLT_LAB_BUCKET: ${{ vars.LAB_BUCKET }}
+          SPEC: ${{ inputs.spec }}
+        run: |
+          set -euo pipefail
+          uv run fplt exp pull-control-runs "$SPEC" 2>&1 | tee -a "$RUNNER_TEMP/console.log"
 
       - name: Run experiment
         id: run
