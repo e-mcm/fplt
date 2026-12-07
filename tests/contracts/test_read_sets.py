@@ -148,8 +148,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "lgbm_probs_v2",
         "odds_1x2_v1",
         "odds_poisson_v1",
-        "openfpl_v1",
-        "openfpl_v2",
         "other_match_conditioned_v1",
         "other_match_conditioned_v2",
         "other_player_defcon_rate_v1",
@@ -158,8 +156,6 @@ _UNDECLARED_SPECS: frozenset[str] = frozenset(
         "other_player_v1",
         "other_priors_v1",
         "poisson_score_v1",
-        "rolling_mean_v1",
-        "rolling_mean_v2",
         "stacked_gbm_v1",
     }
 )
@@ -376,7 +372,9 @@ def test_an_undeclared_table_raises_through_the_scope(tiny_store: DataStore) -> 
 
 
 def test_an_unlisted_undeclared_spec_fails(tiny_store: DataStore) -> None:
-    stray = _SPECS["rolling_mean_v1"].model_copy(update={"name": "not_listed_v1"})
+    stray = _SPECS["rolling_mean_v1"].model_copy(
+        update={"name": "not_listed_v1", "data_sources": {}}
+    )
     with pytest.raises(AssertionError, match="declares no data_sources"):
         _check(stray, tiny_store)
 

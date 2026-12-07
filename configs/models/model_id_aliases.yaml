@@ -6,4 +6,24 @@
 # remove a row: tests/unit/test_spec_identity.py checks every row against the
 # registry and the pre-F1 lock. Readers resolve old ids with canonical_model_id.
 schema_version: 1
-aliases: []
+aliases:
+  - name: openfpl_v1
+    old_model_id: 5257dc584b82b04e
+    old_spec_hash: 423a73aaa49631f36c480f33f5e2e8dd785a9a7b605b75df21e6c1e5f872ed44
+    new_model_id: 828a78a392c79c46
+    new_spec_hash: d4b8e259be82e3fd8361c4308ec862c72ec9181d908de88044a74e937ae3ffc5
+  - name: openfpl_v2
+    old_model_id: 6e327bb8f2b41159
+    old_spec_hash: 13f90b7fdb70d1fb32b96a94c2fdb7c9624995ee0ac7923f19b64f42a503a662
+    new_model_id: 5376c4c09ae03b3b
+    new_spec_hash: 78dfa159795a5374fae6bffa80730ce479fc6d63225e066a1eb5b7cc540ac8a4
+  - name: rolling_mean_v1
+    old_model_id: 4541151ef78ee014
+    old_spec_hash: d1f51bd6967e7c8dd586f8adfd902fd41445ea93cbc5c24d599437cfcda66047
+    new_model_id: 71dbfae40ab4c3d8
+    new_spec_hash: 585795f4baf01ff578edb3df9b3851fb92a9b5f69bbd15a34858177c139bb0c9
+  - name: rolling_mean_v2
+    old_model_id: a2ed6073e826a834
+    old_spec_hash: f83305a70b5d5acb3d9048bd0bc3c02da53917661b8102e01d0fc94c8a948a83
+    new_model_id: ea2088b8510aba86
+    new_spec_hash: 88d0ce3fac2e6c06261e82e0940df0c6ad5dba196eace2ab2a160f65b39b41e3
