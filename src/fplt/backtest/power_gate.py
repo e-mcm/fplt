@@ -9,6 +9,11 @@ module turns those warnings into a preflight error. ``gate.allow_underpowered``
 ``inconclusive`` (``exp_decide``). See ``docs/proposals/fail-loud-correctness.md``
 §E1 / §E4.
 
+A ``track: correctness`` spec (G1) is checked on its non-inferiority margins
+instead: the gate metric and every guardrail at
+``loop.non_inferiority_margin[metric]``, since a margin the window cannot
+resolve makes a test that cannot pass.
+
 A checked metric with no estimate is refused too (E2,
 ``NoPowerEstimateError``). Preflight does not compute a control-only estimate
 itself: per-GW losses come only from a backtest run's ledger, and producing one
@@ -19,18 +24,19 @@ error names the ``fplt backtest`` command that produces it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from fplt.backtest.eval_gate import EvalGateSpec
+from fplt.backtest.eval_gate import EvalGateSpec, non_inferiority_margins
 from fplt.backtest.eval_spec import EvalSpec
 from fplt.backtest.power import (
     MetricName,
     PowerEstimate,
     guardrail_margin_warning,
     min_effect_warning,
+    non_inferiority_margin_warning,
     window_power_estimate,
 )
 from fplt.loop.config import load_loop_config
@@ -74,7 +80,10 @@ class GatePowerCheck:
 
 
 def gate_power_failures(
-    gate: EvalGateSpec, estimate_for: EstimateFor
+    gate: EvalGateSpec,
+    estimate_for: EstimateFor,
+    *,
+    margins: Mapping[str, float] | None = None,
 ) -> GatePowerCheck:
     """List the gate thresholds the window cannot resolve or cannot estimate.
 
@@ -85,20 +94,31 @@ def gate_power_failures(
     metric without an estimate (no earlier runs on the window) is listed in
     ``unestimated``: its threshold cannot be shown resolvable (E2).
 
+    With ``margins`` (the correctness track, G1) the gate metric and every
+    guardrail are checked at their non-inferiority margin instead.
+
     Args:
         gate: The EvalSpec's pre-registered ``gate:`` block.
         estimate_for: Window power estimate for a metric name.
+        margins: Correctness-track margin per gate metric
+            (``non_inferiority_margins``); ``None`` on the improvement track.
 
     Returns:
         ``GatePowerCheck``; empty when every threshold resolves.
     """
     checks: list[tuple[str, float, Callable[[PowerEstimate, float], str | None]]] = []
-    if gate.min_effect > 0:
+    if margins is not None:
+        checks.extend(
+            (metric, margins[metric], non_inferiority_margin_warning)
+            for metric in gate.metrics()
+        )
+    elif gate.min_effect > 0:
         checks.append((gate.metric, gate.min_effect, min_effect_warning))
-    checks.extend(
-        (guardrail.metric, guardrail.max_worsening, guardrail_margin_warning)
-        for guardrail in gate.guardrails
-    )
+    if margins is None:
+        checks.extend(
+            (guardrail.metric, guardrail.max_worsening, guardrail_margin_warning)
+            for guardrail in gate.guardrails
+        )
     underpowered: list[str] = []
     unestimated: list[str] = []
     for metric, threshold, warn in checks:
@@ -160,12 +180,22 @@ def eval_window_estimator(spec: EvalSpec, data_dir: Path) -> EstimateFor:
     return estimate_for
 
 
-def require_gate_power(spec: EvalSpec, estimate_for: EstimateFor) -> list[str]:
+def require_gate_power(
+    spec: EvalSpec,
+    estimate_for: EstimateFor,
+    *,
+    margins: Mapping[str, float] | None = None,
+) -> list[str]:
     """Raise unless ``spec``'s gate is resolvable or knowingly underpowered.
+
+    On the correctness track the thresholds are the non-inferiority margins
+    (G1), so a window that cannot resolve them is refused the same way.
 
     Args:
         spec: EvalSpec about to run.
         estimate_for: Per-metric window estimator (``eval_window_estimator``).
+        margins: ``loop.non_inferiority_margin`` override (tests); default
+            ``configs/loop.yaml``. Read only on the correctness track.
 
     Returns:
         The unresolvable thresholds accepted through ``allow_underpowered``
@@ -177,10 +207,19 @@ def require_gate_power(spec: EvalSpec, estimate_for: EstimateFor) -> list[str]:
             ``allow_underpowered`` reason.
         UnderpoweredExperimentError: A threshold is unresolvable and the gate
             has no ``allow_underpowered`` reason.
+        ValueError: A correctness-track gate metric has no margin.
     """
     if spec.gate is None:
         return []
-    check = gate_power_failures(spec.gate, estimate_for)
+    resolved: dict[str, float] | None = None
+    if spec.track == "correctness":
+        config = (
+            margins
+            if margins is not None
+            else load_loop_config().non_inferiority_margin
+        )
+        resolved = non_inferiority_margins(spec.gate, config)
+    check = gate_power_failures(spec.gate, estimate_for, margins=resolved)
     failures = check.messages()
     if not failures:
         return []
@@ -195,11 +234,19 @@ def require_gate_power(spec: EvalSpec, estimate_for: EstimateFor) -> list[str]:
                 + f". {_estimate_hint(spec)}, "
                 + override
             )
+        fixes = (
+            "Lengthen the window or gate on a higher-power metric (the "
+            "correctness-track margins are fixed in configs/loop.yaml), "
+            if resolved is not None
+            else "Lengthen the window, gate on a higher-power metric, widen the "
+            "margin, "
+        )
         raise UnderpoweredExperimentError(
             f"EvalSpec {spec.name!r} cannot pass its gate on this window: "
             + "; ".join(failures)
-            + ". Lengthen the window, gate on a higher-power metric, widen the "
-            "margin, " + override
+            + ". "
+            + fixes
+            + override
         )
     logger.warning(
         "%s: underpowered gate accepted (allow_underpowered: %s); verdict "

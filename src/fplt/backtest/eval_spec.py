@@ -33,7 +33,7 @@ from fplt.backtest.equivalence import (
     is_equivalence_kind,
     resolve_git_sha,
 )
-from fplt.backtest.eval_gate import EvalGateSpec
+from fplt.backtest.eval_gate import EvalGateSpec, Track
 from fplt.backtest.inert import InertSpec
 from fplt.backtest.intervals import HAUL_INTERVAL_METRICS, MetricName
 from fplt.backtest.produce_ledger import (
@@ -94,7 +94,6 @@ CoverageRead = Literal["strict_pit", "closing_proxy_labelled", "prematch_schedul
 Verdict = Literal["keep", "tune", "drop", "inconclusive", "inert"]
 ClaimKind = Literal["forecasts", "squad_points"]
 EvalProtocol = Literal["holdout", "confirm"]
-Track = Literal["correctness", "improvement"]
 
 # ``fixes:`` names the issue or PR carrying the bug's regression test (G1).
 _FIXES_PATTERN = re.compile(

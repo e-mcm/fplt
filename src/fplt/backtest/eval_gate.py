@@ -23,6 +23,11 @@ both intervals must agree, as in ``fplt.backtest.decision_engine``):
   fails clearly (its interval lies entirely below ``-max_worsening``).
 * ``inconclusive``: anything else, including fewer than ``min_gws`` paired GWs.
 
+That is the improvement track. A ``track: correctness`` EvalSpec (a bug fix,
+G1) is decided by ``decide_non_inferiority`` instead: the gate metric and every
+guardrail must each clear ``-loop.non_inferiority_margin[metric]``; a fix does
+not have to win, only not get clearly worse (eval-protocol §2.8).
+
 Specs without ``gate:`` keep the old behaviour (auto ``inconclusive``).
 """
 
@@ -54,6 +59,7 @@ from fplt.backtest.intervals import (
 )
 
 GateVerdict = Literal["keep", "drop", "inconclusive"]
+Track = Literal["correctness", "improvement"]
 GateSuite = Literal["prediction"]
 Direction = Literal["lower", "higher"]
 
@@ -219,10 +225,20 @@ class GateDecision:
     mean: float | None
     primary: dict[str, Any] = field(default_factory=dict[str, Any])
     guardrails: tuple[GuardrailOutcome, ...] = ()
+    track: Track = "improvement"
+    margin: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON-serialisable form for ``summary.json``."""
+        """JSON-serialisable form for ``summary.json``.
+
+        ``track`` / ``margin`` appear only on the correctness track, so the
+        improvement-track readout keeps its shape.
+        """
+        extra: dict[str, Any] = {}
+        if self.track == "correctness":
+            extra = {"track": self.track, "margin": self.margin}
         return {
+            **extra,
             "verdict": self.verdict,
             "reason": self.reason,
             "metric": self.metric,
@@ -369,6 +385,99 @@ def decide_gate(
     )
 
 
+def decide_non_inferiority(
+    gate: EvalGateSpec,
+    primary: Sequence[float],
+    guardrails: Mapping[str, Sequence[float]],
+    *,
+    margins: Mapping[str, float],
+    min_gws: int,
+    bootstrap_reps: int = 500,
+    bootstrap_seed: int = 0,
+) -> GateDecision:
+    """Apply the correctness-track (non-inferiority) rule to ``gate`` (G1).
+
+    The gate metric and every guardrail are tested on the same oriented paired
+    series and intervals as ``decide_gate``, each against
+    ``-margins[metric]`` (``loop.non_inferiority_margin``; it replaces a
+    guardrail's ``max_worsening``). ``keep``: every interval lies strictly
+    above its ``-margin``. ``drop``: any interval lies entirely below it.
+    ``inconclusive``: anything else, including fewer than ``min_gws`` paired
+    GWs. Superiority is not required: a buggy model is wrong whatever its
+    metrics say.
+
+    Args:
+        gate: Pre-registered gate of a ``track: correctness`` EvalSpec.
+        primary: ``d_t`` for ``gate.metric`` (positive = treatment better).
+        guardrails: Guardrail metric -> oriented ``d_t``.
+        margins: ``LoopConfig.non_inferiority_margin``.
+        min_gws: Paired GWs needed (``gate.min_gws`` wins when set).
+        bootstrap_reps: Stationary-bootstrap replications (primary).
+        bootstrap_seed: Bootstrap seed (primary).
+
+    Returns:
+        ``GateDecision`` with ``track="correctness"`` and the primary margin.
+
+    Raises:
+        ValueError: A gate metric has no margin (``non_inferiority_margins``).
+    """
+    resolved = non_inferiority_margins(gate, margins)
+    margin = resolved[gate.metric]
+    need = gate.min_gws if gate.min_gws is not None else min_gws
+    series = [float(x) for x in primary]
+    common: dict[str, Any] = {
+        "metric": gate.metric,
+        "min_effect": 0.0,
+        "alpha": gate.alpha,
+        "track": "correctness",
+        "margin": margin,
+    }
+    if len(series) < need:
+        reason = f"{len(series)} paired GW(s) < {need} required by the gate"
+        return GateDecision(
+            "inconclusive", reason, n_gw=len(series), mean=None, **common
+        )
+    test = evaluate_paired_series(
+        series,
+        decision_type="non_inferiority",
+        metric=gate.metric,
+        alpha=gate.alpha,
+        margin=margin,
+        bootstrap_reps=bootstrap_reps,
+        bootstrap_seed=bootstrap_seed,
+    )
+    outcomes = tuple(
+        guardrail_outcome(
+            g.metric, resolved[g.metric], guardrails.get(g.metric, ()), alpha=gate.alpha
+        )
+        for g in gate.guardrails
+    )
+    status = {gate.metric: test.verdict, **{g.metric: g.status for g in outcomes}}
+    failed = [metric for metric, s in status.items() if s == "fail"]
+    unsure = [metric for metric, s in status.items() if s == "inconclusive"]
+    if failed:
+        verdict: GateVerdict = "drop"
+        reason = f"{failed} interval(s) lie below -non_inferiority_margin"
+    elif not unsure:
+        verdict = "keep"
+        reason = (
+            f"non-inferior: {gate.metric} and guardrails clear "
+            f"-non_inferiority_margin (mean {test.interval.mean:+.5g})"
+        )
+    else:
+        verdict = "inconclusive"
+        reason = f"{unsure} interval(s) include -non_inferiority_margin"
+    return GateDecision(
+        verdict,
+        reason,
+        n_gw=test.interval.n_gw,
+        mean=test.interval.mean,
+        primary=test.detail,
+        guardrails=outcomes,
+        **common,
+    )
+
+
 def guardrail_outcome(
     metric: str,
     max_worsening: float,
@@ -423,7 +532,9 @@ __all__ = [
     "GateGuardrail",
     "GateVerdict",
     "GuardrailOutcome",
+    "Track",
     "decide_gate",
+    "decide_non_inferiority",
     "gate_series",
     "guardrail_outcome",
     "non_inferiority_margins",
