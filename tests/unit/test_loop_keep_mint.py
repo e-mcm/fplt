@@ -40,8 +40,8 @@ _BLEND_PATCH = SpecPatch(
     base="dc_layered_v4", patch={"components.minutes.params.logistic_blend": 0.8}
 )
 _BLEND_ARM = "dc_layered_v4[minutes.logistic_blend=0.8]"
-# A declared standalone spec no longer hashes like the undeclared inline
-# node it replaces, so dedup misses until the composites declare theirs.
+# A declared standalone spec no longer hashes like the undeclared tree
+# it is compared with, so dedup misses until the composites declare theirs.
 _UNTIL_V4_TREE_DECLARES = pytest.mark.xfail(
     strict=True, reason="composites declare data_sources later in F1 step 28"
 )
@@ -332,10 +332,11 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             "proposal arm cannot be minted: arm 'dc_layered_v4[score=s]' does "
             "not map onto a ModelSpec patch",
         ),
-        (
+        pytest.param(
             {"patch": {"model.components.score.params.market_cs_strength": 0.0}},
             "arm dc_layered_v4[score.market_cs_strength=0] is already registered "
             "as dc_layered_v3",
+            marks=_UNTIL_V4_TREE_DECLARES,
         ),
         pytest.param(
             {"component_swap": {"slot": "minutes", "to": "isotonic_minutes_v1"}},
