@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
 from fplt.models.component_params import (
     PARAMS_BY_KIND,
@@ -362,4 +364,173 @@ def check_registry_lock(
         raise AssertionError(
             "; ".join(problems) + ". Update configs/models/registry.lock.yaml via "
             "write_registry_lock() in the same PR as the intentional change."
+        )
+
+
+# --- model_id alias map (F1 migration, design §5.2, decision 2) -------------
+
+_MODEL_ID = r"^[0-9a-f]{16}$"
+_SPEC_HASH = r"^[0-9a-f]{64}$"
+
+
+class ModelIdAlias(BaseModel):
+    """One row of the append-only ``configs/models/model_id_aliases.yaml``.
+
+    A spec's identity moves once, when its YAML gains ``data_sources`` (F1).
+    The row records the id and hash before and after that move so readers
+    that key history by ``model_id`` / ``spec_hash`` stay continuous.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    old_model_id: str = Field(pattern=_MODEL_ID)
+    old_spec_hash: str = Field(pattern=_SPEC_HASH)
+    new_model_id: str = Field(pattern=_MODEL_ID)
+    new_spec_hash: str = Field(pattern=_SPEC_HASH)
+
+
+def default_model_id_aliases_path() -> Path:
+    """Committed alias map: ``configs/models/model_id_aliases.yaml``."""
+    return default_registry_lock_path().parent / "model_id_aliases.yaml"
+
+
+def load_model_id_aliases(path: Path | None = None) -> list[ModelIdAlias]:
+    """Load the alias map rows, in file order.
+
+    Args:
+        path: Alias file. Defaults to ``configs/models/model_id_aliases.yaml``.
+
+    Returns:
+        The rows (empty before the F1 migration).
+
+    Raises:
+        ValueError: Wrong shape, an invalid row, a name or old id listed
+            twice, or a row whose old and new identity are equal.
+    """
+    alias_path = path if path is not None else default_model_id_aliases_path()
+    raw_obj = yaml.safe_load(alias_path.read_text(encoding="utf-8"))
+    rows_obj = (
+        cast(dict[str, Any], raw_obj).get("aliases")
+        if isinstance(raw_obj, dict)
+        else None
+    )
+    if not isinstance(rows_obj, list):
+        raise ValueError(f"{alias_path.name} must set an aliases list")
+    rows = [ModelIdAlias.model_validate(row) for row in cast(list[Any], rows_obj)]
+    for field in ("name", "old_model_id", "old_spec_hash"):
+        values = [getattr(row, field) for row in rows]
+        if len(values) != len(set(values)):
+            raise ValueError(f"{alias_path.name}: a {field} appears twice")
+    for row in rows:
+        if (
+            row.old_model_id == row.new_model_id
+            or row.old_spec_hash == row.new_spec_hash
+        ):
+            raise ValueError(f"{alias_path.name}: {row.name!r} did not move")
+    return rows
+
+
+def canonical_model_id(
+    ident: str, aliases: Sequence[ModelIdAlias] | None = None
+) -> str:
+    """Resolve an old ``model_id`` (or ``spec_hash``) to the current one.
+
+    Readers that key history by ``model_id`` / ``spec_hash`` call this so a
+    spec's runs before and after its F1 move read as one history.
+
+    Args:
+        ident: A ``model_id`` or a ``spec_hash``.
+        aliases: Alias rows. Defaults to the committed alias map.
+
+    Returns:
+        The new id (or hash) when ``ident`` is an aliased old one, else
+        ``ident`` unchanged.
+    """
+    rows = aliases if aliases is not None else load_model_id_aliases()
+    for row in rows:
+        if ident == row.old_model_id:
+            return row.new_model_id
+        if ident == row.old_spec_hash:
+            return row.new_spec_hash
+    return ident
+
+
+def without_data_sources(spec: ModelSpec) -> ModelSpec:
+    """Return ``spec`` with ``data_sources`` cleared on every node.
+
+    That is the spec as it was before its F1 move, so its ``model_id`` and
+    ``spec_hash`` are the alias row's old ones.
+    """
+    return spec.model_copy(
+        update={
+            "data_sources": {},
+            "components": {
+                slot: without_data_sources(child)
+                for slot, child in spec.components.items()
+            },
+        }
+    )
+
+
+def expected_model_id_alias(name: str, spec: ModelSpec) -> ModelIdAlias:
+    """Return the alias row the F1 move of ``spec`` must record."""
+    old = without_data_sources(spec)
+    return ModelIdAlias(
+        name=name,
+        old_model_id=old.model_id,
+        old_spec_hash=spec_hash(old),
+        new_model_id=spec.model_id,
+        new_spec_hash=spec_hash(spec),
+    )
+
+
+def check_model_id_aliases(
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+    lock_path: Path | None = None,
+    aliases_path: Path | None = None,
+    baseline: Mapping[str, str] | None = None,
+) -> None:
+    """Fail unless the alias map records exactly each spec's F1 move.
+
+    Every row must equal ``expected_model_id_alias`` for its registered spec
+    (so an edit to any field of a row fails), and the lock must pin the new
+    hash. With ``baseline`` (``name → spec_hash`` before the migration), a
+    name whose hash changed since then must have a row recording exactly that
+    pair.
+
+    Args:
+        specs: Live specs. Defaults to ``load_model_specs()``.
+        lock_path: Registry lock. Defaults to the committed lock.
+        aliases_path: Alias map. Defaults to the committed alias map.
+        baseline: Pre-migration hashes, or ``None`` to skip that check.
+
+    Raises:
+        AssertionError: A row does not match, or a hash moved without a row.
+    """
+    live = specs if specs is not None else load_model_specs()
+    pinned = load_registry_lock(lock_path)
+    rows = load_model_id_aliases(aliases_path)
+    problems: list[str] = []
+    for row in rows:
+        spec = live.get(row.name)
+        if spec is None:
+            problems.append(f"alias {row.name!r} names no registered spec")
+            continue
+        expected = expected_model_id_alias(row.name, spec)
+        if row != expected:
+            problems.append(f"alias {row.name!r} must be {expected.model_dump()}")
+        if pinned.get(row.name) != row.new_spec_hash:
+            problems.append(f"lock must pin {row.name!r} to its new_spec_hash")
+    recorded = {(row.name, row.old_spec_hash, row.new_spec_hash) for row in rows}
+    for name, before in sorted((baseline or {}).items()):
+        if name in live and (now := spec_hash(live[name])) != before:
+            if (name, before, now) not in recorded:
+                problems.append(f"spec_hash of {name!r} moved without an alias row")
+    if problems:
+        raise AssertionError(
+            "; ".join(problems) + ". Append the row from "
+            "expected_model_id_alias() to configs/models/model_id_aliases.yaml; "
+            "never edit an existing row."
         )
