@@ -99,6 +99,12 @@ from fplt.optimise.attainable import (
     enrich_decision_summary,
     run_hindsight_oracle,
 )
+from fplt.optimise.chip_report import (
+    ChipReportError,
+    format_chip_report,
+    run_chip_report,
+    write_chip_report,
+)
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
     DEFAULT_LIVE_PRICE_FORECAST_METHOD,
@@ -649,6 +655,30 @@ def main(argv: list[str] | None = None) -> None:
         "--output-dir",
         type=Path,
         help="Write report.md / summary parquet / meta.json here",
+    )
+    chip_report = sub.add_parser(
+        "chip-report",
+        parents=[log_flags],
+        help=(
+            "Chip-arm report from ledger/decisions: arm summary, per-GW diff "
+            "vs a control arm, and BB/TC timing per arm"
+        ),
+    )
+    chip_report.add_argument("--season", required=True)
+    chip_report.add_argument(
+        "--models",
+        nargs="+",
+        required=True,
+        help="YAML model names or base ledger model ids",
+    )
+    chip_report.add_argument(
+        "--chip-rules-season", help="Chip-rules year (default: --season)"
+    )
+    chip_report.add_argument(
+        "--control", default="off", help="Control arm (default: off)"
+    )
+    chip_report.add_argument(
+        "--out", type=Path, help="Write parquet tables + chip_report.md here"
     )
     weekly_report = sub.add_parser(
         "weekly-report",
@@ -2431,6 +2461,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "regret-board":
         _regret_board(args)
+        return
+    if args.command == "chip-report":
+        _chip_report(args)
         return
     if args.command == "weekly-report":
         _weekly_report(args)
@@ -4410,6 +4443,24 @@ def _regret_board(args: argparse.Namespace) -> None:
     if args.output_dir is not None:
         path = write_regret_board(result, Path(args.output_dir))
         print(path)
+
+
+def _chip_report(args: argparse.Namespace) -> None:
+    try:
+        report = run_chip_report(
+            get_settings().data_dir,
+            list(args.models),
+            str(args.season),
+            chip_rules_season=args.chip_rules_season,
+            control=str(args.control),
+        )
+    except (ChipReportError, ValueError) as exc:
+        logger.error("chip-report failed: %s", exc)
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(format_chip_report(report))
+    if args.out is not None:
+        print(write_chip_report(report, Path(args.out)))
 
 
 def _weekly_report(args: argparse.Namespace) -> None:
