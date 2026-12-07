@@ -2101,13 +2101,17 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Override FPLT_DATA_DIR (default: settings.data_dir)",
     )
+    from fplt.cli_players import add_players_parser
+
+    add_players_parser(sub, log_flags)
     sql = sub.add_parser(
         "sql",
         parents=[log_flags],
         help=(
             "DuckDB over catalog + run tables (views: runs, official, "
-            "player_fixture, minutes, plans, outcomes, ledger) and staged "
-            "tables (<table> latest per key, <table>_history all snapshots)"
+            "player_fixture, player_fixture_named, minutes, plans, outcomes, "
+            "ledger) and staged tables (<table> latest per key, "
+            "<table>_history all snapshots)"
         ),
     )
     sql.add_argument(
@@ -2334,6 +2338,12 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "sql":
         logger.info("fplt sql")
         _sql(args)
+        return
+    if args.command == "players":
+        from fplt.cli_players import run_players_cli
+
+        logger.info("fplt players")
+        run_players_cli(args)
         return
     if args.command == "legacy":
         logger.info("fplt legacy")
