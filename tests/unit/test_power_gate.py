@@ -179,6 +179,7 @@ def test_require_gate_power_refuses_a_window_without_estimate(tmp_path: Path) ->
         "--models dc_layered_v4`" in message
     )
     assert "gate.allow_underpowered" in message
+    assert "FPLT_LAB_BUCKET set the run is pushed to fplt-lab" in message
     assert isinstance(excinfo.value, UnderpoweredExperimentError)
 
 

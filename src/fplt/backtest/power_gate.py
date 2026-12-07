@@ -122,7 +122,9 @@ def _estimate_hint(spec: EvalSpec) -> str:
     )
     return (
         f"Backtest the control on the window first ({commands}; a "
-        "treatment run on the same GWs gives the tighter paired estimate)"
+        "treatment run on the same GWs gives the tighter paired estimate; "
+        "with FPLT_LAB_BUCKET set the run is pushed to fplt-lab, where "
+        "experiment.yml pulls it)"
     )
 
 
