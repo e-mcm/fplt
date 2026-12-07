@@ -1,7 +1,8 @@
 # PLACEHOLDER -- NOT FITTED. Hand-set linear quantiles so the opt-in chip
 # hold gate (fplt.optimise.chip_gate) is exercisable in tests and smoke runs.
-# Replace with the output of
-# fplt.optimise.chip_calibration.run_chip_gate_calibration.
+# Replace with the output of:
+#   fplt calibrate-chip-gate --model <spec> --season <S> [--season <S2>] \
+#     --chip-rules-season 2025-26 --out configs/optimise/chip_hold_gate.yaml
 # Gate: play BB / TC / FH in a near week only if its xPts gain >= margin * V,
 # V = optimal-stopping value of holding to a later week of the half.
 # quantiles: chip -> chip-rules window -> gains at evenly spaced levels 0..1
@@ -16,7 +17,7 @@ provenance:
   created_at: null
   pooled_landmark: []
   note: 'PLACEHOLDER: hand-set linear quantiles so the gate is exercisable; not fitted.
-    Replace with run_chip_gate_calibration output.'
+    Replace with fplt calibrate-chip-gate output.'
 quantiles:
   bboost:
     first:

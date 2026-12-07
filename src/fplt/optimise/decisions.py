@@ -35,7 +35,7 @@ from fplt.data.fpl_client import (
 from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
-from fplt.optimise.chip_gate import ChipHoldGate
+from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.chip_windows import (
     ChipArm,
@@ -1258,6 +1258,7 @@ def run_decisions(
     step_weights: Sequence[float] | None = None,
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
+    chip_hold_gate: ChipHoldGate | None = None,
 ) -> Path:
     """Simulate an optimal GW1 squad across a season and append the ledger.
 
@@ -1285,6 +1286,7 @@ def run_decisions(
             joint MC samples into step-0 lineup SAA (FDB-241; opt-in).
         n_scenario_sims: Draw count for joint SAA (default
             ``DEFAULT_SAA_SIMS``).
+        chip_hold_gate: Points hold gate; required for ``chip_arm='gated'``.
 
     Returns:
         The decision parquet path.
@@ -1366,6 +1368,7 @@ def run_decisions(
             highs_options=highs_options,
             step_weights=step_weights,
             scenario_for_gw=scenario_for_gw,
+            chip_hold_gate=chip_hold_gate,
         )
         path = write_decisions(data_dir, frame)
         if windows_log:
@@ -1387,6 +1390,30 @@ def run_decisions(
     return path
 
 
+def gated_arm_gate(
+    arms: Sequence[ChipArm], chip_rules_season: str, path: Path | None
+) -> ChipHoldGate | None:
+    """Load the hold gate when ``arms`` include ``gated``, else return ``None``.
+
+    Args:
+        arms: Requested chip arms.
+        chip_rules_season: Chip rules the gated scheduler will run under.
+        path: Calibration YAML (``None``: the default config file).
+
+    Returns:
+        The validated gate, or ``None`` without a ``gated`` arm.
+
+    Raises:
+        FileNotFoundError: ``gated`` is requested and the file is missing.
+        ChipGateConfigError: A chip-rules window has no quantiles.
+    """
+    if "gated" not in arms:
+        return None
+    gate = load_chip_hold_gate(path)
+    gate.require_windows(ChipRules.for_season(chip_rules_season))
+    return gate
+
+
 def run_chip_decision_board(
     data_dir: Path,
     models: list[str],
@@ -1406,10 +1433,12 @@ def run_chip_decision_board(
     step_weights: Sequence[float] | None = None,
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
+    chip_hold_gate_path: Path | None = None,
 ) -> pl.DataFrame:
-    """Run the three-arm chip decision board and return a season scoreboard.
+    """Run the chip decision board and return a season scoreboard.
 
-    Arms are chips-off, rule-based landmarks, and optimised MILP chips. Season
+    Default arms are chips-off, rule-based landmarks, and optimised MILP
+    chips; ``gated`` (optimised with the points hold gate) is opt-in. Season
     points use current chip scoring (TC ×3, BB bench). When
     ``chip_rules_season`` differs from ``season``, rows are labelled as a
     counterfactual (e.g. 2024-25 under 2025/26 rules).
@@ -1438,12 +1467,18 @@ def run_chip_decision_board(
         step_weights: Optional per-step objective weights (skill shrink).
         joint_scenarios: Opt-in joint MC samples for step-0 SAA (FDB-241).
         n_scenario_sims: Draw count when ``joint_scenarios`` is on.
+        chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
+            (default ``configs/optimise/chip_hold_gate.yaml``).
 
     Returns:
         Scoreboard from ``summarise_chip_decisions``.
 
     Raises:
         ValueError: ``models`` or ``arms`` is empty.
+        FileNotFoundError: ``gated`` is requested and the calibration file
+            is missing.
+        ChipGateConfigError: The calibration lacks quantiles for a window
+            of the chip rules.
     """
     if not models:
         raise ValueError("models must be non-empty")
@@ -1455,6 +1490,7 @@ def run_chip_decision_board(
         if highs_options is None
         else highs_options
     )
+    gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
     if simulate:
         for name in models:
             for arm in arms:
@@ -1491,6 +1527,7 @@ def run_chip_decision_board(
                     step_weights=step_weights,
                     joint_scenarios=joint_scenarios,
                     n_scenario_sims=n_scenario_sims,
+                    chip_hold_gate=gate if arm == "gated" else None,
                 )
     specs = load_model_specs()
     id_to_name = {specs[name].model_id: name for name in models}
