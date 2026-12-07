@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import polars as pl
 
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITView
 from fplt.models.predictions import prediction_frame
 from fplt.models.spec import ModelSpec, register_model, write_identity
@@ -18,8 +19,15 @@ from fplt.types import GWKey
 class EpNextPredictor:
     """Use the API's ``ep_next`` as expected points.
 
-    Vaastav seasons have no per-deadline ``ep_next``. This predictor emits a
-    row only when both the fixture and the player's status came from ``fpl_api``.
+    Only ``fpl_api`` snapshots carry ``ep_next``; vaastav seasons do not. So
+    ``predict`` raises ``MissingDataError`` unless every player in the horizon
+    has a non-null ``ep_next`` in this season's latest ``fpl_api`` status at
+    the cutoff. Nothing is read at ``fit``.
+
+    FPL's ``ep_next`` is one number per player for the whole next gameweek,
+    so it is split evenly over the player's fixtures in a target gameweek: a
+    double gameweek gets half on each row, and the player-GW sum is
+    ``ep_next``. Every gameweek of a multi-GW horizon gets that same total.
     """
 
     can_read: ClassVar[frozenset[str]] = frozenset(
@@ -29,51 +37,57 @@ class EpNextPredictor:
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
-        self._ep = _empty_ep()
 
     def fit(self, view: PITView) -> None:
-        """Read ``ep_next`` from the latest ``fpl_api`` status rows this season."""
-        status = (
+        """Do nothing: ``ep_next`` is read at ``predict``, at its cutoff."""
+
+    def predict(self, view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
+        """Predict every fixture in ``horizon``. Returns ``PredictionSchema``.
+
+        Raises:
+            MissingDataError: A player in the horizon has no ``fpl_api``
+                ``ep_next`` at the cutoff (``player_status``, the as-of
+                season and GW).
+        """
+        ep = (
             view.latest("player_status", by=["season", "player_key"])
             .filter(
                 (pl.col("source") == "fpl_api")
                 & (pl.col("season") == view.as_of.season)
             )
-            .select("player_key", pl.col("ep_next").fill_null(0.0).alias("xpts"))
+            .select("player_key", "ep_next")
             .collect()
         )
-        self._ep = status if not status.is_empty() else _empty_ep()
-
-    def predict(self, view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
-        """Predict snapshot-backed fixtures. Returns ``PredictionSchema``."""
-        rows = player_fixtures(view, horizon).filter(pl.col("source") == "fpl_api")
-        if self._ep.is_empty():
-            rows = rows.head(0)
-        else:
-            rows = rows.join(self._ep, on="player_key", how="inner", validate="m:1")
-        xpts = pl.col("xpts") if not self._ep.is_empty() else pl.lit(0.0)
+        rows = player_fixtures(view, horizon).join(
+            ep, on="player_key", how="left", validate="m:1"
+        )
+        players = rows["player_key"].n_unique()
+        covered = rows.filter(pl.col("ep_next").is_not_null())["player_key"].n_unique()
+        if covered < players:
+            raise MissingDataError(
+                "player_status",
+                "ep_next",
+                view.as_of.season,
+                view.as_of.gw,
+                covered / players,
+                1.0,
+            )
+        per_gw = pl.len().over("season", "gw", "player_key")
         return prediction_frame(
             self.spec,
             view.as_of,
             rows,
-            xpts,
+            pl.col("ep_next") / per_gw,
             pl.lit(None),
             pl.lit(None),
             pl.lit(None),
         )
 
     def save(self, path: Path) -> None:
-        """Write the fitted ``ep_next`` values. Refuses to overwrite."""
+        """Record the spec. Refuses to overwrite an existing artifact."""
         write_identity(path, self.spec)
-        self._ep.write_parquet(path / "state.parquet")
 
     @classmethod
     def load(cls, path: Path, spec: ModelSpec) -> EpNextPredictor:
-        """Load values written by ``save``."""
-        model = cls(spec)
-        model._ep = pl.read_parquet(path / "state.parquet")
-        return model
-
-
-def _empty_ep() -> pl.DataFrame:
-    return pl.DataFrame(schema={"player_key": pl.Int64(), "xpts": pl.Float64()})
+        """Load a spec written by ``save``. There is no fitted state."""
+        return cls(spec)
