@@ -33,18 +33,21 @@ _LOG_EPS = 1.0e-15
 def summarise(ledger: pl.DataFrame) -> pl.DataFrame:
     """RMSE, MAE, Spearman, top-10 precision and event scores by slice.
 
-    Rows with a null ``actual_pts`` are skipped. ``spearman`` is a pooled
-    correlation of within-gameweek ranks, not a mean of per-gameweek rhos:
-    ``xpts`` and ``actual_pts`` are ranked within each (position, gameweek),
-    ties taking the average rank, and one Pearson correlation of those ranks
-    is taken over all of the slice's rows. With one gameweek it is the
-    tie-corrected Spearman rho; over several it weights gameweeks by row count
-    and differs from the per-gameweek mean that ``intervals.per_gw_losses``
-    pairs. Example: GW1 xpts [1, 2, 3] / actual [1, 2, 3] (rho 1) and GW2
-    xpts [1, 2] / actual [2, 1] (rho -1) give pooled ranks [1, 2, 3, 1, 2] vs
-    [1, 2, 3, 2, 1], so ``spearman`` = 1.8 / 2.8 = 9/14 ≈ 0.643, while the
-    per-gameweek mean is 0. ``top10_precision`` is the mean of per-gameweek
-    top-k precision (k = min(10, n_gw)), not a single pooled top-10.
+    Rows with a null ``actual_pts`` are skipped. ``spearman`` is the mean of
+    per-gameweek Spearman rhos (canonical definition since 2026-12-07; it was
+    a single correlation pooled over gameweeks before, so reported history
+    has a one-time break). Within each (position, gameweek), ``xpts`` and
+    ``actual_pts`` are ranked with ties taking the average rank, the Pearson
+    correlation of those ranks gives that gameweek's tie-corrected rho, and
+    the rhos are averaged with equal weight per gameweek. This is the same
+    per-gameweek value ``intervals.per_gw_losses`` pairs (negated there).
+    Gameweeks where rho is undefined (one row, or constant predictions or
+    actuals) are skipped; ``spearman`` is null when every gameweek is.
+    Example: GW1 xpts [1, 2, 3] / actual [1, 2, 3] (rho 1) and GW2
+    xpts [1, 2] / actual [2, 1] (rho -1) give ``spearman`` = 0, whereas a
+    pooled correlation of within-gameweek ranks would give 9/14.
+    ``top10_precision`` is likewise the mean of per-gameweek top-k precision
+    (k = min(10, n_gw)), not a single pooled top-10.
     Brier / log scores are null when the probability column is missing or null.
 
     Args:
@@ -64,10 +67,10 @@ def summarise(ledger: pl.DataFrame) -> pl.DataFrame:
 def overall_summary(ledger: pl.DataFrame) -> pl.DataFrame:
     """Pool positions: one row per model, horizon and target season.
 
-    ``spearman`` is as in ``summarise`` but ranks within gameweek across all
-    positions: one correlation of within-gameweek ranks pooled over the
-    slice's rows, not a mean of per-gameweek rhos. ``top10_precision`` is
-    the mean of per-gameweek top-k precision over the pooled player set.
+    ``spearman`` is as in ``summarise`` (the mean of per-gameweek rhos,
+    degenerate gameweeks skipped) but each gameweek's rho ranks all
+    positions together. ``top10_precision`` is the mean of per-gameweek
+    top-k precision over the pooled player set.
     Includes ``n``, the number of scored rows in the slice.
 
     Args:
@@ -285,7 +288,7 @@ def _summarise(
             "target_season": parsed["target_season"],
             "rmse": _mean(error.pow(2)) ** 0.5,
             "mae": _mean(error.abs()),
-            "spearman": group.select(pl.corr("pred_rank", "actual_rank")).item(),
+            "spearman": _mean_gw_spearman(group),
             "top10_precision": _mean_topk_precision(group),
         }
         for event, p_col, y_col in _EVENT_SPECS:
@@ -311,7 +314,8 @@ def _summarise(
         if include_n:
             row["n"] = group.height
         rows.append(row)
-    return pl.DataFrame(rows)
+    # Spearman can be null in every row (all GWs degenerate); keep it Float64.
+    return pl.DataFrame(rows).with_columns(pl.col("spearman").cast(pl.Float64))
 
 
 def _with_outcomes(frame: pl.DataFrame) -> pl.DataFrame:
@@ -349,6 +353,24 @@ def _with_outcomes(frame: pl.DataFrame) -> pl.DataFrame:
         extras.append(pl.lit(None).cast(pl.Float64).alias("kept_cs"))
     extras.append((pl.col("actual_pts") >= 10).cast(pl.Float64).alias("hauled"))
     return frame.with_columns(extras)
+
+
+def _mean_gw_spearman(group: pl.DataFrame) -> float | None:
+    """Average the per-gameweek Spearman rho over target gameweeks in ``group``.
+
+    ``pred_rank`` / ``actual_rank`` are already average ranks within each
+    gameweek, so their per-gameweek Pearson correlation is the tie-corrected
+    rho. Polars returns NaN for one row or constant ranks; those gameweeks
+    are skipped. Returns None when no gameweek has a defined rho.
+    """
+    rhos = (
+        group.group_by("target_gw")
+        .agg(pl.corr("pred_rank", "actual_rank").alias("rho"))
+        .filter(pl.col("rho").is_not_null() & pl.col("rho").is_not_nan())
+    )["rho"]
+    if rhos.is_empty():
+        return None
+    return _mean(rhos)
 
 
 def _mean_topk_precision(group: pl.DataFrame, *, k: int = 10) -> float:
