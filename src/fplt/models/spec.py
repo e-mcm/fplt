@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from fplt.types import GWKey
 from fplt.utils.process import run_command
@@ -37,8 +37,40 @@ class TrainWindow(BaseModel):
     time_decay: float | None = None
 
 
+class DataSource(BaseModel):
+    """One staged table a spec reads and its coverage floors (F1, design §5.2).
+
+    ``columns`` must exist in ``STAGED_SCHEMAS[table]``. A floor is the share
+    of expected entities with a non-null value that phase needs: per training
+    season for ``train_coverage``, per predicted GW for ``predict_coverage``.
+    ``None`` means that phase does not read the source (it is not a floor of
+    0), so at least one floor is set.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    columns: list[str]
+    train_coverage: float | None = Field(None, gt=0, le=1)
+    predict_coverage: float | None = Field(None, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _one_phase_reads(self) -> DataSource:
+        if self.train_coverage is None and self.predict_coverage is None:
+            raise ValueError(
+                "data source must set train_coverage or predict_coverage "
+                "(None means that phase does not read it)"
+            )
+        return self
+
+
 class ModelSpec(BaseModel):
-    """Everything that distinguishes one fitted model from another."""
+    """Everything that distinguishes one fitted model from another.
+
+    ``data_sources`` (F1) maps each staged table the node reads to a
+    ``DataSource``. It is dumped only when non-empty, so ``model_id`` and
+    ``spec_hash`` stay unchanged for specs that do not declare it (hash
+    scheme v2: a later field is written only when it is not the default).
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -51,6 +83,9 @@ class ModelSpec(BaseModel):
     refit: Literal["every_gw", "every_n_gw", "never"] = "every_gw"
     refit_every: int = 1
     seed: int = 0
+    data_sources: dict[str, DataSource] = Field(
+        default_factory=dict[str, DataSource], exclude_if=lambda value: not value
+    )
 
     @property
     def model_id(self) -> str:
@@ -189,6 +224,8 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
         ValueError: A file is empty, not a mapping, repeats a name, has a
             missing ``extends`` target, sits on an ``extends`` cycle, or
             mixes ``extends`` with unexpected top-level keys.
+        DataSourcesError: A spec that declares ``data_sources`` breaks the F2
+            rules (``fplt.models.data_sources.validate_data_sources``).
     """
     folder = directory if directory is not None else _default_specs_dir()
     if not folder.is_dir():
@@ -217,7 +254,20 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
         resolved = _resolve_extends(raw, raw_by_name, path.name, sources=sources)
         spec = ModelSpec.model_validate(resolved)
         loaded[spec.name] = spec
-    return _expand_forecast_combine_members(loaded)
+    specs = _expand_forecast_combine_members(loaded)
+    for spec in specs.values():
+        if declares_data_sources(spec):
+            from fplt.models.data_sources import validate_data_sources
+
+            validate_data_sources(spec)
+    return specs
+
+
+def declares_data_sources(spec: ModelSpec) -> bool:
+    """Return whether any node in ``spec``'s tree declares ``data_sources``."""
+    return bool(spec.data_sources) or any(
+        declares_data_sources(child) for child in spec.components.values()
+    )
 
 
 # Kinds whose YAML names member ModelSpecs under ``params.members``.
