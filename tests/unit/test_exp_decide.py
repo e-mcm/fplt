@@ -26,6 +26,7 @@ from fplt.backtest.exp_decide import (
     all_arms_untested,
     decide_experiment,
     frozen_eval_gate,
+    frozen_non_inferiority_margins,
     holdout_touch_count,
     record_holdout_touch,
 )
@@ -659,3 +660,127 @@ def test_some_arms_failing_stage1_still_reverts(tmp_path: Path) -> None:
     )
     assert out.label == "revert"
     assert out.reason == "no stage-1 survivors"
+
+
+# --- G1: correctness track decided on non-inferiority ---------------------------
+
+_MARGINS = {"rmse": 0.005, "mae": 0.01}
+
+
+def _correctness_gates(gate: dict[str, object] | None = None) -> dict[str, object]:
+    return {
+        "min_coverage": 0.5,
+        "gate": _GATE if gate is None else gate,
+        "track": "correctness",
+        "non_inferiority_margin": _MARGINS,
+    }
+
+
+def _tight(mean: float, seed: int = 0) -> list[float]:
+    rng = np.random.default_rng(seed)
+    return (mean + rng.normal(0.0, 1e-4, _N)).tolist()
+
+
+def _flat(primary: float = -0.001, guard: float = 0.0) -> dict[str, list[float]]:
+    """Slightly worse but well inside the margins (non-inferior)."""
+    return {"rmse": _tight(primary), "mae": _tight(guard, seed=7)}
+
+
+def _correctness(
+    tmp_path: Path,
+    fake: _GateFake,
+    screen: pl.DataFrame,
+    gate: dict[str, object] | None = None,
+) -> ExpDecision:
+    scorer = _setup(
+        tmp_path,
+        gates=_correctness_gates(gate),
+        windows=[_PRIMARY, _HOLDOUT_2324],
+    )
+    return decide_experiment(
+        tmp_path,
+        _EXP,
+        screen,
+        scorer,
+        loop=LoopConfig(max_holdout_touches=5),
+        computed_at=_TS,
+        gate_scorer=fake,
+    )
+
+
+def _stopped(reason: str) -> pl.DataFrame:
+    """Screen where every arm stopped at stage 1 with ``reason``."""
+    return _screen([]).with_columns(pl.lit(reason).alias("stop_reason"))
+
+
+def test_frozen_non_inferiority_margins_reads_the_track() -> None:
+    assert frozen_non_inferiority_margins(_manifest()) is None
+    improvement = _manifest({"gate": _GATE})
+    assert frozen_non_inferiority_margins(improvement) is None
+    assert frozen_non_inferiority_margins(_manifest(_correctness_gates())) == _MARGINS
+    broken: dict[str, object] = {**_correctness_gates(), "non_inferiority_margin": {}}
+    with pytest.raises(ValueError, match="no frozen non_inferiority_margin"):
+        frozen_non_inferiority_margins(_manifest(broken))
+
+
+def test_correctness_fix_that_failed_the_superiority_screen_keeps(
+    tmp_path: Path,
+) -> None:
+    """A non-inferior fix is kept although stage 1 found no improvement."""
+    fake = _GateFake({"treatment": _flat()}, holdout={"treatment": _flat()})
+    out = _correctness(tmp_path, fake, _stopped("stage1_fail"))
+    assert (out.label, out.stopped_at, out.selected_arm) == (
+        "keep",
+        "holdout",
+        "treatment",
+    )
+    assert out.reason.startswith("gate on holdout 2023-24 re-test of treatment")
+    verdict = ExperimentVerdict.model_validate_json(
+        (_results(tmp_path) / "verdict.json").read_text()
+    )
+    holdout = next(g for g in verdict.gates if g["stage"] == "gate:holdout")
+    assert (holdout["track"], holdout["margin"]) == ("correctness", 0.005)
+    assert holdout["guardrails"][0]["max_worsening"] == 0.01
+
+
+def test_improvement_track_still_needs_the_screen(tmp_path: Path) -> None:
+    fake = _GateFake({"treatment": _flat()}, holdout={"treatment": _flat()})
+    out = _gated(tmp_path, fake, selected=[], windows=[_PRIMARY, _HOLDOUT_2324])
+    assert (out.label, out.reason) == ("revert", "no stage-1 survivors")
+
+
+@pytest.mark.parametrize(
+    ("reason", "label"),
+    [("stage1_guardrail", "revert"), ("stage1_insufficient_gws", "inconclusive")],
+)
+def test_correctness_arms_stopped_for_cause_stay_stopped(
+    tmp_path: Path, reason: str, label: str
+) -> None:
+    fake = _GateFake({"treatment": _flat()}, holdout={"treatment": _flat()})
+    out = _correctness(tmp_path, fake, _stopped(reason))
+    assert (out.label, out.stopped_at) == (label, "stage1")
+    assert fake.holdout_calls == []
+
+
+def test_correctness_clearly_worse_reverts_on_selection(tmp_path: Path) -> None:
+    fake = _GateFake(
+        {"treatment": _flat(primary=-0.05), "other": _flat(guard=-0.5)},
+    )
+    out = _correctness(tmp_path, fake, _screen(["treatment"]))
+    assert (out.label, out.stopped_at) == ("revert", "stage2")
+    assert _verdict_gates(tmp_path) == {
+        ("gate:selection", "treatment"): "drop",
+        ("gate:selection", "other"): "drop",
+    }
+    assert fake.holdout_calls == []
+
+
+def test_correctness_keep_is_capped_by_allow_underpowered(tmp_path: Path) -> None:
+    fake = _GateFake({"treatment": _flat()}, holdout={"treatment": _flat()})
+    gate: dict[str, object] = {**_GATE, "allow_underpowered": "one season only"}
+    out = _correctness(tmp_path, fake, _screen(["treatment"]), gate=gate)
+    assert (out.label, out.stopped_at) == ("inconclusive", "holdout")
+    assert out.reason.endswith(
+        "capped at inconclusive (allow_underpowered: one season only)"
+    )
+    assert _verdict_gates(tmp_path)[("gate:holdout", "treatment")] == "keep"

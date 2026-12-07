@@ -217,6 +217,17 @@ A buggy model is wrong whatever its RMSE says, so a fix does not have to win. It
 
 Revisit the values after the first two correctness-track runs. G3 then files the provisional rows of §2.4 under the track each belongs to, with their existing evidence.
 
+```yaml
+track: correctness
+fixes: "#612"               # or the issue / PR URL with the regression test
+gate:
+  metric: log_goal          # needs a non_inferiority_margin; no min_effect
+  guardrails:
+    - {metric: rmse, max_worsening: 0.005}   # loop.yaml margin is used instead
+```
+
+`keep` needs every interval (HAC and bootstrap, gate metric and each guardrail) to lie strictly above its `−margin`. `drop` follows when any of them lies entirely below its `−margin`. Anything else is `inconclusive`. The stage-1 superiority screen does not stop a correctness arm. An arm still stops at stage 1 for a clear stage-1 guardrail failure or too few GWs. Margins are frozen into the experiment manifest at submit.
+
 ### 2.9 Declared-source coverage (F4)
 
 *Accepted 2026-12-06 (fail-loud proposal §F4, decision 4). Implementation is sequencing #30. Design §5.2.*

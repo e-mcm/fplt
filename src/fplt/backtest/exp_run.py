@@ -819,7 +819,8 @@ def run_experiment(
         InertSpecDiffError: Treatment or a dose arm resolves to the control's
             ModelSpec (E3).
         UnderpoweredExperimentError: The window cannot resolve the gate's
-            ``min_effect`` or a guardrail margin (and no ``allow_underpowered``).
+            ``min_effect`` or a guardrail margin, or on the correctness track
+            a non-inferiority margin (and no ``allow_underpowered``).
         FileNotFoundError: Spec path missing.
     """
     loaded = (

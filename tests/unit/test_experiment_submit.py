@@ -153,6 +153,44 @@ def test_batch_freezes_the_pre_registered_gate(tmp_path: Path) -> None:
     assert gated.gates["gate"]["min_effect"] == 0.01
     assert gated.gates["min_coverage"] == 0.5
     assert "gate" not in plain.gates
+    assert "track" not in gated.gates
+    assert "non_inferiority_margin" not in gated.gates
+
+
+def test_batch_freezes_correctness_track_margins(tmp_path: Path) -> None:
+    """G1: a correctness spec freezes its track and per-metric margins."""
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    path = _write_eval(
+        evals, name="fix", control="rolling_mean_v1", treatment="lgbm_direct_v1"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["track"] = "correctness"
+    payload["fixes"] = "#612"
+    payload["gate"] = {
+        "metric": "log_goal",
+        "guardrails": [{"metric": "rmse", "max_worsening": 0.005}],
+    }
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    result = submit_batch(
+        tmp_path / "data",
+        [load_eval_ref("fix", evals_dir=evals)],
+        batch_label="nightly",
+        code_sha="abc1234",
+        lockfile_hash="b" * 64,
+        build_id=None,
+        submitted_at=_TS,
+        host="test",
+        submitted_by="test",
+    )
+    (exp_id,) = result.experiment_ids
+    manifest = load_experiment_manifest(tmp_path / "data", exp_id)
+    assert manifest.gates["track"] == "correctness"
+    assert manifest.gates["non_inferiority_margin"] == {
+        "log_goal": 0.001,
+        "rmse": 0.005,
+    }
+    assert manifest.gates["gate"]["metric"] == "log_goal"
 
 
 def test_submit_comparison_pins_build_and_no_gates(tmp_path: Path) -> None:

@@ -204,7 +204,9 @@ def submit_batch(
     fresh = 0
     reused = 0
 
+    from fplt.backtest.eval_gate import non_inferiority_margins
     from fplt.backtest.eval_spec import eval_spec_models
+    from fplt.loop.config import load_loop_config
 
     for spec in specs:
         arms_plan = _ab_arm_plans(spec, eval_spec_models(spec, specs=model_specs))
@@ -219,6 +221,14 @@ def submit_batch(
         if spec.gate is not None:
             # Stage 2 decides with the pre-registered gate (B2b).
             gates["gate"] = spec.gate.model_dump(mode="json")
+            if spec.track == "correctness":
+                # G1: stage 2 decides on non-inferiority at margins frozen now,
+                # so a later loop.yaml edit cannot move a submitted rule.
+                margins = load_loop_config().non_inferiority_margin
+                gates["track"] = spec.track
+                gates["non_inferiority_margin"] = non_inferiority_margins(
+                    spec.gate, margins
+                )
         experiment_arms = [
             ExperimentArm(
                 arm=plan.name,
