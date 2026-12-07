@@ -2,3 +2,8 @@
 # notify-failure). Default 3 ≈ a day and a half on Understat's Sat/Sun/Mon cron.
 # Override per job with --unavailable-threshold or FPLT_CAPTURE_UNAVAILABLE_THRESHOLD.
 unavailable_threshold: 3
+
+# vaastav freshness (vaastav.yml, fplt.data.vaastav_freshness): in season, ntfy
+# when the upstream HEAD commit is older than this many days, or when vaastav's
+# latest GW is behind the latest GW the FPL API marks data_checked.
+vaastav_stale_after_days: 8
