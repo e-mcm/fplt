@@ -372,6 +372,34 @@ def guardrail_margin_warning(
     )
 
 
+def non_inferiority_margin_warning(
+    estimate: PowerEstimate, margin: float
+) -> str | None:
+    """Warn when a correctness-track margin is below what the window resolves.
+
+    Same rule as ``guardrail_margin_warning`` (G1 / E1): with no true change
+    the interval clears ``-margin`` with probability
+    ``Φ(margin / se - z_{1-alpha/2})``, so the margin must be at least the
+    detectable effect for a non-inferior fix to pass at the target power.
+
+    Args:
+        estimate: Window power estimate for the metric.
+        margin: ``loop.non_inferiority_margin`` for that metric.
+
+    Returns:
+        Warning text, or ``None`` when the margin is resolvable.
+    """
+    if margin >= estimate.detectable_effect:
+        return None
+    return (
+        f"non-inferiority margin {margin:g} on {estimate.metric} is below the "
+        f"detectable Δ{_label(estimate.metric)} {estimate.detectable_effect:.4g} "
+        f"at {estimate.power:.0%} power: a fix that changes nothing would most "
+        "likely end inconclusive. Lengthen the window or gate on a "
+        "higher-power metric."
+    )
+
+
 __all__ = [
     "PowerEstimate",
     "PowerSource",
@@ -380,6 +408,7 @@ __all__ = [
     "format_power",
     "guardrail_margin_warning",
     "min_effect_warning",
+    "non_inferiority_margin_warning",
     "prior_window_losses",
     "window_power_estimate",
 ]
