@@ -339,7 +339,9 @@ class MatchOddsSchema(pa.DataFrameModel):
     source: str
 
     _coverage_universe = CoverageUniverse(
-        "fixture", fallback_key=("team_h_key", "team_a_key", "kickoff_time")
+        "fixture",
+        fallback_key=("team_h_key", "team_a_key", "kickoff_time"),
+        first_target_only=True,
     )
 
     class Config(pa.DataFrameModel.Config):

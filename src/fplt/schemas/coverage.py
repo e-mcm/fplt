@@ -55,18 +55,26 @@ class CoverageUniverse:
         fallback_key: Columns that match a row to its fixture when the
             ``fixture_id`` key is null, on the kickoff date as
             ``odds_poisson.join_odds`` does. Only for ``fixture`` tables.
+        first_target_only: At predict, measure only the first target GW of
+            the horizon (``match_odds``: odds exist for about the next round;
+            later GWs keep the model's own probabilities; owner decision
+            2026-12-07). Only for ``snapshot`` tables.
 
     Raises:
         ValueError: ``fallback_key`` is set on a table that is not
-            fixture-grain, or does not name the two teams and the kickoff.
+            fixture-grain, or does not name the two teams and the kickoff;
+            or ``first_target_only`` is set on a ``result`` table.
     """
 
     entity: Entity
     timing: Timing = "snapshot"
     fallback_key: tuple[str, ...] = ()
+    first_target_only: bool = False
 
     def __post_init__(self) -> None:
-        """Check that a fallback key is a fixture's teams and kickoff."""
+        """Check the fallback key and the first-target option."""
+        if self.first_target_only and self.timing != "snapshot":
+            raise ValueError("first_target_only applies to snapshot tables only")
         if self.fallback_key and (
             self.entity != "fixture"
             or set(self.fallback_key) != {"team_h_key", "team_a_key", "kickoff_time"}
