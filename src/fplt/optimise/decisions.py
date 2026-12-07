@@ -2146,10 +2146,23 @@ def _scheduled_windows(
     gameweeks: list[int],
     force_play: bool = True,
 ) -> ChipUseWindows:
-    """Build season-level windows for one deadline of the optimised arm."""
+    """Build season-level windows for one deadline of the optimised arm.
+
+    ``predictions`` is the season's ledger slice (every ``as_of_gw``). Only
+    forecasts made at ``as_of_gw`` are scheduled: later ones leak
+    post-deadline information into backtests, earlier ones are stale live.
+
+    Raises:
+        ValueError: No fixtures, or ``predictions`` lacks ``as_of_gw``.
+    """
     if fixtures is None or fixtures.is_empty():
         raise ValueError("optimised chip arm requires fixtures for the scheduler")
-    pred = predictions
+    if "as_of_gw" not in predictions.columns:
+        raise ValueError(
+            "optimised chip scheduler needs as_of_gw on predictions to keep "
+            f"only forecasts made at the GW{as_of_gw} deadline"
+        )
+    pred = predictions.filter(pl.col("as_of_gw") == as_of_gw)
     if "gw" not in pred.columns and "target_gw" in pred.columns:
         pred = pred.rename({"target_gw": "gw"})
     player_teams = pool.select("player_key", "team_key")

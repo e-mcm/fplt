@@ -439,6 +439,80 @@ def test_scheduled_windows_requires_fixtures() -> None:
         )
 
 
+def _tc_only_state() -> SquadState:
+    return SquadState.model_validate(
+        {
+            "bank": 0,
+            "free_transfers": 1,
+            "ft_bank_cap": 2,
+            "hit_cost": 4,
+            "decay": 1.0,
+            "bench_weight": 0.0,
+            "owned": [],
+            "chips": {
+                "remaining": {"wildcard": 0, "freehit": 0, "bboost": 0, "3xc": 1},
+                "played": [],
+            },
+        }
+    )
+
+
+def _schedule_tc(predictions: pl.DataFrame) -> ChipUseWindows:
+    fixtures = staged_fixtures(
+        [
+            {"season": "2024-25", "gw": gw, "team_h_key": 1, "team_a_key": 2}
+            for gw in range(5, 13)
+        ]
+    )
+    return _scheduled_windows(
+        fixtures=fixtures,
+        season="2024-25",
+        rules=_rules(),
+        as_of_gw=5,
+        short_horizon=2,
+        predictions=predictions,
+        pool=pl.DataFrame({"player_key": [1], "team_key": [1]}),
+        state=_tc_only_state(),
+        gameweeks=list(range(5, 13)),
+        force_play=False,
+    )
+
+
+def test_scheduled_windows_ignore_forecasts_from_other_deadlines() -> None:
+    """Regression (bug:grain): the optimised scheduler read the whole ledger.
+
+    ``run_decisions`` / ``run_plan`` pass every ``as_of_gw`` of the season.
+    A forecast made after the GW5 deadline (as_of 8: 30 xpts in GW8) moved
+    Triple Captain off GW5; a stale as_of 3 row overwrote GW6. Only forecasts
+    made at the deadline being planned may shape its chip windows.
+    """
+    deadline = pl.DataFrame(
+        {
+            "as_of_gw": [5, 5],
+            "target_gw": [5, 6],
+            "player_key": [1, 1],
+            "xpts": [6.0, 6.0],
+        }
+    )
+    other_deadlines = pl.DataFrame(
+        {
+            "as_of_gw": [8, 3],
+            "target_gw": [8, 6],
+            "player_key": [1, 1],
+            "xpts": [30.0, 1.0],
+        }
+    )
+    pit_only = _schedule_tc(deadline)
+    assert pit_only.allows("3xc", 5)
+    assert _schedule_tc(pl.concat([deadline, other_deadlines])) == pit_only
+
+
+def test_scheduled_windows_require_as_of_gw() -> None:
+    """Without ``as_of_gw`` the scheduler cannot tell deadline-visible rows."""
+    with pytest.raises(ValueError, match="as_of_gw"):
+        _schedule_tc(pl.DataFrame({"target_gw": [5], "player_key": [1], "xpts": [6.0]}))
+
+
 def test_actuals_without_minutes_column() -> None:
     frame = pl.DataFrame({"gw": [1, 1], "player_key": [1, 1], "actual_pts": [2, 3]})
     out = _actuals(frame)
