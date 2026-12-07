@@ -18,6 +18,7 @@ from fplt.optimise.attainable import (
     simulate_hindsight_oracle,
     summarise_attainable,
 )
+from fplt.optimise.chip_timing import chip_timing
 from fplt.optimise.engine import TransferPlan, horizon_points, optimize_transfers
 from fplt.optimise.lineup import (
     DEFAULT_HAUL_WEIGHT,
@@ -91,6 +92,7 @@ __all__ = [
     "actuals_from_staged",
     "aggregate_gameweek",
     "attainable_share",
+    "chip_timing",
     "chip_timing_regret",
     "compare_ev_vs_saa_lineup",
     "component_regret",
