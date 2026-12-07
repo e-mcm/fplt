@@ -212,3 +212,28 @@ aliases:
     old_spec_hash: 68f6dfdf0ceea894abcac7f5492cc702ece822c2458851d274fdd1aed0fa789e
     new_model_id: bad0713b0c951588
     new_spec_hash: 5e07e313023d5efad2f521832f86176f2d8897df6a5965ee18a05a4a6cd5e76d
+  - name: dc_layered_1x2_v1
+    old_model_id: 9cd0625a8114752f
+    old_spec_hash: 277869ac730d7b1e8541f957a1a0c518bd3f5b916dcf721adb78f0fe6fb5fe9c
+    new_model_id: c4824a92066399a1
+    new_spec_hash: 1cae4ae5bc2a19efbd658eb5079dabb4f73e5930cc58af619a871b2da58ab21e
+  - name: dc_layered_history_v1
+    old_model_id: 8aa6b2a67bf5d35a
+    old_spec_hash: 72d4b48cb9714e3d568b3aeb334e660b4204491211d8149f9d764c3b015e8514
+    new_model_id: 0417d5806ef74f6a
+    new_spec_hash: 426af62dd47906bc7927e2f8b9277dc2895f2decc5d3f45fe90c24198ac4b639
+  - name: dc_layered_v1
+    old_model_id: 771cdabc08d05632
+    old_spec_hash: b419c4e7e9da4ff85fd851c9f07a670cd90f0f14da233716da0bece548f3e15e
+    new_model_id: bbbf9fa8e239c596
+    new_spec_hash: 2654dd06423c7d303e380565b708a851100ce6157aaaee4a9bdc3350e1408cec
+  - name: dc_layered_v2
+    old_model_id: b12aad1575ff0d34
+    old_spec_hash: be34deaef3ddc7135ab77ded033c1c60516fc8c3140f548fcafe52aad2b1e257
+    new_model_id: 59206be0a3981202
+    new_spec_hash: acda2dbeebbfddbef2fb3116679bbb52e964656e6605685111e6c62f8e087444
+  - name: dc_layered_v3
+    old_model_id: 30367a901721a5d6
+    old_spec_hash: 1c424835bbe6a0cf0f18025ecd87b6a7361638a2eeca0b51ba7a4abab35ef9a4
+    new_model_id: 19383f86bb5c0e13
+    new_spec_hash: d236b75efbb2dbd0327acd3a278926a848a4921fbf31a609751fe14fbdb6c36b

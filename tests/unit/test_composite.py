@@ -13,6 +13,7 @@ from fplt.data.store import DataStore
 from fplt.models.composite import CompositePredictor, _sample_minutes_crn
 from fplt.models.distributions import MINUTE_BINS, MinutesDist
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
+from fplt.models.spec_identity import canonical_model_id, without_data_sources
 from fplt.schemas.predictions import PredictionSchema
 from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed, seed_for
@@ -53,7 +54,9 @@ def test_dc_layered_v2_keeps_mean_wire_identity() -> None:
     assert spec.params["hard_starters"] is True
     assert spec.components["other"].name == "other_player_v1"
     assert "defcon_mode" not in spec.components["other"].params
-    assert spec.model_id == "b12aad1575ff0d34"
+    # F1 (step 28) moved the id; the old hash is the alias of the new one.
+    assert without_data_sources(spec).model_id == "b12aad1575ff0d34"
+    assert canonical_model_id("b12aad1575ff0d34") == spec.model_id
 
 
 def test_dc_layered_v4_wires_improved_components() -> None:

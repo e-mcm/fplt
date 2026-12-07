@@ -15,6 +15,7 @@ from fplt.models.spec import (
     load_model_specs,
     save_spec,
 )
+from fplt.models.spec_identity import canonical_model_id, without_data_sources
 from fplt.types import GWKey
 
 # Extends-fork model_ids for package 0.1.0 (parent dc_layered_v4 params).
@@ -182,7 +183,10 @@ def test_extends_forks_preserve_pre_migration_model_ids() -> None:
 def test_dc_layered_v2_keeps_pre_defcon_rate_model_id() -> None:
     """Boards from before 4d715b5 used this hash under the name dc_layered_v2."""
     specs = load_model_specs()
-    assert specs["dc_layered_v2"].model_id == _PRE_DEFCON_RATE_V2_MODEL_ID
+    v2 = specs["dc_layered_v2"]
+    # F1 (step 28) moved the id; the old hash is the alias of the new one.
+    assert without_data_sources(v2).model_id == _PRE_DEFCON_RATE_V2_MODEL_ID
+    assert canonical_model_id(_PRE_DEFCON_RATE_V2_MODEL_ID) == v2.model_id
     assert specs["dc_layered_v3"].model_id != _PRE_DEFCON_RATE_V2_MODEL_ID
     assert specs["dc_layered_v3"].components["other"].params["defcon_mode"] == "rate"
 
@@ -190,7 +194,10 @@ def test_dc_layered_v2_keeps_pre_defcon_rate_model_id() -> None:
 def test_dc_layered_v3_keeps_pre_cs_model_id() -> None:
     """CS keep audits used this hash under the name dc_layered_v3 (FDB-267)."""
     specs = load_model_specs()
-    assert specs["dc_layered_v3"].model_id == _PRE_CS_V3_MODEL_ID
+    v3 = specs["dc_layered_v3"]
+    # F1 (step 28) moved the id; the old hash is the alias of the new one.
+    assert without_data_sources(v3).model_id == _PRE_CS_V3_MODEL_ID
+    assert canonical_model_id(_PRE_CS_V3_MODEL_ID) == v3.model_id
     v3_score = specs["dc_layered_v3"].components["score"]
     assert "market_cs_strength" not in v3_score.params
     assert specs["dc_layered_v4"].model_id != _PRE_CS_V3_MODEL_ID
