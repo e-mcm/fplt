@@ -8,12 +8,19 @@ module turns those warnings into a preflight error. ``gate.allow_underpowered``
 (a reason) is the only way past it, and it caps the verdict at
 ``inconclusive`` (``exp_decide``). See ``docs/proposals/fail-loud-correctness.md``
 §E1 / §E4.
+
+A checked metric with no estimate is refused too (E2,
+``NoPowerEstimateError``). Preflight does not compute a control-only estimate
+itself: per-GW losses come only from a backtest run's ledger, and producing one
+for the control on the window is a full walk-forward backtest of that arm. The
+error names the ``fplt backtest`` command that produces it.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -38,44 +45,95 @@ class UnderpoweredExperimentError(ValueError):
     """The window cannot resolve the gate's ``min_effect`` or a guardrail margin."""
 
 
-def gate_power_failures(gate: EvalGateSpec, estimate_for: EstimateFor) -> list[str]:
-    """List the gate thresholds the window cannot resolve at the target power.
+class NoPowerEstimateError(UnderpoweredExperimentError):
+    """No earlier control backtest run on the window gives a power estimate (E2)."""
+
+
+@dataclass(frozen=True)
+class GatePowerCheck:
+    """Outcome of ``gate_power_failures``.
+
+    Attributes:
+        underpowered: One message per threshold below its detectable effect.
+        unestimated: Checked metrics with no estimate on the window.
+    """
+
+    underpowered: tuple[str, ...] = ()
+    unestimated: tuple[str, ...] = ()
+
+    def messages(self) -> list[str]:
+        """Return every failure as text (unresolvable, then unestimated)."""
+        return [
+            *self.underpowered,
+            *(
+                f"no {metric} power estimate on this window (no earlier backtest "
+                "run of the control)"
+                for metric in self.unestimated
+            ),
+        ]
+
+
+def gate_power_failures(
+    gate: EvalGateSpec, estimate_for: EstimateFor
+) -> GatePowerCheck:
+    """List the gate thresholds the window cannot resolve or cannot estimate.
 
     The primary metric is checked only when ``min_effect`` is positive (a zero
     minimum effect states no size to detect). Every guardrail is checked: a
     margin below the detectable effect mostly stays unresolved, which ends the
-    run ``inconclusive`` even when the treatment improves the metric. A metric
-    without an estimate (no earlier runs on the window) is not checked here.
+    run ``inconclusive`` even when the treatment improves the metric. A checked
+    metric without an estimate (no earlier runs on the window) is listed in
+    ``unestimated``: its threshold cannot be shown resolvable (E2).
 
     Args:
         gate: The EvalSpec's pre-registered ``gate:`` block.
         estimate_for: Window power estimate for a metric name.
 
     Returns:
-        One message per unresolvable threshold; empty when all resolve.
+        ``GatePowerCheck``; empty when every threshold resolves.
     """
-    failures: list[str] = []
+    checks: list[tuple[str, float, Callable[[PowerEstimate, float], str | None]]] = []
     if gate.min_effect > 0:
-        primary = estimate_for(gate.metric)
-        if primary is not None:
-            message = min_effect_warning(primary, gate.min_effect)
-            if message is not None:
-                failures.append(message)
-    for guardrail in gate.guardrails:
-        estimate = estimate_for(guardrail.metric)
+        checks.append((gate.metric, gate.min_effect, min_effect_warning))
+    checks.extend(
+        (guardrail.metric, guardrail.max_worsening, guardrail_margin_warning)
+        for guardrail in gate.guardrails
+    )
+    underpowered: list[str] = []
+    unestimated: list[str] = []
+    for metric, threshold, warn in checks:
+        estimate = estimate_for(metric)
         if estimate is None:
+            unestimated.append(metric)
             continue
-        message = guardrail_margin_warning(estimate, guardrail.max_worsening)
+        message = warn(estimate, threshold)
         if message is not None:
-            failures.append(message)
-    return failures
+            underpowered.append(message)
+    return GatePowerCheck(tuple(underpowered), tuple(unestimated))
+
+
+def _estimate_hint(spec: EvalSpec) -> str:
+    """How to give the window a power estimate: backtest the control on it."""
+    window = spec.window
+    commands = "; ".join(
+        f"`fplt backtest --season {season} --from-gw {window.from_gw} "
+        f"--to-gw {window.to_gw} --models {spec.control}`"
+        for season in window.seasons
+    )
+    return (
+        f"Backtest the control on the window first ({commands}; a "
+        "treatment run on the same GWs gives the tighter paired estimate; "
+        "with FPLT_LAB_BUCKET set the run is pushed to fplt-lab, where "
+        "experiment.yml pulls it)"
+    )
 
 
 def eval_window_estimator(spec: EvalSpec, data_dir: Path) -> EstimateFor:
     """Return a per-metric estimator over ``spec``'s window from earlier runs.
 
     Uses the gate's ``alpha`` and ``loop.power_target``. An unreadable catalog
-    or ledger logs a WARNING and gives no estimate for that metric.
+    or ledger logs a WARNING and gives no estimate for that metric, which
+    ``require_gate_power`` then refuses (``NoPowerEstimateError``).
     """
     loop = load_loop_config()
     alpha = spec.gate.alpha if spec.gate is not None else loop.power_alpha
@@ -114,21 +172,34 @@ def require_gate_power(spec: EvalSpec, estimate_for: EstimateFor) -> list[str]:
         (empty when every threshold resolves or the spec has no gate).
 
     Raises:
+        NoPowerEstimateError: A checked metric has no estimate on the window
+            (no earlier control backtest run) and the gate has no
+            ``allow_underpowered`` reason.
         UnderpoweredExperimentError: A threshold is unresolvable and the gate
             has no ``allow_underpowered`` reason.
     """
     if spec.gate is None:
         return []
-    failures = gate_power_failures(spec.gate, estimate_for)
+    check = gate_power_failures(spec.gate, estimate_for)
+    failures = check.messages()
     if not failures:
         return []
     if spec.gate.allow_underpowered is None:
+        override = (
+            "or set gate.allow_underpowered: <reason> (verdict capped at inconclusive)."
+        )
+        if check.unestimated:
+            raise NoPowerEstimateError(
+                f"EvalSpec {spec.name!r} has no power estimate on its window: "
+                + "; ".join(failures)
+                + f". {_estimate_hint(spec)}, "
+                + override
+            )
         raise UnderpoweredExperimentError(
             f"EvalSpec {spec.name!r} cannot pass its gate on this window: "
             + "; ".join(failures)
             + ". Lengthen the window, gate on a higher-power metric, widen the "
-            "margin, or set gate.allow_underpowered: <reason> (verdict capped "
-            "at inconclusive)."
+            "margin, " + override
         )
     logger.warning(
         "%s: underpowered gate accepted (allow_underpowered: %s); verdict "
@@ -142,6 +213,8 @@ def require_gate_power(spec: EvalSpec, estimate_for: EstimateFor) -> list[str]:
 
 __all__ = [
     "EstimateFor",
+    "GatePowerCheck",
+    "NoPowerEstimateError",
     "UnderpoweredExperimentError",
     "eval_window_estimator",
     "gate_power_failures",

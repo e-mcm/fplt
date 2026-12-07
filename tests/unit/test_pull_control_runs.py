@@ -18,6 +18,11 @@ import pytest
 import yaml
 
 from fplt.backtest.power import window_power_estimate
+from fplt.backtest.power_gate import (
+    NoPowerEstimateError,
+    eval_window_estimator,
+    require_gate_power,
+)
 from fplt.cli import main
 from fplt.data import remote as remote_mod
 from fplt.data.remote import Remote, RemoteError
@@ -30,6 +35,7 @@ from fplt.store.catalog import (
     read_runs_catalog,
     rebuild_runs_catalog,
 )
+from fplt.store.experiment_submit import load_eval_ref
 from fplt.store.pull_control_runs import (
     PowerRunTargets,
     power_run_targets,
@@ -158,7 +164,7 @@ def _outcomes(root: Path, gws: list[int]) -> None:
 # --- power_run_targets ------------------------------------------------------
 
 
-def _eval_yaml(tmp_path: Path, *, gate: bool) -> Path:
+def _eval_yaml(tmp_path: Path, *, gate: bool, min_effect: float = 0.002) -> Path:
     payload: dict[str, Any] = {
         "name": "pull_ab",
         "kind": "config",
@@ -182,7 +188,7 @@ def _eval_yaml(tmp_path: Path, *, gate: bool) -> Path:
         "gates": {"min_coverage": 0.5},
     }
     if gate:
-        payload["gate"] = {"metric": "rmse", "min_effect": 0.002}
+        payload["gate"] = {"metric": "rmse", "min_effect": min_effect}
     path = tmp_path / "pull_ab.yaml"
     path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     return path
@@ -372,6 +378,27 @@ def test_pulled_runs_give_the_power_estimate_a_fresh_runner_lacked(
     assert after is not None
     assert after.source == "paired"
     assert after.n_gw == 3
+
+
+def test_the_gha_power_gate_refuses_before_the_pull_and_checks_after_it(
+    lab_local: tuple[Path, Remote, Path], tmp_path: Path
+) -> None:
+    """experiment.yml order: build pull, pull-control-runs, then the gate (E2)."""
+    lab_dir, lab, local = lab_local
+    _outcomes(local, [1, 2, 3])
+    _run(lab_dir, label="dc_layered_v4")
+    _run(lab_dir, label="dc_layered_v2", error=0.5)
+    # A min_effect far above any detectable effect: the gate resolves.
+    spec = load_eval_ref(str(_eval_yaml(tmp_path, gate=True, min_effect=10.0)))
+
+    with pytest.raises(NoPowerEstimateError, match="no rmse power estimate"):
+        require_gate_power(spec, eval_window_estimator(spec, local))
+    pulled = pull_control_runs(
+        local, lab, power_run_targets(str(tmp_path / "pull_ab.yaml"))
+    )
+
+    assert len(pulled) == 2
+    assert require_gate_power(spec, eval_window_estimator(spec, local)) == []
 
 
 # --- CLI --------------------------------------------------------------------
