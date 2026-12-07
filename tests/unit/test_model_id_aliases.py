@@ -24,9 +24,20 @@ from fplt.models.spec_identity import (
     write_registry_lock,
 )
 
-_PRE_F1_LOCK = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "registry_pre_f1.lock.yaml"
-)
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+_PRE_F1_LOCK = _FIXTURES / "registry_pre_f1.lock.yaml"
+# Frozen pre-F1 specs whose F1 move also changed params (owner decision
+# 2026-12-07: the production read gates move with their data_sources).
+_PRE_F1_SPECS = _FIXTURES / "pre_f1_specs"
+
+
+def _pre_f1_specs() -> dict[str, ModelSpec]:
+    return {
+        path.stem: ModelSpec.model_validate_json(path.read_text(encoding="utf-8"))
+        for path in sorted(_PRE_F1_SPECS.glob("*.json"))
+    }
+
+
 _SOURCES = {"player_fixture_stats": DataSource(columns=["minutes"], train_coverage=1)}
 
 
@@ -67,12 +78,51 @@ def _migrated(tmp_path: Path) -> tuple[dict[str, ModelSpec], Path, dict[str, Any
 
 def test_committed_alias_map_loads() -> None:
     assert default_model_id_aliases_path().name == "model_id_aliases.yaml"
-    assert load_model_id_aliases() == []
+    names = [row.name for row in load_model_id_aliases()]
+    assert names
+    assert set(names) <= set(load_model_specs())
 
 
 def test_committed_aliases_match_registry_and_pre_f1_lock() -> None:
     """The lock may move a hash only through an exact alias row."""
-    check_model_id_aliases(baseline=load_registry_lock(_PRE_F1_LOCK))
+    check_model_id_aliases(
+        baseline=load_registry_lock(_PRE_F1_LOCK), pre_f1_specs=_pre_f1_specs()
+    )
+
+
+def test_frozen_pre_f1_specs_are_the_pre_f1_lock_entries() -> None:
+    frozen = _pre_f1_specs()
+    before = load_registry_lock(_PRE_F1_LOCK)
+    assert sorted(frozen) == ["dc_layered_lgbm_crowd_v2", "dc_layered_lgbm_minutes_v3"]
+    for name, spec in frozen.items():
+        assert spec.name == name
+        assert not spec.data_sources
+        assert spec_hash(spec) == before[name], name
+
+
+def test_pre_f1_spec_accepts_a_move_that_also_changes_params(tmp_path: Path) -> None:
+    plain = _plain()
+    specs = _moved()
+    move = specs["move"]
+    specs["move"] = move.model_copy(update={"params": {"n_sims": 7}})
+    lock = write_registry_lock(tmp_path / "registry.lock.yaml", specs=specs)
+    row = expected_model_id_alias("move", specs["move"], pre_f1=plain["move"])
+    assert (row.old_model_id, row.old_spec_hash) == (
+        plain["move"].model_id,
+        spec_hash(plain["move"]),
+    )
+    aliases = _write_aliases(tmp_path / "aliases.yaml", [row.model_dump()])
+    kwargs: dict[str, Any] = {
+        "specs": specs,
+        "lock_path": lock,
+        "aliases_path": aliases,
+        "baseline": registry_hashes(plain),
+    }
+    check_model_id_aliases(**kwargs, pre_f1_specs={"move": plain["move"]})
+    # Without the frozen spec the row's old side is not the data_sources-only
+    # rollback, so the row is rejected and the baseline pair is unrecorded.
+    with pytest.raises(AssertionError, match="alias 'move' must be"):
+        check_model_id_aliases(**kwargs)
 
 
 def test_pre_f1_lock_fixture_matches_the_lock_for_unmoved_names() -> None:

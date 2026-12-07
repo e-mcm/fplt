@@ -14,3 +14,8 @@ params:
   use_closing_proxy: true
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures: {columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score], train_coverage: 0.95}
+  match_odds:
+    columns: [away_odds, draw_odds, fixture_id, home_odds, over_25_odds, under_25_odds]
+    predict_coverage: 0.9

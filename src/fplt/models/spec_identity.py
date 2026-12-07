@@ -473,9 +473,23 @@ def without_data_sources(spec: ModelSpec) -> ModelSpec:
     )
 
 
-def expected_model_id_alias(name: str, spec: ModelSpec) -> ModelIdAlias:
-    """Return the alias row the F1 move of ``spec`` must record."""
-    old = without_data_sources(spec)
+def expected_model_id_alias(
+    name: str, spec: ModelSpec, pre_f1: ModelSpec | None = None
+) -> ModelIdAlias:
+    """Return the alias row the F1 move of ``spec`` must record.
+
+    Args:
+        name: Registry name of the spec.
+        spec: The live (moved) spec.
+        pre_f1: The spec as it was before the move, for a spec whose move
+            also changed something other than ``data_sources`` (an owner-
+            sanctioned param change in the same move). ``None`` takes the
+            pre-move spec to be ``spec`` with ``data_sources`` cleared.
+
+    Returns:
+        The row: old id and hash from the pre-move spec, new from ``spec``.
+    """
+    old = without_data_sources(spec) if pre_f1 is None else pre_f1
     return ModelIdAlias(
         name=name,
         old_model_id=old.model_id,
@@ -491,6 +505,7 @@ def check_model_id_aliases(
     lock_path: Path | None = None,
     aliases_path: Path | None = None,
     baseline: Mapping[str, str] | None = None,
+    pre_f1_specs: Mapping[str, ModelSpec] | None = None,
 ) -> None:
     """Fail unless the alias map records exactly each spec's F1 move.
 
@@ -505,6 +520,8 @@ def check_model_id_aliases(
         lock_path: Registry lock. Defaults to the committed lock.
         aliases_path: Alias map. Defaults to the committed alias map.
         baseline: Pre-migration hashes, or ``None`` to skip that check.
+        pre_f1_specs: Frozen pre-move specs by name, for specs whose move
+            also changed params (``expected_model_id_alias`` ``pre_f1``).
 
     Raises:
         AssertionError: A row does not match, or a hash moved without a row.
@@ -518,7 +535,8 @@ def check_model_id_aliases(
         if spec is None:
             problems.append(f"alias {row.name!r} names no registered spec")
             continue
-        expected = expected_model_id_alias(row.name, spec)
+        pre_f1 = (pre_f1_specs or {}).get(row.name)
+        expected = expected_model_id_alias(row.name, spec, pre_f1)
         if row != expected:
             problems.append(f"alias {row.name!r} must be {expected.model_dump()}")
         if pinned.get(row.name) != row.new_spec_hash:

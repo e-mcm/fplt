@@ -20,7 +20,11 @@ from fplt.models.spec import (
     declares_data_sources,
     load_model_specs,
 )
-from fplt.models.spec_identity import resolved_spec_payload, spec_hash
+from fplt.models.spec_identity import (
+    resolved_spec_payload,
+    spec_hash,
+    without_data_sources,
+)
 
 _PFS = {"columns": ["minutes", "total_points"], "train_coverage": 0.95}
 
@@ -56,7 +60,8 @@ def test_data_source_forbids_unknown_keys() -> None:
 
 def test_empty_data_sources_are_not_dumped_so_ids_do_not_move() -> None:
     specs = load_model_specs()
-    for name, spec in specs.items():
+    for name, declared in specs.items():
+        spec = without_data_sources(declared)
         assert not declares_data_sources(spec), name
         assert "data_sources" not in spec.model_dump_json(), name
         assert "data_sources" not in resolved_spec_payload(spec), name

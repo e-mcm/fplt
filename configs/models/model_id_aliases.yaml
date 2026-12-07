@@ -6,4 +6,79 @@
 # remove a row: tests/unit/test_spec_identity.py checks every row against the
 # registry and the pre-F1 lock. Readers resolve old ids with canonical_model_id.
 schema_version: 1
-aliases: []
+aliases:
+  - name: openfpl_v1
+    old_model_id: 5257dc584b82b04e
+    old_spec_hash: 423a73aaa49631f36c480f33f5e2e8dd785a9a7b605b75df21e6c1e5f872ed44
+    new_model_id: 828a78a392c79c46
+    new_spec_hash: d4b8e259be82e3fd8361c4308ec862c72ec9181d908de88044a74e937ae3ffc5
+  - name: openfpl_v2
+    old_model_id: 6e327bb8f2b41159
+    old_spec_hash: 13f90b7fdb70d1fb32b96a94c2fdb7c9624995ee0ac7923f19b64f42a503a662
+    new_model_id: 5376c4c09ae03b3b
+    new_spec_hash: 78dfa159795a5374fae6bffa80730ce479fc6d63225e066a1eb5b7cc540ac8a4
+  - name: rolling_mean_v1
+    old_model_id: 4541151ef78ee014
+    old_spec_hash: d1f51bd6967e7c8dd586f8adfd902fd41445ea93cbc5c24d599437cfcda66047
+    new_model_id: 71dbfae40ab4c3d8
+    new_spec_hash: 585795f4baf01ff578edb3df9b3851fb92a9b5f69bbd15a34858177c139bb0c9
+  - name: rolling_mean_v2
+    old_model_id: a2ed6073e826a834
+    old_spec_hash: f83305a70b5d5acb3d9048bd0bc3c02da53917661b8102e01d0fc94c8a948a83
+    new_model_id: ea2088b8510aba86
+    new_spec_hash: 88d0ce3fac2e6c06261e82e0940df0c6ad5dba196eace2ab2a160f65b39b41e3
+  - name: dixon_coles_1x2_prematch_v1
+    old_model_id: 85ea3a3da59af811
+    old_spec_hash: bf2edbb7aaa3c78de714f369cdbf84bec28dd188e858c420289828da58e2ae39
+    new_model_id: 6eaec46c2483bd79
+    new_spec_hash: fa65b592abe4283cd415a788899c0877ffd021d98e10adf50238e697433f9d62
+  - name: dixon_coles_1x2_v1
+    old_model_id: b5197097c8650cb3
+    old_spec_hash: e85012abb75e41495bed92bb84908faf90f5b86b658f1fa3dd6d03f6d3ba7f5a
+    new_model_id: 82b7347fe176a28b
+    new_spec_hash: f781343f39dfe6dcb1cd7baa50219aabd7ef5295c76505ebe9c214cc1ac26999
+  - name: dixon_coles_covariate_v1
+    old_model_id: cd71837435a659c1
+    old_spec_hash: 067780214870f25be3067a2b0b95eabc34c33f44f9cc9a29b4cb21c6058e125c
+    new_model_id: d6b51ced903088d9
+    new_spec_hash: f80928e89bffc797f3cbad941075f6389a4a0328c27aa700e49f176f5ec8572e
+  - name: dixon_coles_cs_v1
+    old_model_id: 75dfbdc9bd6884ff
+    old_spec_hash: 10527f3d8df91fd8315e9afd9ed7dd07d076be58860792ca65859e999a6fb064
+    new_model_id: 41806a83e10654df
+    new_spec_hash: b7b57341c5a46c496638b72e50f507684e746f67141e5c890e422c8bb55565af
+  - name: dixon_coles_history_v1
+    old_model_id: 3f2f8279ca9b74d4
+    old_spec_hash: ad626766c76bc3fc612bdea4caf005ab5e0a43565706ae211e221072d9d0ccfd
+    new_model_id: 6118045fde030c34
+    new_spec_hash: 8599c196c1782932ec17d7d4cf397dead654acc95bdf2193cfe44a206d1fb1a9
+  - name: dixon_coles_odds_v1
+    old_model_id: 2ec3a82c7b25d875
+    old_spec_hash: 0e82dd40333427eeaa363ce93da9d6240954dd94256671eb4bde05c32d2e3525
+    new_model_id: b846afd4a6761990
+    new_spec_hash: 5ab23d8c427930289632938b794eeddcbb5397506bc30127b95bdbc446046a46
+  - name: dixon_coles_v1
+    old_model_id: 57798127cc7ba380
+    old_spec_hash: 77caf261ea8484e6463e7b68497264f869874a517b3db7771c19dc92d205b11d
+    new_model_id: d7c2f9393b82a710
+    new_spec_hash: 56d29136126faf6b9fbc792c25e9e5afe414fe70feb5ddadc9590184755c7dbb
+  - name: dixon_coles_v2
+    old_model_id: 4cbbe72a97d42ca9
+    old_spec_hash: e8f40da497987f59513f759e4ebab178aee92555425694f546d3a8edf91a9573
+    new_model_id: 48d9859e25e6ac66
+    new_spec_hash: 3f54d34cfaa3223c8625292635b91b574db568f79f0a3337de82edd67668453a
+  - name: odds_1x2_v1
+    old_model_id: bbf897cb420a242c
+    old_spec_hash: 26bb3d85220793aa1385dadaea171f91c0f2dd8b2b4a86260fd040d6ed0f821f
+    new_model_id: 695bdfb8016480a5
+    new_spec_hash: e39347380e2e0733039b4cdcfa88937f679dd7f33f999e407d06ef6c6a8b690b
+  - name: odds_poisson_v1
+    old_model_id: 1b2d6657c102d000
+    old_spec_hash: c5b350100f718536dda2213e5e4e65dc116cd61df7e1412ee02035f7db9317c7
+    new_model_id: 39165a221aa5d6c1
+    new_spec_hash: 616110d48895ba0859d0fe36f873d37f0df608c454820e66bfb1441515cd043b
+  - name: poisson_score_v1
+    old_model_id: c07aabcc6f24c00e
+    old_spec_hash: 2c394acede31c375e6a7e8427b05fd2a432a1edc7f884c559418b11f1ba4bc21
+    new_model_id: 498cd3f350e289de
+    new_spec_hash: 03efa12fa953582a4c57fc1875db8394179dc07918825cd310325e8556237dcb
