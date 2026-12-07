@@ -1,6 +1,6 @@
 """Fit the chip hold gate's gain distributions from past seasons.
 
-Two steps, each a reusable library function:
+Three steps, each a reusable library function:
 
 1. ``chip_gain_series`` replays a **chips-off** decision ledger and records,
    for every deadline and gated chip, the gate's own gain
@@ -10,6 +10,9 @@ Two steps, each a reusable library function:
 2. ``fit_chip_hold_gate`` turns gain series plus final fixture lists into a
    ``ChipHoldGate``: empirical quantiles of normal-week and landmark-week
    gains per chip × window, and per-GW ``p_landmark``.
+3. ``run_chip_gate_calibration`` wires both to a data dir (prediction
+   ledger, staged candidates / fixtures, a chips-off squad path) and writes
+   the YAML plus a readable hold-value report (``format_calibration_report``).
 
 Choices (see ``docs/design.md`` §5.5.1):
 
@@ -32,11 +35,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 
+from fplt.backtest.ledger import read_predictions
+from fplt.data.pit import PITData
+from fplt.data.store import DataStore
+from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_gate import (
     GATED_CHIPS,
     LANDMARK_OF,
@@ -45,10 +54,22 @@ from fplt.optimise.chip_gate import (
     GatedChip,
     LandmarkKind,
     deadline_chip_gain,
+    expected_max,
     landmark_gameweeks,
+    write_chip_hold_gate,
 )
+from fplt.optimise.decisions import (
+    actual_rows_from_ledger,
+    candidates_as_of,
+    fixture_cutoffs_for,
+    prediction_rows_from_ledger,
+    simulate_decisions,
+)
+from fplt.optimise.state import load_squad_state
 from fplt.schemas.chip_calibration import ChipGainSchema
+from fplt.schemas.plan import DecisionSchema
 from fplt.scoring.chips import ChipRules, ChipWindow
+from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe
 
 N_QUANTILES = 21
@@ -321,3 +342,250 @@ def fit_chip_hold_gate(
             "p_landmark": p_landmark,
         }
     )
+
+
+def hold_value_table(gate: ChipHoldGate, rules: ChipRules) -> pl.DataFrame:
+    """Tabulate the gate's hold value per chip × window × gameweek.
+
+    Uses no visible landmarks (the calibrated ``p_landmark`` only), i.e.
+    the threshold a deadline sees before any double / blank is announced.
+
+    Args:
+        gate: Calibration.
+        rules: Chip rules whose grant windows to tabulate.
+
+    Returns:
+        ``chip``, ``window``, ``gw``, ``weeks_left``, ``hold_value``,
+        ``threshold`` (``margin * hold_value``).
+
+    Raises:
+        ChipGateConfigError: ``gate`` has no quantiles for a window of
+            ``rules``.
+    """
+    rows = [
+        {
+            "chip": chip,
+            "window": window.id,
+            "gw": gw,
+            "weeks_left": window.stop_event - gw,
+            "hold_value": (
+                value := gate.hold_value(
+                    chip, window.id, gameweek=gw, stop=window.stop_event
+                )
+            ),
+            "threshold": gate.margin * value,
+        }
+        for chip, windows in _gated_windows(rules).items()
+        for window in windows
+        for gw in range(window.start_event, window.stop_event + 1)
+    ]
+    return pl.DataFrame(rows)
+
+
+def format_calibration_report(
+    gate: ChipHoldGate, rules: ChipRules, gains: pl.DataFrame | None = None
+) -> str:
+    """Render a calibration as markdown: provenance, distributions, thresholds.
+
+    Args:
+        gate: Calibration.
+        rules: Chip rules whose windows to show.
+        gains: Optional ``ChipGainSchema`` rows, for week counts.
+
+    Returns:
+        Markdown text.
+
+    Raises:
+        ChipGateConfigError: ``gate`` has no quantiles for a window of
+            ``rules`` (the gate could not run under those rules).
+    """
+    table = hold_value_table(gate, rules)
+    prov = gate.provenance
+    lines = [
+        "# Chip hold-gate calibration",
+        "",
+        f"- placeholder: {prov.placeholder}",
+        f"- model_id: {prov.model_id}; seasons: {', '.join(prov.seasons) or '-'}",
+        f"- chip rules: {prov.chip_rules_season}; margin: {gate.margin:g}",
+        f"- pooled landmark gains: {', '.join(prov.pooled_landmark) or 'none'}",
+        "",
+        "## Gain distributions (xPts)",
+        "",
+        "| chip | window | weeks (normal / landmark) | normal p10 / p50 / p90 / mean "
+        "| landmark p10 / p50 / p90 / mean | mean p_landmark |",
+        "|---|---|---|---|---|---|",
+    ]
+    for chip, windows in _gated_windows(rules).items():
+        for window in windows:
+            pair = gate.quantiles[chip][window.id]
+            counts = "-"
+            if gains is not None:
+                part = gains.filter(
+                    (pl.col("chip") == chip) & (pl.col("window") == window.id)
+                )
+                n_mark = int(part["is_landmark"].sum())
+                counts = f"{part.height - n_mark} / {n_mark}"
+            probs = gate.p_landmark[LANDMARK_OF[chip]]
+            weeks = range(window.start_event, window.stop_event + 1)
+            mean_p = sum(probs[gw - 1] for gw in weeks) / len(weeks)
+            lines.append(
+                f"| {chip} | {window.id} | {counts} | {_summary(pair.normal)} "
+                f"| {_summary(pair.landmark)} | {mean_p:.3f} |"
+            )
+    lines += [
+        "",
+        "## Thresholds by weeks left (no landmark visible)",
+        "",
+        "Play the chip in a week only if its forecast gain >= threshold.",
+    ]
+    for (chip, window), part in table.group_by(["chip", "window"], maintain_order=True):
+        lines += [
+            "",
+            f"### {chip} / {window}",
+            "",
+            "| GW | weeks left | threshold |",
+            "|---|---|---|",
+        ]
+        lines += [
+            f"| {gw} | {left} | {thr:.2f} |"
+            for gw, left, thr in part.select(
+                "gw", "weeks_left", "threshold"
+            ).iter_rows()
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _summary(quantiles: Sequence[float]) -> str:
+    levels = np.linspace(0.0, 1.0, len(quantiles))
+    p10, p50, p90 = np.interp([0.1, 0.5, 0.9], levels, quantiles)
+    mean = expected_max(quantiles, float("-inf"))
+    return f"{p10:.1f} / {p50:.1f} / {p90:.1f} / {mean:.1f}"
+
+
+@dataclass(frozen=True)
+class ChipGateCalibration:
+    """Result of ``run_chip_gate_calibration``."""
+
+    gate: ChipHoldGate
+    gains: pl.DataFrame
+    path: Path
+    report: str
+
+
+def _decisions_for(path: Path, model_id: str, season: str) -> pl.DataFrame:
+    frame = pl.read_parquet(path).filter(
+        (pl.col("model_id") == model_id) & (pl.col("season") == season)
+    )
+    if frame.is_empty():
+        raise ChipGateCalibrationError(
+            f"{path} has no chips-off decisions for model_id {model_id} {season}"
+        )
+    return require_dataframe(DecisionSchema.validate(frame))
+
+
+def run_chip_gate_calibration(
+    data_dir: Path,
+    model_name: str,
+    seasons: Sequence[str],
+    out: Path,
+    *,
+    chip_rules_season: str,
+    decisions_path: Path | None = None,
+    margin: float = 1.0,
+    report_path: Path | None = None,
+) -> ChipGateCalibration:
+    """Fit the chip hold gate end to end from a data dir and write the YAML.
+
+    Per season: reads the model's prediction ledger (``read_predictions``:
+    succeeded predict runs under ``runs/``, else the legacy ledger), staged
+    candidates and fixtures, and a chips-off squad path — rows of
+    ``decisions_path`` (e.g. ``ledger/decisions/part.parquet``) for the
+    bare ``model_id`` when given, else a fresh chips-off
+    ``simulate_decisions`` at horizon 1 from a GW1 draft. Then computes
+    gains, fits, writes ``out`` and, optionally, the markdown report.
+
+    Args:
+        data_dir: Root with ``staged/`` and ``runs/`` (or ``ledger/``).
+        model_name: YAML model spec name.
+        seasons: Calibration seasons.
+        out: Calibration YAML to write.
+        chip_rules_season: ``configs/chips`` season whose windows the gate
+            will use (e.g. ``2025-26``).
+        decisions_path: Optional decision parquet to reuse.
+        margin: Hold-value multiplier written to the calibration.
+        report_path: Optional markdown report destination.
+
+    Returns:
+        The calibration, gain series, YAML path and report text.
+
+    Raises:
+        KeyError: Unknown model spec.
+        ChipGateCalibrationError: No forecasts or decisions for a season, or
+            the fit cannot proceed (see ``fit_chip_hold_gate``).
+    """
+    if not seasons:
+        raise ChipGateCalibrationError("pass at least one calibration season")
+    spec = load_model_specs()[model_name]
+    rules = ChipRules.for_season(chip_rules_season)
+    store = DataStore(data_dir)
+    ledger = read_predictions(data_dir)
+    all_fixtures = store.read("fixtures")
+    series: list[pl.DataFrame] = []
+    for season in seasons:
+        predictions = prediction_rows_from_ledger(ledger, spec.model_id, season)
+        if predictions.is_empty():
+            raise ChipGateCalibrationError(
+                f"no {model_name} ({spec.model_id}) predictions for {season} in "
+                f"{data_dir}; pull or run walk-forward predict runs first"
+            )
+        pit = PITData(store)
+        gameweeks = [key.gw for key in pit.window(season, 1, N_GAMEWEEKS)]
+        candidates = pl.concat(
+            [
+                candidates_as_of(pit.view(GWKey(season, gw))).with_columns(
+                    pl.lit(gw).alias("gw")
+                )
+                for gw in gameweeks
+            ]
+        )
+        if decisions_path is not None:
+            decisions = _decisions_for(decisions_path, spec.model_id, season)
+        else:
+            draft = load_squad_state().model_copy(
+                update={"owned": [], "bank": 1000, "free_transfers": 1}
+            )
+            decisions = simulate_decisions(
+                candidates,
+                predictions,
+                actual_rows_from_ledger(ledger, spec.model_id, season),
+                draft,
+                model_id=spec.model_id,
+                season=season,
+                gameweeks=gameweeks,
+                horizon=1,
+            )
+        series.append(
+            chip_gain_series(
+                decisions,
+                predictions,
+                candidates,
+                all_fixtures.filter(pl.col("season") == season),
+                rules,
+                season=season,
+                fixture_cutoffs=fixture_cutoffs_for(store, season, gameweeks),
+            )
+        )
+    gains = pl.concat(series)
+    gate = fit_chip_hold_gate(
+        gains,
+        all_fixtures,
+        rules=rules,
+        chip_rules_season=chip_rules_season,
+        margin=margin,
+    )
+    path = write_chip_hold_gate(gate, out)
+    report = format_calibration_report(gate, rules, gains)
+    if report_path is not None:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(report, encoding="utf-8")
+    return ChipGateCalibration(gate=gate, gains=gains, path=path, report=report)

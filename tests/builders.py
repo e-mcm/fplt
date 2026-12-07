@@ -850,3 +850,176 @@ def nominal_window(seasons: str | list[str], from_gw: int, to_gw: int) -> list[G
     """Unfiltered GW keys, for fakes standing in for ``PITData.window``."""
     labels = [seasons] if isinstance(seasons, str) else seasons
     return [GWKey(season, gw) for season in labels for gw in range(from_gw, to_gw + 1)]
+
+
+CHIP_WORLD_SEASON = "2024-25"
+_CHIP_WORLD_WHEN = datetime(2024, 8, 1, tzinfo=UTC)
+_CHIP_WORLD_GWS = range(1, 10)
+_CHIP_WORLD_PAIRS = [(1, 2), (3, 4), (5, 6)]
+
+
+def _chip_world_pool() -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for club in range(1, 7):
+        for slot, position in enumerate(("GK", "DEF", "DEF", "MID", "FWD")):
+            rows.append(
+                {
+                    "player_key": club * 10 + slot,
+                    "position": position,
+                    "team_key": club,
+                    "price": 40 + club,
+                    "xpts": float(club + (1 if position == "DEF" else 0)),
+                }
+            )
+    return rows
+
+
+def _chip_world_deadline(gw: int) -> datetime:
+    return datetime(2024, 8, 16, 18, tzinfo=UTC) + timedelta(days=7 * (gw - 1))
+
+
+def stage_chip_world(root: Path) -> None:
+    """Stage a chip-timing world: six 5-man clubs (FPL-legal squads), GW1-9.
+
+    Season ``CHIP_WORLDCHIP_WORLD_SEASON``. Fixtures: a GW4 double (teams 1, 3), a GW7
+    blank (teams 5, 6), and a GW8 double published only after its deadline.
+    Pair with ``write_chip_world_predictions``.
+    """
+    store = DataStore(root)
+    pool = _chip_world_pool()
+    store.write(
+        "players",
+        pl.DataFrame(
+            [
+                {
+                    "season": CHIP_WORLD_SEASON,
+                    "player_key": row["player_key"],
+                    "element_id": row["player_key"],
+                    "team_key": row["team_key"],
+                    "position": row["position"],
+                    "web_name": f"p{row['player_key']}",
+                    "available_at": _CHIP_WORLD_WHEN,
+                    "source": "test",
+                }
+                for row in pool
+            ]
+        ),
+    )
+    store.write(
+        "player_status",
+        pl.DataFrame(
+            [
+                {
+                    "season": CHIP_WORLD_SEASON,
+                    "player_key": row["player_key"],
+                    "status": "a",
+                    "news": "",
+                    "price": row["price"],
+                    "ep_next": None,
+                    "chance_of_playing": None,
+                    "available_at": _CHIP_WORLD_WHEN,
+                    "source": "test",
+                }
+                for row in pool
+            ]
+        ).with_columns(
+            pl.col("ep_next").cast(pl.Float64()),
+            pl.col("chance_of_playing").cast(pl.Float64()),
+        ),
+    )
+    store.write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [CHIP_WORLD_SEASON] * len(_CHIP_WORLD_GWS),
+                "gw": list(_CHIP_WORLD_GWS),
+                "deadline_time": [_chip_world_deadline(gw) for gw in _CHIP_WORLD_GWS],
+                "finished": [False] * len(_CHIP_WORLD_GWS),
+                "data_checked": [False] * len(_CHIP_WORLD_GWS),
+                "available_at": [_CHIP_WORLD_WHEN] * len(_CHIP_WORLD_GWS),
+                "source": ["test"] * len(_CHIP_WORLD_GWS),
+            }
+        ),
+    )
+    games = [
+        (gw, home, away, _CHIP_WORLD_WHEN)
+        for gw in _CHIP_WORLD_GWS
+        for home, away in _CHIP_WORLD_PAIRS
+    ]
+    games = [g for g in games if not (g[0] == 7 and g[1] == 5)]
+    games.append((4, 1, 3, _CHIP_WORLD_WHEN))
+    games.append((8, 2, 4, _chip_world_deadline(8) + timedelta(days=1)))
+    store.write(
+        "fixtures",
+        pl.DataFrame(
+            [
+                {
+                    "season": CHIP_WORLD_SEASON,
+                    "fixture_id": index,
+                    "gw": gw,
+                    "team_h_key": home,
+                    "team_a_key": away,
+                    "kickoff_time": _chip_world_deadline(gw) + timedelta(days=1),
+                    "team_h_score": None,
+                    "team_a_score": None,
+                    "finished": False,
+                    "available_at": seen,
+                    "source": "test",
+                }
+                for index, (gw, home, away, seen) in enumerate(games, start=1)
+            ]
+        ).with_columns(
+            pl.col("team_h_score").cast(pl.Int64()),
+            pl.col("team_a_score").cast(pl.Int64()),
+        ),
+    )
+
+
+def write_chip_world_predictions(root: Path, model_name: str) -> None:
+    """Write a legacy prediction ledger for ``stage_chip_world``.
+
+    One-week-lead forecasts at every deadline plus a noisier two-week lead;
+    actuals stay null.
+    """
+    from fplt.backtest.ledger import align_ledger_columns, ledger_path
+    from fplt.models.spec import load_model_specs
+    from fplt.schemas.ledger import LedgerSchema
+
+    spec = load_model_specs()[model_name]
+    records = [
+        {
+            "model_id": spec.model_id,
+            "run_kind": "live",
+            "as_of_season": CHIP_WORLD_SEASON,
+            "as_of_gw": gw - lead,
+            "target_season": CHIP_WORLD_SEASON,
+            "target_gw": gw,
+            "horizon": lead + 1,
+            "player_key": row["player_key"],
+            "position": row["position"],
+            "fixture_id": int(row["player_key"]) * 100 + gw,  # type: ignore[call-overload]
+            "xpts": float(row["xpts"]) * (1.0 + 0.1 * gw) + 5.0 * lead,  # type: ignore[arg-type]
+            "xpts_sd": None,
+            "p_haul": None,
+            "p_60": None,
+            "actual_pts": None,
+            "actual_minutes": None,
+        }
+        for row in _chip_world_pool()
+        for gw in _CHIP_WORLD_GWS
+        for lead in (0, 1)
+        if gw - lead >= 1
+    ]
+    frame = pl.DataFrame(records).with_columns(
+        pl.col("xpts_sd").cast(pl.Float64()),
+        pl.col("p_haul").cast(pl.Float64()),
+        pl.col("p_60").cast(pl.Float64()),
+        pl.col("actual_pts").cast(pl.Int64()),
+        pl.col("actual_minutes").cast(pl.Int64()),
+    )
+    checked = LedgerSchema.validate(align_ledger_columns(frame))
+    if not isinstance(checked, pl.DataFrame):  # pragma: no cover - pandera polars
+        raise TypeError("expected a polars frame")
+    path = ledger_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    checked.write_parquet(path)
