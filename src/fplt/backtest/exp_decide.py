@@ -9,7 +9,11 @@ re-tested on the holdout season (each touch is logged per season). Writes
 An EvalSpec with a pre-registered ``gate:`` (frozen into the manifest gates at
 submit) is decided by that gate instead (B2b): ``decide_gate`` on each
 survivor's paired prediction-metric series, the best ``keep`` arm is selected,
-and the same gate is re-applied on the holdout.
+and the same gate is re-applied on the holdout. A ``track: correctness`` spec
+(G1) froze its margins too (``gates["non_inferiority_margin"]``): it is decided
+by ``decide_non_inferiority``, and every screened candidate arm reaches it
+except those stage 1 stopped for a clear guardrail failure or too few GWs,
+because a fix does not have to beat the control at stage 1 either.
 
 Arms with a readout-only manifest role (``baseline``: EvalSpec ``baselines``,
 and every extra arm of a manifest written before the ``dose`` role) are never
@@ -25,7 +29,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import polars as pl
 
@@ -41,7 +45,12 @@ from fplt.backtest.decision_engine import (
     select_arm,
     standing_holdout_season,
 )
-from fplt.backtest.eval_gate import EvalGateSpec, GateDecision, decide_gate
+from fplt.backtest.eval_gate import (
+    EvalGateSpec,
+    GateDecision,
+    decide_gate,
+    decide_non_inferiority,
+)
 from fplt.backtest.two_stage_screening import (
     STAGE2_MEASURE_STAGES,
     scores_from_paired_series,
@@ -74,6 +83,8 @@ _LABELS = {"pass": "keep", "fail": "revert"}
 _GATE_LABELS = {"keep": "keep", "drop": "revert", "inconclusive": "inconclusive"}
 GATE_SOURCE = "gate"
 """``ExpDecision.decision_source`` when the frozen EvalSpec gate decided."""
+_CORRECTNESS_CANDIDATES = ("stage1_fail", "stage2_cap", "stage2_complete")
+"""Stage-1 stop reasons that still reach a correctness-track gate (G1)."""
 
 
 class DecisionScorer(Protocol):
@@ -108,6 +119,24 @@ def frozen_eval_gate(manifest: ExperimentManifest) -> EvalGateSpec | None:
     """Return the EvalSpec ``gate:`` frozen at submit (``gates["gate"]``), or None."""
     raw = frozen_gates(manifest).get("gate")
     return None if raw is None else EvalGateSpec.model_validate(raw)
+
+
+def frozen_non_inferiority_margins(
+    manifest: ExperimentManifest,
+) -> dict[str, float] | None:
+    """Return the correctness-track margins frozen at submit, or None (G1).
+
+    ``None`` means the improvement track (superiority gate).
+    """
+    gates = frozen_gates(manifest)
+    if gates.get("track") != "correctness":
+        return None
+    raw = gates.get("non_inferiority_margin")
+    if not isinstance(raw, Mapping) or not raw:
+        raise ValueError(
+            "correctness-track manifest has no frozen non_inferiority_margin"
+        )
+    return {str(k): float(v) for k, v in cast(Mapping[str, Any], raw).items()}
 
 
 @dataclass(frozen=True)
@@ -249,10 +278,14 @@ def decide_experiment(
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
     readout = manifest.readout_only_arms()
+    margins = frozen_non_inferiority_margins(manifest) if gate is not None else None
+    passed = (
+        pl.col("stop_reason").is_in(_CORRECTNESS_CANDIDATES)
+        if margins is not None
+        else pl.col("stage2_selected")
+    )
     survivors = [
-        arm
-        for arm in screen.filter(pl.col("stage2_selected"))["arm"].to_list()
-        if arm not in readout
+        arm for arm in screen.filter(passed)["arm"].to_list() if arm not in readout
     ]
     if not survivors:
         if all_arms_untested(screen):
@@ -264,7 +297,7 @@ def decide_experiment(
             return _finish(ctx, "inconclusive", "stage1", reason)
         return _finish(ctx, "revert", "stage1", "no stage-1 survivors")
     if gate is not None:
-        return _decide_gated(ctx, survivors, gate, gate_scorer)
+        return _decide_gated(ctx, survivors, gate, gate_scorer, margins)
     series = scorer.selection_series(survivors)
     if not series:
         reason = "no decision series for stage-1 survivors"
@@ -327,8 +360,12 @@ def _decide_gated(
     survivors: Sequence[str],
     gate: EvalGateSpec,
     scorer: GateScorer | None,
+    margins: Mapping[str, float] | None = None,
 ) -> ExpDecision:
-    """Decide survivors with the frozen gate; re-test the best ``keep`` arm."""
+    """Decide survivors with the frozen gate; re-test the best ``keep`` arm.
+
+    ``margins`` (correctness track) switches the rule to non-inferiority.
+    """
     if scorer is None:
         reason = "pre-registered gate needs prediction series; none available"
         return _finish(ctx, "inconclusive", "stage2", reason)
@@ -337,7 +374,8 @@ def _decide_gated(
     if not series:
         return _finish(ctx, "inconclusive", "stage2", "no gate series for survivors")
     decided = {
-        arm: _apply_gate(gate, s, ctx.loop.stage1_min_gws) for arm, s in series.items()
+        arm: _apply_gate(gate, s, ctx.loop.stage1_min_gws, margins)
+        for arm, s in series.items()
     }
     rows = [_gate_row("selection", arm, d) for arm, d in decided.items()]
     kept = {arm: d for arm, d in decided.items() if d.verdict == "keep"}
@@ -358,7 +396,7 @@ def _decide_gated(
         )
         return _finish(ctx, "inconclusive", "holdout", reason, selected, gates=rows)
     touches = record_holdout_touch(ctx.data_dir, ctx.season, ctx.experiment_id)
-    final = _apply_gate(gate, held, ctx.loop.stage1_min_gws)
+    final = _apply_gate(gate, held, ctx.loop.stage1_min_gws, margins)
     rows.append(_gate_row("holdout", selected, final))
     reason = f"gate on holdout {ctx.season} re-test of {selected}: {final.reason}"
     label = _GATE_LABELS[final.verdict]
@@ -366,10 +404,18 @@ def _decide_gated(
 
 
 def _apply_gate(
-    gate: EvalGateSpec, series: Mapping[str, Sequence[float]], min_gws: int
+    gate: EvalGateSpec,
+    series: Mapping[str, Sequence[float]],
+    min_gws: int,
+    margins: Mapping[str, float] | None = None,
 ) -> GateDecision:
     guardrails = {g.metric: series.get(g.metric, ()) for g in gate.guardrails}
-    return decide_gate(gate, series.get(gate.metric, ()), guardrails, min_gws=min_gws)
+    primary = series.get(gate.metric, ())
+    if margins is not None:
+        return decide_non_inferiority(
+            gate, primary, guardrails, margins=margins, min_gws=min_gws
+        )
+    return decide_gate(gate, primary, guardrails, min_gws=min_gws)
 
 
 def _gate_row(window: str, arm: str, decision: GateDecision) -> dict[str, Any]:
@@ -559,6 +605,7 @@ __all__ = [
     "all_arms_untested",
     "decide_experiment",
     "frozen_eval_gate",
+    "frozen_non_inferiority_margins",
     "holdout_overlap_reason",
     "holdout_season_for",
     "holdout_touch_count",
