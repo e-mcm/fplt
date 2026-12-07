@@ -245,7 +245,8 @@ def _league(store: DataStore) -> DataStore:
                         schedule_at[2],
                         available[2],
                         schedule_at[3],
-                        schedule_at[3],
+                        # A recapture: one row per fixture per available_at.
+                        schedule_at[3] + timedelta(hours=1),
                     ],
                     "source": ["fpl_api"] * 8,
                 }

@@ -227,7 +227,9 @@ def render_cumulative_ci(frame: pl.DataFrame) -> Any:
 
     Args:
         frame: ``ExperimentCumulativeCiSchema``
-            (``unit_gw``, ``cum_diff``, ``ci_lo``, ``ci_hi``, …).
+            (``unit_season``, ``unit_gw``, ``cum_diff``, ``ci_lo``, ``ci_hi``, …).
+            One line per treatment arm, metric and season, because the sum
+            restarts each season.
 
     Returns:
         A Plotly ``Figure``.
@@ -235,10 +237,11 @@ def render_cumulative_ci(frame: pl.DataFrame) -> Any:
     import plotly.graph_objects as go  # type: ignore[import-untyped]
 
     traces: list[Any] = []
-    for keys, part in frame.group_by(["treatment_arm", "metric"], maintain_order=True):
+    series = ["treatment_arm", "metric", "unit_season"]
+    for keys, part in frame.group_by(series, maintain_order=True):
         arm = str(keys[0])  # type: ignore[index]
         metric = str(keys[1])  # type: ignore[index]
-        label = f"{arm}/{metric}"
+        label = f"{arm}/{metric} {keys[2]}"  # type: ignore[index]
         xs = [f"GW{int(gw)}" for gw in part["unit_gw"].to_list()]
         ys = part["cum_diff"].to_list()
         traces.append(go.Scatter(x=xs, y=ys, mode="lines+markers", name=label))
