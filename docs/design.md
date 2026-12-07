@@ -202,7 +202,7 @@ Every staged table carries an `available_at` timestamp (UTC):
 
 `PITData` is the only way models read data. Stage B6 also constructs a view from a curated build: `PITData.from_build(data_dir, build_id)` / `PITView.from_build(data_dir, build_id, deadline=…, as_of=…)`.
 
-**Versions and entity keys (A2 / A3, fail-loud programme; accepted 2026-12-06, lands in sequencing #21–#22).** Most staged tables hold several versions of one entity: `player_status` and `players` one row per capture, `fixtures` one row per schedule change, `player_fixture_stats` a later row per FPL correction (`COLLAPSE_UNCHANGED_KEYS`). Each staged schema declares a **grain key** (`Config.unique`, which includes `available_at` for a versioned table) and an **entity key** (the grain key without `available_at`) (§4.6). Reads follow them:
+**Versions and entity keys (A2 / A3, fail-loud programme; accepted 2026-12-06, lands in sequencing #21–#22).** Most staged tables hold several versions of one entity: `player_status` and `players` one row per capture, `fixtures` one row per schedule change, `player_fixture_stats` a later row per FPL correction (`COLLAPSE_UNCHANGED_KEYS`). Each staged schema declares a **grain key** (`Config.unique`, which includes `available_at` for a versioned table); its **entity key** is derived as the grain key without `available_at` (`fplt.schemas.staged.entity_key`, §4.6). Reads follow them:
 
 - `PITView.table(name)` returns the **latest visible row per entity key**: rows with `available_at <= cutoff`, then the one with the greatest `available_at` per entity key. A table whose grain key has no `available_at` (entity key = grain key) returns every visible row. Summing or joining `table()` output can therefore never multiply a row by its snapshot count (#379, #609, #565). The A2 grain key makes "latest" unique, so there are no ties to break.
 - `PITView.history(name)` returns **every visible version** (`available_at <= cutoff`), which is what `table()` returns today. A caller that needs versions, such as rolling form over corrections, a price series, or the earliest schedule a fixture had, uses `history()`.
@@ -323,8 +323,8 @@ class PredictionSchema(pa.DataFrameModel):
 
 **Declared grain (A2, fail-loud programme; accepted 2026-12-06, lands in sequencing #21; each staged key needs sign-off).** Every frame has a stated row identity, so a duplicate fails validation where the table is produced. It is no longer found later as a multiplied sum.
 
-- Every `pa.DataFrameModel` under `src/fplt/schemas/` declares its grain as `Config.unique`. A frame with no row identity (for example a long sample frame whose rows are draws) declares `grain_exempt: ClassVar[str] = "<reason>"` instead. A meta-test (`tests/unit/test_schema_grain.py`) fails on a model with neither, or with both.
-- **Staged schemas** (`STAGED_SCHEMAS`) also declare `entity_key: ClassVar[tuple[str, ...]]`. For a versioned table, `Config.unique` = entity key + `available_at`. For an unversioned one, `Config.unique` = entity key. The meta-test checks this. `grain_exempt` is not allowed on staged schemas.
+- Every `pa.DataFrameModel` under `src/fplt/schemas/` declares its grain as `Config.unique`. A frame with no row identity (a key mixin, or a long frame whose rows are draws or records) sets the private class attribute `_grain_exempt = True` instead, with a comment giving the reason. Pandera treats every public class attribute as a column, so the marker is private (pandera ignores it). A meta-test (`tests/unit/test_schema_grain.py`) fails on a model with neither, or with both. It reads the marker from the model's own class dict, so a subclass of an exempt mixin does not inherit it. Models that predate the test sit in its shrink-only `schema_grain_allowlist.txt`.
+- **Staged schemas** (`STAGED_SCHEMAS`) declare no separate entity key. It is derived: `fplt.schemas.staged.entity_key(name)` = `Config.unique` without `available_at`, so for a versioned table `Config.unique` = entity key + `available_at`, and for an unversioned one `Config.unique` = entity key. `snapshot_views`, the store audit and A3 / F4 use that one helper. The meta-test checks the shape, and that no staged schema is `_grain_exempt`.
 - `COLLAPSE_UNCHANGED_KEYS` (staging dedupe, #609) is derived from `entity_key`, so there is one source of truth.
 - Consumers: `PITView.table()` latest-per-entity (§4.4, A3), the F4 coverage contract (§5.2), and join `validate=` cardinalities (A1).
 
@@ -335,8 +335,18 @@ class PredictionSchema(pa.DataFrameModel):
 | `fixtures` | `season, fixture_id` | `season, fixture_id, available_at` |
 | `player_fixture_stats` | `season, player_key, fixture_id` | `season, player_key, fixture_id, available_at` |
 | `match_odds` | `season, team_h_key, team_a_key, kickoff_time, odds_kind` | entity key + `available_at` |
+| `teams` | `season, team_key` | entity key + `available_at` |
+| `gameweeks` | `season, gw` | entity key + `available_at` |
+| `understat_player_matches` | `season, match_id, understat_player_id` | entity key + `available_at` |
+| `understat_team_matches` | `season, match_id, team_key` | entity key + `available_at` |
+| `player_injuries` | `season, api_player_id, api_fixture_id` | entity key + `available_at` |
+| `player_transfers` | `season, gw, player_key` | entity key + `available_at` |
+| `predicted_lineups` | `season, team_key, fixture_id, player_key` | entity key + `available_at` |
+| `competition_fixtures` | `season, api_fixture_id` | entity key + `available_at` |
+| `player_fixture_outcomes` | `season, fixture_id, player_key` | entity key (unversioned) |
+| `fixture_outcomes` | `season, fixture_id` | entity key (unversioned) |
 
-The other staged tables get their keys in the A2 PR, one row per table in that PR's description. *Open (A2 PR):* whether `source` joins the grain where two sources can stage the same entity (vaastav and FPL API rows for one season). Recommendation: keep `source` out of the entity key and dedupe at staging (FPL API preferred, §4.5), so `table()` sees one entity once.
+Keys approved 2026-12-07. `source` is in no key: two sources staging one entity dedupe at staging (FPL API preferred, §4.5), so `table()` sees one entity once. `TABLE_KEYS` (the write-time dedupe key) is read from each schema's `Config.unique`. `DataStore.write` validates the incoming batch before it merges with the stored rows, so a batch with two rows for one grain key raises instead of keeping the last one.
 
 ---
 
@@ -449,7 +459,7 @@ data_sources:
   - Below the floor, the check raises `MissingDataError(table, column, season, gw, coverage, required)`. `gw` is `None` for a training-season check. It subclasses `RuntimeError`, so model code's `ValueError` handlers cannot swallow it.
   - **No partial-coverage escape (decision 4).** No flag or per-season exemption exists. A training or evaluation season without a declared source raises (vaastav seasons have no availability snapshots; older seasons have no odds). The person reformulates: narrow `train_window`, pick another window, or drop the source.
   - Experiment preflight (`fplt exp run`, `submit_batch`) runs the same check over every arm × deadline of every window (selection, confirm / holdout) after the data pull and before anything is submitted or fitted (eval-protocol §2.9). `--validate-only` reads no data and does not run it.
-  - *Open (F4 PR):* the coverage universe per staged table is declared on the schema next to `entity_key`; the exact universe for `player_injuries` and `match_odds` is settled there.
+  - *Open (F4 PR):* the coverage universe per staged table is declared on the staged schema (next to its `Config.unique` grain); the exact universe for `player_injuries` and `match_odds` is settled there.
 - **T−90m gate on declared sources (F6; owner decisions 2026-12-06: wait for `data_sources`, drop four shadow lines, slate-failed marker).** The gate turns on with F4 (sequencing #30), not before. `required_tables` is not patched in the meantime.
   - *Check.* The official slate (`fplt.automation.official_slate`) runs the F4 predict and fit checks for every decision line (primary and candidates) against the build **before predicting**. A `MissingDataError` on the **primary** line fails the slate: no predict run, plan, PMF or pointer is written for any line, the job exits non-zero, ntfy alerts, and the runbook entry (`docs/ops-runbook.md`, `fplt.automation.runbook`) names the table and how to re-run. There is no fallback `ModelSpec` and no degraded run. The B1 `missing_inputs` tag (§4.3) no longer applies to official runs, and `configs/ops/input_coverage.yaml` sets `on_missing: fail`. The T−24h / T−6h readiness checkpoints run the same check and alert only (F6b), so a gap is found with hours to spare.
   - *Candidate lines (owner decision 2026-12-07).* A `MissingDataError` on a `role: candidate` line fails **only that line**: it gets no predict run, plan, PMF or pointer, `write_slate_failed_markers` writes its slate-failed marker (so post_gw records "no decision" for it), ntfy alerts with the runbook entry, and the job exits non-zero after the rest of the slate finishes. The primary and the other candidates still run. A candidate's data gap never costs the live team decision. When the primary fails, every decision line gets a marker.
