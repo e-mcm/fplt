@@ -846,3 +846,43 @@ def test_players_table_single_gw_opp_and_filters() -> None:
         season=_SEASON,
     ).head(1)
     assert top["player_key"].to_list() == [100]
+
+
+def test_player_fixture_named_empty_and_missing_fixture_meta() -> None:
+    from fplt.analysis.this_week import player_fixture_named
+    from fplt.schemas.this_week import PLAYER_FIXTURE_NAMED_COLUMNS
+
+    empty = player_fixture_named(
+        pl.DataFrame(schema={"player_key": pl.Int64(), "fixture_id": pl.Int64()}),
+        players=_players(),
+        teams=_teams(),
+        fixtures=_fixtures(),
+        season=_SEASON,
+    )
+    assert empty.is_empty()
+    assert list(empty.columns) == list(PLAYER_FIXTURE_NAMED_COLUMNS)
+
+    # Empty teams → team_names stub; fixtures without team_h_key → null opp.
+    bare_fx = pl.DataFrame(
+        {"fixture_id": [1], "season": [_SEASON], "available_at": [_TS]}
+    )
+    named = player_fixture_named(
+        _predictions().head(1),
+        players=_players(),
+        teams=pl.DataFrame(),
+        fixtures=bare_fx,
+        season=_SEASON,
+    )
+    assert named.height == 1
+    assert named["team"][0] == "?"
+    assert named["opp"][0] is None
+    assert named["is_home"][0] is None
+
+    no_fx = player_fixture_named(
+        _predictions().head(1),
+        players=_players(),
+        teams=_teams(),
+        fixtures=pl.DataFrame(),
+        season=_SEASON,
+    )
+    assert no_fx["opp"][0] is None

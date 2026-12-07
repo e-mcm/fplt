@@ -402,3 +402,117 @@ def test_player_fixture_named_view_labels_and_opp(tmp_path: Path) -> None:
     assert frame["opp"].to_list() == ["TOT", "TOT"]
     assert frame["is_home"].to_list() == [True, False]
     assert frame["xpts"].sum() == pytest.approx(7.0)
+
+
+def test_snapshot_collect_cutoff_and_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.data.store import DataStore
+    from fplt.store.builds import build_from_staged
+    from fplt.store.snapshot_views import snapshot_source
+    from fplt.store.sql import _snapshot_collect, open_sql
+    from fplt.types import GWKey
+
+    season = "2026-27"
+    store = DataStore(tmp_path)
+    early = _TS
+    late = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    store.write(
+        "players",
+        pl.DataFrame(
+            {
+                "season": [season, season],
+                "player_key": [100, 100],
+                "element_id": [10, 10],
+                "team_key": [3, 3],
+                "position": ["MID", "MID"],
+                "web_name": ["Early", "Late"],
+                "available_at": [early, late],
+                "source": ["test", "test"],
+            }
+        ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
+    )
+    store.write(
+        "teams",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "team_key": [3],
+                "team_id": [1],
+                "name": ["Arsenal"],
+                "short_name": ["ARS"],
+                "available_at": [early],
+                "source": ["test"],
+            }
+        ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
+    )
+    store.write(
+        "fixtures",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "fixture_id": [1],
+                "gw": [12],
+                "team_h_key": [3],
+                "team_a_key": [7],
+                "kickoff_time": [early],
+                "team_h_score": [None],
+                "team_a_score": [None],
+                "finished": [False],
+                "available_at": [early],
+                "source": ["test"],
+            }
+        ).with_columns(
+            pl.col("available_at").cast(pl.Datetime("us", "UTC")),
+            pl.col("kickoff_time").cast(pl.Datetime("us", "UTC")),
+        ),
+    )
+    store.write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                "season": [season],
+                "gw": [12],
+                "deadline_time": [early],
+                "finished": [False],
+                "data_checked": [False],
+                "available_at": [early],
+                "source": ["test"],
+            }
+        ).with_columns(
+            pl.col("available_at").cast(pl.Datetime("us", "UTC")),
+            pl.col("deadline_time").cast(pl.Datetime("us", "UTC")),
+        ),
+    )
+    build_from_staged(tmp_path, code_sha="test", push=False)
+    source = snapshot_source(tmp_path)
+    cut = _snapshot_collect(source, "players", cutoff=early)
+    assert cut["web_name"].to_list() == ["Early"]
+
+    # FileNotFoundError on collect → empty frame.
+    class _Boom:
+        def collect_schema(self) -> dict[str, object]:
+            return {"available_at": pl.Datetime("us", "UTC")}
+
+        def filter(self, *_a: object, **_k: object) -> _Boom:
+            return self
+
+        def collect(self) -> pl.DataFrame:
+            raise FileNotFoundError("gone")
+
+    class _Src:
+        def frame(self, _name: str) -> _Boom:
+            return _Boom()
+
+    assert _snapshot_collect(_Src(), "players", cutoff=early).is_empty()  # type: ignore[arg-type]
+
+    # open_sql with as_of exercises cutoff path while building player_fixture_named.
+    con = open_sql(tmp_path, as_of=GWKey(season, 12))
+    names = {
+        row[0]
+        for row in con.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_type = 'VIEW'"
+        ).fetchall()
+    }
+    con.close()
+    assert "player_fixture_named" in names
