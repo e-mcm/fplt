@@ -29,6 +29,10 @@ class RunTimingTransferSchema(pa.DataFrameModel):
     seconds: float = pa.Field(ge=0)
     throughput_mib_s: float = pa.Field(nullable=True, ge=0)
 
+    # One row per remote timing record; several records may name the same op
+    # and prefix, so no column set identifies a row.
+    _grain_exempt = True
+
     class Config(pa.DataFrameModel.Config):
         strict = True
         coerce = True

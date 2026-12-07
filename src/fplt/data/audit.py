@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from fplt.data.store import DataStore
 from fplt.schemas.data_audit import DataAuditSchema, RawEventLiveStampSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
-from fplt.schemas.staged import TABLE_KEYS
+from fplt.schemas.staged import TABLE_KEYS, entity_key
 from fplt.utils.frames import require_dataframe
 
 _DEFAULT_PATH = (
@@ -232,7 +232,7 @@ def check_copies(
 ) -> list[AuditFinding]:
     """Rows ÷ distinct logical key per table and season over the recent window.
 
-    The logical key is the table's ``TABLE_KEYS`` without ``available_at``.
+    The logical key is the table's ``entity_key`` (grain without ``available_at``).
     Only rows with ``available_at`` in ``(start, now]`` count, so duplicates
     from before ``ignore_before`` (or older than the window) never fire.
 
@@ -244,7 +244,7 @@ def check_copies(
     start = config.window_start(now, timedelta(hours=config.copies_window_hours))
     findings: list[AuditFinding] = []
     for table in staged_tables(store):
-        keys = [column for column in TABLE_KEYS[table] if column != "available_at"]
+        keys = entity_key(table)
         threshold = config.copies.get(table, config.copies_default)
         if raw_live is not None and table == "player_fixture_stats":
             findings.extend(

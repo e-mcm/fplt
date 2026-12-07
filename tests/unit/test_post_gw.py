@@ -704,7 +704,8 @@ def test_pending_dedupes_duplicate_gameweek_rows(tmp_path: Path) -> None:
                 "deadline_time": [_DEADLINE, _DEADLINE],
                 "finished": [True, True],
                 "data_checked": [True, True],
-                "available_at": [_TS, _TS],
+                # Two captures of GW1 (one row per gw per available_at).
+                "available_at": [_TS, _TS.replace(hour=13)],
                 "source": ["fpl_api", "fpl_api"],
             }
         ),
@@ -1113,10 +1114,13 @@ def test_n_fixtures_counts_distinct_fixtures_not_snapshot_rows(tmp_path: Path) -
     """Regression: GW13 (10 fixtures, ~6000 snapshot rows) was labelled double."""
     store = _write_gameweeks(tmp_path, checked=[1], n_fixtures_by_gw={1: 10})
     fixtures = store.read("fixtures")
-    later = fixtures.with_columns(
-        (pl.col("available_at") + pl.duration(hours=1)).alias("available_at")
+    later, latest = (
+        fixtures.with_columns(
+            (pl.col("available_at") + pl.duration(hours=hours)).alias("available_at")
+        )
+        for hours in (1, 2)
     )
-    store.write("fixtures", pl.concat([fixtures, later, later]))
+    store.write("fixtures", pl.concat([fixtures, later, latest]))
     count = post_gw_mod._n_fixtures(store, GWKey(_SEASON, 1))  # pyright: ignore[reportPrivateUsage]
     assert count == 10
     assert classify_gameweek(n_fixtures=count) == "normal"
