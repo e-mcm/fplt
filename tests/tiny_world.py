@@ -380,6 +380,8 @@ def _stage(
             capture.bootstrap, capture.fixtures, capture.captured_at, TINY_SEASON
         )
         for name, frame in frames.items():
+            if frame.is_empty():  # ingest_raw writes no empty frame either
+                continue
             parts.setdefault(name, []).append(frame)
     element_to_player = {
         p["element_id"]: p["player_key"] for p in _players(transferred=False)

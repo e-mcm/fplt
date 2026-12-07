@@ -89,6 +89,31 @@ class ModelSpec(BaseModel):
         default_factory=dict[str, DataSource], exclude_if=lambda value: not value
     )
 
+    def __setstate__(self, state: dict[Any, Any]) -> None:
+        """Unpickle, filling fields added since ``state`` was pickled.
+
+        Saved predictor artifacts pickle their specs. Pydantic restores only
+        the pickled ``__dict__``, so an artifact saved before a field existed
+        (``data_sources`` before F1) loaded a spec without that attribute and
+        every scoped ``fit`` / ``predict`` raised ``AttributeError`` (ops-tick,
+        2026-12-07). A missing field takes its default, which is what
+        validating the old spec's JSON gives, so ``model_id`` is unchanged.
+
+        Raises:
+            TypeError: The pickle lacks a field that has no default.
+        """
+        super().__setstate__(state)
+        values = vars(self)
+        for name, field in type(self).model_fields.items():
+            if name in values:
+                continue
+            if field.is_required():
+                raise TypeError(
+                    f"pickled ModelSpec lacks required field {name!r}; "
+                    "refit the artifact"
+                )
+            values[name] = field.get_default(call_default_factory=True)
+
     @property
     def model_id(self) -> str:
         """Short hash of this spec plus the installed package version.

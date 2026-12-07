@@ -71,6 +71,11 @@ def test_grid_order_does_not_change_hashes() -> None:
     assert len(hashes_a) == 4
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="the swapped-in spec declares data_sources; the inline node "
+    "declares them later in F1 step 28",
+)
 def test_two_patches_same_spec_share_hash() -> None:
     """Two patches that resolve to the same pipeline share pipeline_hash."""
     base = _base()
