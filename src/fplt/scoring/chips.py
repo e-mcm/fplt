@@ -13,6 +13,21 @@ _ALL_CHIPS: tuple[ChipName, ...] = ("wildcard", "freehit", "bboost", "3xc")
 _CONFIGS = Path(__file__).resolve().parents[3] / "configs" / "chips"
 
 
+def armband_multiplier(chip: str | None) -> int:
+    """Return the armband holder's multiplier for a gameweek's chip.
+
+    FPL passes the whole armband, Triple Captain included, to the vice when
+    the captain does not play, so captain and vice share this multiplier.
+
+    Args:
+        chip: The gameweek's active chip, or ``None``.
+
+    Returns:
+        ``3`` under Triple Captain (``3xc``), otherwise ``2``.
+    """
+    return 3 if chip == "3xc" else 2
+
+
 class ChipWindow(BaseModel):
     """A closed gameweek interval when a chip grant may be played."""
 
