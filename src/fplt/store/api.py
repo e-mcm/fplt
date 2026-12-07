@@ -302,7 +302,10 @@ class Store:
 
         When ``runs`` is omitted, every succeeded predict run under ``runs/``
         is included. If none exist, a legacy ``ledger/predictions`` parquet
-        (B10 archive) is read when present. Archived ``benchmark_projections``
+        (B10 archive) is read when present. Of several runs of one model and
+        run kind at one deadline (given or discovered), only the latest
+        (greatest ``run_id``) is kept, so rows are unique on the
+        ``LedgerSchema`` grain. Archived ``benchmark_projections``
         (ep_next / OpenFPL) are appended as mean-only pseudo-models by default
         when discovering the full view (#390); OpenFPL seasons before
         ``OPENFPL_COMPARE_FROM`` are excluded.
@@ -319,6 +322,11 @@ class Store:
 
         Returns:
             ``LedgerSchema`` rows (possibly empty).
+
+        Raises:
+            pandera.errors.SchemaError: Rows repeat a grain key that the
+                latest-run rule cannot resolve (for example one run that
+                predicts a player-fixture twice).
         """
         predictions = self._predictions(runs)
         with_benchmarks = (
@@ -333,7 +341,9 @@ class Store:
         outcomes = self._player_outcomes(outcomes_build)
         if outcomes.is_empty():
             logger.debug("ledger view: no outcomes; returning null actuals")
-            return align_ledger_columns(predictions)
+            return require_dataframe(
+                LedgerSchema.validate(align_ledger_columns(predictions))
+            )
         joined = (
             predictions.join(
                 outcomes,
@@ -414,10 +424,15 @@ class Store:
             if not path.is_file():
                 raise FileNotFoundError(path)
             raw = pl.read_parquet(path)
-            frames.append(_strip_actuals(align_ledger_columns(raw)))
+            frames.append(
+                _strip_actuals(align_ledger_columns(raw)).with_columns(
+                    pl.lit(run_id).alias(_RUN_ID)
+                )
+            )
         if not frames:
             return empty_ledger()
-        return align_ledger_columns(pl.concat(frames, how="vertical_relaxed"))
+        stacked = pl.concat(frames, how="vertical_relaxed")
+        return align_ledger_columns(_latest_run_rows(stacked))
 
     def _player_outcomes(self, outcomes_build: str | None) -> pl.DataFrame:
         build_id = (
@@ -452,6 +467,29 @@ def _infer_official_season(root: Path) -> str | None:
     if len(seasons) == 1:
         return seasons[0]
     return None
+
+
+_RUN_ID = "_run_id"
+# A deadline's predictions belong to one run per model and run kind.
+_RUN_GROUP = ["model_id", "run_kind", "as_of_season", "as_of_gw"]
+
+
+def _latest_run_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    """Keep each (model, run kind, deadline) group's rows from its latest run.
+
+    Re-running a model at one deadline (a retried checkpoint, a repeated
+    compare) writes a second predict run; stacking both doubled every
+    player-fixture row in the ledger. Run ids are time-sortable, so the
+    greatest ``_run_id`` in a group is its latest run.
+
+    Args:
+        frame: Prediction rows with a ``_run_id`` column.
+
+    Returns:
+        ``frame`` without the older runs' rows and without ``_run_id``.
+    """
+    latest = pl.col(_RUN_ID) == pl.col(_RUN_ID).max().over(_RUN_GROUP)
+    return frame.filter(latest).drop(_RUN_ID)
 
 
 def _legacy_predictions(data_dir: Path) -> pl.DataFrame:

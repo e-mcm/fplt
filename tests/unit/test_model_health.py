@@ -137,12 +137,13 @@ def test_resolve_model_id() -> None:
         resolve_model_id("nope", ids)
 
 
-def test_select_prefers_run_kind_and_averages_duplicates() -> None:
+def test_select_prefers_run_kind() -> None:
+    # Store.ledger() keeps one run per model, run kind and deadline, so a
+    # live checkpoint re-run no longer reaches the board as a duplicate row.
     ledger = _ledger(
         [
-            # GW1: live (two checkpoints) + backtest → live kept, averaged.
-            _row(model_id=_PROD, gw=1, player=1, xpts=2.0, pts=3),
-            _row(model_id=_PROD, gw=1, player=1, xpts=4.0, pts=3),
+            # GW1: live + backtest → live kept.
+            _row(model_id=_PROD, gw=1, player=1, xpts=3.0, pts=3),
             _row(model_id=_PROD, gw=1, player=1, xpts=9.0, pts=3, run_kind="backtest"),
             # GW2: backtest only → used.
             _row(model_id=_PROD, gw=2, player=1, xpts=5.0, pts=1, run_kind="backtest"),
