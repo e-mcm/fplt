@@ -9,4 +9,3 @@
 
 last_week::LastWeekOpsReviewSchema  # (section, key) not unique: caller-supplied freshness / alarm keys
 ledger::LedgerSchema  # Store.ledger() stacks every predict run with no run_id: rows repeat per re-run
-ui_experiments::ExperimentCumulativeCiSchema  # bug: drops unit_season, so rows repeat across seasons

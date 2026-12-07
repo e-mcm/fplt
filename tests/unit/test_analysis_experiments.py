@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pandera.polars as pa
 import polars as pl
 import pytest
 
@@ -200,6 +201,54 @@ def test_catalog_and_detail_shaping(tmp_path: Path) -> None:
     assert "Blend wins" in snap.report_md
     assert snap.verdict is not None
     assert snap.verdict.overall == "pass"
+
+
+def _per_unit_rows(
+    seasons: list[str], gws: list[int], diffs: list[float]
+) -> pl.DataFrame:
+    n = len(diffs)
+    return pl.DataFrame(
+        {
+            "treatment_arm": ["blend"] * n,
+            "control_arm": ["control"] * n,
+            "window": ["primary"] * n,
+            "metric": ["season_points"] * n,
+            "unit_season": seasons,
+            "unit_gw": gws,
+            "player_key": [None] * n,
+            "diff": diffs,
+            "stage": ["decision"] * n,
+            "schema_version": [SCHEMA_VERSION] * n,
+        }
+    )
+
+
+def test_cumulative_ci_keeps_season_in_the_row_identity() -> None:
+    """Regression (grain): two seasons gave two rows per (arm, metric, GW).
+
+    The sum restarts each season, but ``unit_season`` was dropped, so the
+    ribbon drew both seasons on one line, jumping back at the season break.
+    """
+    per_unit = _per_unit_rows(
+        ["2023-24", "2023-24", "2024-25", "2024-25"],
+        [1, 2, 1, 2],
+        [1.0, 2.0, -1.0, 0.5],
+    )
+    cum = cumulative_ci_frame(per_unit)
+    assert cum.select("unit_season", "unit_gw", "cum_diff").rows() == [
+        ("2023-24", 1, 1.0),
+        ("2023-24", 2, 3.0),
+        ("2024-25", 1, -1.0),
+        ("2024-25", 2, -0.5),
+    ]
+
+
+def test_cumulative_ci_rejects_two_rows_for_one_gameweek() -> None:
+    """Per-player rows of one GW cannot be one point of the season series."""
+    per_unit = _per_unit_rows(["2024-25", "2024-25"], [1, 1], [1.0, 2.0])
+    per_unit = per_unit.with_columns(pl.Series("player_key", [7, 8]))
+    with pytest.raises(pa.errors.SchemaError, match="not unique"):
+        cumulative_ci_frame(per_unit)
 
 
 def test_empty_catalog_and_filters() -> None:
