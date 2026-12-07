@@ -38,3 +38,20 @@ features:
   - opponent_strength@1
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures:
+    columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  player_fixture_stats:
+    columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, expected_assists, expected_goals, goals_conceded, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, source, starts, tackles, total_points, yellow_cards]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  player_status:
+    columns: [chance_of_playing, chance_of_playing_this_round, corners_and_indirect_freekicks_order, direct_freekicks_order, news, news_added, penalties_order, price, source, status]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  players:
+    columns: [element_id, position, source, team_key]
+    train_coverage: 0.95
+    predict_coverage: 0.95

@@ -237,3 +237,248 @@ aliases:
     old_spec_hash: 1c424835bbe6a0cf0f18025ecd87b6a7361638a2eeca0b51ba7a4abab35ef9a4
     new_model_id: 19383f86bb5c0e13
     new_spec_hash: d236b75efbb2dbd0327acd3a278926a848a4921fbf31a609751fe14fbdb6c36b
+  - name: dc_layered_1x2_prematch_v1
+    old_model_id: 9d45a2721e964f0c
+    old_spec_hash: 6192253a7c8b5c0d42a2dd5bd6179f36bc6e8bf2d24b0feb7af049f132360248
+    new_model_id: 46f4ff0440e2a408
+    new_spec_hash: 8468e4b80989de0c0210a3b33c17ee1aa003364ad5fb48bd08c98aa38c2cdefa
+  - name: dc_layered_anchored_tilt_v1
+    old_model_id: 73262b45746dcac5
+    old_spec_hash: 8e6ce14933f47ccbd659d23b42387de9ccdfa1292fdf34967608e2468b033d4d
+    new_model_id: 31b3d42bdc33d53b
+    new_spec_hash: d7c4b7efc38ae3c07ac3cbf15ddff26d0f5aa20e23c3973b115cfd1fe10293ab
+  - name: dc_layered_anchored_v1
+    old_model_id: 9cbb87116b89afbe
+    old_spec_hash: 0b48f0d83ce72f3b3cfebb909b7301c5d0c775764a65ff7a160af6e561e48974
+    new_model_id: 44d47c2d846ec919
+    new_spec_hash: 885d18a7912a6fbc64ab06fd81ff3f07792929475c677cbc3ba217582b02686c
+  - name: dc_layered_bench_match_other_v1
+    old_model_id: 29370e38208099d0
+    old_spec_hash: bb0d556ffd9a18d1a808cdc6c68d830d71094042f6309f531c315dd3d5306856
+    new_model_id: b0561285c073fbe1
+    new_spec_hash: 3a25f2354aa00c0b1b457afdc871f400199e6330e3f1d06b4b06eacc4c88d5f8
+  - name: dc_layered_bench_minutes_nohard_v1
+    old_model_id: d6ae7f0a9d6c5628
+    old_spec_hash: 619e7850e3dccfb20e4bdf1af791c03ba829f32fe6139500639f206c0a1146e0
+    new_model_id: cdaa28e4ca5c2722
+    new_spec_hash: ce579d83b7015e3d0534bec88f73b365a4ea4002f509049bf187ff3ce6f17fa8
+  - name: dc_layered_bench_minutes_v1
+    old_model_id: fef370f09f1b7e41
+    old_spec_hash: c8a7d79f9201afcc693436b9d0483bc1bed64e004257b6a8387982d62924aed0
+    new_model_id: 6873d04ec19a316f
+    new_spec_hash: cd919fa429b127a1f602f1bbe38df90ec63e011432411ddfe2cb337afebf2d3c
+  - name: dc_layered_covariate_v1
+    old_model_id: 65f462314f577b0a
+    old_spec_hash: f9a4a92dd9a8af577d996438d20583fd487324548b2f1e90d70e3b62b8880d0e
+    new_model_id: f42906259ee7032e
+    new_spec_hash: 0a36c39a3ef92f91c43d362f428486a4e760c3fe5702a4b13b3b64c419c32b30
+  - name: dc_layered_cs_v1
+    old_model_id: b16a511a480735f5
+    old_spec_hash: e741e49ecf8decb5b5be990d5fe9649e738291e99beda15e2b9ef8bbe30b5cc8
+    new_model_id: 32505be41254b973
+    new_spec_hash: 898188bdc7d7699f1e436a7fc6113b4056b890e9de85adb5324338557affb60b
+  - name: dc_layered_defcon_mean_v1
+    old_model_id: 2a67ec281c3571fa
+    old_spec_hash: 056c42ca53498350151605be1929c9d2dfff6fa916160af36550ca7c0f28fc01
+    new_model_id: 4109aa4baf7d442b
+    new_spec_hash: 99641e9c142ae95fe3d869c212aade0f2a873f980684019a68503bef09655764
+  - name: dc_layered_defcon_minutes_v1
+    old_model_id: 4c7b6b1950127c68
+    old_spec_hash: ce7bf0a32c4e902dc23de6fa7e9fa4a5a6f3a2f45a1397c8f376227776b6e127
+    new_model_id: 02c972c97fa3d435
+    new_spec_hash: c8d3a6564cc72bfed8aac3bb0a875f90b4599fa73f2eb1a11827c0efac3fb98b
+  - name: dc_layered_defcon_rate_v1
+    old_model_id: eff4c7433125b9a4
+    old_spec_hash: e741e49ecf8decb5b5be990d5fe9649e738291e99beda15e2b9ef8bbe30b5cc8
+    new_model_id: 69aae10f860bd48a
+    new_spec_hash: 898188bdc7d7699f1e436a7fc6113b4056b890e9de85adb5324338557affb60b
+  - name: dc_layered_injuries_v1
+    old_model_id: be5410f76d348659
+    old_spec_hash: 3b76d572094e5d850637f516748de59670df1641a95e9bedd512b42a6a4f17a8
+    new_model_id: 4074077860a574e3
+    new_spec_hash: b5c910d36266a39adad9c144b59bedb256c0cf20dea46ad8e273ad0fc2f05aa6
+  - name: dc_layered_lgbm_crowd_v1
+    old_model_id: 41270e698d603612
+    old_spec_hash: 14f8c9a7e4f363fd6654c3ef3c77dd19c6aa2e6f4e5191143ab26464e85759a9
+    new_model_id: d5081f678af45ab9
+    new_spec_hash: 01f75c8eb25cd725a27c9ee4a7894710c66f1defe1f12f9807edc9b804d529c1
+  - name: dc_layered_lgbm_crowd_v2
+    old_model_id: e4017d7ea75bdb09
+    old_spec_hash: 776146a8a44c47366d238ed4889687b716f98646aacdf8cc91bc5030e65b10bf
+    new_model_id: 41372185c126ed0e
+    new_spec_hash: 3da0a5343fe11899f46c720685fa849236078994aca57d1030ccf327e5763f56
+  - name: dc_layered_lgbm_minutes_v1
+    old_model_id: d89b2aad8eaea509
+    old_spec_hash: 2e67cb3466c2557e636d86b7f8aad284c0ef6193a890d1244819b5030872d5ba
+    new_model_id: d9e1a701a1d9cffb
+    new_spec_hash: c68f7b35af959b444127f5c36b8d53a5c7a22fcd0194ebda1ad5c6acf7d26082
+  - name: dc_layered_lgbm_minutes_v2
+    old_model_id: 04275dc1ff338f09
+    old_spec_hash: 92cf75d1cdeaeddc0f233fafbdc017593b4c7b9eb44b5925d5ed9b3f3a64db51
+    new_model_id: ee40dd59859217a0
+    new_spec_hash: 84dfd437b87afb39c8fe3d4384d31993db379692a23a2733f938e5bc7d60968e
+  - name: dc_layered_lgbm_minutes_v3
+    old_model_id: 31567e966e1cce2e
+    old_spec_hash: bc1e63504ff7a1722243695dcc0a74d1af2f7a912732e4ac3a9d9ec3e1535290
+    new_model_id: cd6b3f51bb35de69
+    new_spec_hash: bc06d77ec7634f99c61f9af669352e98d7202a3e01d027d2eb1e9dccdff13486
+  - name: dc_layered_match_other_v1
+    old_model_id: 641d8b5f3188d658
+    old_spec_hash: 0cafb27a789d0d9e9304f5c20ee8df79f706f185df5e25245ddf53ee25d96675
+    new_model_id: 636da7c23163b275
+    new_spec_hash: 9b1cf7ac3cf3515dd7229aac217d69996cc688e8a017ae08ef7d8a3d98456d21
+  - name: dc_layered_minutes_isotonic_v1
+    old_model_id: 1f82a8e0706e3421
+    old_spec_hash: 3066b183be71f578b13a4518257eab2ba03ba0aed19c27aae7d23fcdbd5a6cae
+    new_model_id: ec5cd72962e2c630
+    new_spec_hash: 6806f317321082d47615d9b316eb4e148fd66d57417ec12675961ed7c0839a1d
+  - name: dc_layered_minutes_order_v1
+    old_model_id: 9e417d0f73730ec5
+    old_spec_hash: f6846341995285a561de7375b538a64642f7ee108a433f9e1fddf5552d19dd0f
+    new_model_id: 5aae3fea7f501a5c
+    new_spec_hash: 292264526d67eecbc034d2ddfa1fa00c21be216efe413df30879a51d5cae9705
+  - name: dc_layered_minutes_pre_p1p6_v1
+    old_model_id: 752c30c7c8426627
+    old_spec_hash: f667f9f05587d41a0aa63dd6254716856b79b7a4269edae01cd8d1bb785c1c62
+    new_model_id: bd071bd17e1f59b6
+    new_spec_hash: 6b8135e164399316b02992ae3477764a701645501f23ada1ac394939d670612b
+  - name: dc_layered_noavail_v1
+    old_model_id: 733b12a309164f62
+    old_spec_hash: 152ec481589c483892e9ee55e5cf9c303068d8a41701e517f8655b64fa99919c
+    new_model_id: 258b738f6c3cb18a
+    new_spec_hash: 0446a84e7a42381ac42408934f343c6b50629c42df4d55cef58238aec09c0005
+  - name: dc_layered_nocs_v1
+    old_model_id: d5459f59f887fc2a
+    old_spec_hash: 1c424835bbe6a0cf0f18025ecd87b6a7361638a2eeca0b51ba7a4abab35ef9a4
+    new_model_id: a2477434bad955fc
+    new_spec_hash: d236b75efbb2dbd0327acd3a278926a848a4921fbf31a609751fe14fbdb6c36b
+  - name: dc_layered_nodefcon_v1
+    old_model_id: e6d154082f36a186
+    old_spec_hash: 564a47a3820b96463b3543cfd57699f9df269ae1901b8e9e0506533c7c5fbe87
+    new_model_id: a26f4aa8b0e03ff8
+    new_spec_hash: ce09fda2064508410a7c64d7e27392d5003b7a2e3e92f34845ff12f4d47df40e
+  - name: dc_layered_nohard_v1
+    old_model_id: 047a6d4118a4c05c
+    old_spec_hash: 6583af403ffb813e3d893880624c9c58455c35e5a21c312a0a39f60ea54752fc
+    new_model_id: 7f02a5832aca9437
+    new_spec_hash: 7543b8e357471c22c6b60114d46be8f0e2d0b6faec2aeac1bd41884a01e020d2
+  - name: dc_layered_nopens_v1
+    old_model_id: a7cda12921319ff7
+    old_spec_hash: dd0cc57a524faf246750cac742509b08e0160c1dd899dad85d8e29468c8c8646
+    new_model_id: 72db162bfcbc89f1
+    new_spec_hash: e1662baaa664d788f5399b61a76171475e411977f3231e54362d520e3ab83b04
+  - name: dc_layered_odds_v1
+    old_model_id: 1f2f8ec99771e82c
+    old_spec_hash: 6cb40f35fab5447035dd2bbd3af57f3d13df75ece25d4c10f443e2e500850123
+    new_model_id: c0b3d532557b1af4
+    new_spec_hash: 0b7a2be2fd40d6cc5bc9741c305186097cb3cf5c23cdc0cc2b21549d267f2976
+  - name: dc_layered_pen_dose_01_v1
+    old_model_id: 27f7e707bf585cb8
+    old_spec_hash: 8c57d87ba69dde4a20650dcd9393c4da60678142cd65cee8c6d71f57a8511492
+    new_model_id: 27fb39c17f558207
+    new_spec_hash: b9962d0931007563421fdc581af0fbe82098b60df674139c0c4c9404748ef0a3
+  - name: dc_layered_pen_dose_0_v1
+    old_model_id: 3d27413b5c8d556f
+    old_spec_hash: e119d8a9c6e7a83780e7634e775ca54fb8f4ff85e1140e2974a2c54e1bc9724e
+    new_model_id: eed3c068256d9d66
+    new_spec_hash: d6b971985b34f12ff27d83f76bcc71a298b3c1ad5324ff40548bca71a1b64ffd
+  - name: dc_layered_pen_fallback_v1
+    old_model_id: 0777b421f819c2dc
+    old_spec_hash: 0e3ad1c2ebc6ba5d8868363726a1ece87c837768dfdefb0a6cc7e571ca16309c
+    new_model_id: 36f10f9f51f7cf80
+    new_spec_hash: f8381b22abcf1e20135caa4660ff1c0488761d76e0fa0ea3c3dc17db410e7a40
+  - name: dc_layered_penalty_event_v1
+    old_model_id: 76186a0e7e6a9fbc
+    old_spec_hash: ea858c99570403ca56c0cf7fb2ce5b3152494a2bbe0dbeea3af2b02144025a35
+    new_model_id: 2fcb09755a0f473e
+    new_spec_hash: 090d2e04ef818c8adc47ec2453c3e9a57f4a97262ef2345c681be3b2241c4d9a
+  - name: dc_layered_predicted_xi_v1
+    old_model_id: e9f5c5cb718907e2
+    old_spec_hash: 19d08bdb7aff21f1e2fb25201f4bab3df463a29515be8d4e549b1c0a5fd7bd09
+    new_model_id: 3a2d6c203d6e72ad
+    new_spec_hash: 959094fdc7b95d01c315cc1b569e7653f22d1de458330df900b4d42d7ead38b9
+  - name: dc_layered_rate_unc_v1
+    old_model_id: 7cd34f3bfda19001
+    old_spec_hash: 760893e3b0ad140cfb7749f8586eff5ed88feaa9f0a478933a15dffb5839ead5
+    new_model_id: c6c7d5bc6ca064e9
+    new_spec_hash: 43e6e44c696ac99d38cd83ed42efa4fc1fed96ba1e1867216f928c637f19ff3e
+  - name: dc_layered_setpieces_v1
+    old_model_id: becaebb9ff6558a3
+    old_spec_hash: 53f31a5481e10477f9a1dfe75042e29acf9dcdcc664d2e92ad17f58f0d5a28f4
+    new_model_id: cd1b38c5f812046e
+    new_spec_hash: a9db32cf5d4cc0e6b2ce0cce0164876ec9d200bb7e2f1b589a24cfcf2e975327
+  - name: dc_layered_shares_v2
+    old_model_id: 7c5aa1874bf02fac
+    old_spec_hash: c6b741be2b105d6b65bfbc011236ceaa1a1cb1093d20f6997c8eb6246a8e82b4
+    new_model_id: 5e2526767be249e0
+    new_spec_hash: 431ff2bc1a95cd68567632fc86290dbd3c869b6a97878bbffefd1b68601ef9d0
+  - name: dc_layered_v4
+    old_model_id: 1a1a9fd52db7250e
+    old_spec_hash: e741e49ecf8decb5b5be990d5fe9649e738291e99beda15e2b9ef8bbe30b5cc8
+    new_model_id: 93c46397b4049c23
+    new_spec_hash: 898188bdc7d7699f1e436a7fc6113b4056b890e9de85adb5324338557affb60b
+  - name: dc_layered_v4_e2e
+    old_model_id: 291cdbc9c1dde737
+    old_spec_hash: 16f19b1ddbdc0da858ebbb60e302234e1ef3c0a3207fc6f69c6bc92e157be3c2
+    new_model_id: 2f24b73c9cf15356
+    new_spec_hash: 443a8ce9b44e86d7353d75069daa036642dca7b95d05c8d4aca1d9be37c7198c
+  - name: dc_layered_v4_native
+    old_model_id: 62c56f72c4e7eca4
+    old_spec_hash: ff34555e680a022d66c8945fe4943bcd8b87a340ec4145e2aa43b9977dd1a3b2
+    new_model_id: 842e4f6cb657ce52
+    new_spec_hash: 57c412852a9a7346e6bf62ae6d814a8c63fa33015c8d4c0c5dc5f0e48684b75a
+  - name: dc_layered_v4_twoscale
+    old_model_id: eac3cb8e94024dd2
+    old_spec_hash: 7a26557773dfb82e28ce6f5fefd992a68faddceec4e20e529cbc2850b0b9ae35
+    new_model_id: 1175835140344eb9
+    new_spec_hash: 1db4d97ad35b31ee20cbfc8a16e072134cea4e83785bcdc93a6e6e634b60e282
+  - name: dc_layered_xg_blend_05_v1
+    old_model_id: 5b43730aa5d49b9a
+    old_spec_hash: 15c8b5a7871ac9c5268a36a7cdde4bf71c7a06a5b8d81e502a6b16c03b4f8bd9
+    new_model_id: df3aabf012c55466
+    new_spec_hash: 3a622144199d2db36e53a747022a576909e65b3bc6e08b3d7ea6ca45ab8e7338
+  - name: dc_layered_xg_blend_1_v1
+    old_model_id: 797de60c8246887e
+    old_spec_hash: e9b5bb7fc88478efb58e320a7855221d99b94795b0dac552706647622667df86
+    new_model_id: 52926f305adf575f
+    new_spec_hash: 19c7f3e8953d5b38f28c58db6c6c65e9f77994f7b380c5f53791e39929cd88b4
+  - name: forecast_combine_equal_v1
+    old_model_id: d5b844d7c662a425
+    old_spec_hash: 66ee218e127c308e7baba13052528c73d010b920259f4ede8780bd62731e0760
+    new_model_id: d73a7c5b0442712a
+    new_spec_hash: 2f5de2c1c2048d14b73712b031f33b8fd3f19e6c2bba9345e13c0cdc2b97540b
+  - name: forecast_combine_pos_v1
+    old_model_id: f25f9db944e8728c
+    old_spec_hash: 05a3ddd1e22326d384ce616ced0ebd1b07ee99ea47b4ae410416104653943250
+    new_model_id: 20378094c679e624
+    new_spec_hash: 49eee77bceb7eda75fa064f273b9b6bcb7ae95510fa99ccbd010e159abcd3913
+  - name: forecast_combine_probs_v1
+    old_model_id: 34ba80a8e83cd9d8
+    old_spec_hash: af9c09647bb9671ee54f551c8dcca00c66cd084c785aef4f1547344608f9d1b9
+    new_model_id: d27ee31b25accbd7
+    new_spec_hash: 3a7bc22f4de8be797951e801c740f204ea70660b7259a1398912e6a5fa39313c
+  - name: lgbm_direct_v1
+    old_model_id: da0e765c332a928d
+    old_spec_hash: 454df7bd481f87b380e87c8e1679ba5ffc546f07958f13c7dd11c8c37bbcbd90
+    new_model_id: c2c784b87c4cc4b3
+    new_spec_hash: 31a2ef2bf63bce51c8826b43cf7c282c2e18c7f072b26c4acabd8df78b8239fe
+  - name: lgbm_direct_v2
+    old_model_id: 6107384b9b151b70
+    old_spec_hash: 11b52deb7af3a0ef1f79e1857942a4094eacdd71b8092f82bda01d973f8a749b
+    new_model_id: 611088d910ec5c34
+    new_spec_hash: 2c21c8d66adf7182554da4171a19eb63eb44e385d35ad8e89a21f5d862254af4
+  - name: lgbm_probs_v1
+    old_model_id: 94cb813b4a8e480b
+    old_spec_hash: ada2875c712abfbfe4bcd3af8ae4b09ca6ca4f178c593124500bd52edcb364f3
+    new_model_id: 377e63ef99a04069
+    new_spec_hash: a50b127707342e378e82f93a7ecefdbb2cea99c763a33f76eb29f9f505cd8443
+  - name: lgbm_probs_v2
+    old_model_id: 32882e38f62e0a9c
+    old_spec_hash: 3d42a8290776f6741dd3b2e72849cca804a1b96974d79dc42e157f539a951651
+    new_model_id: cfae249d58c249de
+    new_spec_hash: 8ef93fba6fce1c8114e97f5e53d9fe4ea0b6d069d3faf280c7c0b76d24157796
+  - name: stacked_gbm_v1
+    old_model_id: 55b2aa3b62b6e68f
+    old_spec_hash: 9fa5af57a2970bc12c88332a8a0bb5bf8f8b4dee855f8a08964703c2830e3e2f
+    new_model_id: cdaccb8295105a53
+    new_spec_hash: 39ca96b20e089430220603ef4784605dc04645dfb319d0cf39e12655eb4a17a6

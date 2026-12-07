@@ -23,3 +23,6 @@ params:
       lgbm_direct_v1: 0.6
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures: {columns: [gw, source, team_a_key, team_h_key], predict_coverage: 0.95}
+  players: {columns: [position, source, team_key], predict_coverage: 0.95}

@@ -32,6 +32,7 @@ from fplt.models.spec_identity import (
     resolved_spec_payload,
     spec_hash,
     spec_store_path,
+    without_data_sources,
     write_registry_lock,
     write_resolved_spec,
 )
@@ -41,8 +42,7 @@ from fplt.models.spec_identity import (
 _KNOWN_ALIAS_GROUPS: frozenset[frozenset[str]] = frozenset(
     {
         frozenset({"dc_layered_cs_v1", "dc_layered_defcon_rate_v1", "dc_layered_v4"}),
-        # The fork of the v4 tree that equals the frozen v3 stack rejoins
-        # this set once the v4 tree declares data_sources (F1 step 28).
+        frozenset({"dc_layered_nocs_v1", "dc_layered_v3"}),
     }
 )
 
@@ -122,6 +122,33 @@ def test_duplicate_hashes_are_flagged_as_known_aliases() -> None:
     groups = duplicate_hash_groups(registry_hashes())
     found = frozenset(frozenset(names) for names in groups.values())
     assert found == _KNOWN_ALIAS_GROUPS
+
+
+def _nodes(spec: ModelSpec) -> list[ModelSpec]:
+    return [
+        node for child in spec.components.values() for node in (child, *_nodes(child))
+    ]
+
+
+def test_inline_nodes_equal_the_standalone_spec_they_copy() -> None:
+    """A node that copies a registered spec copies its data_sources too.
+
+    Kind guard for bug kind ``meaning``: when only one copy declared its
+    sources, a swap onto the copy stopped hashing like the registered spec,
+    so keep-mint dedup and component swaps missed it (F1, step 28).
+    """
+    specs = load_model_specs()
+    drifted = sorted(
+        f"{name}: {node.name}"
+        for name, spec in specs.items()
+        for node in _nodes(spec)
+        if (standalone := specs.get(node.name)) is not None
+        and standalone.kind == node.kind
+        and spec_hash(without_data_sources(standalone))
+        == spec_hash(without_data_sources(node))
+        and spec_hash(standalone) != spec_hash(node)
+    )
+    assert drifted == []
 
 
 def test_check_registry_lock_detects_drift(tmp_path: Path) -> None:

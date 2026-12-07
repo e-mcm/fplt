@@ -75,11 +75,6 @@ _MIGRATED: tuple[str, ...] = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the swapped-in spec declares data_sources; the inline node "
-    "declares them later in F1 step 28",
-)
 def test_intervention_prefers_component_swap_for_xg_blend() -> None:
     spec = load_fixture_eval("xg_blend_ab")
     intervention = intervention_from_eval(spec, specs=load_model_specs())

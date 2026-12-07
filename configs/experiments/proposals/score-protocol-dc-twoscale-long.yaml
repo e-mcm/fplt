@@ -22,6 +22,8 @@
 # season (§1.2 re-run rule). The confirmation run is a separate two-arm
 # proposal (control vs the arm selected here), written after this screen.
 # gap_ids is a stand-in (no GW13 brief gap targets the score slot).
+# Each inline node declares its data_sources (F1): the pipeline swaps the
+# whole node in, and a declared tree reads only what its nodes declare.
 
 hypothesis: "Fitting home advantage and rho with a long memory and attack/defence with a shorter one, pulled toward long-run ratings, improves exact-scoreline log-loss over a long development window."
 gap_ids:
@@ -45,33 +47,45 @@ intervention:
           promoted_prior_strength: 8.0
           market_cs_strength: 0.5
           use_closing_proxy: false
+        data_sources: &score_sources
+          fixtures:
+            columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+            train_coverage: 0.95
+          match_odds:
+            columns: [away_odds, draw_odds, fixture_id, home_odds, over_25_odds, under_25_odds]
+            predict_coverage: 0.9
       - name: dc_twoscale_xt0065_xg0020
         kind: dixon_coles_twoscale
         params:
           <<: *score_params
           xi_global: 0.0020
+        data_sources: *score_sources
       - name: dc_twoscale_xt0100_xg0000
         kind: dixon_coles_twoscale
         params:
           <<: *score_params
           xi_team: 0.0100
+        data_sources: *score_sources
       - name: dc_twoscale_xt0100_xg0020
         kind: dixon_coles_twoscale
         params:
           <<: *score_params
           xi_team: 0.0100
           xi_global: 0.0020
+        data_sources: *score_sources
       - name: dc_twoscale_xt0165_xg0000
         kind: dixon_coles_twoscale
         params:
           <<: *score_params
           xi_team: 0.0165
+        data_sources: *score_sources
       - name: dc_twoscale_xt0165_xg0020
         kind: dixon_coles_twoscale
         params:
           <<: *score_params
           xi_team: 0.0165
           xi_global: 0.0020
+        data_sources: *score_sources
 
 measures:
   - stage: component:score

@@ -40,11 +40,6 @@ _BLEND_PATCH = SpecPatch(
     base="dc_layered_v4", patch={"components.minutes.params.logistic_blend": 0.8}
 )
 _BLEND_ARM = "dc_layered_v4[minutes.logistic_blend=0.8]"
-# A declared standalone spec no longer hashes like the undeclared tree
-# it is compared with, so dedup misses until the composites declare theirs.
-_UNTIL_V4_TREE_DECLARES = pytest.mark.xfail(
-    strict=True, reason="composites declare data_sources later in F1 step 28"
-)
 
 
 def _patched_eval(evals: Path, name: str = "pen005_ab") -> Path:
@@ -336,13 +331,31 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             {"patch": {"model.components.score.params.market_cs_strength": 0.0}},
             "arm dc_layered_v4[score.market_cs_strength=0] is already registered "
             "as dc_layered_v3",
-            marks=_UNTIL_V4_TREE_DECLARES,
+            # A param lever that stops a read keeps the declaration it
+            # inherits (here the score's match_odds), so since F1 (step 28)
+            # the arm no longer hashes like the frozen stack. Open question.
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="param levers do not drop inherited data_sources",
+            ),
         ),
-        pytest.param(
+        (
             {"component_swap": {"slot": "minutes", "to": "isotonic_minutes_v1"}},
             "arm dc_layered_v4[minutes=isotonic_minutes_v1] is already registered "
             "as dc_layered_minutes_isotonic_v1",
-            marks=_UNTIL_V4_TREE_DECLARES,
+        ),
+        # Score swaps (bug kind meaning): once the standalone score specs
+        # declared data_sources and the tree's inline nodes did not, these
+        # arms stopped hashing like the registered spec and were minted again.
+        (
+            {"component_swap": {"slot": "score", "to": "dixon_coles_covariate_v1"}},
+            "arm dc_layered_v4[score=dixon_coles_covariate_v1] is already "
+            "registered as dc_layered_covariate_v1",
+        ),
+        (
+            {"component_swap": {"slot": "score", "to": "dixon_coles_cs_v1"}},
+            "proposal arm cannot be minted: patch on 'dc_layered_v4' does not "
+            "change the resolved spec (no-op arm)",
         ),
     ],
 )

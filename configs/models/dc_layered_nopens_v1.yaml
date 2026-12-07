@@ -26,6 +26,13 @@ components:
       new_team_prior_strength: 3.0
       promoted_prior_strength: 8.0
       market_cs_strength: 0.5
+    data_sources:
+      fixtures:
+        columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
+      match_odds:
+        columns: [away_odds, draw_odds, fixture_id, home_odds, over_25_odds, under_25_odds]
+        predict_coverage: 0.9
   minutes:
     name: empirical_minutes_v2
     kind: empirical_minutes_v2
@@ -42,6 +49,27 @@ components:
       availability_recovery_games: 3.0
       calibrate_chance_flags: true
       chance_cal_min_count: 20
+    data_sources:
+      competition_fixtures:
+        columns: [kickoff_time, source, team_a_key, team_h_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      fixtures:
+        columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      gameweeks: {columns: [deadline_time, finished, source], train_coverage: 0.95}
+      player_fixture_stats:
+        columns: [gw, minutes, source, starts]
+        train_coverage: 0.95
+      player_status:
+        columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      players:
+        columns: [element_id, position, source, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
   involvement:
     name: involvement_xg_nopens_v1
     kind: involvement_xg
@@ -51,6 +79,17 @@ components:
       penalty_bonus: 0.3
       xg_blend: 0.7
       use_penalties_order: false
+    data_sources:
+      player_fixture_stats:
+        columns: [assists, expected_assists, expected_goals, goals_scored, gw, minutes, own_goals, penalties_missed]
+        train_coverage: 0.95
+      players:
+        columns: [position, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      understat_player_matches:
+        columns: [minutes, player_key, team_key, xa, xg]
+        train_coverage: 0.95
   other:
     name: other_player_defcon_rate_v1
     kind: other_player
@@ -59,5 +98,18 @@ components:
       shrinkage: 5
       bps_bonus_weight: 0.5
       defcon_mode: rate
+    data_sources:
+      player_fixture_stats:
+        columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+        train_coverage: 0.95
+      players:
+        columns: [position, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
 refit: every_gw
 seed: 0
+data_sources:
+  fixtures:
+    columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    predict_coverage: 0.95
+  players: {columns: [element_id, position, source, team_key], predict_coverage: 0.95}

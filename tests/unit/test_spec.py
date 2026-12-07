@@ -177,7 +177,9 @@ def test_shares_fork_does_not_keep_xg_blend() -> None:
 def test_extends_forks_preserve_pre_migration_model_ids() -> None:
     specs = load_model_specs()
     for name, expected in _FORK_MODEL_IDS.items():
-        assert specs[name].model_id == expected, name
+        # F1 (step 28) moved the ids; each old id is the alias of the new one.
+        assert without_data_sources(specs[name]).model_id == expected, name
+        assert canonical_model_id(expected) == specs[name].model_id, name
 
 
 def test_dc_layered_v2_keeps_pre_defcon_rate_model_id() -> None:
@@ -258,10 +260,18 @@ def test_extends_forks_match_manual_full_merge() -> None:
             },
         ),
     }
+    # Written out in full in F1 (step 28): the lever slot's data_sources leave
+    # out reads the lever turns off; everything else must match the merge.
+    lever_slot = {"dc_layered_nopens_v1": "involvement", "dc_layered_nocs_v1": "score"}
     for name, raw in expected.items():
-        assert specs[name].model_dump(mode="json") == ModelSpec.model_validate(
-            raw
-        ).model_dump(mode="json")
+        want, got = ModelSpec.model_validate(raw), specs[name]
+        if name in lever_slot:
+            assert got.data_sources == want.data_sources
+            for slot, child in got.components.items():
+                if slot != lever_slot[name]:
+                    assert child == want.components[slot]
+            want, got = without_data_sources(want), without_data_sources(got)
+        assert got.model_dump(mode="json") == want.model_dump(mode="json")
 
 
 def test_load_resolves_extends_in_a_custom_directory(tmp_path: Path) -> None:

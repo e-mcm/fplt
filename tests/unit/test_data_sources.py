@@ -253,7 +253,8 @@ def test_resolved_floor_keeps_the_set_side_when_one_is_none() -> None:
 
 
 def test_resolved_sources_empty_for_undeclared_spec() -> None:
-    assert resolved_data_sources(load_model_specs()["dc_layered_v4"]) == {}
+    spec = without_data_sources(load_model_specs()["dc_layered_v4"])
+    assert resolved_data_sources(spec) == {}
 
 
 # --- load time ---------------------------------------------------------------

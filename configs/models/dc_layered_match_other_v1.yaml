@@ -13,3 +13,14 @@ overrides:
         bps_bonus_weight: 0.5
         defcon_mode: rate
         match_shrinkage: 20
+      data_sources:
+        fixtures:
+          columns: [finished, gw, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+        player_fixture_stats:
+          columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+          train_coverage: 0.95
+        players:
+          columns: [position, team_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95
