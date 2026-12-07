@@ -26,7 +26,6 @@ _KNOWN = re.compile(r"--known[\w-]*")
 # SHRINK: give the script a --known* input from R2 and drop its entry.
 _NO_KNOWN_STATE_YET = {
     "fetch_api_football": "min-interval throttle reads earlier captures on disk",
-    "fetch_football_data": "same-day E0 path exists check reads the disk",
     "fetch_understat": "match_id write-once check reads the disk",
 }
 
