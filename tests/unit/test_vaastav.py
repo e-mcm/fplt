@@ -9,6 +9,7 @@ from pathlib import Path
 import pandera.polars as pa
 import polars as pl
 import pytest
+from pandera.errors import SchemaError
 
 from fplt.data.outcomes import stage_outcomes
 from fplt.data.pit import PITData
@@ -712,3 +713,28 @@ def test_results_only_consumers_tolerate_missing_players(tmp_path: Path) -> None
     )
     assert finished["team_h_score"].to_list() == [2]
     assert finished["gw"].to_list() == [1]
+
+
+def test_verbatim_duplicate_merged_gw_rows_are_dropped_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Upstream 2025-26 merged_gw.csv repeats 10 rows verbatim.
+    season = _write_season(tmp_path)
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv")
+    pl.concat([gw, gw.head(1)]).write_csv(season / "gws" / "merged_gw.csv")
+    store = DataStore(tmp_path / "store")
+    with caplog.at_level(logging.WARNING, logger="fplt.data.vaastav"):
+        import_season(store, season, "2021-22")
+    stats = store.read("player_fixture_stats")
+    assert stats.height == gw.height
+    assert "dropped 1 verbatim duplicate rows" in caplog.text
+    assert "2021-22" in caplog.text
+
+
+def test_conflicting_duplicate_merged_gw_rows_fail_the_grain(tmp_path: Path) -> None:
+    season = _write_season(tmp_path)
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv")
+    conflicting = gw.head(1).with_columns(pl.col("minutes") + 1)
+    pl.concat([gw, conflicting]).write_csv(season / "gws" / "merged_gw.csv")
+    with pytest.raises(SchemaError, match="not unique"):
+        import_season(DataStore(tmp_path / "store"), season, "2021-22")

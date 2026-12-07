@@ -236,7 +236,7 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
     if not gw_path.exists():
         return
     players = _read_optional(season_dir / "players_raw.csv")
-    gameweeks = _read_gw(gw_path)
+    gameweeks = _drop_exact_duplicates(_read_gw(gw_path), season)
     code_by_element = _element_codes(players)
     store.write(
         "players",
@@ -294,6 +294,33 @@ def _read_gw(path: Path) -> pl.DataFrame:
         return pl.read_csv(path, infer_schema_length=5000)
     except pl.exceptions.PolarsError:
         return pl.read_csv(path, infer_schema_length=5000, encoding="latin1")
+
+
+def _drop_exact_duplicates(gameweeks: pl.DataFrame, season: str) -> pl.DataFrame:
+    """Drop ``merged_gw.csv`` rows identical in every column to an earlier row.
+
+    Upstream vaastav repeats some rows verbatim (2025-26: 10 rows). A verbatim
+    copy is unambiguous, so it is dropped with a WARNING. Rows that share a
+    player-fixture but differ in any value are kept, so the staged grain
+    rejects them at write time.
+    """
+    deduped = gameweeks.unique(maintain_order=True)
+    dropped = gameweeks.height - deduped.height
+    if dropped:
+        repeated = gameweeks.filter(gameweeks.is_duplicated())
+        elements = (
+            sorted(repeated["element"].unique().to_list())
+            if "element" in repeated.columns
+            else []
+        )
+        _log.warning(
+            "vaastav %s merged_gw.csv: dropped %d verbatim duplicate rows "
+            "(elements %s)",
+            season,
+            dropped,
+            elements,
+        )
+    return deduped
 
 
 def _element_codes(players: pl.DataFrame | None) -> dict[int, int]:
