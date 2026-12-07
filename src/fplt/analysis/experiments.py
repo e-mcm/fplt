@@ -197,7 +197,13 @@ def cumulative_ci_frame(per_unit: pl.DataFrame) -> pl.DataFrame:
         per_unit: ``PerUnitDiffSchema`` rows.
 
     Returns:
-        ``ExperimentCumulativeCiSchema`` (one series per treatment×metric).
+        ``ExperimentCumulativeCiSchema``: one series per treatment × metric ×
+        season, cumulated over that season's gameweeks.
+
+    Raises:
+        pandera.errors.SchemaError: ``per_unit`` holds two rows for one
+            treatment, metric, season and gameweek (for example per-player
+            rows, or two control arms), which one series cannot plot.
     """
     if per_unit.is_empty():
         return pl.DataFrame(schema=EXPERIMENT_CUMULATIVE_CI_COLUMNS)
@@ -211,6 +217,7 @@ def cumulative_ci_frame(per_unit: pl.DataFrame) -> pl.DataFrame:
     # Per-unit tables do not carry CIs; ribbon columns stay null until paired
     # interval estimates are attached upstream.
     framed = with_cum.select(
+        pl.col("unit_season"),
         pl.col("unit_gw"),
         pl.col("cum_diff"),
         pl.lit(None).cast(pl.Float64).alias("ci_lo"),
