@@ -469,6 +469,14 @@ class MatchScoreModel:
                         float(dc_a), market_away, self._market_prior
                     )
             lambda_h, lambda_a = blended_h, blended_a
+            from fplt.models.components.score.odds_poisson import warn_odds_fallback
+
+            warn_odds_fallback(
+                "dixon_coles market_prior",
+                int(np.count_nonzero(np.isnan(market_h) | np.isnan(market_a))),
+                len(market_h),
+                view.cutoff,
+            )
         joint = _joint(lambda_h, lambda_a, self._rho)
         if self._market_1x2 > 0:
             joint = _blend_joint_1x2(
@@ -737,23 +745,30 @@ def _blend_joint_1x2(
 ) -> np.ndarray:
     """Rescale each fixture's H/D/A mass toward de-vigged bookmaker 1X2."""
     # Imported lazily so odds_poisson can reuse Dixon–Coles helpers without cycles.
-    from fplt.models.components.score.odds_poisson import join_odds, odds_frame
+    from fplt.models.components.score.odds_poisson import (
+        join_odds,
+        odds_frame,
+        warn_odds_fallback,
+    )
 
     odds = odds_frame(view, allow_closing_proxy=use_closing_proxy)
     aligned = join_odds(fixtures, odds)
     dc_h, dc_d, dc_a = outcome_probs_from_joint(joint)
     out = joint.copy()
+    fallback = 0
     for index, row in enumerate(aligned.iter_rows(named=True)):
         home_odds = row.get("home_odds")
         draw_odds = row.get("draw_odds")
         away_odds = row.get("away_odds")
         if home_odds is None or draw_odds is None or away_odds is None:
+            fallback += 1
             continue
         try:
             market = de_vig(
                 np.array([float(home_odds), float(draw_odds), float(away_odds)])
             )
         except ValueError:
+            fallback += 1
             continue
         weight = float(strength)
         denom = 1.0 + weight
@@ -761,6 +776,7 @@ def _blend_joint_1x2(
         target_d = (float(dc_d[index]) + weight * float(market[1])) / denom
         target_a = (float(dc_a[index]) + weight * float(market[2])) / denom
         out[index] = rescale_joint_to_1x2(joint[index], target_h, target_d, target_a)
+    warn_odds_fallback("dixon_coles 1X2 blend", fallback, aligned.height, view.cutoff)
     return out
 
 
@@ -773,7 +789,11 @@ def _blend_joint_cs(
     use_closing_proxy: bool,
 ) -> np.ndarray:
     """Blend clean-sheet margins toward market λ; restore current 1X2."""
-    from fplt.models.components.score.odds_poisson import join_odds, odds_frame
+    from fplt.models.components.score.odds_poisson import (
+        join_odds,
+        odds_frame,
+        warn_odds_fallback,
+    )
 
     odds = odds_frame(view, allow_closing_proxy=use_closing_proxy)
     aligned = join_odds(fixtures, odds)
@@ -784,11 +804,13 @@ def _blend_joint_cs(
     out = joint.copy()
     weight = float(strength)
     denom = 1.0 + weight
+    fallback = 0
     for index, row in enumerate(aligned.iter_rows(named=True)):
         home_odds = row.get("home_odds")
         draw_odds = row.get("draw_odds")
         away_odds = row.get("away_odds")
         if home_odds is None or draw_odds is None or away_odds is None:
+            fallback += 1
             continue
         over = row.get("over_25_odds")
         under = row.get("under_25_odds")
@@ -801,6 +823,7 @@ def _blend_joint_cs(
                 None if under is None else float(under),
             )
         except ValueError:
+            fallback += 1
             continue
         mkt_cs_home, mkt_cs_away = cs_probs_from_lambda(market_h, market_a)
         target_cs_h = (float(dc_cs_home[index]) + weight * mkt_cs_home) / denom
@@ -812,6 +835,7 @@ def _blend_joint_cs(
             float(keep_d[index]),
             float(keep_a[index]),
         )
+    warn_odds_fallback("dixon_coles CS blend", fallback, aligned.height, view.cutoff)
     return out
 
 

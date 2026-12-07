@@ -297,6 +297,34 @@ def test_football_data_dispatch_backfills_a_season_under_todays_stamp() -> None:
     assert "${{" not in run  # inputs reach the shell via env only
 
 
+def test_football_data_fixtures_capture_is_throttled_and_alerts_when_stale() -> None:
+    """Regression (bug:workflow): a sparse 3-hourly cron left GW13 without odds.
+
+    The 15-minute cron passes the R2 listing to the script's throttle (due every
+    3 h plus at T-24h / T-6h / T-90m), and a stale run sends an ntfy.
+    """
+    doc = _load("football_data.yml")
+    crons = [entry["cron"] for entry in _on(doc)["schedule"]]
+    assert crons == ["0 6 1 * *", "12,27,42,57 * * * *"]
+    steps = doc["jobs"]["capture"]["steps"]
+    names = [s.get("name") for s in steps]
+    listing = names.index("List existing fixtures.csv captures")
+    assert listing < names.index("Capture football-data CSVs")
+    list_run = steps[listing]["run"]
+    assert 'rm -f "$known"' in list_run  # failed listing → unknown, not empty
+    capture = next(s for s in steps if s.get("id") == "capture")["run"]
+    assert '[ "$SCHEDULE" = "12,27,42,57 * * * *" ]' in capture
+    assert "--only-if-due" in capture
+    assert '--known "$RUNNER_TEMP/known_football_data.txt"' in capture
+    outputs = doc["jobs"]["capture"]["outputs"]
+    assert outputs["fixtures_stale"] == "${{ steps.capture.outputs.fixtures_stale }}"
+    alerts = doc["jobs"]["alerts"]["steps"]
+    stale = next(s for s in alerts if s.get("name") == "Notify stale fixtures.csv")
+    assert stale["if"] == "needs.capture.outputs.fixtures_stale == 'true'"
+    assert "${{" not in stale["run"]  # outputs reach the shell via env only
+    assert "#fixtures-capture-stale" in stale["run"]
+
+
 def test_touchline_capture_enables_the_flag_and_pushes_raw_only() -> None:
     """touchline.yml fetches with the flag on and uploads only raw/ (no staging)."""
     doc = _load("touchline.yml")
