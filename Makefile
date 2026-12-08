@@ -1,4 +1,4 @@
-.PHONY: test check lint typecheck ui eval-board compare-models eval-components minutes-brier minutes-measure other-measure predicted-xi-audit horizon-skill pruning-loss ensemble-sensitivity bakeoff decisions-board chip-decision-board regret-board weekly-report decisions-explain horizon-decisions sim-season-smoke plan explain apply archive-benchmarks archive-compare ops-catchup ops-tick release clean bootstrap-vaastav fetch-understat fetch-api-football fetch-football-data fetch-overall-rank mc-dev mc-test mc-format mc-bench mc-ci mc-golden perf-report bench-nightly pytest-profile
+.PHONY: test check lint typecheck ui eval-board compare-models eval-components minutes-brier minutes-measure other-measure predicted-xi-audit horizon-skill pruning-loss ensemble-sensitivity bakeoff decisions-board chip-decision-board regret-board weekly-report decisions-explain horizon-decisions sim-season-smoke plan explain apply archive-benchmarks archive-compare ops-catchup ops-tick release clean bootstrap-vaastav fetch-understat fetch-api-football fetch-football-data fetch-overall-rank mc-dev mc-test mc-format mc-bench mc-ci mc-golden perf-report bench-nightly pytest-profile fit-profile
 
 # ── Historical data (vaastav) → raw/vaastav/captured_at=… ─────────────────────
 # First seed: make bootstrap-vaastav ARGS='--full'
@@ -46,6 +46,14 @@ test:
 # Rank slowest pytest cases (CI-shaped by default). Optional: ARGS='--parse-only …'
 pytest-profile:
 	uv run python scripts/pytest_profile.py $(ARGS)
+
+# Wall clock of one warm fit+predict by region (coverage / pandera / reads), no profiler.
+# Usage: make fit-profile ARGS='dc_layered_v4 --season 2025-26 --gw 20'
+# Optional: ARGS='… --horizon 3 --per-table --json --build-id <id> --n-sims 500'
+fit-profile:
+	@if [ -z "$(ARGS)" ]; then \
+		echo "Usage: make fit-profile ARGS='<spec> --season 2025-26 --gw 20'"; exit 1; fi
+	uv run python scripts/fit_profile.py $(ARGS)
 
 check:
 	uv run ruff check src tests scripts
