@@ -23,9 +23,11 @@ is omitted — FPL `fixtures` already cover domestic league kickoffs.
 - **Teams are seeded for recurring EPL clubs.** Promoted sides and id churn
   need a manual check against `GET /teams?league=39&season=YYYY` each summer.
   Unmapped teams stage with a null `team_key` (rows are kept).
-- **FPL fixture ids** are not mapped in Package B (`fixture_id` stays null;
-  `api_fixture_id` is stored). Add a fixture map later if fixture-grain
-  overrides are needed.
+- **FPL fixture ids** are mapped at staging (`STAGING_VERSION` 11) from the
+  staged FPL `fixtures` on season + `team_key` + UTC match date, so FPL
+  fixtures must be staged first. A row with no unique match keeps a null
+  `fixture_id` (ingest warns with a sample of `api_fixture_id`s), which the F4
+  coverage check counts as missing.
 
 FPL element and team `id`s change every season; **codes do not**. Never map to
 season-local `element_id` / team `id`.

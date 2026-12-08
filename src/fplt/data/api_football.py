@@ -264,10 +264,11 @@ def ingest_api_football(
     count = 0
     unmapped_players: set[int] = set()
     unmapped_teams: set[int] = set()
+    unmapped_fixtures: set[int] = set()
     for path, season in iter_raw_injuries(raw_root, seasons):
         payload = cast(dict[str, Any], read_json_gz(path))
         available_at = available_at_from_path(path)
-        _, players, teams = stage_player_injuries(
+        _, players, teams, games = stage_player_injuries(
             store,
             payload,
             season,
@@ -277,6 +278,7 @@ def ingest_api_football(
         )
         unmapped_players.update(players)
         unmapped_teams.update(teams)
+        unmapped_fixtures.update(games)
         count += 1
     names = {
         league_id: name
@@ -315,6 +317,15 @@ def ingest_api_football(
             len(unmapped_teams),
             sample,
         )
+    if unmapped_fixtures:
+        sample = sorted(unmapped_fixtures)[:20]
+        _LOG.warning(
+            "api_football: %d injury fixture id(s) with no FPL fixture on "
+            "season + team + date; sample=%s (player_injuries.fixture_id null, "
+            "counted missing by the coverage check)",
+            len(unmapped_fixtures),
+            sample,
+        )
     return count
 
 
@@ -325,11 +336,16 @@ def stage_player_injuries(
     available_at: datetime,
     player_keys: dict[int, int],
     team_keys: dict[int, int],
-) -> tuple[pl.DataFrame, set[int], set[int]]:
+) -> tuple[pl.DataFrame, set[int], set[int], set[int]]:
     """Append one injuries snapshot to ``player_injuries``.
 
+    Each row's FPL ``fixture_id`` is mapped from the staged ``fixtures`` in
+    ``store`` on season + ``team_key`` + UTC match date (see
+    ``_attach_fixture_ids``), so FPL fixtures must be staged first.
+
     Args:
-        store: Destination for ``player_injuries``.
+        store: Source of staged ``fixtures``; destination for
+            ``player_injuries`` (``PlayerInjuriesSchema``).
         payload: Raw ``/injuries`` JSON (``response`` list) or a bare list.
         season: Season label stored on every row.
         available_at: Capture time — PIT visibility stamp.
@@ -339,7 +355,10 @@ def stage_player_injuries(
             ``team_key`` (unlike Understat teams, which reject).
 
     Returns:
-        ``(staged_frame, unmapped_player_ids, unmapped_team_ids)``.
+        ``(staged_frame, unmapped_player_ids, unmapped_team_ids,
+        unmapped_api_fixture_ids)``. A row whose fixture does not map keeps a
+        null ``fixture_id``: null is missing there (design §5.2), so the F4
+        coverage check counts it against a spec that declares the column.
     """
     rows, unmapped_players, unmapped_teams = rows_from_injuries_payload(
         payload,
@@ -348,15 +367,58 @@ def stage_player_injuries(
         player_keys=player_keys,
         team_keys=team_keys,
     )
-    frame = pl.DataFrame(rows) if rows else _empty()
     if not rows:
-        return store.write("player_injuries", frame), unmapped_players, unmapped_teams
-    typed = frame.with_columns(
+        empty = store.write("player_injuries", _empty())
+        return empty, unmapped_players, unmapped_teams, set()
+    typed = pl.DataFrame(rows).with_columns(
         pl.col("player_key").cast(pl.Int64()),
         pl.col("team_key").cast(pl.Int64()),
-        pl.col("fixture_id").cast(pl.Int64()),
+        pl.col("match_date").cast(pl.Date()),
     )
-    return store.write("player_injuries", typed), unmapped_players, unmapped_teams
+    mapped, unmapped_fixtures = _attach_fixture_ids(typed, store.read("fixtures"))
+    staged = store.write("player_injuries", mapped)
+    return staged, unmapped_players, unmapped_teams, unmapped_fixtures
+
+
+def _attach_fixture_ids(
+    injuries: pl.DataFrame, fixtures: pl.DataFrame
+) -> tuple[pl.DataFrame, set[int]]:
+    """Map each injury row's API fixture to its FPL ``fixture_id``.
+
+    An API-Football injury row names one team and its fixture's kickoff. A
+    club plays at most once on a match day, so ``(season, team_key, UTC
+    kickoff date)`` picks one FPL fixture, double gameweeks included. Every
+    staged capture of a fixture contributes its date (a rescheduled game maps
+    on its old and new day); a key that matches more than one FPL fixture is
+    ambiguous and left unmapped rather than guessed.
+
+    Args:
+        injuries: Injury rows with ``match_date`` and no ``fixture_id``.
+        fixtures: Staged ``fixtures`` (``FixturesSchema``), all captures.
+
+    Returns:
+        ``PlayerInjuriesSchema`` columns, and the ``api_fixture_id`` of each
+        row left with a null ``fixture_id``.
+    """
+    keys = ["season", "team_key", "match_date"]
+    sides = [
+        fixtures.select(
+            "season",
+            "fixture_id",
+            pl.col(side).cast(pl.Int64()).alias("team_key"),
+            pl.col("kickoff_time").dt.date().alias("match_date"),
+        )
+        for side in ("team_h_key", "team_a_key")
+    ]
+    lookup = (
+        pl.concat(sides)
+        .unique()
+        .filter(pl.col("fixture_id").n_unique().over(keys) == 1)
+        .with_columns(pl.col("fixture_id").cast(pl.Int64()))
+    )
+    mapped = injuries.join(lookup, on=keys, how="left", validate="m:1")
+    missing = mapped.filter(pl.col("fixture_id").is_null())["api_fixture_id"]
+    return mapped.select(list(POLARS_SCHEMAS["player_injuries"])), set(missing)
 
 
 def rows_from_injuries_payload(
@@ -367,7 +429,12 @@ def rows_from_injuries_payload(
     player_keys: dict[int, int],
     team_keys: dict[int, int],
 ) -> tuple[list[dict[str, object]], set[int], set[int]]:
-    """Normalise an ``/injuries`` payload into staged row dicts.
+    """Normalise an ``/injuries`` payload into row dicts.
+
+    Rows carry the ``PlayerInjuriesSchema`` columns except ``fixture_id``,
+    plus ``match_date`` (the fixture's UTC kickoff date, ``None`` when the
+    payload gives none). ``stage_player_injuries`` maps ``fixture_id`` from
+    those and drops ``match_date``.
 
     Args:
         payload: Full API envelope or a bare ``response`` list.
@@ -395,6 +462,8 @@ def rows_from_injuries_payload(
         api_player_id = int(player["id"])
         api_team_id = int(team["id"]) if team.get("id") is not None else None
         api_fixture_id = int(fixture["id"]) if fixture.get("id") is not None else 0
+        kickoff = fixture.get("date")
+        match_date = None if kickoff is None else _parse_kickoff(kickoff).date()
         player_key = player_keys.get(api_player_id)
         if player_key is None:
             unmapped_players.add(api_player_id)
@@ -413,7 +482,7 @@ def rows_from_injuries_payload(
                 "team_key": team_key,
                 "api_team_id": 0 if api_team_id is None else api_team_id,
                 "api_fixture_id": api_fixture_id,
-                "fixture_id": None,
+                "match_date": match_date,
                 "injury_type": injury_type,
                 "reason": reason,
                 "category": categorize_injury(injury_type, reason),
