@@ -917,7 +917,7 @@ Live unattended models and planner horizon come from `configs/ops/production.yam
 
 | Suite | What it checks |
 |---|---|
-| Contract suite (`tests/contracts/`) | Parametrised over every registered `PointsPredictor` and component kind: output conforms to schema, covers every player-fixture in the horizon, deterministic under fixed seed, save/load round-trips to identical predictions |
+| Contract suite (`tests/contracts/`) | Parametrised over every registered `PointsPredictor` and component kind: output conforms to schema, covers every player-fixture in the horizon, deterministic under fixed seed, save/load round-trips to identical predictions. The predictor contracts run every spec on a `configs/ops/production.yaml` line plus one representative per spec structure (kind, MC backend and component tree); param-only forks share their representative's code paths, so a new kind or component tree is picked up automatically and a new param fork is not |
 | **Leakage test** | For each predictor: predict at `as_of = n`; then perturb every row with `available_at > cutoff(n)`; predict again; assert identical output |
 | Scoring rules | Per season, reconstruct official points from recorded `event/{gw}/live` fixtures exactly |
 | Simulation | Hypothesis property tests: simulated marginals match `ScorelineDist`; allocated goals sum to team goals; no player assigned goals with 0 minutes |
