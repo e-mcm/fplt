@@ -132,22 +132,44 @@ def league_store(tmp_path: Path, contract_league_template: Path) -> DataStore:
 
 
 @pytest.mark.parametrize("spec", _contract_params())
-def test_predictions_match_the_schema_and_cover_the_horizon(
-    spec: ModelSpec, league_store: DataStore
+def test_predictions_cover_the_horizon_and_are_reproducible(
+    spec: ModelSpec, league_store: DataStore, tmp_path: Path
 ) -> None:
-    frame = _predict(spec, league_store)
+    """Schema + horizon, save/load round trip, and determinism on one fit.
+
+    One fitted model serves the first two checks; determinism needs only one
+    more independent fit. (These were three tests with four fits per spec.)
+    """
+    model = get_model(spec.kind)(spec)
+    view = PITData(league_store).view(_AS_OF)
+    model.fit(view)
+    frame = model.predict(view, _HORIZON)
+
     checked = PredictionSchema.validate(frame)
     assert isinstance(checked, pl.DataFrame)
-    view = PITData(league_store).view(_AS_OF)
-    expected = player_fixtures(view, _HORIZON).select(
+    horizon = player_fixtures(view, _HORIZON).select(
         pl.col("season").alias("target_season"),
         pl.col("gw").alias("target_gw"),
         "player_key",
         "fixture_id",
     )
     got = checked.select(_KEYS)
-    assert _sorted(got).equals(_sorted(expected))
     assert not got.is_empty()
+    assert _sorted(got).equals(_sorted(horizon)), "rows do not match the horizon"
+
+    expected = _sorted(frame)
+    dest = tmp_path / "artifact"
+    model.save(dest)
+    loaded = get_model(spec.kind).load(dest, spec)
+    assert _sorted(loaded.predict(view, _HORIZON)).equals(expected), (
+        "save/load changed predictions"
+    )
+    with pytest.raises(FileExistsError):
+        model.save(dest)
+
+    assert _sorted(_predict(spec, league_store)).equals(expected), (
+        "a second fit gave different predictions"
+    )
 
 
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
@@ -185,31 +207,6 @@ def test_degraded_status_covers_the_horizon_or_raises(
         "fixture_id",
     )
     assert _sorted(got).equals(_sorted(want))
-
-
-@pytest.mark.parametrize("spec", _contract_params())
-def test_predictions_are_deterministic(
-    spec: ModelSpec, league_store: DataStore
-) -> None:
-    first = _sorted(_predict(spec, league_store))
-    second = _sorted(_predict(spec, league_store))
-    assert first.equals(second)
-
-
-@pytest.mark.parametrize("spec", _contract_params())
-def test_save_and_load_round_trip(
-    spec: ModelSpec, league_store: DataStore, tmp_path: Path
-) -> None:
-    model = get_model(spec.kind)(spec)
-    view = PITData(league_store).view(_AS_OF)
-    model.fit(view)
-    expected = _sorted(model.predict(view, _HORIZON))
-    dest = tmp_path / "artifact"
-    model.save(dest)
-    loaded = get_model(spec.kind).load(dest, spec)
-    assert _sorted(loaded.predict(view, _HORIZON)).equals(expected)
-    with pytest.raises(FileExistsError):
-        model.save(dest)
 
 
 @pytest.mark.parametrize("spec", _contract_params())
