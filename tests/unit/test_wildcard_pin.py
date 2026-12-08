@@ -16,8 +16,10 @@ from fplt.backtest.simulated_season import (
     run_chip_arm_sim_season,
     run_simulated_season_eval,
 )
+from fplt.cli import main
 from fplt.optimise import decisions as decisions_mod
 from fplt.optimise.chip_gate import ChipHoldGate, write_chip_hold_gate
+from fplt.optimise.chip_report import run_chip_report
 from fplt.optimise.chip_windows import (
     ChipUseWindows,
     chip_arm_model_id,
@@ -36,6 +38,7 @@ from fplt.optimise.wildcard_pin import (
     validate_wildcard_pin,
 )
 from fplt.scoring.chips import ChipName, ChipRules
+from fplt.settings import get_settings
 from tests.builders import (
     CHIP_WORLD_SEASON,
     stage_chip_world,
@@ -412,3 +415,109 @@ def test_board_plays_every_arm_wildcard_in_the_pinned_week(tmp_path: Path) -> No
         & (pl.col("gw") == 4)
     )
     assert json.loads(logged["forced"][0])["wildcard"] == [5]
+    # ``fplt chip-report --models <pinned base>`` reads the pinned board.
+    report = run_chip_report(
+        tmp_path, [pinned], CHIP_WORLD_SEASON, chip_rules_season="2025-26"
+    )
+    assert set(report.summary["arm"].to_list()) == set(arms)
+
+
+@pytest.mark.parametrize(
+    ("argv", "target", "formatter"),
+    [
+        (
+            ["decisions", "--chip-board", "--season", "2025-26", "--models", _MODEL],
+            "fplt.cli.run_chip_decision_board",
+            "fplt.cli.format_chip_decision_scoreboard",
+        ),
+        (
+            ["sim-season", "--season", "2025-26"],
+            "fplt.cli.run_chip_arm_sim_season",
+            "fplt.cli.format_simulated_season_report",
+        ),
+    ],
+)
+def test_cli_pin_wildcard_flag_passes_through(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    target: str,
+    formatter: str,
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    with patch(target) as run_mock, patch(formatter, return_value="board"):
+        try:
+            for extra in ([], ["--pin-wildcard", "5", "25"]):
+                main([*argv, *extra])
+        finally:
+            get_settings.cache_clear()
+    first, second = run_mock.call_args_list
+    assert first.kwargs["pin_wildcard"] is None
+    assert second.kwargs["pin_wildcard"] == [5, 25]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (
+            ["decisions", "--season", "2025-26", "--pin-wildcard", "5"],
+            "--pin-wildcard needs --chip-board",
+        ),
+        (
+            ["decisions", "--chip-board", "--season", "2025-26", "--models", _MODEL]
+            + ["--pin-wildcard", "1"],
+            "GW1 is the initial draft",
+        ),
+        (
+            ["decisions", "--chip-board", "--season", "2025-26", "--models", _MODEL]
+            + ["--from-gw", "1", "--to-gw", "9", "--pin-wildcard", "3", "5"],
+            "'first' grants 1 Wildcard",
+        ),
+        (
+            ["sim-season", "--season", "2025-26", "--pin-wildcard", "GW5"],
+            "invalid int value: 'GW5'",
+        ),
+    ],
+)
+def test_cli_pin_wildcard_errors_exit_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    message: str,
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with (
+            patch("fplt.optimise.decisions.run_decisions") as run_mock,
+            pytest.raises(SystemExit) as exc,
+        ):
+            main(argv)
+    finally:
+        get_settings.cache_clear()
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+    run_mock.assert_not_called()
+
+
+def test_cli_sim_season_pin_error_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stage_chip_world(tmp_path)
+    write_chip_world_predictions(tmp_path, _MODEL)
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            main(
+                ["sim-season", "--season", CHIP_WORLD_SEASON, "--models", _MODEL]
+                + ["--to-gw", "9", "--pin-wildcard", "12"]
+            )
+    finally:
+        get_settings.cache_clear()
+    assert exc.value.code == 2
+    assert "GW12 is not a simulated gameweek" in capsys.readouterr().err
