@@ -1015,6 +1015,83 @@ def test_arm_differing_only_in_data_sources_is_a_duplicate(tmp_path: Path) -> No
     ]
 
 
+def _without_sources(value: Any) -> Any:
+    """``value`` with every ``data_sources`` key and patch path dropped."""
+    if isinstance(value, dict):
+        return {
+            key: _without_sources(item)
+            for key, item in value.items()
+            if key != "data_sources" and not str(key).endswith(".data_sources")
+        }
+    if isinstance(value, list):
+        return [_without_sources(item) for item in value]
+    return value
+
+
+# Proposals that gained data_sources in the step 28/30 follow-up, with the
+# registered treatment whose spec_hash each arm now equals. The
+# minutes_gate_relative_ab arm is dc_layered_lgbm_minutes_v3 as evaluated
+# (its frozen pre-F1 spec), not v3 now: v3's F1 move also turned two read
+# gates off in the involvement and minutes base nodes (design §5.2).
+_DECLARED_PROPOSALS: dict[str, str | None] = {
+    "crowd_transfers_ab": "dc_layered_lgbm_crowd_v1",
+    "example_data_odds_prior": "dc_layered_odds_v1",
+    "minutes_gate_relative_ab": None,
+    "predicted_xi_ab": "dc_layered_predicted_xi_v1",
+    "prematch_1x2_prior_ab": "dc_layered_1x2_prematch_v1",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_DECLARED_PROPOSALS))
+def test_declared_proposal_sources_keep_the_arm_for_dedup(
+    name: str, tmp_path: Path
+) -> None:
+    """Owner decision 2026-12-07: declaring sources makes no arm look new."""
+    from fplt.backtest.component_experiment import load_base_pipeline
+    from fplt.loop.ideas import (
+        intervention_to_patches,
+        load_idea_register,
+        load_proposal_spec,
+    )
+    from fplt.loop.validate import duplicate_content_issues
+    from fplt.models.pipeline_patch import apply_patch
+    from fplt.models.pipeline_spec import resolve_pipeline_model
+    from fplt.models.spec import ModelSpec
+    from fplt.models.spec_identity import behaviour_hash, spec_hash
+
+    specs = load_model_specs()
+    path = default_proposals_dir() / f"{name}.yaml"
+    declared = load_proposal_spec(path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    bare = ProposalSpec.model_validate({**_without_sources(raw), "rerun_reason": None})
+    assert bare.intervention != declared.intervention
+    issues = duplicate_content_issues(
+        bare,
+        register=load_idea_register(_empty_register(tmp_path)),
+        open_proposals=[path],
+        specs=specs,
+    )
+    assert [issue.message for issue in issues] == [
+        f"same behaviour_hash as open proposal {path}; set rerun_reason to allow "
+        "a deliberate re-run"
+    ]
+    assert inert_arm_issues(declared, specs=specs) == []
+    base = load_base_pipeline(declared.base, specs=specs)
+    [patch] = intervention_to_patches(declared.intervention)
+    arm = resolve_pipeline_model(
+        apply_patch(base, patch, specs=specs).pipeline, specs=specs
+    )
+    treatment = _DECLARED_PROPOSALS[name]
+    if treatment is not None:
+        assert spec_hash(arm) == spec_hash(specs[treatment])
+        return
+    frozen = Path("tests/fixtures/pre_f1_specs/dc_layered_lgbm_minutes_v3.json")
+    as_evaluated = ModelSpec.model_validate_json(frozen.read_text(encoding="utf-8"))
+    assert behaviour_hash(arm) == spec_hash(as_evaluated)
+    live = specs["dc_layered_lgbm_minutes_v3"]
+    assert behaviour_hash(arm) != behaviour_hash(live)
+
+
 def test_same_arm_written_another_way_matches_on_spec_hash(tmp_path: Path) -> None:
     """An inline minutes node equal to the patched one shares the spec_hash."""
     specs = load_model_specs()

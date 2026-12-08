@@ -391,6 +391,93 @@ def test_production_violations_name_live_production_specs() -> None:
     assert "dc_layered_v2" not in names
 
 
+# Kind guard (bug kind workflow, step 28/30 follow-up): four proposals under
+# configs/experiments/proposals carried inline component nodes without
+# data_sources. They passed `fplt exp validate` (config only) and then raised
+# UndeclaredTableError at their first fit, because an undeclared node inherits
+# its parent's scope, which no longer holds the tables only the replaced node
+# declared. Every resolved proposal arm is checked here like a registered spec.
+def _proposal_arms() -> list[Any]:
+    """``(arm id, resolved model)`` for each distinct arm of every proposal."""
+    from fplt.backtest.component_experiment import load_base_pipeline
+    from fplt.loop.ideas import intervention_to_patches, load_proposal_spec
+    from fplt.loop.validate import default_proposals_dir
+    from fplt.models.pipeline_patch import apply_patch, expand_grid
+    from fplt.models.pipeline_spec import resolve_pipeline_model
+    from fplt.models.spec_identity import spec_hash
+
+    seen: set[str] = set()
+    params: list[Any] = []
+    for path in sorted(default_proposals_dir().glob("*.yaml")):
+        if path.name.startswith("_"):
+            continue
+        proposal = load_proposal_spec(path)
+        base = load_base_pipeline(proposal.base, specs=_SPECS)
+        intervention = proposal.intervention
+        arms = (
+            expand_grid(base, intervention.sweep, specs=_SPECS)
+            if intervention.sweep is not None
+            else [
+                apply_patch(base, patch, specs=_SPECS)
+                for patch in intervention_to_patches(intervention)
+            ]
+        )
+        for arm in arms:
+            model = resolve_pipeline_model(arm.pipeline, specs=_SPECS)
+            digest = spec_hash(model)
+            if digest not in seen:
+                seen.add(digest)
+                params.append(pytest.param(model, id=f"{path.stem}:{arm.label}"))
+    return params
+
+
+_PROPOSAL_ARMS = _proposal_arms()
+
+
+def _undeclared_nodes(spec: ModelSpec, path: str = "model") -> list[str]:
+    out = [] if spec.data_sources else [f"{path} ({spec.name})"]
+    for slot, child in sorted(spec.components.items()):
+        out.extend(_undeclared_nodes(child, f"{path}.{slot}"))
+    return out
+
+
+@pytest.mark.parametrize("model", _PROPOSAL_ARMS)
+def test_every_proposal_arm_node_declares_its_sources(model: ModelSpec) -> None:
+    """Every node of a resolved arm declares data_sources that pass F2."""
+    from fplt.models.data_sources import validate_data_sources
+
+    assert _undeclared_nodes(model) == [], "declare data_sources (design §5.2)"
+    validate_data_sources(model)
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("model", _PROPOSAL_ARMS)
+def test_proposal_arms_read_what_they_declare(
+    model: ModelSpec, tiny_store: DataStore
+) -> None:
+    """F3: a resolved proposal arm reads exactly its declared sources."""
+    _check(_contract_ready(model), tiny_store)
+
+
+def test_undeclared_node_check_names_the_node() -> None:
+    v4 = _SPECS["dc_layered_v4"]
+    bare = v4.components["score"].model_copy(update={"data_sources": {}})
+    arm = v4.model_copy(update={"components": {**v4.components, "score": bare}})
+    assert _undeclared_nodes(v4) == []
+    assert _undeclared_nodes(arm) == ["model.score (dixon_coles_cs_v1)"]
+
+
+def test_proposal_arms_include_the_inline_node_proposals() -> None:
+    stems = {str(param.id).split(":", 1)[0] for param in _PROPOSAL_ARMS}
+    assert {
+        "example_data_odds_prior",
+        "minutes_gate_relative_ab",
+        "predicted_xi_ab",
+        "prematch_1x2_prior_ab",
+    } <= stems
+
+
 def test_components_and_predictors_are_both_covered() -> None:
     kinds = {spec.kind for spec in _SPECS.values()}
     assert kinds & _MODEL_KINDS
