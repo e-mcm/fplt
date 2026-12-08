@@ -96,7 +96,7 @@ Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 
 Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources).
 
-**Known: Understat is unavailable from GHA (since 2026-12).** Both the league page and the `getLeagueData` JSON endpoint return maintenance HTML to GitHub-hosted runners (run 47368961157: `getLeagueData is a maintenance HTML response (league page is maintenance HTML too)`), most likely an IP-based block. Re-running does not help. `understat_player_matches` / `understat_team_matches` stay absent, so builds are degraded for them and the [Production inputs missing](#production-inputs-missing) alert lists them. This is expected until a capture path Understat answers exists (for example a self-hosted runner, or a local capture uploaded to `raw/understat/`). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
+**Known: Understat is unavailable from GHA (since 2026-12).** Both the league page and the `getLeagueData` JSON endpoint return maintenance HTML to GitHub-hosted runners (run 47368961157: `getLeagueData is a maintenance HTML response (league page is maintenance HTML too)`), most likely an IP-based block. Re-running does not help. `understat_player_matches` / `understat_team_matches` stay absent. No production decision spec declares them (step 30), so they do not degrade the build or fail curate; specs that declare them (`openfpl_v1`, `dc_layered_v2` / `_v3`) fail their F4 check. This is expected until a capture path Understat answers exists (for example a self-hosted runner, or a local capture uploaded to `raw/understat/`). Do not confuse this with healthy "nothing new" (exit 0 + heartbeat ping, no warning).
 
 ### Capture skipped (no credentials)
 
@@ -202,11 +202,19 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 
 | | |
 |---|---|
-| **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads, so live predictions run **degraded**: the model falls back where the evaluated model had the input (e.g. no `match_odds` → no market clean-sheet prior; no `player_injuries` / `predicted_lineups` → no live availability news). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
-| **Urgency** | **Warning** (high before a deadline if availability inputs are missing). The build and pointer were published; nothing is blocked unless `on_missing: fail`. |
+| **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads: a decision spec's declared `data_sources`, or the planner / outcomes tables. The T-90m slate gate will then fail on it ([T-90m declared input missing](#t-90m-declared-input-missing)). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
+| **Urgency** | **High** (urgent before a deadline). The build and pointer were published, then the curate job failed (`on_missing: fail`, on since the F6 gate, step 30). |
 | **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its `fixtures.csv` capture, every 3 h plus T-24h / T-6h / T-90m; E0 has played matches only; see [Fixtures capture stale](#fixtures-capture-stale)); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
-Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
+Each non-official predict / plan run (ad hoc, replay) that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING: `jq .tags.missing_inputs runs/run=<id>/manifest.json`. Official runs never carry it: the slate gate fails instead.
+
+### T-90m declared input missing
+
+| | |
+|---|---|
+| **Means** | The slate gate (`fplt.automation.slate_gate`, F6, design §5.2) found a source that a decision line's spec declares (`data_sources`) below its F4 floor for this deadline. The alert names line / table / column / season / GW / coverage / floor. **T-90m** (official slate): a failing **primary** writes no predict, plan, PMF or pointer for any line, writes `official/season=<s>/gw=<n>/checkpoint=T-90m/slate_failed=<line>.json` for every decision line, and fails the job; a failing **candidate** gets its marker and is skipped, the rest of the slate runs, and the job fails at the end. **T-24h / T-6h / T-30m**: alert only, the job stays green, and a failing primary is not planned at that checkpoint. Mid-week ad hoc runs and the pre-deadline refresh only log a WARNING and retry on the next tick. |
+| **Urgency** | **Urgent** at T-90m for the primary: no team decision until fixed (ops-tick retries the slate every tick until the deadline; only the first failure alerts). **High** at T-24h / T-6h. **Warning** for a candidate. |
+| **Fix** | Fix the named table's source (per table: [Production inputs missing](#production-inputs-missing); upcoming-GW `match_odds` come from football_data `fixtures.csv`, see [Fixtures capture stale](#fixtures-capture-stale)), let curate publish a new build, then `gh workflow run ops-tick.yml -f force_live=true`. A pointer written later supersedes the marker; post_gw scores a GW that keeps only the marker as "no decision" for that line, and catch_up skips it (one WARNING per tick) instead of re-predicting it. There is no fallback spec and no degraded run: to stop declaring a source, change the spec's `data_sources` in a reviewed PR. |
 
 ### ops-07: Season rollover
 

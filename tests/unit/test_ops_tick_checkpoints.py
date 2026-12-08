@@ -120,6 +120,7 @@ def _patch_tick_deps(
         horizon: int | None = None,
         *,
         refresh_if_stale: bool = True,
+        ready: object = None,
     ) -> bool:
         calls.append(f"{key}:{now.isoformat()}:refresh={refresh_if_stale}")
         return False

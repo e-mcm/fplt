@@ -35,12 +35,8 @@ def test_committed_production_yaml_defaults() -> None:
     ]
     assert [entry.line for entry in ops.shadow_predict_lines()] == [
         "ep_next_h1",
-        "openfpl_h1",
-        "dc_v3_h1",
-        "dc_v2_h1",
         "rolling_mean_h1",
         "lgbm_probs_h1",
-        "forecast_combine_h1",
     ]
     primary = ops.primary_line()
     assert primary.role == "primary"
@@ -58,12 +54,8 @@ def test_committed_production_yaml_defaults() -> None:
     }
     assert ops.shadow_predict_groups() == {
         "ep_next_v1": 1,
-        "openfpl_v1": 1,
-        "dc_layered_v3": 1,
-        "dc_layered_v2": 1,
         "rolling_mean_v1": 1,
         "lgbm_probs_v1": 1,
-        "forecast_combine_probs_v1": 1,
     }
     n_candidates = sum(1 for entry in ops.lines if entry.role == "candidate")
     assert n_candidates <= MAX_CANDIDATE_LINES

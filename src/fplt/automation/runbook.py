@@ -31,6 +31,7 @@ MODEL_HEALTH = "docs/ops-runbook.md#model-health"
 PRODUCTION_INPUTS_MISSING = "docs/ops-runbook.md#production-inputs-missing"
 CURATE_PARITY = "docs/ops-runbook.md#curate-parity-and-restage"
 CURATE_SIDE_INGEST = "docs/ops-runbook.md#curate-side-ingest-degraded"
+SLATE_INPUT_MISSING = "docs/ops-runbook.md#t-90m-declared-input-missing"
 
 # Every ops-01..ops-13 alert anchor (heartbeat shares ops-03's pair).
 ALERT_ANCHORS: tuple[str, ...] = (
