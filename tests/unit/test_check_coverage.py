@@ -527,3 +527,26 @@ def test_the_first_failing_measure_is_named(
     table, column, season, gw, coverage = named
     assert (err.table, err.column, err.season, err.gw) == (table, column, season, gw)
     assert err.coverage == pytest.approx(coverage)
+
+
+@pytest.mark.parametrize("phase", ["fit", "predict"])
+@pytest.mark.parametrize("horizon", [_HORIZON[:1], _HORIZON])
+def test_one_check_reads_each_table_once(
+    monkeypatch: pytest.MonkeyPatch, phase: str, horizon: list[GWKey]
+) -> None:
+    """Kind guard (performance): one ``latest()`` per table, whatever the horizon.
+
+    The check used to re-read the schedule and each source once per scope, so
+    its reads grew with the horizon and with the number of declared tables.
+    """
+    calls: list[str] = []
+    latest = PITView.latest
+
+    def counted(self: PITView, name: str, by: list[str]) -> pl.LazyFrame:
+        calls.append(name)
+        return latest(self, name, by)
+
+    monkeypatch.setattr(PITView, "latest", counted)
+    check_coverage(_view(_world()), _FULL, phase, horizon)  # type: ignore[arg-type]
+    assert set(calls) <= {*_FULL.data_sources, "gameweeks", "fixtures", "players"}
+    assert sorted(calls) == sorted(set(calls))
