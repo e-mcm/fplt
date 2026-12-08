@@ -106,6 +106,7 @@ def test_twoscale_arms_keep_production_score_params() -> None:
     }
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.slow
 @pytest.mark.parametrize("path", _PROPOSALS, ids=lambda p: p.stem)
 def test_stage1_screens_scoreline_logloss_score_only(

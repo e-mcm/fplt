@@ -116,4 +116,4 @@ def test_pyproject_addopts_disable_socket_and_timeout() -> None:
     assert "--disable-socket" in text
     assert "--allow-unix-socket" in text
     assert "--timeout=60" in text
-    assert 'timeout_method = "thread"' in text
+    assert 'timeout_method = "signal"' in text  # see test_timeout_method.py

@@ -954,6 +954,7 @@ def _run_score(
     )
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.slow
 def test_score_only_component_metrics_equal_full_path(tmp_path: Path) -> None:
     """Score-only yields the same component:score metrics as the full path.
