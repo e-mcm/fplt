@@ -279,6 +279,19 @@ def kind_class(kind: str) -> type[Any]:
     return cls
 
 
+@functools.lru_cache(maxsize=1024)
+def _parse_spec_yaml(text: str) -> object:
+    """Parse one spec file's YAML, cached on its text.
+
+    ``load_model_specs`` reloads the whole folder on every pipeline resolve and
+    hash, many times per experiment, and pure-Python parsing was ~90% of its
+    cost. Keying on the text means an edited file is parsed again. libyaml's
+    ``CSafeLoader`` builds the same objects as ``yaml.safe_load``, ~6x faster.
+    Callers must copy the result: it is shared across calls.
+    """
+    return yaml.load(text, Loader=yaml.CSafeLoader)
+
+
 def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
     """Load every YAML model spec from ``directory``.
 
@@ -311,7 +324,7 @@ def load_model_specs(directory: Path | None = None) -> dict[str, ModelSpec]:
         # Identity lock and alias map live beside ModelSpec YAMLs; not specs.
         if path.name.endswith(".lock.yaml") or path.name == "model_id_aliases.yaml":
             continue
-        loaded_raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        loaded_raw = copy.deepcopy(_parse_spec_yaml(path.read_text(encoding="utf-8")))
         if not isinstance(loaded_raw, dict):
             raise ValueError(f"{path.name} must contain a mapping")
         raw = cast(dict[str, Any], loaded_raw)

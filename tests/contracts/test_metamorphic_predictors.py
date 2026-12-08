@@ -46,9 +46,7 @@ _TABLES = (
 # drop an entry once its spec is retired or its members are moved.
 _KNOWN_DUPLICATE_SENSITIVE = {
     "rolling_mean_v1": "#609: raw-row window counts snapshot copies",
-    "lgbm_direct_v1": "#609: rolled form over snapshot copies (raises TypeError)",
     "lgbm_probs_v1": "#609: rolled form over snapshot copies",
-    "forecast_combine_equal_v1": "member lgbm_direct_v1 is pre-#609",
     "forecast_combine_pos_v1": "member lgbm_direct_v1 is pre-#609",
     "forecast_combine_probs_v1": "member lgbm_direct_v1 is pre-#609",
 }
