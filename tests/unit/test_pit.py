@@ -5,10 +5,13 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
+from fplt.data import pit as pit_module
 from fplt.data.pit import PITData, gameweek_window, horizon_gameweeks, staged_as_ofs
 from fplt.data.raw import ingest_raw
 from fplt.data.staging import stage_bootstrap
@@ -228,3 +231,71 @@ def test_staged_keeps_order_and_is_silent_when_all_staged(
     assert caplog.text == ""
     assert staged_as_ofs(store, []) == []
     assert pit.window("2024-25", 3, 2) == []
+
+
+def _uncached(store: DataStore, name: str, cutoff: datetime) -> pl.LazyFrame:
+    """The PIT filter as written before the cutoff literal was cached."""
+    return store.table(name).filter(pl.col("available_at") <= cutoff)
+
+
+def test_table_matches_the_uncached_filter_rows_and_plan(tmp_path: Path) -> None:
+    """Caching the cutoff literal leaves rows and query plan unchanged."""
+    store = build_league(DataStore(tmp_path))
+    pit = PITData(store)
+    view = pit.view(GWKey("2024-25", 2))
+    earlier_cutoff = pit.deadline(GWKey("2024-25", 1))
+    # Read the later view first, so its literal is cached before the rewind.
+    got = view.table("fixtures")
+    want = _uncached(store, "fixtures", view.cutoff)
+    assert got.explain() == want.explain()
+    assert_frame_equal(got.collect(), want.collect())
+    rewound = view.rewind(GWKey("2024-25", 1), earlier_cutoff)
+    got_rewound = rewound.table("fixtures")
+    want_rewound = _uncached(store, "fixtures", earlier_cutoff)
+    assert got_rewound.explain() == want_rewound.explain()
+    rows = got_rewound.collect()
+    assert_frame_equal(rows, want_rewound.collect())
+    # The rewound view sees a strict, non-empty subset: no row after its cutoff.
+    assert 0 < rows.height < got.collect().height
+    assert rows["available_at"].max() <= earlier_cutoff  # type: ignore[operator]
+    # And the later view still sees its own rows after the rewind was read.
+    assert_frame_equal(view.table("fixtures").collect(), want.collect())
+
+
+def test_table_reuses_the_cutoff_literal_across_calls(tmp_path: Path) -> None:
+    """Guard: repeated ``table()`` calls on one view must not rebuild the literal."""
+    view = PITData(build_league(DataStore(tmp_path))).view(GWKey("2024-25", 2))
+    view.table("fixtures")
+    before = pit_module._literal.cache_info()
+    for name in ("fixtures", "players", "player_fixture_stats"):
+        view.table(name)
+    after = pit_module._literal.cache_info()
+    assert after.misses == before.misses
+    assert after.hits == before.hits + 3
+
+
+def test_cutoff_literal_keeps_zone_and_fold_apart() -> None:
+    """Equal datetimes that build different literals never share a cache entry.
+
+    The same instant in another zone gives another dtype, and ``fold`` picks
+    another instant in a repeated hour; both compare (and hash) equal.
+    """
+    london = ZoneInfo("Europe/London")
+    utc = datetime(2024, 8, 16, 17, 30, tzinfo=UTC)
+    local = utc.astimezone(london)
+    assert local == utc
+    utc_dtype = pl.select(pit_module._cutoff_literal(utc)).schema["literal"]
+    local_dtype = pl.select(pit_module._cutoff_literal(local)).schema["literal"]
+    assert utc_dtype == pl.Datetime("us", "UTC")
+    assert local_dtype == pl.Datetime("us", "Europe/London")
+    first = datetime(2024, 10, 27, 1, 30, tzinfo=london)
+    second = first.replace(fold=1)
+    assert first == second
+    instants = [
+        pl.select(pit_module._cutoff_literal(when).dt.convert_time_zone("UTC")).item()
+        for when in (first, second)
+    ]
+    assert instants == [
+        datetime(2024, 10, 27, 0, 30, tzinfo=UTC),
+        datetime(2024, 10, 27, 1, 30, tzinfo=UTC),
+    ]
