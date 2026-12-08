@@ -184,24 +184,40 @@ def test_validate_rejects_bad_pins(
         validate_wildcard_pin(pin, rules, gameweeks=gameweeks, draft_gw=draft_gw)
 
 
-def test_board_validates_pin_before_simulating(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("pin", "message"),
+    [([1], "GW1 is the initial draft"), ([12], "GW12 is not a simulated gameweek")],
+)
+def test_board_validates_pin_before_simulating(
+    tmp_path: Path, pin: list[int], message: str
+) -> None:
+    """The up-front check uses staged deadlines (the chip world stages GW1-9)."""
+    stage_chip_world(tmp_path)
     with (
         patch("fplt.optimise.decisions.run_decisions") as run_mock,
-        pytest.raises(ValueError, match="GW1 is the initial draft"),
+        pytest.raises(ValueError, match=message),
     ):
         run_chip_decision_board(
-            tmp_path, [_MODEL], "2025-26", 1, 9, 1, pin_wildcard=[1]
+            tmp_path,
+            [_MODEL],
+            CHIP_WORLD_SEASON,
+            1,
+            12,
+            1,
+            chip_rules_season="2025-26",
+            pin_wildcard=pin,
         )
     run_mock.assert_not_called()
 
 
 def test_board_reads_only_pinned_rows(tmp_path: Path) -> None:
+    stage_chip_world(tmp_path)
     base = decisions_mod.load_model_specs()[_MODEL].model_id
     pinned = pinned_wildcard_model_id(base, [5])
     rows = pl.DataFrame(
         {
             "model_id": [base, chip_arm_model_id(base, "optimised"), pinned],
-            "season": ["2025-26"] * 3,
+            "season": [CHIP_WORLD_SEASON] * 3,
             "gw": [2, 2, 2],
         }
     )
@@ -226,11 +242,12 @@ def test_board_reads_only_pinned_rows(tmp_path: Path) -> None:
         run_chip_decision_board(
             tmp_path,
             [_MODEL],
-            "2025-26",
+            CHIP_WORLD_SEASON,
             1,
             9,
             1,
             arms=["off", "optimised"],
+            chip_rules_season="2025-26",
             pin_wildcard=[5],
         )
     assert seen == {"off": [5], "optimised": [5], "read": [pinned]}
@@ -465,12 +482,14 @@ def test_cli_pin_wildcard_flag_passes_through(
             "--pin-wildcard needs --chip-board",
         ),
         (
-            ["decisions", "--chip-board", "--season", "2025-26", "--models", _MODEL]
+            ["decisions", "--chip-board", "--season", CHIP_WORLD_SEASON]
+            + ["--models", _MODEL, "--chip-rules-season", "2025-26"]
             + ["--pin-wildcard", "1"],
             "GW1 is the initial draft",
         ),
         (
-            ["decisions", "--chip-board", "--season", "2025-26", "--models", _MODEL]
+            ["decisions", "--chip-board", "--season", CHIP_WORLD_SEASON]
+            + ["--models", _MODEL, "--chip-rules-season", "2025-26"]
             + ["--from-gw", "1", "--to-gw", "9", "--pin-wildcard", "3", "5"],
             "'first' grants 1 Wildcard",
         ),
@@ -487,6 +506,7 @@ def test_cli_pin_wildcard_errors_exit_2(
     argv: list[str],
     message: str,
 ) -> None:
+    stage_chip_world(tmp_path)
     monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
     get_settings.cache_clear()
     try:

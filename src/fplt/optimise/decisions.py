@@ -1540,7 +1540,8 @@ def run_chip_decision_board(
 
     Raises:
         ValueError: ``models`` or ``arms`` is empty, or ``pin_wildcard`` fails
-            ``validate_wildcard_pin`` (the draft is ``from_gw``).
+            ``validate_wildcard_pin`` (checked up front when ``simulate``;
+            the draft is the first staged deadline).
         FileNotFoundError: ``gated`` is requested and the calibration file
             is missing.
         ChipGateConfigError: The calibration lacks quantiles for a window
@@ -1557,12 +1558,18 @@ def run_chip_decision_board(
         else highs_options
     )
     gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
-    if pin_wildcard is not None:
+    if pin_wildcard is not None and simulate:
+        # Fail before the first arm's fit / predict work; staged deadlines,
+        # so a pin on a blank gameweek (no deadline) is refused.
+        played = [
+            key.gw
+            for key in PITData(DataStore(data_dir)).window(season, from_gw, to_gw)
+        ]
         validate_wildcard_pin(
             pin_wildcard,
             ChipRules.for_season(rules_season),
-            gameweeks=range(from_gw, to_gw + 1),
-            draft_gw=from_gw,
+            gameweeks=played,
+            draft_gw=played[0] if played else None,
         )
     if simulate:
         for name in models:
