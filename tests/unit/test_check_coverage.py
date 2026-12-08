@@ -465,3 +465,65 @@ def test_coverage_is_a_share_and_adding_a_row_never_lowers_it(
     assert 0.0 <= before <= 1.0
     assert before == pytest.approx(len(have) / len(_PLAYERS))
     assert measured(have | {extra}) >= before
+
+
+def _several_failures() -> dict[str, list[dict[str, Any]]]:
+    """Failing measures in four tables, two scopes each, rows and columns."""
+    world = _world()
+    for row in world["match_odds"]:
+        row["home_odds"] = None  # rows cover GW3, the column does not
+    world["player_status"] = [
+        r | {"ep_next": None} if r["player_key"] == 12 else r
+        for r in world["player_status"]
+        if (r["season"], r["player_key"]) != (_SEASON, 11)
+    ]
+    world["players"] = [
+        r for r in world["players"] if (r["season"], r["team_key"]) != (_SEASON, 4)
+    ]
+    world["player_fixture_stats"] = [
+        r
+        for r in world["player_fixture_stats"]
+        if (r["season"], r["fixture_id"]) not in ((_PAST, 1), (_SEASON, 11))
+    ]
+    for row in world["player_fixture_stats"]:
+        row["minutes"] = None
+    return world
+
+
+@pytest.mark.parametrize(
+    ("phase", "tables", "named"),
+    [
+        (
+            "predict",
+            ["match_odds", "player_status", "players"],
+            ("match_odds", "home_odds", _SEASON, 3, 0.0),
+        ),
+        (
+            "predict",
+            ["player_status", "players"],
+            # team 4's players are gone from the schedule: 5 of 6 expected
+            ("player_status", ROWS, _SEASON, 3, 5 / 6),
+        ),
+        ("predict", ["players"], ("players", ROWS, _SEASON, 3, 3 / 4)),
+        (
+            "fit",
+            ["player_fixture_stats", "player_status", "players"],
+            ("player_fixture_stats", ROWS, _PAST, None, 1 / 2),
+        ),
+    ],
+)
+def test_the_first_failing_measure_is_named(
+    phase: str, tables: list[str], named: tuple[object, ...]
+) -> None:
+    """Table order, then scope (season, target GW), then rows before columns."""
+    sources = {
+        "match_odds": DataSource(columns=["home_odds"], predict_coverage=0.9),
+        "player_status": _both(["status", "ep_next"]),
+        "players": _both(["team_key"]),
+        "player_fixture_stats": _both(["minutes"]),
+    }
+    spec = _spec(**{table: sources[table] for table in tables})
+    err = _raises(_view(_several_failures()), spec, phase)
+    table, column, season, gw, coverage = named
+    assert (err.table, err.column, err.season, err.gw) == (table, column, season, gw)
+    assert err.coverage == pytest.approx(coverage)
