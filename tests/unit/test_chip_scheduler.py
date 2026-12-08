@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
+
 import polars as pl
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fplt.optimise.chip_scheduler import (
     ChipOpportunity,
+    _best_packing,
     schedule_chip_windows,
     score_chip_opportunities,
     windows_from_opportunities,
 )
 from fplt.optimise.plan import plan_squad
 from fplt.optimise.state import ChipInventory, SquadState
-from fplt.scoring.chips import ChipGrant, ChipRules
+from fplt.scoring.chips import ChipGrant, ChipName, ChipRules
 from tests.builders import staged_fixtures
 
 
@@ -576,3 +582,258 @@ def _legal_pool() -> pl.DataFrame:
             )
             player += 1
     return pl.DataFrame(rows)
+
+
+# --- force-play packing: best remaining weeks ---------------------------------
+
+_FIRST = ChipRules.for_season("2025-26")
+_ORDER: tuple[ChipName, ...] = ("bboost", "3xc", "freehit", "wildcard")
+_LIVE_WEEKS = list(range(14, 20))
+_LIVE_FH = [5.9, 5.8, 5.8, 8.1, 3.8, 5.5]
+
+
+def _grants(chips: Sequence[ChipName]) -> list[ChipGrant]:
+    return [ChipGrant(name=chip, window="first") for chip in chips]
+
+
+def _last_n_rule(
+    grants: Sequence[ChipGrant],
+    weeks: Sequence[int],
+    score_at: dict[tuple[ChipName, int], float],
+) -> dict[ChipGrant, int]:
+    """Reference copy of the pre-fix packing (last n weeks, greedy by max)."""
+    n_pack = min(len(grants), len(weeks))
+    pack_gws = list(weeks)[-n_pack:]
+    ranked = sorted(
+        grants,
+        key=lambda grant: (
+            max(score_at.get((grant.name, gw), 0.0) for gw in pack_gws),
+            -_ORDER.index(grant.name),
+        ),
+        reverse=True,
+    )
+    available = set(pack_gws)
+    plan: dict[ChipGrant, int] = {}
+    for grant in ranked[:n_pack]:
+        best = max(available, key=lambda gw: (score_at.get((grant.name, gw), 0.0), gw))
+        plan[grant] = best
+        available.remove(best)
+    return plan
+
+
+def _opps(
+    scores: dict[ChipName, list[float]], weeks: Sequence[int]
+) -> tuple[ChipOpportunity, ...]:
+    return tuple(
+        ChipOpportunity(chip=chip, window="first", gameweek=gw, score=score)
+        for chip, values in scores.items()
+        for gw, score in zip(weeks, values, strict=True)
+    )
+
+
+def _hold_all(
+    chips: Sequence[ChipName], weeks: Sequence[int]
+) -> dict[ChipGrant, dict[int, float]]:
+    """Gate thresholds no week clears: packing is the only source of forces."""
+    return {grant: dict.fromkeys(weeks, 99.0) for grant in _grants(chips)}
+
+
+@pytest.mark.parametrize("short_horizon", [7, 9])
+def test_force_play_packs_free_hit_on_best_remaining_week(short_horizon: int) -> None:
+    """Regression (bug:calc): live GW14, BB + FH left, half ends GW19.
+
+    Packing only ever looked at the last two weeks, forcing FH onto GW18
+    (score 3.8, the worst week) instead of GW17 (8.1, the best).
+    """
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
+        as_of_gw=14,
+        short_horizon=short_horizon,
+        rules=_FIRST,
+    )
+    assert windows.forced == {
+        "freehit": frozenset({17}),
+        "bboost": frozenset({19}),
+    }
+
+
+@pytest.mark.parametrize("short_horizon", [3, 7, 9])
+def test_gated_window_does_not_pack_while_weeks_outnumber_chips(
+    short_horizon: int,
+) -> None:
+    """Regression (bug:calc): the gate, not the horizon, decides until scarce.
+
+    Live GW14 with BB + FH left and six weeks to the half's end: H=7 and
+    H=9 used to force both chips as soon as GW19 entered the horizon while
+    H=3 held them. Under the gate every horizon now holds.
+    """
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
+        as_of_gw=14,
+        short_horizon=short_horizon,
+        rules=_FIRST,
+        thresholds=_hold_all(("bboost", "freehit"), _LIVE_WEEKS),
+    )
+    assert windows.forced == {}
+    assert windows.allowed == {"bboost": frozenset(), "freehit": frozenset()}
+    assert windows.no_chip >= set(_LIVE_WEEKS[:short_horizon])
+
+
+def test_gated_window_packs_once_chips_match_weeks_left() -> None:
+    """GW18, BB + FH left, two weeks left: held chips are packed by points."""
+    weeks = [18, 19]
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0, 0.0], "freehit": _LIVE_FH[-2:]}, weeks),
+        as_of_gw=18,
+        short_horizon=3,
+        rules=_FIRST,
+        thresholds=_hold_all(("bboost", "freehit"), weeks),
+    )
+    assert windows.forced == {
+        "freehit": frozenset({19}),
+        "bboost": frozenset({18}),
+    }
+
+
+def test_gated_run_still_packs_a_window_holding_only_wildcard() -> None:
+    """Wildcard is not gated, so its window keeps the stop-in-horizon trigger."""
+    windows = windows_from_opportunities(
+        _opps({"wildcard": [0.0] * 6}, _LIVE_WEEKS),
+        as_of_gw=14,
+        short_horizon=7,
+        rules=_FIRST,
+        thresholds=_hold_all(("bboost", "freehit"), _LIVE_WEEKS),
+    )
+    assert windows.forced == {"wildcard": frozenset({19})}
+
+
+def test_no_force_play_leaves_scarce_gated_window_unforced() -> None:
+    weeks = [18, 19]
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0, 0.0], "freehit": _LIVE_FH[-2:]}, weeks),
+        as_of_gw=18,
+        short_horizon=3,
+        rules=_FIRST,
+        force_play=False,
+        thresholds=_hold_all(("bboost", "freehit"), weeks),
+    )
+    assert windows.forced == {}
+    assert windows.no_chip >= set(weeks)
+
+
+def test_force_play_two_chips_wanting_one_week_take_higher_total() -> None:
+    """BB peaks on GW18, but TC there plus BB on GW19 sums higher (8+9 > 10+1)."""
+    weeks = [18, 19]
+    opps = _opps({"bboost": [10.0, 9.0], "3xc": [8.0, 1.0]}, weeks)
+    windows = windows_from_opportunities(
+        opps, as_of_gw=18, short_horizon=2, rules=_FIRST
+    )
+    assert windows.forced == {"3xc": frozenset({18}), "bboost": frozenset({19})}
+    score_at = {(row.chip, row.gameweek): row.score for row in opps}
+    # The old greedy rule gave BB its peak and TC the scraps.
+    assert _last_n_rule(_grants(("bboost", "3xc")), weeks, score_at) == {
+        ChipGrant(name="bboost", window="first"): 18,
+        ChipGrant(name="3xc", window="first"): 19,
+    }
+
+
+def test_force_play_scarce_chips_fill_every_remaining_week() -> None:
+    """GW16, H=1: four chips for four weeks pack although GW19 is far."""
+    weeks = [16, 17, 18, 19]
+    opps = _opps(
+        {
+            "bboost": [1.0, 9.0, 1.0, 1.0],
+            "3xc": [2.0, 2.0, 2.0, 7.0],
+            "freehit": [6.0, 1.0, 1.0, 1.0],
+            "wildcard": [0.0, 0.0, 0.0, 0.0],
+        },
+        weeks,
+    )
+    windows = windows_from_opportunities(
+        opps, as_of_gw=16, short_horizon=1, rules=_FIRST
+    )
+    assert windows.forced == {
+        "freehit": frozenset({16}),
+        "bboost": frozenset({17}),
+        "wildcard": frozenset({18}),
+        "3xc": frozenset({19}),
+    }
+
+
+def test_force_play_single_remaining_week_takes_best_chip() -> None:
+    weeks = [19]
+    best = windows_from_opportunities(
+        _opps({"bboost": [1.0], "freehit": [3.0]}, weeks),
+        as_of_gw=19,
+        short_horizon=1,
+        rules=_FIRST,
+    )
+    assert best.forced == {"freehit": frozenset({19})}
+    tied = windows_from_opportunities(
+        _opps({"bboost": [0.0], "freehit": [0.0]}, weeks),
+        as_of_gw=19,
+        short_horizon=1,
+        rules=_FIRST,
+    )
+    assert tied.forced == {"bboost": frozenset({19})}
+
+
+def test_force_play_ranks_points_before_wildcard_heuristic() -> None:
+    """Gated FH (points) and WC (heuristic) are never summed together.
+
+    WC's heuristic 50 on GW18 would buy that week from FH in a plain sum
+    (50 + 5 > 6 + 0); with FH in points it keeps its better week.
+    """
+    weeks = [18, 19]
+    opps = _opps({"freehit": [6.0, 5.0], "wildcard": [50.0, 0.0]}, weeks)
+    gated = windows_from_opportunities(
+        opps,
+        as_of_gw=18,
+        short_horizon=2,
+        rules=_FIRST,
+        thresholds=_hold_all(("freehit",), weeks),
+    )
+    assert gated.forced == {"freehit": frozenset({18}), "wildcard": frozenset({19})}
+    ungated = windows_from_opportunities(
+        opps, as_of_gw=18, short_horizon=2, rules=_FIRST
+    )
+    assert ungated.forced == {"wildcard": frozenset({18}), "freehit": frozenset({19})}
+
+
+@pytest.mark.parametrize("n_chips", [1, 2, 3, 4])
+@pytest.mark.parametrize("n_weeks", [1, 2, 3, 4, 6])
+@pytest.mark.parametrize("score", [0.0, 2.5])
+def test_best_packing_with_all_ties_matches_last_n_rule(
+    n_chips: int, n_weeks: int, score: float
+) -> None:
+    """Identity: equal scores reproduce the old last-n mapping exactly."""
+    grants = _grants(_ORDER[:n_chips])
+    weeks = list(range(20 - n_weeks, 20))
+    score_at = {(grant.name, gw): score for grant in grants for gw in weeks}
+    expected = _last_n_rule(grants, weeks, score_at)
+    assert _best_packing(grants, weeks, score_at, frozenset()) == expected
+    assert _best_packing(grants, weeks, score_at, frozenset(grants)) == expected
+
+
+@settings(max_examples=60, deadline=None)
+@given(data=st.data())
+def test_best_packing_is_matching_no_worse_than_last_n(data: st.DataObject) -> None:
+    """Kind guard (bug:calc): valid one-per-week matching, total >= old rule."""
+    chips = data.draw(
+        st.lists(st.sampled_from(_ORDER), min_size=1, max_size=4, unique=True)
+    )
+    grants = _grants(sorted(chips, key=_ORDER.index))
+    n_weeks = data.draw(st.integers(1, 7))
+    weeks = list(range(20 - n_weeks, 20))
+    values = st.sampled_from([0.0, 1.0, 2.5, 5.8, 8.1])
+    score_at = {(grant.name, gw): data.draw(values) for grant in grants for gw in weeks}
+    plan = _best_packing(grants, weeks, score_at, frozenset())
+    assert len(plan) == min(len(grants), len(weeks))
+    assert set(plan) <= set(grants)
+    assert len(set(plan.values())) == len(plan)
+    assert set(plan.values()) <= set(weeks)
+
+    def total(chosen: dict[ChipGrant, int]) -> float:
+        return math.fsum(score_at[(grant.name, gw)] for grant, gw in chosen.items())
+
+    assert total(plan) >= total(_last_n_rule(grants, weeks, score_at))

@@ -525,7 +525,10 @@ def test_no_double_half_holds_until_last_week_and_force_play_packs() -> None:
     assert loose.allowed["bboost"] == frozenset({19})
     assert loose.forced == {}
     assert loose.no_chip == frozenset({17, 18})
-    packed = _schedule(as_of_gw=17, hold_gate=_gate())
+    # One chip for three weeks: the gate decides, packing waits (not scarce).
+    assert _schedule(as_of_gw=17, hold_gate=_gate()) == loose
+    # On the last week the chip matches the weeks left and is packed.
+    packed = _schedule(as_of_gw=19, hold_gate=_gate())
     assert packed.forced == {"bboost": frozenset({19})}
 
 
