@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import functools
 import hashlib
+import inspect
 import json
 import os
 import subprocess
@@ -172,11 +173,19 @@ def _scope_view_methods(cls: type[Any]) -> None:
 
 
 def _scoped_method(method: Callable[..., Any]) -> Callable[..., Any]:
+    # F4 (design §5.2): fit checks the train floors; predict and sample check
+    # the predict floors on the GWs their next argument (horizon or rows) asks.
+    phase = "fit" if method.__name__ == "fit" else "predict"
+    params = list(inspect.signature(method).parameters)
+    asked_name = params[2] if len(params) > 2 else None
+
     @functools.wraps(method)
     def wrapper(self: Any, view: Any, *args: Any, **kwargs: Any) -> Any:
         from fplt.models.data_sources import scope_view
 
-        return method(self, scope_view(view, self.spec), *args, **kwargs)
+        asked = args[0] if args else kwargs.get(asked_name or "")
+        scoped = scope_view(view, self.spec, phase=phase, asked=asked)
+        return method(self, scoped, *args, **kwargs)
 
     setattr(wrapper, _SCOPED_MARK, True)
     return wrapper

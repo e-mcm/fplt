@@ -43,6 +43,9 @@ from fplt.data.store import DataStore
 from fplt.schemas.manifests import CuratedLatestPointer
 from fplt.store.builds import STAGING_VERSION, build_from_staged, load_build_manifest
 
+# Sparse worlds without the production side sources (step 30 gate).
+pytestmark = pytest.mark.usefixtures("degraded_input_gate")
+
 _FD_CSV = Path(__file__).resolve().parents[1] / "fixtures" / "football_data" / "E0.csv"
 _FD_TEAMS = {
     "Arsenal": 3,

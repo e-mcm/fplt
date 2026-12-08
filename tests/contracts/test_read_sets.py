@@ -136,6 +136,17 @@ class _Recording:
         return self.inner.deadline(gw)
 
 
+@pytest.fixture(autouse=True)
+def _no_coverage_reads(skip_coverage_check: None) -> None:
+    """Record the model's reads only, not the F4 check's schedule reads.
+
+    The coverage check runs on the unscoped view before narrowing it (§5.2)
+    and reads ``gameweeks`` / ``fixtures`` / ``players`` whatever the spec
+    declares. ``test_tiny_world_covers_every_declared_source`` runs it.
+    """
+    del skip_coverage_check
+
+
 @pytest.fixture(scope="module")
 def tiny_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     """The D1 tiny world (``gw3_checked``), staged once per worker, only read."""
@@ -331,8 +342,8 @@ def test_an_unlisted_undeclared_spec_fails(tiny_store: DataStore) -> None:
 
 # Design §5.2 (F6, "production specs declare only what the live build has"):
 # the specs on production decision and shadow lines do not read these tables,
-# which the live build lacks. The four shadow lines below leave production.yaml
-# when the F6 gate turns on (decision 2b), so their specs are not held to it.
+# which the live build lacks. The four shadow lines whose specs need them left
+# production.yaml with the F6 gate (decision 2b, step 30).
 _LIVE_BUILD_LACKS = frozenset(
     {
         "understat_player_matches",
@@ -340,9 +351,6 @@ _LIVE_BUILD_LACKS = frozenset(
         "player_injuries",
         "competition_fixtures",
     }
-)
-_LEAVING_SHADOW_LINES = frozenset(
-    {"openfpl_h1", "dc_v3_h1", "dc_v2_h1", "forecast_combine_h1"}
 )
 # Known violations, each a strict xfail removed with its fix. None open: the
 # layered production specs turned their Understat and competition_fixtures
@@ -352,9 +360,7 @@ _PRODUCTION_VIOLATIONS: dict[str, str] = {}
 
 def _production_specs() -> list[Any]:
     lines = load_production_ops().lines
-    names = sorted(
-        {line.spec for line in lines if line.line not in _LEAVING_SHADOW_LINES}
-    )
+    names = sorted({line.spec for line in lines})
     params: list[Any] = []
     for name in names:
         reason = _PRODUCTION_VIOLATIONS.get(name)

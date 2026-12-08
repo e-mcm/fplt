@@ -24,6 +24,12 @@ _AT = datetime(2024, 8, 1, tzinfo=UTC)
 _KINDS = ("f3_probe_model", "f3_probe_model_alias", "f3_probe_child", "f3_probe_sub")
 
 
+@pytest.fixture(autouse=True)
+def _no_coverage_check(skip_coverage_check: None) -> None:
+    """These probes test F3 scoping on fake sources; F4 has its own tests."""
+    del skip_coverage_check
+
+
 class _Source:
     def table(self, name: str) -> pl.LazyFrame:
         return pl.DataFrame(

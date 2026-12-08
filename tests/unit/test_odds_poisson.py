@@ -12,6 +12,7 @@ import pytest
 
 import fplt.models.components.score  # noqa: F401 — registers components
 from fplt.backtest.components import record_scorelines
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.components.score.odds_poisson import OddsPoissonScore
@@ -37,6 +38,7 @@ def test_odds_poisson_registers_as_component_not_predictor() -> None:
     assert "odds_poisson" not in registered_kinds()
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # closing-proxy-only world
 def test_predict_uses_closing_proxy_before_kickoff(tmp_path: Path) -> None:
     store = _league(DataStore(tmp_path), with_odds=True)
     spec = load_model_specs()["odds_poisson_v1"]
@@ -66,6 +68,21 @@ def test_predict_uses_closing_proxy_before_kickoff(tmp_path: Path) -> None:
     ledger = record_scorelines(model, view, fixtures)
     assert ledger.height == 1
     assert ledger["p_home"][0] > ledger["p_away"][0]
+
+
+def test_closing_proxy_odds_do_not_count_for_f4_coverage(tmp_path: Path) -> None:
+    """F4 (§5.2) counts deadline-visible odds only, even for a proxy spec.
+
+    A kickoff-stamped closing line is not visible at the FPL deadline, so a
+    target GW priced only by closing proxies is below the match_odds floor.
+    """
+    store = _league(DataStore(tmp_path), with_odds=True)
+    view = PITData(store).view(GWKey(_SEASON, 3))
+    model = OddsPoissonScore(load_model_specs()["odds_poisson_v1"])
+    fixtures = pl.DataFrame({"season": [_SEASON], "gw": [3], "fixture_id": [3]})
+    with pytest.raises(MissingDataError) as caught:
+        model.predict(view, fixtures)
+    assert (caught.value.table, caught.value.gw) == ("match_odds", 3)
 
 
 def test_missing_odds_uses_fallback_rates(
@@ -106,6 +123,7 @@ def test_missing_odds_uses_fallback_rates(
     assert float(dist.marginal("away")[0] @ goals) == pytest.approx(0.5, abs=0.05)
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # closing-proxy-only world
 def test_leakage_ignores_non_odds_and_other_fixture_odds(tmp_path: Path) -> None:
     store = _league(DataStore(tmp_path), with_odds=True)
     spec = load_model_specs()["odds_poisson_v1"]

@@ -137,3 +137,38 @@ def test_no_local_build_or_unknown_build_means_nothing_missing(
     )
     assert manifest.build_id is None
     assert MISSING_INPUTS_TAG not in manifest.tags
+
+
+@pytest.mark.parametrize("run_type", ["predict", "plan"])
+def test_official_runs_never_carry_missing_inputs(
+    tmp_path: Path, run_type: str
+) -> None:
+    """F6 (step 30): official runs gate on F4 coverage instead of the B1 tag."""
+    store, _build_id = _league_build(tmp_path, drop="fixtures")
+    spec = load_model_specs()["rolling_mean_v1"]
+    as_of = GWKey(_SEASON, 2)
+    if run_type == "predict":
+        manifest = write_predict_run(
+            tmp_path,
+            spec=spec,
+            as_of=as_of,
+            deadline_utc=store.deadline(as_of),
+            horizon=1,
+            frame=empty_predictions(),
+            kind="official",
+            checkpoint="T-90m",
+        )
+    else:
+        manifest = write_plan_run(
+            tmp_path,
+            spec=spec,
+            as_of=as_of,
+            deadline_utc=store.deadline(as_of),
+            horizon=1,
+            frame=_plan_frame(spec.model_id),
+            kind="official",
+            checkpoint="T-90m",
+            line="main",
+            squad_mode="real",
+        )
+    assert MISSING_INPUTS_TAG not in manifest.tags

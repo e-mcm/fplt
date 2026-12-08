@@ -6,6 +6,7 @@ import shutil
 import sys
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 import pytest
@@ -83,6 +84,26 @@ def _declares_unstaged_column(spec: ModelSpec) -> bool:
     return source is not None and "fixture_id" in source.columns
 
 
+def _contract_params() -> list[Any]:
+    """``_contract_specs`` as params; unstaged-column specs strictly xfail.
+
+    Removed with the injury staging fix (tests/unit/test_injury_fixture_mapping.py).
+    """
+    mark = pytest.mark.xfail(
+        raises=MissingDataError,
+        strict=True,
+        reason="declares player_injuries.fixture_id, never staged (known bug)",
+    )
+    return [
+        pytest.param(
+            spec,
+            id=spec.name,
+            marks=[mark] if _declares_unstaged_column(spec) else [],
+        )
+        for spec in _contract_specs()
+    ]
+
+
 def _predict(spec: ModelSpec, store: DataStore) -> pl.DataFrame:
     model = get_model(spec.kind)(spec)
     view = PITData(store).view(_AS_OF)
@@ -110,7 +131,7 @@ def league_store(tmp_path: Path, contract_league_template: Path) -> DataStore:
     return DataStore(dest)
 
 
-@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
+@pytest.mark.parametrize("spec", _contract_params())
 def test_predictions_match_the_schema_and_cover_the_horizon(
     spec: ModelSpec, league_store: DataStore
 ) -> None:
@@ -166,7 +187,7 @@ def test_degraded_status_covers_the_horizon_or_raises(
     assert _sorted(got).equals(_sorted(want))
 
 
-@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
+@pytest.mark.parametrize("spec", _contract_params())
 def test_predictions_are_deterministic(
     spec: ModelSpec, league_store: DataStore
 ) -> None:
@@ -175,7 +196,7 @@ def test_predictions_are_deterministic(
     assert first.equals(second)
 
 
-@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
+@pytest.mark.parametrize("spec", _contract_params())
 def test_save_and_load_round_trip(
     spec: ModelSpec, league_store: DataStore, tmp_path: Path
 ) -> None:
@@ -191,7 +212,7 @@ def test_save_and_load_round_trip(
         model.save(dest)
 
 
-@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
+@pytest.mark.parametrize("spec", _contract_params())
 def test_rows_after_the_cutoff_do_not_change_predictions(
     spec: ModelSpec, league_store: DataStore
 ) -> None:

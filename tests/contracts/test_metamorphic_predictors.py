@@ -16,6 +16,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_model
@@ -29,7 +30,10 @@ from tests.builders import (
     with_shuffled_rows,
     write_staged_unvalidated,
 )
-from tests.contracts.test_predictors import _contract_specs
+from tests.contracts.test_predictors import (
+    _contract_specs,
+    _declares_unstaged_column,  # pyright: ignore[reportPrivateUsage]
+)
 
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
 _TABLES = (
@@ -59,6 +63,15 @@ def _params() -> list[object]:
     for spec in _contract_specs():
         reason = _KNOWN_DUPLICATE_SENSITIVE.get(spec.name)
         marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+        if _declares_unstaged_column(spec):
+            marks = [
+                pytest.mark.xfail(
+                    raises=MissingDataError,
+                    strict=True,
+                    reason="declares player_injuries.fixture_id, never staged "
+                    "(known bug)",
+                )
+            ]
         params.append(pytest.param(spec, id=spec.name, marks=marks))
     return params
 

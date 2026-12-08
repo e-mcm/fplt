@@ -34,6 +34,9 @@ from fplt.store.builds import (
 )
 from tests.builders import build_league, uncollapsed_writes
 
+# Sparse worlds without the production side sources (step 30 gate).
+pytestmark = pytest.mark.usefixtures("degraded_input_gate")
+
 _BOOTSTRAP = {
     "teams": [
         {"id": 1, "code": 3, "name": "Arsenal", "short_name": "ARS"},
@@ -1355,8 +1358,8 @@ def test_full_curate_summary_counts_missing_tables(
     )
     monkeypatch.setattr("fplt.automation.curate._side_ingest", lambda *a, **k: ())
     monkeypatch.setattr(
-        "fplt.automation.ops_data.tables_for_slate",
-        lambda _ops: {"player_status", "not_built_table"},
+        "fplt.automation.input_coverage.production_required_tables",
+        lambda: {"player_status", "not_built_table"},
     )
     caplog.set_level(logging.INFO)
     run_curate(tmp_path, data_remote=None, notify_parity=False, code_sha="boot")

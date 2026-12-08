@@ -49,6 +49,16 @@ _PRE_F1_SPECS = Path(__file__).resolve().parents[1] / "fixtures" / "pre_f1_specs
 _PRODUCTION = ["dc_layered_lgbm_minutes_v3", "dc_layered_lgbm_crowd_v2"]
 
 
+@pytest.fixture(autouse=True)
+def _no_coverage_check(skip_coverage_check: None) -> None:
+    """Compare reads and slot outputs, not F4 coverage.
+
+    The tiny world leaves out the gated tables on purpose (like every curated
+    build), and its FPL xG is null, so the pre-F1 specs would raise.
+    """
+    del skip_coverage_check
+
+
 def _pre_f1(name: str) -> ModelSpec:
     """The production spec as frozen before its F1 move (gates on)."""
     path = _PRE_F1_SPECS / f"{name}.json"

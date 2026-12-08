@@ -591,6 +591,9 @@ def test_run_official_checkpoint_manual_skips_applied(
     from tests.builders import build_league
 
     build_league(DataStore(tmp_path))
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.pull_required_tables", lambda *a, **k: []
+    )
     squad = SquadState(bank=1000, free_transfers=1, ft_bank_cap=5, owned=[])
     monkeypatch.setattr(
         "fplt.automation.official_slate.ensure_slate_runs",

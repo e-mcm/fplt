@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import polars as pl
 
@@ -128,6 +128,55 @@ def predict_scopes(
         for key in targets
         if (key.season, key.gw) in known
     ]
+
+
+def check_call_coverage(
+    view: PITView, spec: ModelSpec, phase: Phase, asked: object = None
+) -> None:
+    """Run ``check_coverage`` for one wrapped ``fit`` / ``predict`` / ``sample``.
+
+    ``scope_view`` calls this on the outermost (unscoped) view. At predict,
+    the targeted GWs come from ``asked`` (``target_gws``).
+
+    Raises:
+        MissingDataError: As ``check_coverage``.
+    """
+    gws = target_gws(view, asked) if phase == "predict" else []
+    check_coverage(view, spec, phase, gws)
+
+
+def target_gws(view: PITView, asked: object) -> list[GWKey]:
+    """The GWs a ``predict`` / ``sample`` call targets.
+
+    Args:
+        view: The view the call reads.
+        asked: Its second argument: a horizon (``list[GWKey]``) for a points
+            predictor, or the fixtures / player-fixtures frame a component is
+            given. A frame without ``gw`` takes it from the fixtures visible
+            in the as-of season.
+
+    Returns:
+        The targeted GWs, sorted.
+    """
+    if not isinstance(asked, pl.DataFrame):
+        return sorted(cast(Sequence[GWKey], asked))
+    frame = asked
+    if "gw" not in frame.columns:
+        fixtures = (
+            view.latest("fixtures", by=["season", "fixture_id"])
+            .filter(pl.col("season") == view.as_of.season)
+            .select("fixture_id", "gw")
+            .collect()
+        )
+        frame = (
+            frame.select("fixture_id")
+            .unique()
+            .join(fixtures, on="fixture_id", how="inner", validate="1:1")
+        )
+    if "season" not in frame.columns:
+        frame = frame.with_columns(pl.lit(view.as_of.season).alias("season"))
+    pairs = frame.select("season", "gw").unique().iter_rows()
+    return sorted(GWKey(season, gw) for season, gw in pairs)
 
 
 def measure_coverage(

@@ -226,6 +226,20 @@ class PITView:
         )
 
     @property
+    def is_scoped(self) -> bool:
+        """Whether a scope (``scoped``) narrows this view, under any season window.
+
+        ``scope_view`` runs the F4 coverage check only on a view that is not
+        scoped yet: the outermost model call (design §5.2).
+        """
+        source = self._source
+        while isinstance(source, _SeasonWindow | _Scope):
+            if isinstance(source, _Scope):
+                return True
+            source = source.inner
+        return False
+
+    @property
     def cache_identity(self) -> Hashable:
         """Opaque, hashable identity of the backing source (and season window).
 

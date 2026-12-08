@@ -20,6 +20,7 @@ Official T−90m / ``run_now`` keep the full slate via
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -85,6 +86,7 @@ from fplt.automation.runbook import (
     OPS_02_NO_PLAN,
     OPS_02_OFFICIAL_SLATE_MISSING,
 )
+from fplt.automation.slate_gate import SlateInputError, check_slate
 from fplt.automation.status import publish_ops_status, record_last_error
 from fplt.data.fpl_client import FPLClient
 from fplt.data.remote import Remote
@@ -214,6 +216,8 @@ def run_ops_tick(
         ValueError: ``run_now`` requested with no upcoming deadline.
         PostGwFailedError: A post_gw input failed (F7); raised after the rest
             of the tick (checkpoints included) has run.
+        SlateInputError: The T−90m slate gate failed (F6); raised after the
+            rest of the tick has run.
     """
     del source  # curated path only (#346); no raw/
     cfg = get_settings() if settings is None else settings
@@ -254,6 +258,7 @@ def run_ops_tick(
             alarm_ids: list[str] = []
             post_gw_keys: list[GWKey] = []
             post_gw_failures: list[PostGwInputError] = []
+            slate_errors: list[SlateInputError] = []
             upcoming_key: GWKey | None = None
             notified_plan = False
             upcoming_deadline: datetime | None = None
@@ -546,21 +551,30 @@ def run_ops_tick(
                                     checkpoint.id,
                                 )
                                 continue
-                        _, sent, official = _run_checkpoint(
-                            root,
-                            upcoming_key,
-                            checkpoint,
-                            moment,
-                            chosen,
-                            steps,
-                            cfg,
-                            ops=ops,
-                            notify=notify_live,
-                            auth=auth,
-                            build_id=ctx.build.build_id,
-                            prod_tag=prod_tag,
-                            decisions=slate_decisions,
-                        )
+                        try:
+                            _, sent, official = _run_checkpoint(
+                                root,
+                                upcoming_key,
+                                checkpoint,
+                                moment,
+                                chosen,
+                                steps,
+                                cfg,
+                                ops=ops,
+                                notify=notify_live,
+                                auth=auth,
+                                build_id=ctx.build.build_id,
+                                prod_tag=prod_tag,
+                                decisions=slate_decisions,
+                            )
+                        except SlateInputError as exc:
+                            # F6: fail the job after the rest of the tick.
+                            logger.warning(
+                                "ops_tick: %s slate failed; raising at tick end",
+                                checkpoint.id,
+                            )
+                            slate_errors.append(exc)
+                            continue
                         _record_checkpoint_done(
                             root,
                             upcoming_key,
@@ -613,6 +627,7 @@ def run_ops_tick(
                             steps,
                             cfg,
                             notify=notify_live,
+                            ready=_primary_ready(root, ops),
                         )
                         write_alarm_marker(root, upcoming_key, alarm.id)
                         push_alarm_markers(root, upcoming_key, settings=cfg)
@@ -644,7 +659,9 @@ def run_ops_tick(
                         alarm_ids.append(slate_alarm.id)
 
                 logger.info("ops_tick: pre_deadline now=%s", moment.isoformat())
-                due_gw = pre_deadline(root, moment, chosen, horizon=steps)
+                due_gw = pre_deadline(
+                    root, moment, chosen, horizon=steps, ready=_primary_ready(root, ops)
+                )
 
                 if notify_live and (caught or due_gw is not None) and not notified_plan:
                     text = with_manual_apply_banner(
@@ -706,6 +723,8 @@ def run_ops_tick(
                 None if due_key is None else str(due_key),
                 [str(key) for key in result.still_pending],
             )
+            if slate_errors:
+                raise slate_errors[0]
             if post_gw_failures:
                 raise PostGwFailedError(post_gw_failures)
             publish_ops_status(
@@ -749,6 +768,28 @@ def run_ops_tick(
             except Exception:
                 logger.exception("failed to publish status after ops-tick error")
             raise
+
+
+def _primary_ready(root: Path, ops: ProductionOps) -> Callable[[GWKey], bool]:
+    """Gate the primary before an unscheduled plan (F6, ``background``).
+
+    The pre-deadline refresh and the T−3h no-plan retry plan the primary
+    outside a checkpoint: a gap logs a WARNING and skips that plan, and the
+    next tick tries again (implementation choice, step 30).
+    """
+
+    def ready(key: GWKey) -> bool:
+        gate = check_slate(
+            root,
+            ops,
+            key,
+            mode="background",
+            checkpoint="pre_deadline",
+            lines=(ops.primary_line(),),
+        )
+        return bool(gate.runnable())
+
+    return ready
 
 
 def _post_gw_model_health(
@@ -986,10 +1027,21 @@ def _run_checkpoint(
                 prod_tag=prod_tag,
                 decisions=decisions,
                 now=now,
+                notify=notify,
             )
             planned = True
         elif checkpoint.plan or checkpoint.refresh:
-            planned = plan_deadline(
+            # F6b: alert-only gate; a failing primary is not planned here.
+            gate = check_slate(
+                root,
+                ops,
+                key,
+                mode="readiness",
+                checkpoint=checkpoint.id,
+                settings=settings,
+                notify=notify,
+            )
+            planned = bool(gate.runnable()) and plan_deadline(
                 root,
                 key,
                 now,
@@ -1046,6 +1098,7 @@ def _run_no_plan_alarm(
     settings: Settings,
     *,
     notify: bool,
+    ready: Callable[[GWKey], bool] | None = None,
 ) -> None:
     """Retry planning at T−3h; urgent-notify at T−2h if still missing."""
     if alarm.id == "retry":
@@ -1060,6 +1113,7 @@ def _run_no_plan_alarm(
             models,
             horizon,
             refresh_if_stale=True,
+            ready=ready,
         )
         return
     # urgent
