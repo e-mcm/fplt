@@ -18,6 +18,7 @@ from fplt.models.pipeline_spec import (
     EnvSpec,
     PipelineSpec,
     PlannerSpec,
+    PolicyChips,
     PolicySpec,
     behaviour_pipeline_hash,
     live_pipeline_defaults,
@@ -269,3 +270,31 @@ def test_committed_production_lines_slate() -> None:
         "dc_layered_lgbm_crowd_v2": 3,
     }
     assert load_production_pipeline().planner.horizon == 3
+
+
+def test_policy_chips_hold_gate_needs_gated_arm_and_a_file_name() -> None:
+    assert PolicyChips(arm="gated", hold_gate="squad.yaml").hold_gate == "squad.yaml"
+    assert PolicyChips(arm="gated").hold_gate is None
+    with pytest.raises(ValidationError, match="needs arm 'gated'"):
+        PolicyChips(arm="optimised", hold_gate="squad.yaml")
+    for bad in ("optimise/squad.yaml", "..\\squad.yaml", "squad.yml"):
+        with pytest.raises(ValidationError, match="file name under"):
+            PolicyChips(arm="gated", hold_gate=bad)
+
+
+def test_unset_hold_gate_is_left_out_of_the_pipeline_hash() -> None:
+    """A pipeline written before ``hold_gate`` existed keeps its hash."""
+    base = live_pipeline_defaults(model="rolling_mean_v1", horizon=3)
+    assert "hold_gate" not in resolved_pipeline_payload(base)["policy"]["chips"]
+
+    def with_chips(chips: PolicyChips) -> PipelineSpec:
+        policy = base.policy.model_copy(update={"chips": chips})
+        return base.model_copy(update={"policy": policy})
+
+    gated = with_chips(PolicyChips(arm="gated"))
+    named = with_chips(PolicyChips(arm="gated", hold_gate="squad.yaml"))
+    assert "hold_gate" not in resolved_pipeline_payload(gated)["policy"]["chips"]
+    assert resolved_pipeline_payload(named)["policy"]["chips"]["hold_gate"] == (
+        "squad.yaml"
+    )
+    assert len({pipeline_hash(spec) for spec in (base, gated, named)}) == 3

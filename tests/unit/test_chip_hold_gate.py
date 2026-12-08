@@ -17,6 +17,7 @@ from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
     best_xi_points,
+    chip_hold_gate_config_path,
     chip_points_gain,
     expected_max,
     load_chip_hold_gate,
@@ -756,3 +757,11 @@ def _simulate(
         fixtures=_ordinary_fixtures(),
         chip_hold_gate=gate,
     )
+
+
+def test_chip_hold_gate_config_path_names_files_under_configs_optimise() -> None:
+    default = chip_hold_gate_config_path()
+    assert default.name == "chip_hold_gate.yaml"
+    assert default.parent.parts[-2:] == ("configs", "optimise")
+    assert default.is_file()
+    assert chip_hold_gate_config_path("other.yaml") == default.with_name("other.yaml")

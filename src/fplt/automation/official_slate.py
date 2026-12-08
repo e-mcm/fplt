@@ -54,8 +54,10 @@ from fplt.backtest.walk_forward import allowed_seasons, horizon_for, ledger_rows
 from fplt.data.pit import PITData, PITView
 from fplt.data.store import DataStore
 from fplt.models.contracts import SampledPointsPredictor
+from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.predictions import require_scored_predictions
 from fplt.models.spec import load_model_specs
+from fplt.optimise.chip_gate import chip_hold_gate_config_path
 from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.state import SquadState
 from fplt.schemas.manifests import BuildManifest, RunKind, RunMode
@@ -127,7 +129,7 @@ def ensure_slate_runs(
     key: GWKey,
     *,
     settings: Settings | None = None,
-    chip_arm: str = "optimised",
+    chip_arm: str | None = None,
     build_id: str | None = None,
     prod_tag: str | None = None,
     decisions: list[LineFpDecision] | None = None,
@@ -150,6 +152,9 @@ def ensure_slate_runs(
     ``run_official_checkpoint`` gates the official slate and passes the
     lines that may run as ``lines``.
 
+    Every plan uses the chip policy in ``ops.pipeline.policy.chips`` (arm,
+    force-play, hold-gate file); ``chip_arm`` overrides the arm only.
+
     Returns:
         ``(build_id, pairs)``.
 
@@ -160,6 +165,7 @@ def ensure_slate_runs(
         raise ValueError("fingerprint slate must not set checkpoint")
     cfg = get_settings() if settings is None else settings
     moment = datetime.now(UTC) if now is None else now
+    chips = _resolved_chips(ops, chip_arm)
     run_kind: RunKind = "adhoc" if slate == "fingerprint" else "official"
     write_pmf = slate == "official"
     if slate == "fingerprint":
@@ -260,7 +266,7 @@ def ensure_slate_runs(
                 checkpoint=cp_label,
                 squad=resolved.state,
                 squad_source=resolved.source,
-                chip_arm=chip_arm,
+                chips=chips,
                 build_id=resolved_build_id,
                 fp=decision.plan_fp,
                 prod_tag=prod_tag,
@@ -316,7 +322,7 @@ def run_official_checkpoint(
     key: GWKey,
     *,
     settings: Settings | None = None,
-    chip_arm: str = "optimised",
+    chip_arm: str | None = None,
     build_id: str | None = None,
     prod_tag: str | None = None,
     decisions: list[LineFpDecision] | None = None,
@@ -332,7 +338,8 @@ def run_official_checkpoint(
         ops: Production config (lines + predict groups).
         key: Deadline being finalized (upcoming GW).
         settings: Optional settings for bucket push.
-        chip_arm: Chip policy for each plan (default live ``optimised``).
+        chip_arm: Chip arm override for each plan (default ``None``:
+            ``ops.pipeline.policy.chips.arm``).
         build_id: Curated build id (#346). Required — callers pull/hydrate
             first. When omitted, falls back to ``status/curated/latest.json``.
         prod_tag: Moving ops tag for fingerprints / manifests.
@@ -716,6 +723,23 @@ def slate_predict(
     return run.run_id
 
 
+def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
+    """Return the slate's chip policy: the config's, or it with ``chip_arm``.
+
+    An override other than ``gated`` drops the config's hold-gate file.
+
+    Raises:
+        ValidationError: ``chip_arm`` is not a known arm.
+    """
+    chips = ops.pipeline.policy.chips
+    if chip_arm is None or chip_arm == chips.arm:
+        return chips
+    hold_gate = chips.hold_gate if chip_arm == "gated" else None
+    return PolicyChips.model_validate(
+        {**chips.model_dump(), "arm": chip_arm, "hold_gate": hold_gate}
+    )
+
+
 def _slate_plan(
     data_dir: Path,
     line: OfficialLine,
@@ -724,7 +748,7 @@ def _slate_plan(
     parent_run_id: str,
     checkpoint: str | None,
     squad: object,
-    chip_arm: str,
+    chips: PolicyChips,
     build_id: str,
     fp: str,
     prod_tag: str | None,
@@ -744,7 +768,13 @@ def _slate_plan(
             line.horizon,
             squad=squad,
             squad_source=squad_source,
-            chip_arm=chip_arm,  # type: ignore[arg-type]
+            chip_arm=chips.arm,
+            chip_hold_gate_path=(
+                chip_hold_gate_config_path(chips.hold_gate)
+                if chips.arm == "gated"
+                else None
+            ),
+            force_play=chips.force_play,
             run_kind=kind,
             checkpoint=checkpoint,
             line=line.line,

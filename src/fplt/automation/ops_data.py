@@ -25,7 +25,9 @@ from fplt.automation.notify import notify_recommendation
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.fpl_client import FPLAPIError, FPLClient
 from fplt.data.remote import Remote, RemoteError, grouped_transfers, lsf
+from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.optimise.chip_gate import chip_hold_gate_config_path
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer, RunKind
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
@@ -276,17 +278,41 @@ def safe_entry_state_digest(settings: Settings | None = None) -> str | None:
         return SQUAD_DIGEST_UNAVAILABLE
 
 
-def plan_identity(line: OfficialLine, squad_digest: str | None) -> dict[str, object]:
+def chip_policy_identity(chips: PolicyChips) -> dict[str, object]:
+    """Return the chip-policy part of a plan fingerprint.
+
+    Args:
+        chips: ``pipeline.policy.chips`` of the production config.
+
+    Returns:
+        Arm, force-play flag and, for the ``gated`` arm, the sha256 of the
+        hold-gate file, so a refit calibration re-plans.
+
+    Raises:
+        FileNotFoundError: The ``gated`` arm's hold-gate file is missing.
+    """
+    gate_sha: str | None = None
+    if chips.arm == "gated":
+        gate_path = chip_hold_gate_config_path(chips.hold_gate)
+        gate_sha = hashlib.sha256(gate_path.read_bytes()).hexdigest()
+    return {"arm": chips.arm, "force_play": chips.force_play, "hold_gate": gate_sha}
+
+
+def plan_identity(
+    line: OfficialLine, squad_digest: str | None, chips: PolicyChips
+) -> dict[str, object]:
     """Return the plan-fingerprint ``extra`` for one official line (#380).
 
     Lines sharing a spec differ by ``line`` / ``horizon`` / ``squad_mode``; the
-    squad digest makes a transfer (or chip) invalidate the previous plan.
+    squad digest makes a transfer (or chip) invalidate the previous plan, and
+    the chip policy makes a changed arm or hold gate re-plan.
     """
     return {
         "line": line.line,
         "horizon": line.horizon,
         "squad_mode": line.squad_mode,
         "squad": squad_digest,
+        "chips": chip_policy_identity(chips),
     }
 
 
@@ -355,7 +381,7 @@ def decisions_for_slate(
             run_type="plan",
             prod_tag=prod_tag,
             kind=kind,
-            extra=plan_identity(line, squad_digest),
+            extra=plan_identity(line, squad_digest, ops.pipeline.policy.chips),
         )
         pred_done = fp_index_exists(data_dir, predict_fp, remote_listing=listing)
         plan_done = fp_index_exists(data_dir, plan_fp, remote_listing=listing)
