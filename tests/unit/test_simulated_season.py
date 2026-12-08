@@ -710,10 +710,10 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
     )
     preds = pl.DataFrame(
         {
-            "as_of_gw": [1],
-            "target_gw": [1],
-            "player_key": [1],
-            "xpts": [2.0],
+            "as_of_gw": [1, 2],
+            "target_gw": [1, 2],
+            "player_key": [1, 1],
+            "xpts": [2.0, 2.0],
         }
     )
     actuals = pl.DataFrame(
@@ -962,11 +962,11 @@ def test_run_chip_arm_sim_season_rejects_empty_actuals(tmp_path) -> None:
         patch(
             "fplt.backtest.simulated_season.prediction_rows_from_ledger",
             return_value=pl.DataFrame(
-                schema={
-                    "as_of_gw": pl.Int64(),
-                    "target_gw": pl.Int64(),
-                    "player_key": pl.Int64(),
-                    "xpts": pl.Float64(),
+                {
+                    "as_of_gw": [1, 2],
+                    "target_gw": [1, 2],
+                    "player_key": [1, 1],
+                    "xpts": [2.0, 2.0],
                 }
             ),
         ),
@@ -995,6 +995,84 @@ def test_run_chip_arm_sim_season_rejects_empty_actuals(tmp_path) -> None:
                 n_paths=1,
                 seed=0,
             )
+
+
+def test_run_chip_arm_sim_season_refuses_missing_forecasts(tmp_path) -> None:
+    """Forecasts held under another ``model_id`` stop the smoke before any path."""
+    from fplt.backtest.simulated_season import run_chip_arm_sim_season
+    from fplt.optimise.decisions import MissingForecastsError
+
+    class _Spec:
+        model_id = "mid"
+
+    ledger = pl.DataFrame(
+        {
+            "model_id": ["old-mid"],
+            "as_of_season": ["2025-26"],
+            "target_season": ["2025-26"],
+        }
+    )
+    with (
+        patch(
+            "fplt.backtest.simulated_season.load_model_specs",
+            return_value={"rolling_mean_v1": _Spec()},
+        ),
+        patch(
+            "fplt.backtest.simulated_season.load_squad_state",
+            return_value=_state(),
+        ),
+        patch("fplt.backtest.simulated_season.DataStore"),
+        patch(
+            "fplt.backtest.simulated_season.PITData",
+            **{"return_value.window.side_effect": nominal_window},
+        ) as pit_cls,
+        patch(
+            "fplt.backtest.simulated_season.candidates_as_of",
+            return_value=pl.DataFrame(
+                {
+                    "player_key": [1],
+                    "position": ["MID"],
+                    "team_key": [1],
+                    "price": [50],
+                }
+            ),
+        ),
+        patch(
+            "fplt.backtest.simulated_season.read_predictions",
+            return_value=ledger,
+        ),
+        patch(
+            "fplt.backtest.simulated_season.prediction_rows_from_ledger",
+            return_value=pl.DataFrame(
+                {
+                    "as_of_gw": [1],
+                    "target_gw": [1],
+                    "player_key": [1],
+                    "xpts": [2.0],
+                }
+            ),
+        ),
+        patch("fplt.backtest.simulated_season.actual_rows_from_ledger") as actuals_fn,
+        patch("fplt.backtest.simulated_season.run_simulated_season_eval") as eval_mock,
+    ):
+        pit_cls.return_value.view.return_value = object()
+        with pytest.raises(MissingForecastsError) as caught:
+            run_chip_arm_sim_season(
+                tmp_path,
+                "rolling_mean_v1",
+                "2025-26",
+                1,
+                2,
+                1,
+                arms=("off",),
+                n_paths=1,
+                seed=0,
+            )
+    assert (caught.value.model_id, caught.value.season) == ("mid", "2025-26")
+    assert caught.value.gameweeks == [2]
+    assert caught.value.other_model_ids == ["old-mid"]
+    actuals_fn.assert_not_called()
+    eval_mock.assert_not_called()
 
 
 def test_policy_force_play_and_horizon_forwarded_to_simulate() -> None:
