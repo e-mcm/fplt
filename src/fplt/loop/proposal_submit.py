@@ -14,7 +14,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fplt.backtest.component_experiment import CONTROL_ARM, parse_component_window
+from fplt.backtest.component_experiment import (
+    CONTROL_ARM,
+    model_for_pipeline,
+    parse_component_window,
+)
+from fplt.backtest.coverage_preflight import preflight_windows, require_window_coverage
 from fplt.backtest.decision_engine import (
     DecisionSpec,
     GateSpec,
@@ -127,7 +132,9 @@ def submit_proposal(
     """Mint (or resume) a ``proposal``-flavour experiment.
 
     Re-submitting an identical proposal returns the existing experiment, so a
-    re-run resumes instead of duplicating.
+    re-run resumes instead of duplicating. A new one first runs the F4
+    coverage preflight (``fplt.backtest.coverage_preflight``) over every arm ×
+    staged deadline of its windows, holdout included.
 
     Args:
         data_dir: Local data root (``fplt-lab`` mirror).
@@ -147,6 +154,8 @@ def submit_proposal(
         ValueError: Missing ``spec_name`` for an in-memory proposal, or a
             window that is not ``season[:gw-gw]``.
         PatchError: A patch does not resolve.
+        CoveragePreflightError: A declared source is below its floor at some
+            arm × deadline (a ``MissingDataError``; nothing is written).
     """
     if isinstance(proposal, Path):
         name = spec_name or proposal.stem
@@ -163,6 +172,13 @@ def submit_proposal(
     control, treatments = resolve_proposal_arms(
         loaded, base_loader=base_loader, specs=specs
     )
+    windows = _windows(loaded, holdout_season or standing_holdout_season())
+    require_window_coverage(  # F4 preflight, before anything is written
+        data_dir,
+        {arm.label: model_for_pipeline(arm.pipeline) for arm in (control, *treatments)},
+        preflight_windows(windows),
+        horizon=1,
+    )
     arms = [
         ExperimentArm(
             arm=arm.label,
@@ -172,7 +188,6 @@ def submit_proposal(
         )
         for arm in (control, *treatments)
     ]
-    windows = _windows(loaded, holdout_season or standing_holdout_season())
     decision = decision_from_gates(loaded.gates)
     metrics = sorted({m for measure in loaded.measures for m in measure.metrics})
     when = (submitted_at or datetime.now(UTC)).astimezone(UTC)

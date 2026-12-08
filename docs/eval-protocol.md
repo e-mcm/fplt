@@ -236,6 +236,8 @@ Every arm's `ModelSpec.data_sources` declares coverage floors (`train_coverage` 
 
 There is **no partial-coverage escape**. No flag, no per-season exemption, and `allow_low_coverage` does not relax it (that flag concerns the lever's coverage metric, §2.5). If a window season lacks a declared source (for example vaastav seasons without availability snapshots, or older seasons without odds), reformulate the experiment: narrow `train_window`, choose another window, or drop the source from the spec.
 
+*As implemented (step 30).* The check runs in `submit_batch` and, for proposals, in `submit_proposal`, before any experiment is written (`fplt.backtest.coverage_preflight`). The windows are the selection seasons and the re-test window stage 2 would play: the `confirm_window` under `protocol: confirm`, else the standing holdout. Every arm's ModelSpec (control, treatment, dose arms, baselines) is checked at fit and at predict (horizon `suites.steps`) at each staged deadline. On selection windows, fit uses the longer of the arm's `seasons_back` and `window.seasons_back`, because the inert pre-check and the compare engine train with `window.seasons_back`. One `CoveragePreflightError` names the first failing arm / window / deadline / phase / table / column / season / GW / coverage / floor and counts the other failures. promote-eval preflight lists the same error as a failure. `--validate-only` skips the check. A resumed experiment is not re-checked, but each of its fits still runs the check.
+
 ## 3. SPA / MCS budget
 
 Hansen SPA and the model confidence set are **shared** across every EvalSpec / bakeoff that touches the same `(season, GW window, metric family)`.

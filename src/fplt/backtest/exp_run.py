@@ -821,6 +821,10 @@ def run_experiment(
         UnderpoweredExperimentError: The window cannot resolve the gate's
             ``min_effect`` or a guardrail margin, or on the correctness track
             a non-inferiority margin (and no ``allow_underpowered``).
+        CoveragePreflightError: A new experiment's declared source is below
+            its floor at some arm × deadline (``submit_batch`` preflight, F4);
+            nothing is submitted or fitted. A resumed experiment passed it at
+            submit, and every fit still runs its own check.
         FileNotFoundError: Spec path missing.
     """
     loaded = (

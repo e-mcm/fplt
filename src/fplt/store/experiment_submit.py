@@ -167,6 +167,9 @@ def submit_batch(
 
     Shared arm reuse keys across the batch resolve to one run (exact catalog
     match). Gates and ``eval_spec_hash`` are frozen per experiment at submit.
+    First, the F4 coverage preflight checks every arm × deadline of every
+    window of every spec (``fplt.backtest.coverage_preflight``), so a missing
+    declared source fails before any experiment is written or fitted.
 
     Args:
         data_dir: Local data root.
@@ -188,6 +191,8 @@ def submit_batch(
 
     Raises:
         ValueError: Empty ``specs`` or unknown ModelSpec names.
+        CoveragePreflightError: A declared source is below its floor at some
+            arm × deadline (a ``MissingDataError``; nothing is written).
     """
     if not specs:
         raise ValueError("submit_batch requires at least one EvalSpec")
@@ -204,9 +209,14 @@ def submit_batch(
     fresh = 0
     reused = 0
 
+    from fplt.backtest.coverage_preflight import require_eval_coverage
     from fplt.backtest.eval_gate import non_inferiority_margins
     from fplt.backtest.eval_spec import eval_spec_models
     from fplt.loop.config import load_loop_config
+
+    for spec in specs:  # F4 preflight on every spec before anything is written
+        plans = _ab_arm_plans(spec, eval_spec_models(spec, specs=model_specs))
+        require_eval_coverage(data_dir, spec, {p.spec.name: p.spec for p in plans})
 
     for spec in specs:
         arms_plan = _ab_arm_plans(spec, eval_spec_models(spec, specs=model_specs))
