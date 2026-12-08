@@ -4,7 +4,8 @@
 #     --out configs/optimise/chip_hold_gate.yaml
 # Covers the 2025/26 chip-rules windows (first / second) only; a gate run
 # under one-window rules (2024/25) fails ChipHoldGate.require_windows.
-# Backtest-only (gated chip arm); live chips do not read this file.
+# Read only by the opt-in gated chip arm (boards, sim-season, and
+# fplt plan --chip-arm gated); the live default (optimised) never reads it.
 # centre: calibrated uses the fitted quantiles as they are; squad re-centres
 # them on the squad's own forecast median each deadline (hand-set policy,
 # not fitted; write_chip_hold_gate keeps it).

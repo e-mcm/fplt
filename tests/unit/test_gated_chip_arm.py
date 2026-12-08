@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import get_args
 from unittest.mock import patch
@@ -19,6 +20,7 @@ from fplt.cli import main
 from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
+    load_chip_hold_gate,
     write_chip_hold_gate,
 )
 from fplt.optimise.chip_windows import (
@@ -28,7 +30,9 @@ from fplt.optimise.chip_windows import (
 )
 from fplt.optimise.decisions import (
     DEFAULT_CHIP_ARMS,
+    DEFAULT_LIVE_CHIP_ARM,
     gated_arm_gate,
+    read_chip_windows,
     read_decisions,
     run_chip_decision_board,
     run_plan,
@@ -84,9 +88,149 @@ def test_gated_arm_gate_loads_only_for_gated(tmp_path: Path) -> None:
         gated_arm_gate(["gated"], "2024-25", None)
 
 
-def test_run_plan_refuses_gated(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="gated is backtest-only"):
-        run_plan(tmp_path, _MODEL, "2024-25", 1, 1, chip_arm="gated")
+# --- live run_plan opt-in --------------------------------------------------------
+
+# A legal fifteen from the chip world (club * 10 + slot; slots GK, DEF, DEF,
+# MID, FWD): 2 GK, 5 DEF, 5 MID, 3 FWD, at most three per club.
+_OWNED_KEYS = (10, 20, 11, 21, 31, 61, 62, 13, 23, 33, 43, 53, 44, 54, 64)
+
+
+def _owned_state() -> SquadState:
+    return SquadState.model_validate(
+        {
+            "bank": 100,
+            "free_transfers": 1,
+            "ft_bank_cap": 5,
+            "hit_cost": 4,
+            "decay": 0.9,
+            "bench_weight": 0.0,
+            "owned": [
+                {"player_key": key, "selling_price": 40 + key // 10}
+                for key in _OWNED_KEYS
+            ],
+        }
+    )
+
+
+def _plan(root: Path, **kwargs: object):
+    return run_plan(
+        root,
+        _MODEL,
+        CHIP_WORLD_SEASON,
+        5,
+        2,
+        squad=_owned_state(),
+        chip_rules_season="2025-26",
+        price_forecast_method=None,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def _logged_windows(root: Path, arm: str) -> dict[str, list[int]]:
+    frame = read_chip_windows(root).filter(
+        pl.col("model_id").str.ends_with(f"::chip_{arm}")
+    )
+    assert frame.height == 1
+    return json.loads(frame["allowed"].item())
+
+
+def test_run_plan_gate_arguments_fail_before_planning(tmp_path: Path) -> None:
+    """A gate path without ``gated``, or a bad calibration, fails up front."""
+    with patch("fplt.optimise.decisions.DataStore") as store:
+        with pytest.raises(ValueError, match="chip_hold_gate_path needs"):
+            run_plan(tmp_path, _MODEL, "2024-25", 1, 1, chip_hold_gate_path=tmp_path)
+        with pytest.raises(FileNotFoundError):
+            run_plan(
+                tmp_path,
+                _MODEL,
+                "2024-25",
+                1,
+                1,
+                chip_arm="gated",
+                chip_rules_season="2025-26",
+                chip_hold_gate_path=tmp_path / "missing.yaml",
+            )
+        # The shipped calibration has no one-window (2024/25) quantiles.
+        with pytest.raises(ChipGateConfigError, match="bboost/season"):
+            run_plan(tmp_path, _MODEL, "2024-25", 1, 1, chip_arm="gated")
+    store.assert_not_called()
+
+
+@pytest.mark.slow
+def test_run_plan_gated_arm_holds_what_the_gate_blocks(tmp_path: Path) -> None:
+    """A hold value (1000) no gain reaches empties BB / TC / FH; WC unchanged.
+
+    The default ``optimised`` arm plays BB and TC in the same two weeks.
+    """
+    stage_chip_world(tmp_path)
+    write_chip_world_predictions(tmp_path, _MODEL)
+    path = write_chip_hold_gate(_gate(1000.0), tmp_path / "gate.yaml")
+    optimised, *_ = _plan(tmp_path)
+    gated, _path, report, _run = _plan(
+        tmp_path, chip_arm="gated", chip_hold_gate_path=path
+    )
+    held = _logged_windows(tmp_path, "gated")
+    assert all(held[chip] == [] for chip in _GATED)
+    assert held["wildcard"] == _logged_windows(tmp_path, "optimised")["wildcard"]
+    assert not set(gated.chips) & set(_GATED)
+    assert "## Chip windows" in report
+    assert set(optimised.chips) & set(_GATED)  # the default arm plays them
+
+
+@pytest.mark.slow
+def test_run_plan_squad_centred_gate_runs_on_live_path(tmp_path: Path) -> None:
+    """The shipped calibration with ``centre: squad`` plans end to end."""
+    stage_chip_world(tmp_path)
+    write_chip_world_predictions(tmp_path, _MODEL)
+    body = load_chip_hold_gate().model_dump() | {"centre": "squad"}
+    path = write_chip_hold_gate(
+        ChipHoldGate.model_validate(body), tmp_path / "squad.yaml"
+    )
+    _plan(tmp_path, chip_arm="gated", chip_hold_gate_path=path)
+    allowed = _logged_windows(tmp_path, "gated")
+    assert set(allowed) == {*_GATED, "wildcard"}
+
+
+@pytest.mark.slow
+def test_run_plan_default_arm_unchanged_and_never_reads_gate(
+    tmp_path: Path,
+) -> None:
+    """The live default stays ``optimised`` and never loads a hold gate."""
+    assert DEFAULT_LIVE_CHIP_ARM == "optimised"
+    stage_chip_world(tmp_path)
+    write_chip_world_predictions(tmp_path, _MODEL)
+    with patch(
+        "fplt.optimise.decisions.load_chip_hold_gate",
+        side_effect=AssertionError("default arm read the hold gate"),
+    ):
+        default, *_ = _plan(tmp_path)
+        explicit, *_ = _plan(tmp_path, chip_arm="optimised")
+    assert default.chips == explicit.chips
+    assert default.points == pytest.approx(explicit.points)
+    assert default.picks.equals(explicit.picks)
+
+
+def test_cli_plan_forwards_gated_arm_and_gate_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("FPLT_ENTRY_ID", raising=False)
+    get_settings.cache_clear()
+    gate_path = tmp_path / "gate.yaml"
+    base = ["plan", "--model", _MODEL, "--season", "2025-26", "--gw", "3"]
+    with patch(
+        "fplt.cli.run_plan", return_value=(None, tmp_path, "report", "run")
+    ) as run_mock:
+        try:
+            main(base)
+            main([*base, "--chip-arm", "gated", "--chip-hold-gate", str(gate_path)])
+        finally:
+            get_settings.cache_clear()
+    default, gated = run_mock.call_args_list
+    assert default.kwargs["chip_arm"] == DEFAULT_LIVE_CHIP_ARM
+    assert default.kwargs["chip_hold_gate_path"] is None
+    assert gated.kwargs["chip_arm"] == "gated"
+    assert gated.kwargs["chip_hold_gate_path"] == gate_path
 
 
 @pytest.mark.slow
