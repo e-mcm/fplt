@@ -424,6 +424,7 @@ def test_this_week_plan_report_sections(
         assert expanders["Horizon plan (per GW)"].proto.expanded
         assert expanders["Decision explain"].proto.expanded
         assert not expanders["Chip windows"].proto.expanded
+        assert expanders["Chip outlook"].proto.expanded
         assert set(expanders) >= {
             "Why (fixture / involvement depth)",
             "Forecast board",

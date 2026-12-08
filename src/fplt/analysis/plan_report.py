@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _BOARD = "Forecast board"
+_CHIP_SECTIONS = {"Chip windows": "chip", "Chip outlook": "outlook"}
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class PlanReportSections:
 
     horizon: tuple[tuple[str, str], ...] = ()
     chip_windows: str | None = None
+    chip_outlook: str | None = None
     decision_explain: str | None = None
     why: str | None = None
     forecast_board: str | None = None
@@ -35,14 +37,20 @@ class PlanReportSections:
     def is_empty(self) -> bool:
         """True when no known section was found."""
         return not self.horizon and not any(
-            (self.chip_windows, self.decision_explain, self.why, self.forecast_board)
+            (
+                self.chip_windows,
+                self.chip_outlook,
+                self.decision_explain,
+                self.why,
+                self.forecast_board,
+            )
         )
 
 
 def split_plan_report(text: str | None) -> PlanReportSections:
     """Split plan ``report.md`` text into its named sections.
 
-    Keys: ``## GW <n>`` blocks (horizon), ``## Chip windows``,
+    Keys: ``## GW <n>`` blocks (horizon), ``## Chip windows``, ``## Chip outlook``,
     ``### Decision explain``, ``### Why (...)`` (including every
     ``### Transfer depth`` block and its per-pair forecast boards) and the
     **last** ``### Forecast board`` (the full kept-squad board; earlier ones
@@ -87,6 +95,7 @@ def split_plan_report(text: str | None) -> PlanReportSections:
             if kind == "gw"
         ),
         chip_windows=first("chip"),
+        chip_outlook=first("outlook"),
         decision_explain=first("decision"),
         why=first("why"),
         forecast_board=first("board"),
@@ -130,7 +139,9 @@ def _kind(line: str, is_last_board: bool) -> str | None:
     if level <= 2:
         if level == 2 and title.startswith("GW "):
             return "gw"
-        return "chip" if level == 2 and title == "Chip windows" else "other"
+        if level == 2 and title in _CHIP_SECTIONS:
+            return _CHIP_SECTIONS[title]
+        return "other"
     if level != 3:
         return None
     if title == "Decision explain":

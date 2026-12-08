@@ -314,6 +314,7 @@ def _render_plan_report(report: str | None, selection: OfficialSelection) -> Non
     for label, body, expanded in (
         ("Decision explain", sections.decision_explain, True),
         ("Chip windows", sections.chip_windows, False),
+        ("Chip outlook", sections.chip_outlook, True),
         ("Why (fixture / involvement depth)", sections.why, False),
         ("Forecast board", sections.forecast_board, False),
     ):
