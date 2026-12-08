@@ -19,7 +19,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import canonical_spec_json, resolved_spec_payload
+from fplt.models.spec_identity import (
+    canonical_spec_json,
+    resolved_spec_payload,
+    without_data_sources,
+)
 from fplt.optimise.candidate_prune import DEFAULT_TARGET_POOL
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
@@ -253,3 +257,25 @@ def pipeline_hash(
     """
     raw = canonical_spec_json(resolved_pipeline_payload(pipeline, specs=specs))
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def behaviour_pipeline_hash(
+    pipeline: PipelineSpec,
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+) -> str:
+    """``pipeline_hash`` with the model's ``data_sources`` cleared.
+
+    The pipeline form of ``behaviour_hash``: the loop's inert-arm check
+    compares it, since an arm that changes only declarations predicts the
+    same as its control.
+
+    Args:
+        pipeline: Pipeline to identify.
+        specs: Optional ModelSpec registry for name lookup.
+
+    Returns:
+        64-character lowercase hex digest.
+    """
+    model = without_data_sources(resolve_pipeline_model(pipeline, specs=specs))
+    return pipeline_hash(pipeline.model_copy(update={"model": model}), specs=specs)

@@ -44,7 +44,7 @@ from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSche
 from fplt.schemas.measure import MeasureMetricsSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.test_pit_digest import _post_deadline_capture, _pre_deadline_capture
 
 _LOCK = "a" * 64
@@ -54,7 +54,7 @@ _TS = datetime(2026, 11, 29, 0, 0, 0, tzinfo=UTC)
 
 def _league(tmp_path: Path) -> Path:
     root = tmp_path / "data"
-    build_league(DataStore(root))
+    add_declared_sources(build_league(DataStore(root)))
     return root
 
 
@@ -888,6 +888,49 @@ def _score_history_league(tmp_path: Path) -> Path:
             }
         )
     store.write("fixtures", pl.DataFrame(rows))
+    # F4 coverage (design §5.2): the added clubs get a squad, and the checked
+    # GW1 fixture they play gets stats rows; add_declared_sources prices the
+    # added fixtures.
+    squad = {110: 11, 130: 13}
+    players = store.read("players").filter(pl.col("player_key") == 100)
+    store.write(
+        "players",
+        pl.concat(
+            players.with_columns(
+                pl.lit(key).alias("player_key"),
+                pl.lit(key).alias("element_id"),
+                pl.lit(team).alias("team_key"),
+            )
+            for key, team in squad.items()
+        ),
+    )
+    status = store.read("player_status").filter(pl.col("player_key") == 100)
+    store.write(
+        "player_status",
+        pl.concat(
+            status.with_columns(pl.lit(key).alias("player_key")) for key in squad
+        ),
+    )
+    stats = (
+        store.read("player_fixture_stats")
+        .filter((pl.col("player_key") == 100) & (pl.col("fixture_id") == 1))
+        .head(1)
+    )
+    kickoff = deadlines[0] + timedelta(hours=21)
+    store.write(
+        "player_fixture_stats",
+        pl.concat(
+            stats.with_columns(
+                pl.lit(key).alias("player_key"),
+                pl.lit(10).alias("fixture_id"),
+                pl.lit(kickoff + timedelta(hours=3))
+                .cast(pl.Datetime("us", "UTC"))
+                .alias("available_at"),
+            )
+            for key in squad
+        ),
+    )
+    add_declared_sources(store)
     return data_dir
 
 
@@ -911,6 +954,7 @@ def _run_score(
     )
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.slow
 def test_score_only_component_metrics_equal_full_path(tmp_path: Path) -> None:
     """Score-only yields the same component:score metrics as the full path.
@@ -1134,7 +1178,7 @@ def test_cached_fit_keys_on_visible_content_not_build(tmp_path: Path) -> None:
     )
     address = FitCacheAddress(lockfile_hash="e" * 64)
     league = tmp_path / "league"
-    store = build_league(DataStore(league))
+    store = add_declared_sources(build_league(DataStore(league)))
 
     def fit_counts() -> tuple[int, int]:
         model = cached_fit_predictor(spec, data_dir=tmp_path / "cache", address=address)

@@ -14,7 +14,7 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _AS_OF = GWKey("2024-25", 1)
 _HORIZON = [GWKey("2024-25", 1), GWKey("2024-25", 2)]
@@ -86,7 +86,7 @@ def test_loader_expands_members_into_components(tmp_path: Path) -> None:
 
 def test_equal_blend_is_mean_of_members(tmp_path: Path) -> None:
     specs = _tiny_members(tmp_path / "specs")
-    store = build_league(DataStore(tmp_path / "data"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "data")))
     view = PITData(store).view(_AS_OF)
     a = get_model("rolling_mean")(specs["roll_a"])
     b = get_model("rolling_mean")(specs["roll_b"])
@@ -103,7 +103,7 @@ def test_equal_blend_is_mean_of_members(tmp_path: Path) -> None:
 
 def test_position_blend_picks_member_by_position(tmp_path: Path) -> None:
     specs = _tiny_members(tmp_path / "specs")
-    store = build_league(DataStore(tmp_path / "data"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "data")))
     view = PITData(store).view(_AS_OF)
     a = get_model("rolling_mean")(specs["roll_a"])
     b = get_model("rolling_mean")(specs["roll_b"])
@@ -127,7 +127,7 @@ def test_position_blend_picks_member_by_position(tmp_path: Path) -> None:
 
 def test_save_load_round_trip(tmp_path: Path) -> None:
     specs = _tiny_members(tmp_path / "specs")
-    store = build_league(DataStore(tmp_path / "data"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "data")))
     view = PITData(store).view(_AS_OF)
     model = get_model("forecast_combine")(specs["blend_equal"])
     model.fit(view)
@@ -205,7 +205,7 @@ def test_registered_production_yamls_expand() -> None:
 def test_probs_combine_blends_non_null_lgbm_heads(tmp_path: Path) -> None:
     """Position+probs member keeps haul/60 heads non-null after the blend."""
     specs = load_model_specs()
-    store = build_league(DataStore(tmp_path / "data"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "data")))
     view = PITData(store).view(_AS_OF)
     blend = get_model("forecast_combine")(specs["forecast_combine_probs_v1"])
     blend.fit(view)

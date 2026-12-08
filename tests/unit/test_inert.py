@@ -24,7 +24,7 @@ from fplt.backtest.inert import (
 from fplt.data.store import DataStore
 from fplt.loop.config import LoopConfig
 from fplt.models.spec import load_model_specs
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _TOL = EquivalenceTolerance(xpts_abs=1e-6, prob_abs=1e-9)
 
@@ -266,7 +266,7 @@ def test_run_inert_precheck_uses_crn_and_sampled_gws(
 def test_run_inert_precheck_real_models_on_builder_league(tmp_path: Path) -> None:
     """Same spec twice is inert under CRN; a different sim count is not."""
     data_dir = tmp_path / "data"
-    build_league(DataStore(data_dir))
+    add_declared_sources(build_league(DataStore(data_dir)))
     specs = load_model_specs()
     base = specs["dc_layered_v4"]
     control = base.model_copy(update={"params": {**base.params, "n_sims": 400}})

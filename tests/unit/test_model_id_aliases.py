@@ -236,8 +236,15 @@ def _row(name: str, seed: str) -> dict[str, str]:
         ([_row("a", "a"), _row("a", "b")], "name appears twice"),
         ([_row("a", "a"), _row("b", "a")], "old_model_id appears twice"),
         (
-            [_row("a", "a"), {**_row("b", "b"), "old_spec_hash": "a" * 64}],
-            "old_spec_hash appears twice",
+            [
+                _row("a", "a"),
+                {
+                    **_row("b", "b"),
+                    "old_spec_hash": "a" * 64,
+                    "new_spec_hash": "f" * 64,
+                },
+            ],
+            "maps to two new spec_hashes",
         ),
         ([_row("a", "e")], "'a' did not move"),
         ([{**_row("a", "a"), "new_spec_hash": "a" * 64}], "'a' did not move"),
@@ -249,6 +256,17 @@ def test_loader_rejects_bad_rows(
     path = _write_aliases(tmp_path / "aliases.yaml", rows)
     with pytest.raises(ValueError, match=match):
         load_model_id_aliases(path)
+
+
+def test_known_aliases_share_an_old_spec_hash_and_move_together(
+    tmp_path: Path,
+) -> None:
+    """Names that hashed alike before F1 keep one old -> new hash mapping."""
+    rows = [_row("a", "a"), {**_row("b", "b"), "old_spec_hash": "a" * 64}]
+    loaded = load_model_id_aliases(_write_aliases(tmp_path / "aliases.yaml", rows))
+    assert [row.name for row in loaded] == ["a", "b"]
+    assert canonical_model_id("a" * 64, loaded) == "e" * 64
+    assert canonical_model_id("b" * 16, loaded) == "e" * 16
 
 
 @pytest.mark.parametrize(

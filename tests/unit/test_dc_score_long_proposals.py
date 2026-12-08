@@ -20,7 +20,7 @@ from fplt.loop.proposal_submit import resolve_proposal_arms
 from fplt.loop.validate import validate_proposal
 from fplt.models.component_params import resolve_component_params
 from fplt.models.spec import get_component
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DIR = _ROOT / "configs/experiments/proposals"
@@ -106,6 +106,7 @@ def test_twoscale_arms_keep_production_score_params() -> None:
     }
 
 
+@pytest.mark.timeout(120)
 @pytest.mark.slow
 @pytest.mark.parametrize("path", _PROPOSALS, ids=lambda p: p.stem)
 def test_stage1_screens_scoreline_logloss_score_only(
@@ -119,7 +120,7 @@ def test_stage1_screens_scoreline_logloss_score_only(
     folder.mkdir()
     (folder / "long.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
     data_dir = tmp_path / "data"
-    build_league(DataStore(data_dir))
+    add_declared_sources(build_league(DataStore(data_dir)))
     result = run_proposal_experiment(
         data_dir,
         "long",

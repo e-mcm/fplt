@@ -1,10 +1,115 @@
 # dc_layered_v4 with involvement pens_order forced off (miss-only).
 # Eval-only fork for W8 / FDB-71; not a production default.
+# Written out in full, without extends, so that its data_sources can leave
+# out the reads that its lever turns off but its old parent declares (F1).
 name: dc_layered_nopens_v1
-extends: dc_layered_v4
-overrides:
-  components:
-    involvement:
-      name: involvement_xg_nopens_v1
-      params:
-        use_penalties_order: false
+kind: dc_layered
+params:
+  n_sims: 10000
+  own_goal_weight: 0.05
+  p_assist: 0.75
+  cs_red_void_prob: 0.02
+  conceded_mode: played
+  sample_other: true
+  hard_starters: true
+  target_starters: 11
+components:
+  score:
+    name: dixon_coles_cs_v1
+    kind: dixon_coles
+    params:
+      xi: 0.0065
+      home_advantage: 1.3
+      rho: -0.1
+      fit_rho: true
+      fit_home_advantage: true
+      new_team_prior_strength: 3.0
+      promoted_prior_strength: 8.0
+      market_cs_strength: 0.5
+    data_sources:
+      fixtures:
+        columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
+      match_odds:
+        columns: [away_odds, draw_odds, fixture_id, home_odds, over_25_odds, under_25_odds]
+        predict_coverage: 0.9
+  minutes:
+    name: empirical_minutes_v2
+    kind: empirical_minutes_v2
+    params:
+      windows: [3, 5, 10]
+      shrinkage: 5
+      doubtful_chance: 0.5
+      soft_squad: true
+      target_starters: 11.0
+      soft_squad_strength: 0.5
+      logistic_blend: 0.5
+      l2: 1.0
+      return_ramp_games: 2.0
+      availability_recovery_games: 3.0
+      calibrate_chance_flags: true
+      chance_cal_min_count: 20
+    data_sources:
+      competition_fixtures:
+        columns: [kickoff_time, source, team_a_key, team_h_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      fixtures:
+        columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      gameweeks: {columns: [deadline_time, finished, source], train_coverage: 0.95}
+      player_fixture_stats:
+        columns: [gw, minutes, source, starts]
+        train_coverage: 0.95
+      player_status:
+        columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      players:
+        columns: [element_id, position, source, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+  involvement:
+    name: involvement_xg_nopens_v1
+    kind: involvement_xg
+    params:
+      window: 10
+      shrinkage: 5
+      penalty_bonus: 0.3
+      xg_blend: 0.7
+      use_penalties_order: false
+    data_sources:
+      player_fixture_stats:
+        columns: [assists, expected_assists, expected_goals, goals_scored, gw, minutes, own_goals, penalties_missed]
+        train_coverage: 0.95
+      players:
+        columns: [position, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      understat_player_matches:
+        columns: [minutes, player_key, team_key, xa, xg]
+        train_coverage: 0.95
+  other:
+    name: other_player_defcon_rate_v1
+    kind: other_player
+    params:
+      window: 10
+      shrinkage: 5
+      bps_bonus_weight: 0.5
+      defcon_mode: rate
+    data_sources:
+      player_fixture_stats:
+        columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+        train_coverage: 0.95
+      players:
+        columns: [position, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+refit: every_gw
+seed: 0
+data_sources:
+  fixtures:
+    columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    predict_coverage: 0.95
+  players: {columns: [element_id, position, source, team_key], predict_coverage: 0.95}

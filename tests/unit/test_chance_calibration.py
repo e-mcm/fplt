@@ -42,9 +42,24 @@ from fplt.models.components.minutes.common import (
 from fplt.models.components.minutes.empirical_v2 import EmpiricalMinutesV2
 from fplt.models.distributions import MINUTE_BINS
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import spec_hash
+from fplt.models.spec_identity import spec_hash, without_data_sources
 from fplt.types import GWKey
 from tests.unit.eval_fixtures import load_fixture_eval
+
+_PRE_F1_SPECS = Path(__file__).resolve().parents[1] / "fixtures" / "pre_f1_specs"
+
+
+def _as_evaluated(name: str) -> ModelSpec:
+    """``name`` as the gate evals ran it: before its F1 move (step 28).
+
+    The two production forks also turned the F6 read gates off in that move
+    (design §5.2), so their frozen pre-F1 spec is the one the evals compared.
+    """
+    frozen = _PRE_F1_SPECS / f"{name}.json"
+    if frozen.exists():
+        return ModelSpec.model_validate_json(frozen.read_text(encoding="utf-8"))
+    return without_data_sources(load_model_specs()[name])
+
 
 _SEASON = "2024-25"
 _START = datetime(2024, 8, 1, tzinfo=UTC)
@@ -624,8 +639,9 @@ def test_production_spec_keeps_absolute_gate_and_hash() -> None:
     assert params.drop_stale_this_round is False
     assert "play_gate_mode" not in base.params
     assert "drop_stale_this_round" not in base.params
-    # The hash locked before these params existed (#715) still resolves.
-    assert spec_hash(production) == (
+    # The hash locked before these params existed (#715) still resolves
+    # (without the data_sources its F1 move added).
+    assert spec_hash(without_data_sources(production)) == (
         "92cf75d1cdeaeddc0f233fafbdc017593b4c7b9eb44b5925d5ed9b3f3a64db51"
     )
 
@@ -638,8 +654,7 @@ def test_production_spec_keeps_absolute_gate_and_hash() -> None:
     ],
 )
 def test_relative_gate_forks_change_only_the_gate(control: str, treatment: str) -> None:
-    specs = load_model_specs()
-    old, new = specs[control], specs[treatment]
+    old, new = _as_evaluated(control), _as_evaluated(treatment)
     assert new.params == old.params
     for slot in ("score", "involvement", "other"):
         assert new.components[slot] == old.components[slot]
@@ -672,10 +687,8 @@ def test_gate_eval_spec_is_one_minutes_lever_on_hist_windows() -> None:
     )
     assert spec.confirm_window == hist.confirm_window
     assert spec.gate == hist.gate
-    specs = load_model_specs()
-    assert changed_slots(specs[spec.control], specs[spec.treatment]) == frozenset(
-        {"minutes"}
-    )
+    control, treatment = _as_evaluated(spec.control), _as_evaluated(spec.treatment)
+    assert changed_slots(control, treatment) == frozenset({"minutes"})
 
 
 def test_v2_params_flow_into_fit(

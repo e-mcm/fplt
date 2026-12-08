@@ -145,3 +145,40 @@ def test_archive_fails_loudly_when_openfpl_missing(
     )
     with pytest.raises(BenchmarkArchiveError, match="openfpl"):
         archive_deadline_benchmarks(tmp_path, _AS_OF, now=_SAVE, include_openfpl=True)
+
+
+def test_openfpl_archive_raises_without_understat(tmp_path: Path) -> None:
+    """``openfpl_v1`` declares Understat; with none staged its F4 check raises.
+
+    This is why live automation archives without OpenFPL (step 30).
+    """
+    from fplt.data.coverage import MissingDataError
+
+    build_league(DataStore(tmp_path))
+    with pytest.raises(BenchmarkArchiveError, match="openfpl failed") as info:
+        archive_deadline_benchmarks(tmp_path, _AS_OF, now=_SAVE, include_openfpl=True)
+    assert isinstance(info.value.__cause__, MissingDataError)
+    assert info.value.__cause__.table.startswith("understat_")
+
+
+def test_plan_deadline_archives_without_openfpl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (bug kind ``workflow``, step 30): after F4, the deadline
+    archive with OpenFPL raised in every ``plan_deadline`` (T−24h / T−6h /
+    pre-deadline), because no live build stages Understat."""
+    from fplt.automation.cycle import plan_deadline
+
+    build_league(DataStore(tmp_path))
+    monkeypatch.setattr("fplt.automation.cycle.plans_exist", lambda *a, **k: True)
+    wrote = plan_deadline(
+        tmp_path,
+        _AS_OF,
+        _SAVE,
+        ["rolling_mean_v1"],
+        1,
+        refresh_if_stale=False,
+    )
+    assert wrote is False
+    frame = read_benchmark_archive(tmp_path, _AS_OF)
+    assert frame["source"].unique().to_list() == [SOURCE_EP_NEXT]

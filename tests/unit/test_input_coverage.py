@@ -91,9 +91,10 @@ def test_input_coverage_derives_missing_and_degraded() -> None:
 # --- config ---------------------------------------------------------------
 
 
-def test_repo_config_loads_degraded_default() -> None:
+def test_repo_config_fails_on_missing_inputs() -> None:
+    """Production fails curate on a missing input since the F6 gate (step 30)."""
     cfg = load_input_coverage_config()
-    assert cfg.on_missing == "degraded"
+    assert cfg.on_missing == "fail"
     assert cfg.default_min_rows == 1
 
 
@@ -257,17 +258,20 @@ def test_check_build_inputs_uses_production_specs_and_survives_errors(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(
-        "fplt.automation.ops_data.tables_for_slate", lambda _ops: {"fixtures"}
+        "fplt.automation.input_coverage.production_required_tables",
+        lambda: {"fixtures"},
     )
     status = check_build_inputs(tmp_path, _manifest({"fixtures": 2}), ntfy_url=None)
     assert status is not None
     assert status.coverage.degraded is False
-    assert status.on_missing == "degraded"  # committed YAML
+    assert status.on_missing == "fail"  # committed YAML (F6, step 30)
 
-    def boom(_ops: object) -> set[str]:
+    def boom() -> set[str]:
         raise KeyError("spec")
 
-    monkeypatch.setattr("fplt.automation.ops_data.tables_for_slate", boom)
+    monkeypatch.setattr(
+        "fplt.automation.input_coverage.production_required_tables", boom
+    )
     with caplog.at_level("WARNING"):
         assert (
             check_build_inputs(tmp_path, _manifest({"teams": 1}), ntfy_url=None) is None
@@ -287,3 +291,36 @@ def test_cli_data_curate_input_coverage_error_exits_1(
     with pytest.raises(SystemExit) as exc:
         main(["data", "curate", "--data-dir", str(tmp_path)])
     assert exc.value.code == 1
+
+
+def test_production_required_tables_are_the_declared_sources() -> None:
+    """Regression (bug kind ``meaning``, step 30): ``required_tables`` names
+    tables no live build has (kind ``can_read``), so ``on_missing: fail``
+    over it failed every curate. Production specs read only what they
+    declare."""
+    from fplt.automation.input_coverage import production_required_tables
+    from fplt.store.fingerprint import PLANNER_AND_OUTCOME_TABLES
+
+    tables = production_required_tables()
+    assert PLANNER_AND_OUTCOME_TABLES <= tables
+    assert {"match_odds", "player_transfers"} <= tables
+    for absent in (
+        "understat_player_matches",
+        "understat_team_matches",
+        "player_injuries",
+        "competition_fixtures",
+    ):
+        assert absent not in tables
+
+
+def test_production_required_tables_fall_back_for_undeclared_specs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fplt.automation.input_coverage import production_required_tables
+    from fplt.automation.ops_data import tables_for_slate
+    from fplt.automation.production import load_production_ops
+
+    monkeypatch.setattr(
+        "fplt.models.data_sources.resolved_data_sources", lambda _spec: {}
+    )
+    assert production_required_tables() == tables_for_slate(load_production_ops())

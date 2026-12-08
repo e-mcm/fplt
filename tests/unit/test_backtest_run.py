@@ -59,7 +59,10 @@ def test_frozen_fit_ignores_the_test_season(tmp_path: Path) -> None:
     assert points[1] == pytest.approx(2.0)
     assert points[2] == pytest.approx(2.0)
     assert (
-        Store(tmp_path).ledger().filter(pl.col("target_gw") == 1)["actual_pts"][0] == 10
+        Store(tmp_path)
+        .ledger()
+        .filter(pl.col("target_gw") == 1, pl.col("player_key") == 100)["actual_pts"][0]
+        == 10
     )
 
 
@@ -107,7 +110,11 @@ def test_command_fills_checked_actuals(
         "rolling_mean_v1 refit=never seasons_back=2 time_decay=None model_id="
         in printed
     )
-    actual = Store(tmp_path).ledger().filter(pl.col("target_gw") == 1)
+    actual = (
+        Store(tmp_path)
+        .ledger()
+        .filter(pl.col("target_gw") == 1, pl.col("player_key") == 100)
+    )
     assert actual["actual_pts"][0] == 10
     get_settings.cache_clear()
 
@@ -134,7 +141,9 @@ def test_bad_requests_are_rejected(tmp_path: Path) -> None:
 
 
 def _points(root: Path, model_id: str) -> dict[int, float]:
-    frame = read_predictions(root).filter(pl.col("model_id") == model_id)
+    frame = read_predictions(root).filter(
+        pl.col("model_id") == model_id, pl.col("player_key") == 100
+    )
     selected = frame.select("as_of_gw", "xpts").iter_rows()
     return {int(gw): float(points) for gw, points in selected}
 
@@ -146,14 +155,15 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST],
-                    "player_key": [100],
-                    "element_id": [10],
-                    "team_key": [1],
-                    "position": ["MID"],
-                    "web_name": ["A"],
-                    "available_at": [_START],
-                    "source": [source],
+                    # Player 200 gives club 2 a squad (F4 players coverage).
+                    "season": [_TEST, _TEST],
+                    "player_key": [100, 200],
+                    "element_id": [10, 20],
+                    "team_key": [1, 2],
+                    "position": ["MID", "MID"],
+                    "web_name": ["A", "B"],
+                    "available_at": [_START, _START],
+                    "source": [source, source],
                 }
             )
         ),
@@ -163,13 +173,15 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST, _TEST],
-                    "gw": [1, 2],
-                    "deadline_time": [_GW1, _GW2],
-                    "finished": [True, False],
-                    "data_checked": [True, False],
-                    "available_at": [_START, _START],
-                    "source": [source, source],
+                    # GW1 is checked only once its result lands (an honest
+                    # world for the F4 fit scope, design §5.2).
+                    "season": [_TEST, _TEST, _TEST],
+                    "gw": [1, 2, 1],
+                    "deadline_time": [_GW1, _GW2, _GW1],
+                    "finished": [False, False, True],
+                    "data_checked": [False, False, True],
+                    "available_at": [_START, _START, _GW1_RESULT],
+                    "source": [source, source, source],
                 }
             )
         ),
@@ -199,17 +211,17 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_TEST],
-                    "player_key": [100],
-                    "status": ["a"],
-                    "news": [""],
-                    "price": [50],
-                    "ep_next": pl.Series("ep_next", [None], dtype=pl.Float64),
+                    "season": [_TEST, _TEST],
+                    "player_key": [100, 200],
+                    "status": ["a", "a"],
+                    "news": ["", ""],
+                    "price": [50, 50],
+                    "ep_next": pl.Series("ep_next", [None, None], dtype=pl.Float64),
                     "chance_of_playing": pl.Series(
-                        "chance_of_playing", [None], dtype=pl.Float64
+                        "chance_of_playing", [None, None], dtype=pl.Float64
                     ),
-                    "available_at": [_START],
-                    "source": [source],
+                    "available_at": [_START, _START],
+                    "source": [source, source],
                 }
             )
         ),

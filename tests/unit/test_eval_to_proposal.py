@@ -37,7 +37,9 @@ from fplt.loop.ideas import load_proposal_spec
 from fplt.loop.proposal_run import validate_proposal_ref
 from fplt.loop.validate import intervention_stage, validate_proposal
 from fplt.models.pipeline_patch import UnknownPatchPathError
+from fplt.models.pipeline_spec import resolve_pipeline_model
 from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.spec_identity import without_data_sources
 from fplt.schemas.loop_ideas import (
     ExpectedEffect,
     InterventionSpec,
@@ -82,6 +84,27 @@ def test_intervention_prefers_component_swap_for_xg_blend() -> None:
     assert intervention.component_swap.slot == "involvement"
     assert intervention.component_swap.to == "involvement_xg_blend_1_v1"
     assert intervention_stage(intervention) == "component:involvement"
+
+
+def test_swap_matches_a_registered_node_whatever_its_data_sources() -> None:
+    """A treatment node equal to a registered spec but its declarations swaps."""
+    loaded = load_model_specs()
+    v4 = loaded["dc_layered_v4"]
+    bare = without_data_sources(loaded["isotonic_minutes_v1"])
+    specs = {
+        **loaded,
+        "ctrl": v4.model_copy(update={"name": "ctrl"}),
+        "treat": v4.model_copy(
+            update={"name": "treat", "components": {**v4.components, "minutes": bare}}
+        ),
+    }
+    with patch(
+        "fplt.backtest.component_experiment.resolve_pipeline_model",
+        side_effect=lambda pipeline: resolve_pipeline_model(pipeline, specs=specs),
+    ):
+        intervention = intervention_from_eval(_eval(), specs=specs)
+    assert intervention.component_swap is not None
+    assert intervention.component_swap.to == "isotonic_minutes_v1"
 
 
 def test_penalty_bonus_leaf_patch_is_component_stage() -> None:

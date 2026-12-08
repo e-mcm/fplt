@@ -56,6 +56,8 @@ _HAS_RCLONE = shutil.which("rclone") is not None
 
 pytestmark = [
     pytest.mark.slow,
+    # Each test runs one or two full ops ticks: ~30-50 s on a CI runner.
+    pytest.mark.timeout(300),
     pytest.mark.skipif(not _HAS_RCLONE, reason="rclone binary not installed"),
 ]
 

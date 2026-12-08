@@ -641,9 +641,16 @@ def _with_missing_inputs(
     spec: ModelSpec,
     build_id: str | None,
     tags: dict[str, str] | None,
+    kind: RunKind,
 ) -> dict[str, str]:
-    """Return ``tags`` plus ``missing_inputs`` when the build lacks inputs."""
+    """Return ``tags`` plus ``missing_inputs`` when the build lacks inputs.
+
+    Official runs never get it: the F6 slate gate (design §5.2) fails a
+    missing declared source instead of running degraded.
+    """
     out = dict(tags or {})
+    if kind == "official":
+        return out
     missing = missing_build_inputs(data_dir, spec, build_id)
     if missing:
         logger.warning(
@@ -702,8 +709,9 @@ def write_predict_run(
         tags: Optional manifest tags (e.g. ``source=replay``).
 
     Returns:
-        The succeeded ``RunManifest``; its ``missing_inputs`` tag lists
-        required tables absent from the build (``missing_build_inputs``).
+        The succeeded ``RunManifest``; unless ``kind="official"``, its
+        ``missing_inputs`` tag lists required tables absent from the build
+        (``missing_build_inputs``).
     """
     digest = spec_hash(spec)
     write_resolved_spec(data_dir, spec)
@@ -727,7 +735,7 @@ def write_predict_run(
         fp=fp,
         prod_tag=prod_tag,
         auto_build_id=build_id is None,
-        tags=_with_missing_inputs(data_dir, spec, build_id, tags),
+        tags=_with_missing_inputs(data_dir, spec, build_id, tags, kind),
     ) as writer:
         writer.write_parquet("predictions/player_fixture.parquet", frame)
         _write_component_tables(writer, components_for_run_id)
@@ -853,8 +861,9 @@ def write_plan_run(
             (readers use ``fplt.store.plan_runs``, not ``plans/``).
 
     Returns:
-        The succeeded ``RunManifest``; its ``missing_inputs`` tag lists
-        required tables absent from the build (``missing_build_inputs``).
+        The succeeded ``RunManifest``; unless ``kind="official"``, its
+        ``missing_inputs`` tag lists required tables absent from the build
+        (``missing_build_inputs``).
     """
     digest = spec_hash(spec)
     write_resolved_spec(data_dir, spec)
@@ -882,7 +891,7 @@ def write_plan_run(
         fp=fp,
         prod_tag=prod_tag,
         auto_build_id=build_id is None,
-        tags=_with_missing_inputs(data_dir, spec, build_id, tags),
+        tags=_with_missing_inputs(data_dir, spec, build_id, tags, kind),
     ) as writer:
         writer.write_parquet("plans/plan.parquet", frame)
         if report_md is not None:

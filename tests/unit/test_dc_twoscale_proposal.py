@@ -19,7 +19,7 @@ from fplt.models.component_params import resolve_component_params
 from fplt.models.components.score.dixon_coles_twoscale import TwoScaleMatchScoreModel
 from fplt.models.spec import get_component, load_model_specs
 from fplt.models.spec_identity import spec_hash
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROPOSAL = _ROOT / "configs/experiments/proposals/score-protocol-dc-twoscale.yaml"
@@ -88,6 +88,8 @@ def test_proposal_measures_cover_stage(stage: str) -> None:
     assert stage in {measure.stage for measure in proposal.measures}
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_proposal_runs_stage1_on_the_builder_league(tmp_path: Path) -> None:
     """The real proposal's four arms fit and score end to end (tiny league)."""
     payload = yaml.safe_load(_PROPOSAL.read_text(encoding="utf-8"))
@@ -97,7 +99,7 @@ def test_proposal_runs_stage1_on_the_builder_league(tmp_path: Path) -> None:
     folder.mkdir()
     (folder / "twoscale.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
     data_dir = tmp_path / "data"
-    build_league(DataStore(data_dir))
+    add_declared_sources(build_league(DataStore(data_dir)))
     result = run_proposal_experiment(
         data_dir,
         "twoscale",

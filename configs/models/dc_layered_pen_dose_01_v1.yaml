@@ -14,3 +14,17 @@ overrides:
         penalty_bonus: 0.1
         xg_blend: 0.7
         penalty_miss_fallback: unordered_teams
+      data_sources:
+        player_fixture_stats:
+          columns: [assists, expected_assists, expected_goals, goals_scored, gw, minutes, own_goals, penalties_missed]
+          train_coverage: 0.95
+        player_status:
+          columns: [corners_and_indirect_freekicks_order, direct_freekicks_order, penalties_order]
+          train_coverage: 0.95
+        players:
+          columns: [position, team_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        understat_player_matches:
+          columns: [minutes, player_key, team_key, xa, xg]
+          train_coverage: 0.95

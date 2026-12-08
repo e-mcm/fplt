@@ -42,7 +42,7 @@ from fplt.models.spec_identity import spec_hash
 from fplt.schemas.manifests import RunManifest
 from fplt.schemas.predictions import PredictionSchema
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.test_data_model_schemas import _run_kwargs
 
 _AS_OF = GWKey("2024-25", 1)
@@ -202,7 +202,7 @@ def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
 
 def test_arm_reusing_cached_components_is_bit_identical(tmp_path: Path) -> None:
     """Cached unchanged components + refit minutes == full arm refit."""
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(_AS_OF)
     control_spec = _layered_small()
     arm_spec = _minutes_arm(control_spec, blend=0.85)
@@ -229,7 +229,7 @@ def test_arm_reusing_cached_components_is_bit_identical(tmp_path: Path) -> None:
 
 def test_composite_hook_passes_schema_and_leakage(tmp_path: Path) -> None:
     """Contract suite behaviours (schema + leakage) hold with the hook."""
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(_AS_OF)
     spec = _layered_small()
     baseline = CompositePredictor(spec)
@@ -350,7 +350,7 @@ def test_cache_dir_rejects_bad_key_and_idempotent_save(tmp_path: Path) -> None:
 
 def test_precomputed_unknown_slot_raises(tmp_path: Path) -> None:
     """CompositePredictor.fit rejects unknown precomputed slots."""
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(_AS_OF)
     model = CompositePredictor(_layered_small())
     with pytest.raises(ValueError, match="unknown component slots"):

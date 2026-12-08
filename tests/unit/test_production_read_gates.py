@@ -3,14 +3,17 @@
 Owner decision 2026-12-07 (design §5.2): the layered production specs stop
 reading ``understat_player_matches`` (involvement ``use_understat: false``)
 and ``competition_fixtures`` (minutes ``use_competition_fixtures: false``),
-which no curated build has. On the D1 tiny world, which lacks both tables as
-the live build does, turning both gates off stops the reads and leaves the
-involvement weights and minutes PMFs the simulator samples from unchanged.
+which no curated build has. Their F1 move (step 28) turned both gates off, so
+the frozen pre-F1 spec (``tests/fixtures/pre_f1_specs``) is the gates-on arm.
+On the D1 tiny world, which lacks both tables as the live build does, the live
+spec skips both reads and the simulator gets the same involvement weights and
+minutes PMFs.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -21,6 +24,7 @@ from polars.testing import assert_frame_equal
 from fplt.data.pit import PITView
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_component, get_model, load_model_specs
+from fplt.models.spec_identity import spec_hash, without_data_sources
 from fplt.models.universe import player_fixtures
 from fplt.store.fingerprint import ensure_kinds_registered
 from fplt.types import GWKey
@@ -41,6 +45,24 @@ ensure_kinds_registered()
 _AS_OF = GWKey(TINY_SEASON, TINY_TICK_GW)
 _HORIZON = [GWKey(TINY_SEASON, gw) for gw in (TINY_TICK_GW, BLANK_GW, DOUBLE_GW)]
 _GATED = {"understat_player_matches", "competition_fixtures"}
+_PRE_F1_SPECS = Path(__file__).resolve().parents[1] / "fixtures" / "pre_f1_specs"
+_PRODUCTION = ["dc_layered_lgbm_minutes_v3", "dc_layered_lgbm_crowd_v2"]
+
+
+@pytest.fixture(autouse=True)
+def _no_coverage_check(skip_coverage_check: None) -> None:
+    """Compare reads and slot outputs, not F4 coverage.
+
+    The tiny world leaves out the gated tables on purpose (like every curated
+    build), and its FPL xG is null, so the pre-F1 specs would raise.
+    """
+    del skip_coverage_check
+
+
+def _pre_f1(name: str) -> ModelSpec:
+    """The production spec as frozen before its F1 move (gates on)."""
+    path = _PRE_F1_SPECS / f"{name}.json"
+    return ModelSpec.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 class _Recording:
@@ -115,21 +137,24 @@ def tiny_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     return store
 
 
+@pytest.mark.parametrize("name", _PRODUCTION)
+def test_the_f1_move_is_the_two_gates(name: str) -> None:
+    """Apart from its data_sources, the live spec is the frozen one gated."""
+    live = without_data_sources(load_model_specs()[name])
+    assert spec_hash(live) == spec_hash(_gated(_pre_f1(name)))
+    assert spec_hash(live) != spec_hash(_pre_f1(name))
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize(
-    "name", ["dc_layered_lgbm_minutes_v3", "dc_layered_lgbm_crowd_v2"]
-)
+@pytest.mark.parametrize("name", _PRODUCTION)
 def test_gates_stop_the_reads(name: str, tiny_store: DataStore) -> None:
-    spec = _with_contract_params(load_model_specs()[name])
-    seen = _reads(spec, tiny_store)
-    gated_seen = _reads(_gated(spec), tiny_store)
+    seen = _reads(_with_contract_params(_pre_f1(name)), tiny_store)
+    gated_seen = _reads(_with_contract_params(load_model_specs()[name]), tiny_store)
     assert seen & _GATED == _GATED
     assert seen - gated_seen == _GATED
 
 
-@pytest.mark.parametrize(
-    "name", ["dc_layered_lgbm_minutes_v3", "dc_layered_lgbm_crowd_v2"]
-)
+@pytest.mark.parametrize("name", _PRODUCTION)
 def test_gates_leave_the_simulator_inputs_unchanged(
     name: str, tiny_store: DataStore
 ) -> None:
@@ -138,14 +163,15 @@ def test_gates_leave_the_simulator_inputs_unchanged(
     The points frame itself is not compared: the Monte Carlo seed comes from
     ``model_id`` (``seed_for``), which any spec change moves.
     """
-    spec = load_model_specs()[name]
     asked = (
         player_fixtures(_view(tiny_store, tiny_store), _HORIZON)
         .select("player_key", "fixture_id")
         .sort("player_key", "fixture_id")
     )
-    involvement, minutes = _slot_outputs(spec, tiny_store, asked)
-    gated_involvement, gated_minutes = _slot_outputs(_gated(spec), tiny_store, asked)
+    involvement, minutes = _slot_outputs(_pre_f1(name), tiny_store, asked)
+    gated_involvement, gated_minutes = _slot_outputs(
+        load_model_specs()[name], tiny_store, asked
+    )
     assert involvement.height > 0
     keys = ["player_key", "fixture_id"]
     assert_frame_equal(involvement.sort(keys), gated_involvement.sort(keys))

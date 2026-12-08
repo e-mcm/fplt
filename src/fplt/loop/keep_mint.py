@@ -24,7 +24,7 @@ import yaml
 
 from fplt.loop.challenger import PRODUCTION_RELPATH, build_challenger_line_yaml
 from fplt.models.spec import ModelSpec, load_model_specs
-from fplt.models.spec_identity import load_registry_lock, spec_hash
+from fplt.models.spec_identity import behaviour_hash, load_registry_lock, spec_hash
 from fplt.models.spec_patch import (
     PATCH_NAME_SEPARATOR,
     SpecPatch,
@@ -135,9 +135,17 @@ def proposal_arm_patch(
 
 
 def _registered_as(patch: SpecPatch, specs: dict[str, ModelSpec]) -> str | None:
-    """Return the locked spec name that already hashes like ``patch``."""
-    digest = spec_hash(materialise_patch(patch, specs))
-    by_hash = {h: name for name, h in sorted(load_registry_lock().items())}
+    """Return the locked spec name that predicts like ``patch``.
+
+    Compares ``behaviour_hash``, so a registered spec that differs from the
+    arm only in ``data_sources`` counts as the same arm.
+    """
+    digest = behaviour_hash(materialise_patch(patch, specs))
+    by_hash = {
+        behaviour_hash(specs[name]): name
+        for name in sorted(load_registry_lock())
+        if name in specs
+    }
     return by_hash.get(digest)
 
 

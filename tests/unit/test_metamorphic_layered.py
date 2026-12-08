@@ -35,11 +35,13 @@ from fplt.models.distributions import enforce_hard_starters
 from fplt.models.simulation import simulate_match
 from fplt.models.spec import ModelSpec, get_component, get_model, load_model_specs
 from fplt.models.universe import player_fixtures
+from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.scoring.rules import Rules
 from tests.builders import (
     SQUAD_AS_OF,
     SQUAD_HORIZON,
     SQUAD_TEAMS,
+    add_declared_sources,
     add_zero_minutes_player,
     build_squad_league,
     with_duplicated_rows,
@@ -90,8 +92,12 @@ def _component_specs(slot: str) -> list[ModelSpec]:
 @pytest.fixture(scope="module")
 def squad_tables(tmp_path_factory: pytest.TempPathFactory) -> dict[str, pl.DataFrame]:
     """Staged tables of the squad league, built once per worker."""
-    store = build_squad_league(DataStore(tmp_path_factory.mktemp("squad")))
-    return {name: store.read(name) for name in _TABLES}
+    store = add_declared_sources(
+        build_squad_league(DataStore(tmp_path_factory.mktemp("squad")))
+    )
+    return {
+        name: store.read(name) for name in STAGED_SCHEMAS if store.path(name).exists()
+    }
 
 
 @pytest.fixture(scope="module")
@@ -106,14 +112,18 @@ def production_reference(
 @pytest.fixture(scope="module")
 def ghost_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     """Squad league plus one zero-minutes, unavailable squad member."""
-    store = build_squad_league(DataStore(tmp_path_factory.mktemp("squad_ghost")))
+    store = add_declared_sources(
+        build_squad_league(DataStore(tmp_path_factory.mktemp("squad_ghost")))
+    )
     return add_zero_minutes_player(store, player_key=_GHOST, team_key=_GHOST_TEAM)
 
 
 @pytest.fixture(scope="module")
 def plain_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     """Squad league written through ``DataStore.write`` (no variant)."""
-    return build_squad_league(DataStore(tmp_path_factory.mktemp("squad_plain")))
+    return add_declared_sources(
+        build_squad_league(DataStore(tmp_path_factory.mktemp("squad_plain")))
+    )
 
 
 @pytest.mark.parametrize("table", _TABLES)
@@ -301,10 +311,15 @@ def _understat_tables(squad: dict[str, pl.DataFrame]) -> dict[str, pl.DataFrame]
     }
 
 
+@pytest.mark.usefixtures("skip_coverage_check")
 def test_involvement_xg_ignores_duplicated_understat_rows(
     tmp_path: Path, squad_tables: dict[str, pl.DataFrame]
 ) -> None:
-    """Duplicated Understat rows must raise or leave the weights unchanged."""
+    """Duplicated Understat rows must raise or leave the weights unchanged.
+
+    FPL xG is nulled here (a pre-2022-23 season), below the involvement
+    spec's F4 floor, so the coverage check is off: this tests the rows only.
+    """
     tables = _understat_tables(squad_tables)
     involvement = _spec().components["involvement"]
     plain = write_staged_unvalidated(DataStore(tmp_path / "plain"), tables)

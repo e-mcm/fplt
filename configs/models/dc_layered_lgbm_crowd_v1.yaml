@@ -13,3 +13,8 @@ overrides:
         - rolling_form@2
         - opponent_strength@1
         - crowd_transfers@1
+      data_sources:
+        player_transfers:
+          columns: [selected, source, transfers_balance]
+          train_coverage: 0.95
+          predict_coverage: 0.95

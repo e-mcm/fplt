@@ -327,6 +327,8 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             "proposal arm cannot be minted: arm 'dc_layered_v4[score=s]' does "
             "not map onto a ModelSpec patch",
         ),
+        # The arm keeps the score's inherited match_odds declaration, which
+        # the frozen stack lacks; dedup ignores data_sources (owner decision).
         (
             {"patch": {"model.components.score.params.market_cs_strength": 0.0}},
             "arm dc_layered_v4[score.market_cs_strength=0] is already registered "
@@ -336,6 +338,19 @@ def test_sweep_proposal_needs_the_selected_arm() -> None:
             {"component_swap": {"slot": "minutes", "to": "isotonic_minutes_v1"}},
             "arm dc_layered_v4[minutes=isotonic_minutes_v1] is already registered "
             "as dc_layered_minutes_isotonic_v1",
+        ),
+        # Score swaps (bug kind meaning): once the standalone score specs
+        # declared data_sources and the tree's inline nodes did not, these
+        # arms stopped hashing like the registered spec and were minted again.
+        (
+            {"component_swap": {"slot": "score", "to": "dixon_coles_covariate_v1"}},
+            "arm dc_layered_v4[score=dixon_coles_covariate_v1] is already "
+            "registered as dc_layered_covariate_v1",
+        ),
+        (
+            {"component_swap": {"slot": "score", "to": "dixon_coles_cs_v1"}},
+            "proposal arm cannot be minted: patch on 'dc_layered_v4' does not "
+            "change what the spec predicts (no-op arm)",
         ),
     ],
 )

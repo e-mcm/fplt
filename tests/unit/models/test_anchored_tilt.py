@@ -36,7 +36,7 @@ from fplt.schemas.scenarios import PredictionSampleSchema
 from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.models.test_anchored_layered import _StubAnchor
 
 _AS_OF = GWKey("2024-25", 1)
@@ -85,7 +85,7 @@ def _pmf(points: np.ndarray, weights: np.ndarray) -> dict[float, float]:
 
 @pytest.fixture
 def league(tmp_path: Path) -> DataStore:
-    return build_league(DataStore(tmp_path / "league"))
+    return add_declared_sources(build_league(DataStore(tmp_path / "league")))
 
 
 # --- settings ----------------------------------------------------------------

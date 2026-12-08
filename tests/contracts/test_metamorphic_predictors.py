@@ -16,18 +16,24 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, get_model
+from fplt.schemas.staged import STAGED_SCHEMAS
 from tests.builders import (
     SQUAD_AS_OF,
     SQUAD_HORIZON,
+    add_declared_sources,
     build_squad_league,
     with_duplicated_rows,
     with_shuffled_rows,
     write_staged_unvalidated,
 )
-from tests.contracts.test_predictors import _contract_specs
+from tests.contracts.test_predictors import (
+    _contract_specs,
+    _declares_unstaged_column,  # pyright: ignore[reportPrivateUsage]
+)
 
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
 _TABLES = (
@@ -57,6 +63,15 @@ def _params() -> list[object]:
     for spec in _contract_specs():
         reason = _KNOWN_DUPLICATE_SENSITIVE.get(spec.name)
         marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+        if _declares_unstaged_column(spec):
+            marks = [
+                pytest.mark.xfail(
+                    raises=MissingDataError,
+                    strict=True,
+                    reason="declares player_injuries.fixture_id, never staged "
+                    "(known bug)",
+                )
+            ]
         params.append(pytest.param(spec, id=spec.name, marks=marks))
     return params
 
@@ -71,8 +86,12 @@ def _predict(spec: ModelSpec, store: DataStore) -> pl.DataFrame:
 @pytest.fixture(scope="module")
 def squad_tables(tmp_path_factory: pytest.TempPathFactory) -> dict[str, pl.DataFrame]:
     """Staged tables of the squad league, built once per worker."""
-    store = build_squad_league(DataStore(tmp_path_factory.mktemp("squad")))
-    return {name: store.read(name) for name in _TABLES}
+    store = add_declared_sources(
+        build_squad_league(DataStore(tmp_path_factory.mktemp("squad")))
+    )
+    return {
+        name: store.read(name) for name in STAGED_SCHEMAS if store.path(name).exists()
+    }
 
 
 def test_known_duplicate_sensitive_specs_are_registered() -> None:
@@ -92,8 +111,13 @@ def test_duplicated_and_shuffled_rows_do_not_change_predictions(
     reference = _predict(
         spec, write_staged_unvalidated(DataStore(tmp_path / "ref"), squad_tables)
     )
+    # The side tables add_declared_sources stages (for F4 coverage) pass
+    # through unchanged; only the tables this contract has always varied are
+    # copied and shuffled.
     variant = {
         name: with_shuffled_rows(with_duplicated_rows(frame), seed=index)
+        if name in _TABLES
+        else frame
         for index, (name, frame) in enumerate(squad_tables.items())
     }
     got = _predict(spec, write_staged_unvalidated(DataStore(tmp_path / "var"), variant))

@@ -17,6 +17,11 @@ part of ``fp`` so these do not collide with official T−90m reuse.
 #389: ``shadow_predict`` lines run after pointers are written — predict-only
 ``kind=official``, no plan / PMF / pointer, fingerprint skip-if-done, and
 failures alert without failing the decision slate.
+
+F6 (design §5.2, step 30): both slates are gated on the declared sources
+(``fplt.automation.slate_gate``) before predicting. The official slate fails
+on a primary gap and drops a failing candidate (raising after the rest); a
+fingerprint run whose primary fails the gate is skipped with a WARNING.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from typing import Literal
 
 import polars as pl
 
+from fplt.automation.checkpoints import list_official_gw_outputs
 from fplt.automation.notify import notify_recommendation
 from fplt.automation.ops_data import (
     LineFpDecision,
@@ -41,6 +47,7 @@ from fplt.automation.ops_data import (
     tables_for_slate,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
+from fplt.automation.slate_gate import SlateInputError, check_slate
 from fplt.backtest.predict_live import component_builder_for, fit_or_load_predictor
 from fplt.backtest.produce_ledger import n_sims_of
 from fplt.backtest.walk_forward import allowed_seasons, horizon_for, ledger_rows
@@ -127,6 +134,7 @@ def ensure_slate_runs(
     checkpoint: str | None = None,
     now: datetime | None = None,
     slate: Literal["official", "fingerprint"] = "official",
+    lines: tuple[OfficialLine, ...] | None = None,
 ) -> tuple[str, tuple[LineRunPair, ...]]:
     """Fit/predict/plan for the slate; write ``by_fp``; do not touch official/.
 
@@ -136,7 +144,11 @@ def ensure_slate_runs(
     ``slate="fingerprint"`` (#374): primary line only, ``kind=adhoc``,
     ``purpose=fingerprint``, no PMF, primary horizon; pushed to lab via
     ``maybe_push_run``. Mid-week ticks call this so a light run exists before
-    T−90m; checkpoints call ``run_official_checkpoint`` instead.
+    T−90m; checkpoints call ``run_official_checkpoint`` instead. The
+    fingerprint slate is gated here (``background``): a primary that fails
+    the gate returns no pairs and writes nothing, so the next tick retries.
+    ``run_official_checkpoint`` gates the official slate and passes the
+    lines that may run as ``lines``.
 
     Returns:
         ``(build_id, pairs)``.
@@ -151,13 +163,18 @@ def ensure_slate_runs(
     run_kind: RunKind = "adhoc" if slate == "fingerprint" else "official"
     write_pmf = slate == "official"
     if slate == "fingerprint":
-        primary = ops.primary_line()
-        lines: tuple[OfficialLine, ...] = (primary,)
-        predict_horizons = {primary.spec: primary.horizon}
+        lines = (ops.primary_line(),)
         purpose = _FINGERPRINT_PURPOSE
-    else:
-        predict_horizons, lines, _default_cp = ops.official_slate()
+    elif lines is None:
+        lines = ops.decision_lines()
         purpose = None
+    else:
+        purpose = None
+    predict_horizons: dict[str, int] = {}
+    for line in lines:
+        predict_horizons[line.spec] = max(
+            predict_horizons.get(line.spec, 0), line.horizon
+        )
     cp_label: str | None = checkpoint
     resolved_build_id = resolve_build_id(data_dir, build_id)
     build = load_build_manifest(data_dir, resolved_build_id)
@@ -190,6 +207,12 @@ def ensure_slate_runs(
         tables_for_slate(ops, lines=lines),
         settings=cfg,
     )
+    if slate == "fingerprint":
+        gate = check_slate(
+            data_dir, ops, key, mode="background", checkpoint="adhoc", lines=lines
+        )
+        if not gate.runnable():
+            return resolved_build_id, ()
 
     predict_ids: dict[str, str] = {}
     for spec_name, horizon in predict_horizons.items():
@@ -300,6 +323,7 @@ def run_official_checkpoint(
     now: datetime | None = None,
     checkpoint: str | None = None,
     apply_primary: bool | None = None,
+    notify: bool = True,
 ) -> OfficialCheckpointResult:
     """Run the official slate against a curated build, finalize, and push.
 
@@ -320,11 +344,19 @@ def run_official_checkpoint(
             passes ``manual-<UTC stamp>``).
         apply_primary: Write ``applied.json`` for the primary line. Defaults
             to True for ``T-90m`` and False for ``manual-*`` previews.
+        notify: Send the slate-gate and ``shadow_predict`` alerts.
+
+    The slate is gated first (F6, ``slate_gate.check_slate``, ``official``).
+    Lines already pointed at this checkpoint (an earlier attempt) are left
+    out, so a retry after a candidate gap re-runs only the missing lines.
 
     Returns:
         Paths and run ids for the written checkpoint.
 
     Raises:
+        SlateInputError: The primary failed the gate (nothing written but
+            markers), or a candidate did (raised after the rest of the slate,
+            pointers and shadow lines included).
         ValueError: A predict model cannot ``sample`` for points PMFs, or
             ``build_id`` cannot be resolved.
         OfficialExistsError: Pointers for this checkpoint already exist.
@@ -336,37 +368,59 @@ def run_official_checkpoint(
     write_applied = (
         (not cp.startswith("manual-")) if apply_primary is None else apply_primary
     )
-    resolved_build_id, pairs = ensure_slate_runs(
+    resolved_build_id = resolve_build_id(data_dir, build_id)
+    pointed, marked = _checkpoint_state(data_dir, key, cp, cfg)
+    todo = tuple(line for line in ops.decision_lines() if line.line not in pointed)
+    pull_required_tables(
+        data_dir, resolved_build_id, tables_for_slate(ops, lines=todo), settings=cfg
+    )
+    gate = check_slate(
         data_dir,
         ops,
         key,
+        mode="official",
+        checkpoint=cp,
+        lines=todo,
         settings=cfg,
-        chip_arm=chip_arm,
-        build_id=build_id,
-        prod_tag=prod_tag,
-        decisions=decisions,
-        checkpoint=cp,
+        notify=notify,
         now=now,
+        already_marked=marked,
     )
-
-    finalize_official_checkpoint(
-        data_dir,
-        season=key.season,
-        gw=key.gw,
-        pairs=list(pairs),
-        checkpoint=cp,
-        apply_primary=write_applied,
-    )
+    pairs: tuple[LineRunPair, ...] = ()
+    if gate.runnable():
+        _, pairs = ensure_slate_runs(
+            data_dir,
+            ops,
+            key,
+            settings=cfg,
+            chip_arm=chip_arm,
+            build_id=resolved_build_id,
+            prod_tag=prod_tag,
+            decisions=decisions,
+            checkpoint=cp,
+            now=now,
+            lines=gate.runnable(),
+        )
+        finalize_official_checkpoint(
+            data_dir,
+            season=key.season,
+            gw=key.gw,
+            pairs=list(pairs),
+            checkpoint=cp,
+            apply_primary=write_applied
+            and any(pair.role == "primary" for pair in pairs),
+        )
     cp_dir = official_checkpoint_dir(
         data_dir, season=key.season, gw=key.gw, checkpoint=cp
     )
-    maybe_push_official(
-        data_dir,
-        season=key.season,
-        gw=key.gw,
-        checkpoint=cp,
-        settings=cfg,
-    )
+    if cp_dir.is_dir():
+        maybe_push_official(
+            data_dir,
+            season=key.season,
+            gw=key.gw,
+            checkpoint=cp,
+            settings=cfg,
+        )
     # #389: shadow_predict after pointers — never blocks / fails the slate.
     shadow = run_shadow_predicts(
         data_dir,
@@ -377,8 +431,10 @@ def run_official_checkpoint(
         prod_tag=prod_tag,
         checkpoint=cp,
         now=now,
-        notify=True,
+        notify=notify,
     )
+    if gate.failures:
+        raise SlateInputError(key, gate.failures)
     return OfficialCheckpointResult(
         season=key.season,
         gw=key.gw,
@@ -389,6 +445,27 @@ def run_official_checkpoint(
         shadow_predict_run_ids=shadow.run_ids,
         shadow_predict_failures=shadow.failures,
     )
+
+
+def _checkpoint_state(
+    data_dir: Path, key: GWKey, checkpoint: str, settings: Settings
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Lines already pointed and already marked at ``checkpoint``.
+
+    Read from the data bucket listing (local tree without one), so a fresh
+    runner's retry neither re-writes a pointer nor a marker the bucket holds.
+    """
+    listing = list_official_gw_outputs(data_dir, key, settings=settings)
+
+    def _lines(kind: str) -> frozenset[str]:
+        prefix = f"checkpoint={checkpoint}/{kind}="
+        return frozenset(
+            path[len(prefix) : -len(".json")]
+            for path in listing
+            if path.startswith(prefix) and path.endswith(".json")
+        )
+
+    return _lines("line"), _lines("slate_failed")
 
 
 def run_shadow_predicts(

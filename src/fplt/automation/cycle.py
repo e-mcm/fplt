@@ -28,19 +28,20 @@ Horizon stays ``DEFAULT_PLAN_HORIZON`` (3).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
 
+from fplt.automation.checkpoints import list_official_gw_outputs
 from fplt.automation.late_refresh import plans_stale_vs_signals
 from fplt.automation.plan_index import (
     catalog_has_plans,
     catalog_has_predicts,
     resolve_plan_catalog,
 )
-from fplt.automation.production import load_production_ops
+from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.backtest.run import run_backtest
 from fplt.data.benchmark_projections import archive_if_missing
 from fplt.data.pit import PITData
@@ -201,6 +202,13 @@ def catch_up(
     call; the rest stay pending for the next tick, so one tick cannot burn
     the job timeout (#369).
 
+    A gameweek whose T−90m slate failed for the primary line (a
+    ``SlateFailedMarker`` and no pointer) is skipped with a WARNING: the
+    marker records "no decision this GW" (F6 / F7, design §5.2), and its
+    deadline view lacked a declared source, so predicting it would raise
+    ``MissingDataError`` on every tick. A gameweek with neither a marker
+    nor a predict is still played, and still raises.
+
     Args:
         data_dir: Root that contains ``staged/`` and receives ``ledger/`` /
             ``runs/``.
@@ -214,7 +222,11 @@ def catch_up(
     ops = load_production_ops()
     chosen = list(ops.models) if models is None else models
     steps = ops.plan_horizon if horizon is None else horizon
-    waiting = pending_checked(DataStore(data_dir), data_dir, chosen, steps)
+    waiting = [
+        key
+        for key in pending_checked(DataStore(data_dir), data_dir, chosen, steps)
+        if not _primary_slate_failed(data_dir, ops, key)
+    ]
     batch = waiting[: ops.max_catch_up_per_tick]
     logger.info(
         "catch_up models=%s pending=%s playing=%s deferred=%s horizon=%s "
@@ -232,6 +244,27 @@ def catch_up(
     return done
 
 
+def _primary_slate_failed(data_dir: Path, ops: ProductionOps, key: GWKey) -> bool:
+    """True (and WARN) when ``key``'s T−90m primary has a marker and no pointer.
+
+    Lists the data bucket when configured (local tree otherwise), so a fresh
+    runner sees the write-once marker without pulling ``official/``.
+    """
+    line = ops.primary_line().line
+    listing = list_official_gw_outputs(data_dir, key)
+    if f"checkpoint=T-90m/slate_failed={line}.json" not in listing:
+        return False
+    if f"checkpoint=T-90m/line={line}.json" in listing:
+        return False
+    logger.warning(
+        "catch_up: skipping %s: T-90m slate failed for primary line=%s "
+        "(slate_failed marker, no pointer); no decision this GW",
+        key,
+        line,
+    )
+    return True
+
+
 def plan_deadline(
     data_dir: Path,
     key: GWKey,
@@ -240,6 +273,7 @@ def plan_deadline(
     horizon: int | None = None,
     *,
     refresh_if_stale: bool = True,
+    ready: Callable[[GWKey], bool] | None = None,
 ) -> bool:
     """Plan a specific deadline when missing, or refresh when stale.
 
@@ -256,6 +290,8 @@ def plan_deadline(
         refresh_if_stale: When true (default), create a new plan run when the
             newest plan run finished before the latest ``player_status`` /
             ``predicted_lineups`` / ``player_injuries`` signal.
+        ready: Called with ``key`` just before planning; ``False`` skips the
+            plan (ops pass the F6 slate gate, design §5.2).
 
     Returns:
         True when a plan was written (or rebuilt) this call.
@@ -264,8 +300,10 @@ def plan_deadline(
     chosen = list(ops.models) if models is None else models
     steps = ops.plan_horizon if horizon is None else horizon
     store = DataStore(data_dir)
-    # North-star N1: archive ep_next + OpenFPL before the deadline (write-once).
-    archive_if_missing(data_dir, key, now=now)
+    # North-star N1: archive ep_next before the deadline (write-once). OpenFPL
+    # is left out: openfpl_v1 declares Understat, which no live build has, so
+    # its F4 predict check raises every week (design §7.5, step 30).
+    archive_if_missing(data_dir, key, now=now, include_openfpl=False)
     if plans_exist(data_dir, chosen, key, steps):
         if refresh_if_stale and plans_stale_vs_signals(
             data_dir, store, chosen, key, steps, now=now
@@ -277,6 +315,9 @@ def plan_deadline(
         else:
             logger.info("plan_deadline: plan already exists for %s", key)
             return False
+    if ready is not None and not ready(key):
+        logger.warning("plan_deadline: not planning %s: slate gate failed", key)
+        return False
     logger.info("plan_deadline: planning %s models=%s", key, chosen)
     _play(data_dir, chosen, key, steps)
     return True
@@ -289,6 +330,7 @@ def pre_deadline(
     horizon: int | None = None,
     *,
     refresh_if_stale: bool = True,
+    ready: Callable[[GWKey], bool] | None = None,
 ) -> GWKey | None:
     """Plan the deadline inside the next three hours when missing or stale.
 
@@ -301,6 +343,7 @@ def pre_deadline(
         refresh_if_stale: When true (default), create a new plan run when the
             newest plan run finished before the latest ``player_status`` /
             ``predicted_lineups`` / ``player_injuries`` signal.
+        ready: Forwarded to ``plan_deadline``.
 
     Returns:
         The deadline that was planned, or ``None`` when nothing was due.
@@ -320,6 +363,7 @@ def pre_deadline(
         chosen,
         steps,
         refresh_if_stale=refresh_if_stale,
+        ready=ready,
     )
     return key if wrote else None
 

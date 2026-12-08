@@ -27,6 +27,9 @@ from fplt.data.store import DataStore
 from fplt.schemas.manifests import CuratedLatestPointer
 from fplt.store.builds import build_from_staged, table_sha_path
 
+# Sparse worlds without the production side sources (step 30 gate).
+pytestmark = pytest.mark.usefixtures("degraded_input_gate")
+
 _SEASON = "2024-25"
 _BOOTSTRAP = {
     "teams": [

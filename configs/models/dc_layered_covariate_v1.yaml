@@ -11,3 +11,11 @@ overrides:
         congestion_coef: 0.05
         form_window: 5
         form_strength: 0.2
+      data_sources:
+        competition_fixtures:
+          columns: [kickoff_time, team_a_key, team_h_key]
+          predict_coverage: 0.95
+        fixtures:
+          columns: [finished, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+          predict_coverage: 0.95
