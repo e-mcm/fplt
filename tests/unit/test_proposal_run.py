@@ -36,7 +36,7 @@ from fplt.store.experiments import (
     list_experiment_ids,
     load_experiment_manifest,
 )
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _BLEND = "model.components.minutes.params.logistic_blend"
 _LOCK = "a" * 64
@@ -75,7 +75,7 @@ def _write(folder: Path, payload: dict[str, Any], name: str = "p") -> Path:
 
 def _league(tmp_path: Path) -> Path:
     root = tmp_path / "data"
-    build_league(DataStore(root))
+    add_declared_sources(build_league(DataStore(root)))
     return root
 
 

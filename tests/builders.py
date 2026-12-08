@@ -9,6 +9,7 @@ from unittest.mock import patch
 import polars as pl
 
 from fplt.data.store import DataStore
+from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.types import GWKey
 
 _START = datetime(2024, 8, 1, tzinfo=UTC)
@@ -75,23 +76,25 @@ def build_league(root: DataStore) -> DataStore:
             )
         ),
     )
+    result_at = _KICKOFF_GW1 + timedelta(hours=3)
+    # GW1 is checked only once its results land, so the GW1 deadline does not
+    # see it as finished (F4 coverage scopes follow data_checked).
     root.write(
         "gameweeks",
         _utc(
             pl.DataFrame(
                 {
-                    "season": [season, season],
-                    "gw": [1, 2],
-                    "deadline_time": [_DEADLINE_GW1, _DEADLINE_GW2],
-                    "finished": [True, False],
-                    "data_checked": [True, False],
-                    "available_at": [_START, _START],
-                    "source": ["fpl_api", "fpl_api"],
+                    "season": [season, season, season],
+                    "gw": [1, 1, 2],
+                    "deadline_time": [_DEADLINE_GW1, _DEADLINE_GW1, _DEADLINE_GW2],
+                    "finished": [False, True, False],
+                    "data_checked": [False, True, False],
+                    "available_at": [_START, result_at, _START],
+                    "source": ["fpl_api", "fpl_api", "fpl_api"],
                 }
             )
         ),
     )
-    result_at = _KICKOFF_GW1 + timedelta(hours=3)
     root.write(
         "fixtures",
         _utc(
@@ -1023,3 +1026,214 @@ def write_chip_world_predictions(root: Path, model_name: str) -> None:
     path = ledger_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     checked.write_parquet(path)
+
+
+# Tables add_declared_sources completes per entity when they already exist
+# (a world that adds clubs or fixtures after a first call stays covered).
+_DECLARED_SOURCE_ENTITY = {
+    "match_odds": "fixture_id",
+    "understat_team_matches": "team_key",
+    "understat_player_matches": "team_key",
+    "predicted_lineups": "team_key",
+}
+
+
+def add_declared_sources(store: DataStore) -> DataStore:
+    """Stage every side source a spec may declare, so F4 coverage holds.
+
+    The F4 check (design §5.2) raises when a declared source is below its
+    floor, so a world that exercises every registered spec needs each side
+    table. For each season in ``fixtures`` this writes a small honest version
+    of each source at the season's first fixture stamp (before any deadline):
+
+    - ``competition_fixtures``: one cup tie between two non-Premier-League
+      clubs (both team keys null), so the source is present but moves no
+      club's rest days;
+    - ``understat_team_matches`` / ``understat_player_matches``: one match row
+      per club, the player row for its first player;
+    - ``match_odds``: ``prematch_scheduled`` 1X2 + O/U for every fixture;
+    - ``player_injuries``: one ``doubtful`` tag. Its ``fixture_id`` stays null,
+      as API-Football staging leaves it (known bug), so specs that declare
+      that column still raise;
+    - ``predicted_lineups``: one ``start`` row per club's first fixture;
+    - ``player_transfers``: one row per player for the season's first GW.
+
+    ``match_odds``, the understat tables and ``predicted_lineups`` are
+    completed when already staged: only a fixture (odds) or club (the rest)
+    with no row gets one. So a test's own rows are kept, and a second call
+    after adding clubs or fixtures covers them too.
+
+    Null FPL xG in ``player_fixture_stats`` (columns a builder left out) is
+    filled with 0.0, as FPL reports for a player without chances.
+
+    Args:
+        store: A staged store that already has ``fixtures`` and ``players``.
+
+    Returns:
+        ``store``.
+    """
+    fixtures = (
+        store.read("fixtures")
+        .sort("available_at")
+        .unique(subset=["season", "fixture_id"], keep="last")
+    )
+    players = (
+        store.read("players")
+        .sort("available_at")
+        .unique(subset=["season", "player_key"], keep="last")
+    )
+    first_seen = (
+        store.read("fixtures")
+        .group_by("season")
+        .agg(pl.col("available_at").min().alias("stamp"))
+    )
+    stamps = {row["season"]: row["stamp"] for row in first_seen.iter_rows(named=True)}
+    rows: dict[str, list[dict[str, object]]] = {}
+    for index, (season, stamp) in enumerate(sorted(stamps.items())):
+        games = fixtures.filter(pl.col("season") == season).sort("fixture_id")
+        squad = players.filter(pl.col("season") == season).sort("player_key")
+        seen = {"season": season, "available_at": stamp}
+        rows.setdefault("competition_fixtures", []).append(
+            {
+                **seen,
+                "api_fixture_id": 900_000 + index,
+                "competition": "fa_cup",
+                "league_id": 45,
+                "team_h_key": None,
+                "team_a_key": None,
+                "api_team_h_id": 9001,
+                "api_team_a_id": 9002,
+                "kickoff_time": stamp,
+                "source": "api_football",
+            }
+        )
+        clubs = sorted(set(games["team_h_key"]) | set(games["team_a_key"]))
+        for club in clubs:
+            match = 800_000 + 1000 * index + club  # one per (season, club)
+            rows.setdefault("understat_team_matches", []).append(
+                {
+                    **seen,
+                    "match_id": match,
+                    "team_key": club,
+                    **dict.fromkeys(
+                        [
+                            "deep",
+                            "deep_allowed",
+                            "ppda_att",
+                            "ppda_def",
+                            "ppda_allowed_att",
+                            "ppda_allowed_def",
+                            "xg",
+                            "xga",
+                        ],
+                        1.0,
+                    ),
+                    "source": "understat",
+                }
+            )
+            members = squad.filter(pl.col("team_key") == club)
+            if members.is_empty():
+                continue
+            first = members.row(0, named=True)
+            rows.setdefault("understat_player_matches", []).append(
+                {
+                    **seen,
+                    "match_id": match,
+                    "understat_player_id": 700_000 + first["player_key"],
+                    "player_key": first["player_key"],
+                    "team_key": club,
+                    "xg": 0.1,
+                    "xa": 0.1,
+                    "shots": 1,
+                    "key_passes": 1,
+                    "xg_chain": 0.1,
+                    "xg_buildup": 0.1,
+                    "minutes": 90,
+                    "source": "understat",
+                }
+            )
+            fixture = games.filter(
+                (pl.col("team_h_key") == club) | (pl.col("team_a_key") == club)
+            ).row(0, named=True)
+            rows.setdefault("predicted_lineups", []).append(
+                {
+                    **seen,
+                    "team_key": club,
+                    "fixture_id": fixture["fixture_id"],
+                    "player_key": first["player_key"],
+                    "element_id": first["element_id"],
+                    "role": "start",
+                    "confidence": 0.8,
+                    "source": "test",
+                }
+            )
+        rows.setdefault("match_odds", []).extend(
+            {
+                **seen,
+                "fixture_id": game["fixture_id"],
+                "team_h_key": game["team_h_key"],
+                "team_a_key": game["team_a_key"],
+                "kickoff_time": game["kickoff_time"],
+                "home_odds": 2.5,
+                "draw_odds": 3.4,
+                "away_odds": 2.9,
+                "over_25_odds": 1.9,
+                "under_25_odds": 1.95,
+                "odds_kind": "prematch_scheduled",
+                "source": "football_data",
+            }
+            for game in games.iter_rows(named=True)
+        )
+        if not squad.is_empty():
+            rows.setdefault("player_injuries", []).append(
+                {
+                    **seen,
+                    "player_key": squad["player_key"][0],
+                    "api_player_id": 600_000,
+                    "team_key": squad["team_key"][0],
+                    "api_team_id": 600,
+                    "api_fixture_id": 500_000,
+                    "fixture_id": None,
+                    "injury_type": "Injury",
+                    "reason": "Knock",
+                    "category": "doubtful",
+                    "source": "api_football",
+                }
+            )
+            first_gw = int(games["gw"].min())  # type: ignore[arg-type]
+            rows.setdefault("player_transfers", []).extend(
+                {
+                    **seen,
+                    "gw": first_gw,
+                    "player_key": key,
+                    "transfers_in": 10,
+                    "transfers_out": 5,
+                    "transfers_balance": 5,
+                    "selected": 1000,
+                    "source": "fpl_api",
+                }
+                for key in squad["player_key"]
+            )
+    for name, table_rows in rows.items():
+        frame = pl.DataFrame(table_rows, schema=POLARS_SCHEMAS[name], strict=False)
+        entity = _DECLARED_SOURCE_ENTITY.get(name)
+        if entity and store.path(name).exists():
+            # Complete the table: only entities without any row get one.
+            key = pl.concat_str(["season", pl.col(entity).cast(pl.Utf8)], separator="|")
+            have = store.read(name).select(key.alias("key"))["key"].implode()
+            frame = frame.filter(~key.is_in(have))
+        elif store.path(name).exists():
+            continue
+        if not frame.is_empty():
+            store.write(name, frame)
+    if store.path("player_fixture_stats").exists():
+        stats = store.read("player_fixture_stats")
+        xg = [
+            "expected_goals",
+            "expected_assists",
+            "expected_goal_involvements",
+            "expected_goals_conceded",
+        ]
+        filled = stats.with_columns(pl.col(c).fill_null(0.0) for c in xg)
+        filled.write_parquet(store.path("player_fixture_stats"))
+    return store

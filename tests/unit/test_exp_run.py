@@ -48,7 +48,7 @@ from fplt.store.experiments import (
     load_experiment_manifest,
     mark_stage1_arm_complete,
 )
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _LOCK = "a" * 64
 _SHA = "deadbeef"
@@ -57,7 +57,7 @@ _TS = datetime(2026, 11, 29, 2, 0, 0, tzinfo=UTC)
 
 def _league(tmp_path: Path) -> Path:
     root = tmp_path / "data"
-    build_league(DataStore(root))
+    add_declared_sources(build_league(DataStore(root)))
     return root
 
 

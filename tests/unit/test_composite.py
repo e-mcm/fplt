@@ -17,7 +17,7 @@ from fplt.models.spec_identity import canonical_model_id, without_data_sources
 from fplt.schemas.predictions import PredictionSchema
 from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed, seed_for
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 
 def test_the_spec_builds_the_layered_model() -> None:
@@ -88,7 +88,7 @@ def test_dc_layered_v4_scores_a_gameweek(tmp_path: Path) -> None:
     spec = load_model_specs()["dc_layered_v4"].model_copy(
         update={"params": {**load_model_specs()["dc_layered_v4"].params, "n_sims": 80}}
     )
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
@@ -109,7 +109,7 @@ def test_sample_returns_joint_player_fixture_sims(tmp_path: Path) -> None:
     spec = load_model_specs()["dc_layered_v1"].model_copy(
         update={"params": {"n_sims": 40, "own_goal_weight": 0.05, "p_assist": 0.75}}
     )
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
@@ -161,7 +161,7 @@ def test_native_predict_requests_summary_not_samples(
             "name": "dc_layered_v4_summary_probe",
         }
     )
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
@@ -178,7 +178,7 @@ def test_a_gameweek_is_scored_and_written(
     spec = load_model_specs()["dc_layered_v1"].model_copy(
         update={"params": {"n_sims": 200, "own_goal_weight": 0.05, "p_assist": 0.75}}
     )
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
@@ -227,7 +227,7 @@ def test_fidelity_params_are_accepted_on_the_layered_spec() -> None:
 
 def test_paired_eval_predictions_are_bit_identical(tmp_path: Path) -> None:
     spec = _spec(n_sims=120)
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)
@@ -261,7 +261,7 @@ def test_paired_eval_seed_pairs_across_model_ids(tmp_path: Path) -> None:
     assert list(seed_for(left_spec.model_id, as_of, 1).random(4)) != list(
         seed_for(right_spec.model_id, as_of, 1).random(4)
     )
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(as_of)
     left = CompositePredictor(left_spec)
     right = CompositePredictor(right_spec)

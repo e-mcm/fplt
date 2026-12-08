@@ -15,7 +15,7 @@ from fplt.data.store import DataStore
 from fplt.models.external.openfpl import DEFAULT_MODEL_DIR, OpenFPLPredictor
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _ECHO = Path(__file__).parents[1] / "fixtures" / "openfpl_echo.py"
 _AS_OF = GWKey("2024-25", 1)
@@ -38,7 +38,7 @@ def _failing_command() -> list[str]:
 
 
 def _named(tmp_path: Path) -> tuple[DataStore, PITData]:
-    store = build_league(DataStore(tmp_path))
+    store = add_declared_sources(build_league(DataStore(tmp_path)))
     renamed = store.read("players").with_columns(
         pl.when(pl.col("player_key") == 100)
         .then(pl.lit("Alisson"))
@@ -103,6 +103,9 @@ def test_shared_web_name_keeps_separate_player_keys(tmp_path: Path) -> None:
         )
     )
     store.write("players", extra)
+    # Player 300 has a status row too (F4 player_status coverage, §5.2).
+    status = store.read("player_status").filter(pl.col("player_key") == 100)
+    store.write("player_status", status.with_columns(pl.lit(300).alias("player_key")))
     model = OpenFPLPredictor(_spec(command=_command("length")))
     got = model.predict(data.view(_AS_OF), _HORIZON).sort("player_key")
     assert got["player_key"].to_list() == [100, 200, 300]
@@ -186,7 +189,7 @@ def test_runner_sees_fpl_availability_and_score_is_not_rescaled(
 
 
 def test_empty_model_dir_raises(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
+    store = add_declared_sources(build_league(DataStore(tmp_path)))
     model = OpenFPLPredictor(_spec(model_dir=""))
     with pytest.raises(RuntimeError, match="model_dir is not set"):
         model.predict(PITData(store).view(_AS_OF), _HORIZON)

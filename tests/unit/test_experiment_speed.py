@@ -26,7 +26,7 @@ from fplt.models.component_cache import component_cache_key
 from fplt.store.experiments import load_experiment_manifest
 from fplt.types import GWKey
 from fplt.utils.timing import TimingSession, timed_phase, timing_session
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 
 _LOCK = "b" * 64
 _SHA = "cafebabe"
@@ -34,7 +34,7 @@ _SHA = "cafebabe"
 
 def _league(tmp_path: Path) -> Path:
     root = tmp_path / "data"
-    build_league(DataStore(root))
+    add_declared_sources(build_league(DataStore(root)))
     return root
 
 

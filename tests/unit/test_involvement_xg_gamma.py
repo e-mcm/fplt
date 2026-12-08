@@ -23,7 +23,7 @@ from fplt.models.composite import CompositePredictor
 from fplt.models.simulation import MatchSimulation, simulate_match
 from fplt.models.spec import ModelSpec, get_component, load_model_specs
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.test_involvement_xg import _ASK, _SEASON, _row, _store, _ust
 
 
@@ -162,7 +162,7 @@ def test_layered_stack_draws_rate_shapes_reproducibly(
 
     base = load_model_specs()["dc_layered_rate_unc_v1"]
     spec = base.model_copy(update={"params": {**base.params, "n_sims": 400}})
-    store = build_league(DataStore(tmp_path / "league"))
+    store = add_declared_sources(build_league(DataStore(tmp_path / "league")))
     view = PITData(store).view(GWKey("2024-25", 1))
     model = CompositePredictor(spec)
     model.fit(view)

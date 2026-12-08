@@ -20,6 +20,7 @@ from fplt.backtest.minutes_measurement import (
     weighted_brier,
 )
 from fplt.data.store import DataStore
+from tests.builders import add_declared_sources
 
 _SEASON = "2024-25"
 _START = datetime(2024, 8, 1, tzinfo=UTC)
@@ -256,13 +257,15 @@ def _league(
         _utc(
             pl.DataFrame(
                 {
-                    "season": [_SEASON] * 4,
-                    "gw": [1, 2, 3, 4],
-                    "deadline_time": deadlines,
-                    "finished": [True, True, True, False],
-                    "data_checked": [True, True, True, False],
-                    "available_at": [_START] * 4,
-                    "source": ["fpl_api"] * 4,
+                    # A GW is checked only once its result lands (an honest
+                    # world for the F4 fit scope, design §5.2).
+                    "season": [_SEASON] * 7,
+                    "gw": [1, 2, 3, 4, 1, 2, 3],
+                    "deadline_time": deadlines + deadlines[:3],
+                    "finished": [False] * 4 + [True] * 3,
+                    "data_checked": [False] * 4 + [True] * 3,
+                    "available_at": [_START] * 4 + available[:3],
+                    "source": ["fpl_api"] * 7,
                 }
             )
         ),
@@ -387,7 +390,7 @@ def _league(
                 }
             )
     store.write("player_fixture_stats", _utc(pl.DataFrame(stats_rows)))
-    return store
+    return add_declared_sources(store)
 
 
 def _utc(frame: pl.DataFrame) -> pl.DataFrame:

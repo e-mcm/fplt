@@ -30,6 +30,7 @@ import polars as pl
 import pytest
 
 from fplt.automation.production import load_production_ops
+from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITView, UndeclaredTableError
 from fplt.data.store import DataStore
 from fplt.features.registry import get_feature
@@ -48,7 +49,9 @@ from fplt.models.universe import player_fixtures
 from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.store.fingerprint import ensure_features_registered, ensure_kinds_registered
 from fplt.types import GWKey
+from tests.builders import add_declared_sources
 from tests.contracts.test_predictors import (
+    _declares_unstaged_column,  # pyright: ignore[reportPrivateUsage]
     _with_contract_params,  # pyright: ignore[reportPrivateUsage]
 )
 from tests.tiny_world import (
@@ -138,7 +141,7 @@ def tiny_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
     """The D1 tiny world (``gw3_checked``), staged once per worker, only read."""
     store = DataStore(tmp_path_factory.mktemp("tiny_world"))
     write_tiny_world_staged(store, build_tiny_world(gw3_checked=True))
-    return store
+    return add_declared_sources(store)
 
 
 def _view(source: _Recording | DataStore, store: DataStore) -> PITView:
@@ -241,6 +244,32 @@ def _contract_ready(spec: ModelSpec) -> ModelSpec:
 @pytest.mark.parametrize("name", _params())
 def test_reads_match_declared_sources(name: str, tiny_store: DataStore) -> None:
     _check(_contract_ready(_SPECS[name]), tiny_store)
+
+
+def _coverage_params() -> list[Any]:
+    mark = pytest.mark.xfail(
+        raises=MissingDataError,
+        strict=True,
+        reason="declares player_injuries.fixture_id, never staged (known bug)",
+    )
+    return [
+        pytest.param(
+            name, marks=[mark] if _declares_unstaged_column(_SPECS[name]) else []
+        )
+        for name in sorted(_SPECS)
+    ]
+
+
+@pytest.mark.parametrize("name", _coverage_params())
+def test_tiny_world_covers_every_declared_source(
+    name: str, tiny_store: DataStore
+) -> None:
+    """F4 (§5.2): the world these contracts run on meets every spec's floors."""
+    from fplt.data.coverage import check_coverage
+
+    view = _view(tiny_store, tiny_store)
+    check_coverage(view, _SPECS[name], "fit")
+    check_coverage(view, _SPECS[name], "predict", _HORIZON)
 
 
 def test_undeclared_allowlist_only_shrinks() -> None:

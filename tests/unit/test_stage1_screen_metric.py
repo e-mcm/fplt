@@ -47,7 +47,7 @@ from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSche
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.store.experiments import hash_eval_spec_payload
 from fplt.types import GWKey
-from tests.builders import build_league
+from tests.builders import add_declared_sources, build_league
 from tests.unit.eval_fixtures import load_fixture_eval
 
 
@@ -603,7 +603,7 @@ def test_exp_run_involvement_lever_screens_on_goal_log_loss(
 ) -> None:
     """Regression (#612): the penalty evals screened on prediction/mean_rps."""
     data_dir = tmp_path / "data"
-    build_league(DataStore(data_dir))
+    add_declared_sources(build_league(DataStore(data_dir)))
     evals = tmp_path / "evals"
     evals.mkdir()
     _write_pen_eval(evals, "pen_screen", declared)
