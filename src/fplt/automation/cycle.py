@@ -264,8 +264,10 @@ def plan_deadline(
     chosen = list(ops.models) if models is None else models
     steps = ops.plan_horizon if horizon is None else horizon
     store = DataStore(data_dir)
-    # North-star N1: archive ep_next + OpenFPL before the deadline (write-once).
-    archive_if_missing(data_dir, key, now=now)
+    # North-star N1: archive ep_next before the deadline (write-once). OpenFPL
+    # is left out: openfpl_v1 declares Understat, which no live build has, so
+    # its F4 predict check raises every week (design §7.5, step 30).
+    archive_if_missing(data_dir, key, now=now, include_openfpl=False)
     if plans_exist(data_dir, chosen, key, steps):
         if refresh_if_stale and plans_stale_vs_signals(
             data_dir, store, chosen, key, steps, now=now

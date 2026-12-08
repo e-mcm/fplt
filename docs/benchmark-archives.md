@@ -27,7 +27,7 @@ here after a terms check — manual CSV / licensed API only, no scrape.
 | Source | How | Notes |
 |---|---|---|
 | `ep_next` | `ep_next_v1` from PIT snapshots | Required |
-| `openfpl` | `openfpl_v1` (repo adapter) | Required; labelled `openfpl_degraded` without `understat_team_matches` |
+| `openfpl` | `openfpl_v1` (repo adapter) | Manual `fplt archive-benchmarks` only; labelled `openfpl_degraded` without `understat_team_matches`. Live automation skips it (step 30): its spec declares Understat, which no live build has, so the F4 check raises |
 | `fpl_review` | Stub only | `fpl_review_projections` raises until terms allow ingest |
 
 Missing required sources fail the job (`BenchmarkArchiveError`).
