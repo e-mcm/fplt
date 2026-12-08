@@ -30,7 +30,6 @@ import polars as pl
 import pytest
 
 from fplt.automation.production import load_production_ops
-from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITView, UndeclaredTableError
 from fplt.data.store import DataStore
 from fplt.features.registry import get_feature
@@ -51,7 +50,6 @@ from fplt.store.fingerprint import ensure_features_registered, ensure_kinds_regi
 from fplt.types import GWKey
 from tests.builders import add_declared_sources
 from tests.contracts.test_predictors import (
-    _declares_unstaged_column,  # pyright: ignore[reportPrivateUsage]
     _with_contract_params,  # pyright: ignore[reportPrivateUsage]
 )
 from tests.tiny_world import (
@@ -257,21 +255,7 @@ def test_reads_match_declared_sources(name: str, tiny_store: DataStore) -> None:
     _check(_contract_ready(_SPECS[name]), tiny_store)
 
 
-def _coverage_params() -> list[Any]:
-    mark = pytest.mark.xfail(
-        raises=MissingDataError,
-        strict=True,
-        reason="declares player_injuries.fixture_id, never staged (known bug)",
-    )
-    return [
-        pytest.param(
-            name, marks=[mark] if _declares_unstaged_column(_SPECS[name]) else []
-        )
-        for name in sorted(_SPECS)
-    ]
-
-
-@pytest.mark.parametrize("name", _coverage_params())
+@pytest.mark.parametrize("name", sorted(_SPECS))
 def test_tiny_world_covers_every_declared_source(
     name: str, tiny_store: DataStore
 ) -> None:
