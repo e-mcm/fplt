@@ -28,8 +28,11 @@ just the last ones; ties prefer later weeks in fixed chip order, so with
 equal scores the chips land on the last weeks as before. Mid-window
 deadlines stay optional under the option-value cut; packing triggers when
 the window's ``stop_event`` falls inside the short horizon, or when
-remaining chips outnumber remaining gameweeks in the window. Chips already
-spent in the window are omitted.
+remaining chips are at least as many as remaining gameweeks in the window.
+With the points hold gate on, a window that still holds a gated chip packs
+only in the second case: until then the gate decides, so the planning
+horizon does not change which week a chip is played. Chips already spent
+in the window are omitted.
 
 **Points hold gate (opt-in).** With ``hold_gate`` set, Bench Boost, Triple
 Captain and Free Hit are scored in expected points (``fplt.optimise.chip_gate``)
@@ -475,7 +478,12 @@ def _apply_force_play_packing(
 
     Triggers when ``stop_event`` is inside the short horizon, or when the
     number of remaining chips is at least the number of remaining
-    gameweeks in the window (must play from now or a grant expires). Each
+    gameweeks in the window (must play from now or a grant expires). A
+    window with a remaining grant in ``points_grants`` (hold gate on) uses
+    only the second trigger: the gate's hold value already falls to zero
+    as the window ends, and forcing on a long-range forecast as soon as
+    the window end enters the horizon made the played week depend on the
+    horizon (live GW14: Free Hit forced at once under H=7, held under H=3). Each
     remaining grant gets a distinct week from every remaining week of the
     window, chosen by ``_best_packing`` (``points_grants`` are scored in
     expected points). Assignments overwrite option-value forces for the
@@ -497,7 +505,8 @@ def _apply_force_play_packing(
             continue
         stop_in_horizon = window.stop_event <= near_end
         scarce = len(eligible) <= len(grants_left)
-        if not stop_in_horizon and not scarce:
+        gated = any(grant in points_grants for grant in grants_left)
+        if not scarce and (gated or not stop_in_horizon):
             continue
         score_at: dict[tuple[ChipName, int], float] = {
             (row.chip, row.gameweek): row.score

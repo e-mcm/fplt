@@ -643,7 +643,29 @@ def test_force_play_packs_free_hit_on_best_remaining_week(short_horizon: int) ->
     """Regression (bug:calc): live GW14, BB + FH left, half ends GW19.
 
     Packing only ever looked at the last two weeks, forcing FH onto GW18
-    (gain 3.8, the worst week) instead of GW17 (8.1, the best).
+    (score 3.8, the worst week) instead of GW17 (8.1, the best).
+    """
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
+        as_of_gw=14,
+        short_horizon=short_horizon,
+        rules=_FIRST,
+    )
+    assert windows.forced == {
+        "freehit": frozenset({17}),
+        "bboost": frozenset({19}),
+    }
+
+
+@pytest.mark.parametrize("short_horizon", [3, 7, 9])
+def test_gated_window_does_not_pack_while_weeks_outnumber_chips(
+    short_horizon: int,
+) -> None:
+    """Regression (bug:calc): the gate, not the horizon, decides until scarce.
+
+    Live GW14 with BB + FH left and six weeks to the half's end: H=7 and
+    H=9 used to force both chips as soon as GW19 entered the horizon while
+    H=3 held them. Under the gate every horizon now holds.
     """
     windows = windows_from_opportunities(
         _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
@@ -652,25 +674,51 @@ def test_force_play_packs_free_hit_on_best_remaining_week(short_horizon: int) ->
         rules=_FIRST,
         thresholds=_hold_all(("bboost", "freehit"), _LIVE_WEEKS),
     )
-    assert windows.forced == {
-        "freehit": frozenset({17}),
-        "bboost": frozenset({19}),
-    }
-    assert windows.allowed == {"bboost": frozenset({19}), "freehit": frozenset({17})}
-    assert windows.no_chip & set(_LIVE_WEEKS) == {14, 15, 16, 18}
+    assert windows.forced == {}
+    assert windows.allowed == {"bboost": frozenset(), "freehit": frozenset()}
+    assert windows.no_chip >= set(_LIVE_WEEKS[:short_horizon])
 
 
-def test_no_force_play_leaves_live_case_unforced() -> None:
+def test_gated_window_packs_once_chips_match_weeks_left() -> None:
+    """GW18, BB + FH left, two weeks left: held chips are packed by points."""
+    weeks = [18, 19]
     windows = windows_from_opportunities(
-        _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
+        _opps({"bboost": [0.0, 0.0], "freehit": _LIVE_FH[-2:]}, weeks),
+        as_of_gw=18,
+        short_horizon=3,
+        rules=_FIRST,
+        thresholds=_hold_all(("bboost", "freehit"), weeks),
+    )
+    assert windows.forced == {
+        "freehit": frozenset({19}),
+        "bboost": frozenset({18}),
+    }
+
+
+def test_gated_run_still_packs_a_window_holding_only_wildcard() -> None:
+    """Wildcard is not gated, so its window keeps the stop-in-horizon trigger."""
+    windows = windows_from_opportunities(
+        _opps({"wildcard": [0.0] * 6}, _LIVE_WEEKS),
         as_of_gw=14,
         short_horizon=7,
         rules=_FIRST,
-        force_play=False,
         thresholds=_hold_all(("bboost", "freehit"), _LIVE_WEEKS),
     )
+    assert windows.forced == {"wildcard": frozenset({19})}
+
+
+def test_no_force_play_leaves_scarce_gated_window_unforced() -> None:
+    weeks = [18, 19]
+    windows = windows_from_opportunities(
+        _opps({"bboost": [0.0, 0.0], "freehit": _LIVE_FH[-2:]}, weeks),
+        as_of_gw=18,
+        short_horizon=3,
+        rules=_FIRST,
+        force_play=False,
+        thresholds=_hold_all(("bboost", "freehit"), weeks),
+    )
     assert windows.forced == {}
-    assert windows.no_chip >= set(_LIVE_WEEKS)
+    assert windows.no_chip >= set(weeks)
 
 
 def test_force_play_two_chips_wanting_one_week_take_higher_total() -> None:
