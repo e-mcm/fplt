@@ -82,6 +82,7 @@ def test_ops_tick_t90m_calls_official_slate(
         prod_tag: str | None = None,
         decisions: object = None,
         now: object = None,
+        notify: bool = True,
     ) -> OfficialCheckpointResult:
         calls.append(f"{key.season} gw{key.gw}:{ops.primary_line().line}:{chip_arm}")
         return OfficialCheckpointResult(
@@ -174,6 +175,9 @@ def test_run_official_checkpoint_requires_sampled_model(
 
     build_league(DataStore(tmp_path))
     monkeypatch.setattr(
+        "fplt.automation.official_slate.pull_required_tables", lambda *a, **k: []
+    )
+    monkeypatch.setattr(
         "fplt.automation.official_slate.ensure_slate_runs",
         lambda *a, **k: (_ for _ in ()).throw(
             ValueError(
@@ -263,6 +267,9 @@ def test_run_official_checkpoint_happy_path(
     from tests.builders import build_league
 
     build_league(DataStore(tmp_path))
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.pull_required_tables", lambda *a, **k: []
+    )
 
     pairs = (
         LineRunPair(
@@ -1093,6 +1100,9 @@ def test_shadow_predict_failure_does_not_fail_official_checkpoint(
     from tests.builders import build_league
 
     build_league(DataStore(tmp_path))
+    monkeypatch.setattr(
+        "fplt.automation.official_slate.pull_required_tables", lambda *a, **k: []
+    )
     pairs = (
         LineRunPair(
             line="e2e_primary",

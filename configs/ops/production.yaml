@@ -99,14 +99,12 @@ lines:
   # 2026-12-05 (register crowd_transfers_ab keep). Scored on points beside the
   # primary; promoting it is a separate flip PR. At most 6 candidate lines.
   - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v2, horizon: 3, role: candidate, squad_mode: virtual}
-  # Prediction-only weekly lines (#389 / weekly-lines §1.2).
+  # Prediction-only weekly lines (#389 / weekly-lines §1.2). openfpl_h1,
+  # dc_v3_h1, dc_v2_h1 and forecast_combine_h1 left with the F6 gate (step 30,
+  # decision 2b): their specs declare sources no live build has.
   - {line: ep_next_h1, spec: ep_next_v1, horizon: 1, role: shadow_predict}
-  - {line: openfpl_h1, spec: openfpl_v1, horizon: 1, role: shadow_predict}
-  - {line: dc_v3_h1, spec: dc_layered_v3, horizon: 1, role: shadow_predict}
-  - {line: dc_v2_h1, spec: dc_layered_v2, horizon: 1, role: shadow_predict}
   - {line: rolling_mean_h1, spec: rolling_mean_v1, horizon: 1, role: shadow_predict}
   - {line: lgbm_probs_h1, spec: lgbm_probs_v1, horizon: 1, role: shadow_predict}
-  - {line: forecast_combine_h1, spec: forecast_combine_probs_v1, horizon: 1, role: shadow_predict}
 
 pipeline:
   data:

@@ -14,9 +14,8 @@ Only the network is replaced: R2 by a local bucket directory (rclone still
 copies), the live FPL context and the OpenFPL archive by stubs. The tick clock
 is pinned by wrapping ``run_ops_tick``, because the CLI passes no ``now``.
 
-TODO(F6a): add the T−90m missing-input failure path (non-zero exit, no plan,
-no pointer, alert) once the F6a slate pre-predict check lands
-(``docs/proposals/fail-loud-correctness.md`` §D2, §F6).
+The T−90m missing-input failure paths (F6 slate gate) live in
+``test_ops_slate_gate_e2e.py``.
 """
 
 from __future__ import annotations

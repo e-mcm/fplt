@@ -89,6 +89,25 @@ def _strip_host_ci_and_fplt_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
 
 
 @pytest.fixture
+def degraded_input_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run curate's production input gate with ``on_missing: degraded``.
+
+    The repo config fails curate on a missing production input (step 30).
+    Curate tests that isolate staging, parity or pulls on a world without the
+    production side sources record the gap but must not fail on it;
+    ``tests/unit/test_input_coverage.py`` tests the gate itself.
+    """
+    from fplt.automation import input_coverage
+
+    load = input_coverage.load_input_coverage_config
+
+    def _degraded(path: Path | None = None) -> input_coverage.InputCoverageConfig:
+        return load(path).model_copy(update={"on_missing": "degraded"})
+
+    monkeypatch.setattr(input_coverage, "load_input_coverage_config", _degraded)
+
+
+@pytest.fixture
 def skip_coverage_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """Turn off the F4 coverage check that registered fit / predict run.
 

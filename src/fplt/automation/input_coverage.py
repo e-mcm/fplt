@@ -171,12 +171,29 @@ def write_coverage_status(data_dir: Path, status: InputCoverageStatus) -> Path:
 
 
 def production_required_tables() -> set[str]:
-    """Tables production decision lines read (``tables_for_slate``)."""
-    # Lazy: ops_data imports curate, which imports this module.
-    from fplt.automation.ops_data import tables_for_slate
-    from fplt.automation.production import load_production_ops
+    """Tables production decision lines read.
 
-    return tables_for_slate(load_production_ops())
+    A spec that declares ``data_sources`` reads only those tables (a read
+    outside them raises, design §5.2), plus the planner / outcomes set.
+    ``required_tables`` also counts each kind's ``can_read``, which names
+    tables no live build has (Understat, ``competition_fixtures``), so with
+    ``on_missing: fail`` every build would fail. A spec that declares
+    nothing keeps ``required_tables``.
+    """
+    from fplt.automation.production import load_production_ops
+    from fplt.models.data_sources import resolved_data_sources
+    from fplt.models.spec import load_model_specs
+    from fplt.store.fingerprint import PLANNER_AND_OUTCOME_TABLES, required_tables
+
+    specs = load_model_specs()
+    tables: set[str] = set()
+    for name in {line.spec for line in load_production_ops().decision_lines()}:
+        declared = set(resolved_data_sources(specs[name]))
+        if declared:
+            tables |= declared | PLANNER_AND_OUTCOME_TABLES
+        else:
+            tables |= required_tables(specs[name])
+    return tables
 
 
 def check_build_inputs(
