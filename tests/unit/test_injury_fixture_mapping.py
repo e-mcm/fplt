@@ -183,6 +183,23 @@ def test_blank_gameweek_row_stays_null_and_is_counted(tmp_path: Path) -> None:
     assert unmapped == {1208077}
 
 
+def test_empty_payload_stages_an_empty_table_without_reading_fixtures(
+    tmp_path: Path,
+) -> None:
+    """An injuries capture with no rows writes an empty table and maps nothing.
+
+    No ``fixtures`` are staged here, so this also shows the empty path never
+    reads them.
+    """
+    store = DataStore(tmp_path)
+    staged, players, teams, unmapped = stage_player_injuries(
+        store, {"response": []}, _SEASON, _CAPTURE, {}, {}
+    )
+    assert staged.height == 0
+    assert (players, teams, unmapped) == (set(), set(), set())
+    assert store.read("player_injuries").height == 0
+
+
 def test_rows_without_a_date_team_or_fixture_stay_null(tmp_path: Path) -> None:
     store = DataStore(tmp_path)
     _stage_schedule(store)
