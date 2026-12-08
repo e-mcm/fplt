@@ -136,7 +136,11 @@ addopts = [
     "--allow-unix-socket",
     "--timeout=60",
 ]
-timeout_method = "thread"
+# signal, not thread: under xdist the thread method ends the whole worker with
+# os._exit, so a timeout surfaced as "worker crashed" with no stack and lost
+# that worker's coverage. signal fails just the test, naming the timeout.
+# Guarded by tests/unit/test_timeout_method.py and test_isolation_enforcement.py.
+timeout_method = "signal"
 markers = [
     "slow: tests slower than about 2 seconds",
     "enable_socket: allow network sockets for this test (pytest-socket)",

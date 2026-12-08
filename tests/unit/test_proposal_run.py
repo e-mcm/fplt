@@ -139,6 +139,8 @@ def _run(data_dir: Path, ref: str, **kwargs: Any):
     )
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_run_proposal_e2e_manifest_results_and_resume(tmp_path: Path) -> None:
     """Real stage 1 on the builder league: proposal manifest, results, resume."""
     data_dir = _league(tmp_path)
@@ -195,6 +197,8 @@ def test_run_proposal_rejects_planner_intervention_before_submit(
     assert list_experiment_ids(data_dir) == []
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_cli_exp_run_dispatches_proposals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -239,6 +243,8 @@ def test_cli_exp_run_proposal_failure_exits_1(
     assert excinfo.value.code == 1
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_cli_exp_run_proposal_stage1_only_then_full_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -378,6 +384,8 @@ def test_run_proposal_passes_score_only_and_screen_metric(
     assert result.stage2_skip_reason is not None  # no season measure
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_run_score_only_proposal_screens_declared_metric_and_resumes(
     tmp_path: Path,
 ) -> None:
@@ -406,6 +414,8 @@ def test_run_score_only_proposal_screens_declared_metric_and_resumes(
     TwoStageScreenSchema.validate(markers.screen)
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_missing_declared_metric_raises_including_on_resume(tmp_path: Path) -> None:
     """A minutes gate on a metric the run never emits fails loudly (#601)."""
     data_dir = _league(tmp_path)

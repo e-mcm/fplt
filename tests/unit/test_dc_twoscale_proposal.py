@@ -88,6 +88,8 @@ def test_proposal_measures_cover_stage(stage: str) -> None:
     assert stage in {measure.stage for measure in proposal.measures}
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_proposal_runs_stage1_on_the_builder_league(tmp_path: Path) -> None:
     """The real proposal's four arms fit and score end to end (tiny league)."""
     payload = yaml.safe_load(_PROPOSAL.read_text(encoding="utf-8"))

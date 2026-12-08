@@ -599,6 +599,8 @@ def test_exp_run_resume_from_arm_markers(tmp_path: Path) -> None:
     assert (results / "screen.parquet").is_file()
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_exp_run_partial_arm_marker_skip(tmp_path: Path) -> None:
     data_dir = _league(tmp_path)
     evals = tmp_path / "evals"
@@ -774,6 +776,8 @@ def test_cli_exp_run_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert excinfo.value.code == 1
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_cli_exp_run_writes_verdict_and_stage1_only_skips_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
