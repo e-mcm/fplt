@@ -37,6 +37,30 @@ intervention:
       refit: every_gw
       refit_every: 1
       seed: 0
+      # Declared reads (F1, step 28/30): as the registered
+      # dc_layered_predicted_xi_v1 minutes node.
+      data_sources:
+        competition_fixtures:
+          columns: [kickoff_time, source, team_a_key, team_h_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        fixtures:
+          columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        gameweeks: {columns: [deadline_time, finished, source], train_coverage: 0.95}
+        player_fixture_stats: {columns: [gw, minutes, source, starts], train_coverage: 0.95}
+        player_status:
+          columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        players:
+          columns: [element_id, position, source, team_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        predicted_lineups:
+          columns: [confidence, element_id, role, source]
+          predict_coverage: 0.95
 measures:
 - stage: component:minutes
   metrics:

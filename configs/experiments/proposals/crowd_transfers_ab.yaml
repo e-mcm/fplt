@@ -13,6 +13,29 @@ intervention:
     - rolling_form@2
     - opponent_strength@1
     - crowd_transfers@1
+    # Declared reads (F1, step 28/30): the base's minutes sources plus the
+    # feature's input, as the registered dc_layered_lgbm_crowd_v1 minutes node.
+    model.components.minutes.data_sources:
+      fixtures:
+        columns: [gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      player_fixture_stats:
+        columns: [assists, bonus, clean_sheets, goals_conceded, goals_scored, gw, minutes, saves, source, total_points]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      player_status:
+        columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      player_transfers:
+        columns: [selected, source, transfers_balance]
+        train_coverage: 0.95
+        predict_coverage: 0.95
+      players:
+        columns: [position, source, team_key]
+        train_coverage: 0.95
+        predict_coverage: 0.95
 measures:
 - stage: component:minutes
   metrics:

@@ -51,6 +51,28 @@ intervention:
           refit: every_gw
           refit_every: 1
           seed: 0
+          # Declared reads (F1, step 28/30): as the base minutes node of the
+          # registered dc_layered_lgbm_minutes_v2. This node keeps the default
+          # use_competition_fixtures, so it reads competition_fixtures.
+          data_sources:
+            competition_fixtures:
+              columns: [kickoff_time, source, team_a_key, team_h_key]
+              train_coverage: 0.95
+              predict_coverage: 0.95
+            fixtures:
+              columns: [finished, gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+              train_coverage: 0.95
+              predict_coverage: 0.95
+            gameweeks: {columns: [deadline_time, finished, source], train_coverage: 0.95}
+            player_fixture_stats: {columns: [gw, minutes, source, starts], train_coverage: 0.95}
+            player_status:
+              columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+              train_coverage: 0.95
+              predict_coverage: 0.95
+            players:
+              columns: [element_id, position, source, team_key]
+              train_coverage: 0.95
+              predict_coverage: 0.95
       features:
       - context@1
       - rolling_form@2
@@ -61,6 +83,25 @@ intervention:
       refit: every_gw
       refit_every: 1
       seed: 0
+      # Declared reads (F1, step 28/30): as the registered
+      # dc_layered_lgbm_minutes_v2 minutes node.
+      data_sources:
+        fixtures:
+          columns: [gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        player_fixture_stats:
+          columns: [assists, bonus, clean_sheets, goals_conceded, goals_scored, gw, minutes, saves, source, total_points]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        player_status:
+          columns: [chance_of_playing, chance_of_playing_this_round, news, news_added, price, source, status]
+          train_coverage: 0.95
+          predict_coverage: 0.95
+        players:
+          columns: [position, source, team_key]
+          train_coverage: 0.95
+          predict_coverage: 0.95
 measures:
 - stage: component:minutes
   metrics:
