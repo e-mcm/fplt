@@ -26,6 +26,7 @@ from fplt.automation.production import (
     load_production_ops,
 )
 from fplt.backtest.ledger import align_ledger_columns, ledger_path
+from fplt.data.coverage import MissingDataError
 from fplt.data.fpl_client import CurrentTeam
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
@@ -33,6 +34,7 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON, covered_horizon
 from fplt.optimise.state import SquadState
 from fplt.schemas.ledger import LedgerSchema
 from fplt.settings import get_settings
+from fplt.store.official import pointer_path, write_slate_failed_markers
 from fplt.types import GWKey
 from tests.builders import write_test_plan_run
 
@@ -714,3 +716,66 @@ def test_plan_deadline_and_pre_deadline_ask_ready_before_planning(
     assert asked == [key]
     assert played == ([key] if passes else [])
     assert got == (key if passes else None)
+
+
+def _mark_primary_failed(root: Path, gw: int, *, pointed: bool = False) -> None:
+    line = load_production_ops().primary_line().line
+    write_slate_failed_markers(
+        root, season="2024-25", gw=gw, lines=[line], reason="match_odds missing"
+    )
+    if pointed:
+        path = pointer_path(root, season="2024-25", gw=gw, line=line)
+        path.write_text("{}", encoding="utf-8")
+
+
+def _raise_missing(*_args: object, **_kwargs: object) -> list[object]:
+    raise MissingDataError("match_odds", "(rows)", "2024-25", 1, 0.0, 0.9)
+
+
+def test_catch_up_skips_a_gw_whose_primary_slate_failed(
+    league_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Regression (step 30, bug kind workflow): a T-90m primary marker meant
+    catch_up re-predicted that GW on every tick and raised MissingDataError
+    forever. The marker records "no decision"; catch_up skips the GW."""
+    _stub_predict_only(monkeypatch)
+    _mark_primary_failed(league_dir, 1)
+    with caplog.at_level("WARNING", logger="fplt.automation.cycle"):
+        done = catch_up(league_dir, [_MODEL], horizon=1)
+    assert [key.gw for key in done] == [2]
+    assert not predicts_exist(league_dir, [_MODEL], GWKey("2024-25", 1), 1)
+    assert "T-90m slate failed for primary" in caplog.text
+    # Still skipped next tick, with no predict and no error.
+    monkeypatch.setattr("fplt.automation.cycle.run_backtest", _raise_missing)
+    assert catch_up(league_dir, [_MODEL], horizon=1) == []
+
+
+def test_catch_up_plays_a_marked_gw_once_it_has_a_pointer(
+    league_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later retry's pointer supersedes the marker, so the GW is not skipped."""
+    _stub_predict_only(monkeypatch)
+    _mark_primary_failed(league_dir, 1, pointed=True)
+    assert [key.gw for key in catch_up(league_dir, [_MODEL], horizon=1)] == [1, 2]
+
+
+def test_catch_up_without_a_marker_still_raises(
+    league_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail loud: a GW with neither a marker nor a predict is played and raises."""
+    monkeypatch.setattr("fplt.automation.cycle.run_backtest", _raise_missing)
+    with pytest.raises(MissingDataError, match="match_odds"):
+        catch_up(league_dir, [_MODEL], horizon=1)
+
+
+def test_catch_up_ignores_a_candidate_only_marker(
+    league_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the primary's marker means "no decision this GW" for catch_up."""
+    _stub_predict_only(monkeypatch)
+    write_slate_failed_markers(
+        league_dir, season="2024-25", gw=1, lines=["challenger_h3"], reason="gap"
+    )
+    assert [key.gw for key in catch_up(league_dir, [_MODEL], horizon=1)] == [1, 2]

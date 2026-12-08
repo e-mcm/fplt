@@ -8,6 +8,9 @@ leaves one declared source out of the build:
 * T−90m, candidate-only gap: the primary pointer is written, the candidate
   gets its marker, and the tick still exits non-zero.
 * T−24h gap: alert only; the tick exits 0 and records the checkpoint.
+* After a T−90m primary failure, the mid-week tick once the GW is checked:
+  catch_up skips the GW (no predict, no error) and post_gw sees
+  "no decision" for the line.
 """
 
 from __future__ import annotations
@@ -21,12 +24,16 @@ import pytest
 
 from fplt.automation import curate as curate_module
 from fplt.automation import slate_gate
+from fplt.automation.post_gw_lines import slate_failures
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.data.store import DataStore
 from fplt.store.api import Store
+from fplt.types import GWKey
 from tests.builders import add_declared_sources
 from tests.builders_e2e import E2E_LINE, e2e_production_ops
 from tests.integration.test_cli_ops_chain_e2e import (
+    _HAS_RCLONE,  # pyright: ignore[reportPrivateUsage]
+    _MIDWEEK_AFTER_GW3,  # pyright: ignore[reportPrivateUsage]
     _cli,  # pyright: ignore[reportPrivateUsage]
     _configure,  # pyright: ignore[reportPrivateUsage]
     _pin_tick_clock,  # pyright: ignore[reportPrivateUsage]
@@ -38,9 +45,14 @@ from tests.tiny_world import (
     TINY_NOW_T90M,
     TINY_SEASON,
     TINY_TICK_GW,
+    build_tiny_world,
+    seed_tiny_world_bucket,
 )
 
-pytestmark = [pytest.mark.slow]
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(not _HAS_RCLONE, reason="rclone binary not installed"),
+]
 
 _CANDIDATE = "challenger"
 # Declares player_transfers, which the e2e primary does not.
@@ -129,6 +141,41 @@ def test_t90m_primary_gap_fails_without_pointer(
     [alert] = alerts
     assert "table=match_odds" in alert["body"]
     assert alert["priority"] == "5"
+
+
+@pytest.mark.timeout(300)
+def test_catch_up_skips_a_failed_gw_and_post_gw_sees_no_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (step 30, bug kind workflow): after a T-90m primary failure,
+    catch_up re-predicted the checked GW on every tick and raised
+    MissingDataError, so every later tick went red."""
+    bucket, data = _configure(tmp_path, monkeypatch)
+    # catch_up reads the ops itself; from GW3, the GW the slate failed for.
+    ops = e2e_production_ops(horizon=TINY_HORIZON)
+    monkeypatch.setattr(
+        "fplt.automation.cycle.load_production_ops",
+        lambda: ops.model_copy(update={"catch_up_from_gw": TINY_TICK_GW}),
+    )
+    _thin_in_build(monkeypatch, "match_odds", _NO_TICK_ODDS)
+    _capture_alerts(monkeypatch)
+    assert _cli(["data", "curate", "--source", "bucket"]) == 0
+    _seed_tick_state(data, bucket)
+    _pin_tick_clock(monkeypatch, TINY_NOW_T90M)
+    assert _cli(["ops-tick", "--source", "auto"]) == 2
+
+    pre_gw3 = max(capture.captured_at for capture in build_tiny_world().captures)
+    seed_tiny_world_bucket(bucket, build_tiny_world(gw3_checked=True), after=pre_gw3)
+    assert _cli(["data", "curate", "--source", "bucket"]) == 0
+    _pin_tick_clock(monkeypatch, _MIDWEEK_AFTER_GW3)
+    assert _cli(["ops-tick", "--source", "auto"]) == 0
+
+    assert Store(data).runs(run_type="predict").is_empty()
+    # post_gw sees GW3 as "no decision" for the line, not a gap. GW3 is the
+    # line's first live GW, so it has no earlier pointer to score and writes
+    # no run; test_post_gw_lines covers the no_decision tag on a run.
+    [marker] = slate_failures(data, GWKey(TINY_SEASON, TINY_TICK_GW))
+    assert (marker.line, marker.gw) == (E2E_LINE, TINY_TICK_GW)
 
 
 @pytest.mark.timeout(300)
