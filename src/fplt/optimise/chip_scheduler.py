@@ -21,28 +21,41 @@ forced when it falls inside the short horizon and clears ``V*``.
 Near-horizon weeks where every remaining chip is held join ``no_chip``.
 
 **Force-play at window end.** Remaining unused chips in a half-season
-``ChipRules`` window are packed onto the last eligible gameweeks of that
-window (one chip per GW, higher coarse score first) so grants cannot
-expire unused. Mid-window deadlines stay optional under the option-value
-cut; packing triggers when the window's ``stop_event`` falls inside the
-short horizon, or when remaining chips outnumber remaining gameweeks in
-the window. Chips already spent in the window are omitted.
+``ChipRules`` window are forced onto distinct remaining gameweeks of that
+window (one chip per GW) so grants cannot expire unused. The placement
+maximises the summed score over every remaining week of the window, not
+just the last ones; ties prefer later weeks in fixed chip order, so with
+equal scores the chips land on the last weeks as before. Mid-window
+deadlines stay optional under the option-value cut; packing triggers when
+the window's ``stop_event`` falls inside the short horizon, or when
+remaining chips are at least as many as remaining gameweeks in the window.
+With the points hold gate on, a window that still holds a gated chip packs
+only in the second case: until then the gate decides, so the planning
+horizon does not change which week a chip is played. Chips already spent
+in the window are omitted.
 
 **Points hold gate (opt-in).** With ``hold_gate`` set, Bench Boost, Triple
 Captain and Free Hit are scored in expected points (``fplt.optimise.chip_gate``)
 and allowed in a near week only when that gain is at least the calibrated
 value of holding the chip to a later week of its half (an optimal-stopping
 threshold); there is no option-value force, and far weeks are not allowed.
-Wildcard keeps the option-value cut. Force-play packing is unchanged, but
-ranks gated chips by points and Wildcard by its heuristic score (mixed
-units, tie-break only).
+Wildcard keeps the option-value cut. Force-play packing still applies: it
+maximises the gated chips' summed points first and only then Wildcard's
+heuristic score, so the two units are never added together. Far weeks
+without forecasts score 0 points; that only matters when weeks are scarce
+(every remaining week gets a chip, so a 0 week takes the chip whose
+forecast weeks gain least), because a window ending inside the horizon
+has forecasts for every remaining week.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
+from itertools import combinations, permutations
 
 import polars as pl
 
@@ -99,8 +112,8 @@ def schedule_chip_windows(
     """Build allowed / forced / no-chip windows for the rest of the half.
 
     Applies the option-value cut and, when ``force_play`` is true, force-packs
-    remaining unused chips onto the last eligible gameweeks of each
-    ``ChipRules`` half-window so grants cannot expire.
+    remaining unused chips onto their best remaining gameweeks of each
+    ``ChipRules`` half-window near its end so grants cannot expire.
 
     Args:
         fixtures: Staged fixtures visible at the deadline (``season``,
@@ -124,8 +137,8 @@ def schedule_chip_windows(
             is treated as available.
         gameweeks: Optional filter; landmarks outside are ignored.
         force_play: When true (default), pack remaining half-window chips onto
-            the last eligible gameweeks. When false, only the option-value cut
-            may force a unique near-horizon best.
+            their best remaining gameweeks (one per GW). When false, only the
+            option-value cut may force a unique near-horizon best.
         hold_gate: When set, gate BB / TC / FH on expected-points gains
             (see module docstring). ``None`` (default) keeps the heuristic.
 
@@ -358,14 +371,15 @@ def windows_from_opportunities(
         as_of_gw: Current deadline.
         short_horizon: Planner look-ahead ``H``.
         rules: Optional chip windows; when set and ``force_play`` is true,
-            remaining chips are force-packed onto the last eligible
-            gameweeks of each half.
+            remaining chips are force-packed onto their best remaining
+            gameweeks of each half (see ``_best_packing``).
         force_play: When false, skip half-window force-packing even if
             ``rules`` is set. Option-value unique-best forces still apply.
         thresholds: Optional hold gate per grant: near gameweek → minimum
             score. A listed grant skips the option-value cut and is allowed
             only in its listed weeks whose score clears the threshold (an
-            empty map holds it everywhere); force-play packing still applies.
+            empty map holds it everywhere); force-play packing still applies
+            and maximises listed (points) grants' scores before the rest.
 
     Returns:
         Allowed / forced / no-chip hooks for the short-horizon MILP.
@@ -421,6 +435,7 @@ def windows_from_opportunities(
             forced_candidates=forced_candidates,
             as_of_gw=as_of_gw,
             near_end=near_end,
+            points_grants=frozenset(thresholds or ()),
         )
 
     forced = _resolve_forced_collisions(forced_candidates, by_grant)
@@ -457,14 +472,23 @@ def _apply_force_play_packing(
     forced_candidates: dict[ChipName, int],
     as_of_gw: int,
     near_end: int,
+    points_grants: AbstractSet[ChipGrant],
 ) -> None:
-    """Pack remaining chips onto the last eligible GWs of each half-window.
+    """Pack remaining chips onto their best remaining GWs of each half-window.
 
     Triggers when ``stop_event`` is inside the short horizon, or when the
     number of remaining chips is at least the number of remaining
-    gameweeks in the window (must play from now or a grant expires).
-    Assignments overwrite option-value forces for the same chip; per-GW
-    collisions are resolved later by ``_resolve_forced_collisions``.
+    gameweeks in the window (must play from now or a grant expires). A
+    window with a remaining grant in ``points_grants`` (hold gate on) uses
+    only the second trigger: the gate's hold value already falls to zero
+    as the window ends, and forcing on a long-range forecast as soon as
+    the window end enters the horizon made the played week depend on the
+    horizon (live GW14: Free Hit forced at once under H=7, held under H=3). Each
+    remaining grant gets a distinct week from every remaining week of the
+    window, chosen by ``_best_packing`` (``points_grants`` are scored in
+    expected points). Assignments overwrite option-value forces for the
+    same chip; per-GW collisions are resolved later by
+    ``_resolve_forced_collisions``.
     """
     for window in rules.windows:
         if as_of_gw > window.stop_event:
@@ -481,38 +505,61 @@ def _apply_force_play_packing(
             continue
         stop_in_horizon = window.stop_event <= near_end
         scarce = len(eligible) <= len(grants_left)
-        if not stop_in_horizon and not scarce:
+        gated = any(grant in points_grants for grant in grants_left)
+        if not scarce and (gated or not stop_in_horizon):
             continue
-        n_pack = min(len(grants_left), len(eligible))
-        pack_gws = eligible[-n_pack:]
-        score_at = {
+        score_at: dict[tuple[ChipName, int], float] = {
             (row.chip, row.gameweek): row.score
             for grant in grants_left
             for row in by_grant.get(grant, ())
         }
-        ranked: list[ChipGrant] = sorted(
-            grants_left,
-            key=lambda grant: (
-                max(
-                    (score_at.get((grant.name, gw), 0.0) for gw in pack_gws),
-                    default=0.0,
-                ),
-                -_CHIP_ORDER.index(grant.name),
-            ),
-            reverse=True,
+        plan = _best_packing(grants_left, eligible, score_at, points_grants)
+        for grant, gameweek in plan.items():
+            forced_candidates[grant.name] = gameweek
+            allowed.setdefault(grant.name, set()).add(gameweek)
+
+
+def _best_packing(
+    grants: Sequence[ChipGrant],
+    weeks: Sequence[int],
+    score_at: Mapping[tuple[ChipName, int], float],
+    points_grants: AbstractSet[ChipGrant],
+) -> dict[ChipGrant, int]:
+    """Return the best one-chip-per-week placement of ``grants`` on ``weeks``.
+
+    Places ``min(len(grants), len(weeks))`` grants on distinct weeks (a
+    missing score counts 0.0) and picks the placement that maximises, in
+    order: (1) the summed score of ``points_grants`` (expected points under
+    the hold gate), (2) the summed score of the other grants (heuristic
+    units: Wildcard, or every grant when ungated), so a heuristic score is
+    never traded against points; (3) each grant's week, compared in
+    ``grants`` order (fixed chip order BB, TC, FH, WC), later first, an
+    unplaced grant counting as week 0. With all scores equal, (3) puts BB
+    on the last week, TC on the one before, and so on: the old last-n rule.
+
+    Exhaustive search: at most 4 grants, and packing fires only near a
+    window's end or when weeks are scarce, so at most ``P(19, 4)`` (in
+    practice ``P(H, 4)``) placements. Sums use ``math.fsum`` so equal
+    multisets of scores tie exactly and fall through to the week order.
+    """
+    n_pack = min(len(grants), len(weeks))
+
+    def key(plan: dict[ChipGrant, int]) -> tuple[float, float, tuple[int, ...]]:
+        scores = [
+            (grant, score_at.get((grant.name, gw), 0.0)) for grant, gw in plan.items()
+        ]
+        return (
+            math.fsum(score for grant, score in scores if grant in points_grants),
+            math.fsum(score for grant, score in scores if grant not in points_grants),
+            tuple(plan.get(grant, 0) for grant in grants),
         )
-        available = set(pack_gws)
-        for grant in ranked[:n_pack]:
-            best_gw = max(
-                available,
-                key=lambda gw: (
-                    score_at.get((grant.name, gw), 0.0),
-                    gw,  # prefer later GW on ties → last eligible
-                ),
-            )
-            forced_candidates[grant.name] = best_gw
-            allowed.setdefault(grant.name, set()).add(best_gw)
-            available.remove(best_gw)
+
+    plans = (
+        dict(zip(chosen, placed, strict=True))
+        for chosen in combinations(grants, n_pack)
+        for placed in permutations(weeks, n_pack)
+    )
+    return max(plans, key=key)
 
 
 def _resolve_forced_collisions(

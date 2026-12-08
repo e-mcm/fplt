@@ -293,6 +293,9 @@ def run_proposal_experiment(
             proposal (``require_proposal_power``).
         ProposalValidationError: An arm resolves to the base pipeline
             (``require_live_arms``).
+        CoveragePreflightError: A new experiment's declared source is below
+            its floor at some arm × deadline (``submit_proposal`` preflight,
+            F4); nothing is submitted or fitted.
         ValueError: The proposal cannot drive a component stage-1 screen, or
             its declared stage-1 gate metric has no values.
     """

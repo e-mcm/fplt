@@ -111,11 +111,18 @@ def degraded_input_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 def skip_coverage_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """Turn off the F4 coverage check that registered fit / predict run.
 
-    For tests that isolate something else on a world that is deliberately not
-    covered (a closing-proxy-only odds world, Understat-only xG, probe
-    sources), or that record reads and must not see the check's own schedule
-    reads. ``tests/unit/test_coverage_wiring.py`` tests the check itself.
+    Also turns off the experiment preflight's run of the same check
+    (``fplt.backtest.coverage_preflight``). For tests that isolate something
+    else on a world that is deliberately not covered (a closing-proxy-only
+    odds world, Understat-only xG, probe sources, a promote-eval lever
+    coverage world), or that record reads and must not see the check's own
+    schedule reads. ``tests/unit/test_coverage_wiring.py`` and
+    ``tests/unit/test_coverage_preflight.py`` test the check itself.
     """
     monkeypatch.setattr(
         "fplt.models.data_sources.check_call_coverage", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        "fplt.backtest.coverage_preflight.check_coverage",
+        lambda *_args, **_kwargs: None,
     )

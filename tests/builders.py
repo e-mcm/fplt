@@ -1052,9 +1052,9 @@ def add_declared_sources(store: DataStore) -> DataStore:
     - ``understat_team_matches`` / ``understat_player_matches``: one match row
       per club, the player row for its first player;
     - ``match_odds``: ``prematch_scheduled`` 1X2 + O/U for every fixture;
-    - ``player_injuries``: one ``doubtful`` tag. Its ``fixture_id`` stays null,
-      as API-Football staging leaves it (known bug), so specs that declare
-      that column still raise;
+    - ``player_injuries``: one ``doubtful`` tag on the first player's club's
+      first fixture, with ``fixture_id`` mapped as API-Football staging maps
+      it;
     - ``predicted_lineups``: one ``start`` row per club's first fixture;
     - ``player_transfers``: one row per player for the season's first GW.
 
@@ -1185,15 +1185,20 @@ def add_declared_sources(store: DataStore) -> DataStore:
             for game in games.iter_rows(named=True)
         )
         if not squad.is_empty():
+            injured_club = squad["team_key"][0]
+            injured_game = games.filter(
+                (pl.col("team_h_key") == injured_club)
+                | (pl.col("team_a_key") == injured_club)
+            )
             rows.setdefault("player_injuries", []).append(
                 {
                     **seen,
                     "player_key": squad["player_key"][0],
                     "api_player_id": 600_000,
-                    "team_key": squad["team_key"][0],
+                    "team_key": injured_club,
                     "api_team_id": 600,
                     "api_fixture_id": 500_000,
-                    "fixture_id": None,
+                    "fixture_id": injured_game["fixture_id"][0],
                     "injury_type": "Injury",
                     "reason": "Knock",
                     "category": "doubtful",

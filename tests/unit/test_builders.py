@@ -56,8 +56,11 @@ def test_add_declared_sources_stages_every_side_table(tmp_path: Path) -> None:
     assert cup.height == 1
     assert cup["team_h_key"].is_null().all()
     assert cup["team_a_key"].is_null().all()
-    # The known staging bug: injuries never carry the FPL fixture id.
-    assert tables["player_injuries"]["fixture_id"].is_null().all()
+    # Injuries carry the FPL fixture id, as staging maps it: a fixture the
+    # injured player's club plays (step 30 follow-up).
+    injury = tables["player_injuries"].row(0, named=True)
+    game = store.read("fixtures").filter(pl.col("fixture_id") == injury["fixture_id"])
+    assert injury["team_key"] in {game["team_h_key"][0], game["team_a_key"][0]}
     stats = store.read("player_fixture_stats")
     assert stats["expected_assists"].null_count() == 0
 
