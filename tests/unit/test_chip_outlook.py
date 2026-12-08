@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+
 import pandera.errors
 import polars as pl
 import pytest
 
 from fplt.optimise.chip_gate import ChipHoldGate
-from fplt.optimise.chip_outlook import build_chip_outlook
+from fplt.optimise.chip_outlook import (
+    build_chip_outlook,
+    chip_outlook_reasons,
+    format_chip_outlook,
+    log_chip_outlook,
+)
 from fplt.optimise.chip_windows import ChipUseWindows
 from fplt.optimise.state import ChipInventory
 from fplt.schemas.chip_outlook import ChipOutlookSchema
@@ -160,12 +167,19 @@ def test_forced_week_played_or_skipped() -> None:
     fh = _rows(frame, "freehit")
     assert [r["forced"] for r in fh[:3]] == [False, True, False]
     assert fh[1]["status"] == "played"
+    assert chip_outlook_reasons(frame)[3].startswith(
+        "Free Hit (first): played GW15, forced by the scheduler (allowed in every"
+    )
+    assert "| 15 | 7.0 |  | played (forced) |  |" in format_chip_outlook(frame)
     # A forced week the plan did not play (e.g. a draft step skips FH).
     skipped = ChipUseWindows(
         allowed={"freehit": allowed}, forced={"freehit": frozenset({14})}
     )
     frame = _outlook(windows=skipped, plan_chips=[None, None, None])
     assert _rows(frame, "freehit")[0]["status"] == "forced"
+    assert chip_outlook_reasons(frame)[3].startswith(
+        "Free Hit (first): forced GW14 but not played (allowed in every"
+    )
 
 
 def test_no_chip_week_holds_every_chip() -> None:
@@ -173,6 +187,11 @@ def test_no_chip_week_holds_every_chip() -> None:
     frame = _outlook(windows=windows, plan_chips=[None, None, None])
     near = frame.filter(pl.col("in_horizon"))
     assert set(near["status"].to_list()) == {"held"}
+    reasons = chip_outlook_reasons(frame)
+    assert any(
+        line.startswith("Free Hit (first): held (allowed in no horizon week")
+        for line in reasons
+    )
 
 
 def test_draft_deadline_leaves_gains_null() -> None:
@@ -194,6 +213,8 @@ def test_spent_inventory_gives_empty_outlook() -> None:
     )
     frame = _outlook(inventory=spent)
     assert frame.is_empty()
+    assert format_chip_outlook(frame) == "No chips left to play."
+    assert chip_outlook_reasons(frame) == []
 
 
 def test_plan_chips_must_match_horizon() -> None:
@@ -213,3 +234,92 @@ def test_schema_rejects_bad_status_and_duplicate_key() -> None:
         ChipOutlookSchema.validate(frame.with_columns(pl.lit("maybe").alias("status")))
     with pytest.raises(pandera.errors.SchemaError):
         ChipOutlookSchema.validate(pl.concat([frame.head(1), frame.head(1)]))
+
+
+def test_reasons_explain_each_chip() -> None:
+    reasons = chip_outlook_reasons(_outlook())
+    assert reasons == [
+        "Bench Boost (second): held (window opens GW20; no double visible; "
+        "no forecast yet)",
+        "Triple Captain (first): held (allowed GW16; double visible GW18; "
+        "gain 7.0 in GW14, best later forecast 7.0 in GW15)",
+        "Triple Captain (second): held (window opens GW20; no double visible; "
+        "no forecast yet)",
+        "Free Hit (first): played GW15 (allowed in every horizon week; blank "
+        "visible GW17; gain 7.0, best later forecast 10.0 in GW17)",
+        "Free Hit (second): held (window opens GW20; no blank visible; "
+        "no forecast yet)",
+        "Wildcard (first): forced GW19, beyond the horizon (allowed in every "
+        "horizon week)",
+        "Wildcard (second): held (window opens GW20)",
+    ]
+
+
+def test_last_forecast_week_has_no_later_forecast() -> None:
+    windows = ChipUseWindows(allowed={"freehit": frozenset({16})})
+    frame = _outlook(windows=windows, plan_chips=[None, None, "freehit"])
+    fh = [line for line in chip_outlook_reasons(frame) if "Free Hit (first)" in line]
+    assert fh == [
+        "Free Hit (first): played GW16 (allowed GW16; blank visible GW17; "
+        "gain 7.0, best later forecast 10.0 in GW17)"
+    ]
+    short = _outlook(
+        windows=windows,
+        plan_chips=[None, None, "freehit"],
+        forecasts=_forecasts(range(14, 17)),
+    )
+    rows = _rows(short, "freehit")
+    assert [r["gain"] for r in rows] == pytest.approx([7.0] * 3 + [None] * 3)
+    assert chip_outlook_reasons(short)[3].endswith("gain 7.0, no later forecast)")
+
+
+def test_format_chip_outlook_tables() -> None:
+    text = format_chip_outlook(_outlook(hold_gate=_gate(3.0)))
+    assert "**Free Hit (first): played GW15" in text
+    assert "| GW | Gain | Landmark | Status | Threshold |" in text
+    assert "| 15 | 7.0 |  | played | 3.0 |" in text
+    assert "| 17 | 10.0 | yes | beyond_horizon |  |" in text
+    assert "| 19 | — |  | forced |  |" in text  # Wildcard's forced week is shown
+    assert "No forecast yet: GW19." in text  # FH GW19: no forecast, not forced
+    assert text.endswith(
+        "**Wildcard (second): held (window opens GW20)**\n\nNo forecast yet: GW20-38."
+    )
+    assert "## " not in text  # body only; run_plan adds the heading
+
+
+def test_format_compresses_split_hidden_weeks() -> None:
+    fixtures = pl.concat(
+        [
+            _fixtures(),
+            staged_fixtures(
+                [
+                    {"season": _SEASON, "gw": gw, "team_h_key": h, "team_a_key": a}
+                    for gw in range(20, 39)
+                    for h, a in ((1, 2), (3, 4))
+                ]
+                + [{"season": _SEASON, "gw": 25, "team_h_key": 1, "team_a_key": 3}]
+            ).with_columns(pl.col("fixture_id") + 1000),
+        ]
+    )
+    text = format_chip_outlook(
+        _outlook(fixtures=fixtures, forecasts=_forecasts(range(14, 20)))
+    )
+    assert "No forecast yet: GW20-24, GW26-38." in text
+    assert "| 25 | — | yes | beyond_horizon |  |" in text
+    # Every first-half FH week has a forecast: no "No forecast yet" line.
+    assert "| 19 | 7.0 |  | beyond_horizon |  |\n\n**Free Hit (second)" in text
+
+
+def test_log_chip_outlook_one_line_per_chip(caplog: pytest.LogCaptureFixture) -> None:
+    frame = _outlook()
+    with caplog.at_level(logging.INFO, logger="fplt.optimise.chip_outlook"):
+        log_chip_outlook(frame)
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 7
+    assert any(
+        line.startswith(
+            "chip outlook gw=14 chip=freehit window=first week=GW14 "
+            "status=allowed gain=7.0 | Free Hit (first): played GW15"
+        )
+        for line in lines
+    )
