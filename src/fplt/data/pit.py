@@ -54,7 +54,8 @@ def _cutoff_literal(cutoff: datetime) -> pl.Expr:
     """Return the polars literal for a PIT cutoff, built once per cutoff.
 
     Building a time-zone-aware datetime literal costs about 0.15 ms, and
-    ``PITView.table`` runs hundreds of times per fit and predict. The cache is
+    ``PITView.table`` runs about 50 times per fit and predict on the test league
+    (more at production scale, where reads repeat per fixture). The cache is
     module-level so ``PITView`` gains no state (equality, hash, pickling and
     ``cache_identity`` are unchanged). The key adds ``tzinfo`` and ``fold``
     because datetimes that compare equal can still build different literals:
