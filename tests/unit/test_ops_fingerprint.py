@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 from fplt.automation.ops_data import (
     StaleBuildError,
     build_is_fresh,
+    chip_policy_identity,
     decisions_for_slate,
     enforce_build_freshness,
     pull_required_tables,
@@ -19,7 +21,7 @@ from fplt.automation.ops_data import (
     throttle_allows,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
-from fplt.models.pipeline_spec import live_pipeline_defaults
+from fplt.models.pipeline_spec import PolicyChips, live_pipeline_defaults
 from fplt.models.spec import load_model_specs
 from fplt.schemas.manifests import (
     BuildManifest,
@@ -774,6 +776,80 @@ def test_plan_fp_changes_with_squad_digest_only(tmp_path: Path) -> None:
     write_fp_index(tmp_path, a[0].plan_fp, "r_plan_s1")
     after = decisions_for_slate(ops, build, key, data_dir=tmp_path, squad_digest="s2")
     assert after[0].skip is False
+
+
+def _ops_with_chips(chips: PolicyChips) -> ProductionOps:
+    ops = _four_line_ops()
+    policy = ops.pipeline.policy.model_copy(update={"chips": chips})
+    return ops.model_copy(
+        update={"pipeline": ops.pipeline.model_copy(update={"policy": policy})}
+    )
+
+
+def test_plan_fp_changes_with_chip_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (bug:workflow): chip arm and hold gate were not in the plan
+    fingerprint, so a changed chip policy reused the old plan run."""
+    gate = tmp_path / "gate.yaml"
+    gate.write_text("centre: squad\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "fplt.automation.ops_data.chip_hold_gate_config_path", lambda name: gate
+    )
+    build = _slate_build(tmp_path)
+    key = GWKey("2024-25", 3)
+
+    def fps(chips: PolicyChips) -> tuple[list[str], list[str]]:
+        rows = decisions_for_slate(
+            _ops_with_chips(chips), build, key, data_dir=tmp_path
+        )
+        return [row.plan_fp for row in rows], [row.predict_fp for row in rows]
+
+    base_plan, base_predict = fps(PolicyChips())
+    assert fps(PolicyChips()) == (base_plan, base_predict)
+    gated_plan, gated_predict = fps(PolicyChips(arm="gated"))
+    variants = [
+        fps(PolicyChips(arm="off"))[0],
+        fps(PolicyChips(force_play=False))[0],
+        gated_plan,
+    ]
+    gate.write_text("centre: calibrated\n", encoding="utf-8")
+    variants.append(fps(PolicyChips(arm="gated"))[0])
+    # Every policy, and a refit gate file, gets its own plan fingerprints.
+    assert len({tuple(plan) for plan in [base_plan, *variants]}) == 5
+    # Predictions do not depend on the chip policy.
+    assert gated_predict == base_predict
+
+
+def test_chip_policy_identity_hashes_gate_file_only_when_gated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names: list[str | None] = []
+    gate = tmp_path / "gate.yaml"
+    gate.write_bytes(b"abc")
+
+    def fake_path(name: str | None) -> Path:
+        names.append(name)
+        return gate
+
+    monkeypatch.setattr(
+        "fplt.automation.ops_data.chip_hold_gate_config_path", fake_path
+    )
+    assert chip_policy_identity(PolicyChips()) == {
+        "arm": "optimised",
+        "force_play": True,
+        "hold_gate": None,
+    }
+    assert names == []
+    assert chip_policy_identity(PolicyChips(arm="gated", hold_gate="g.yaml")) == {
+        "arm": "gated",
+        "force_play": True,
+        "hold_gate": hashlib.sha256(b"abc").hexdigest(),
+    }
+    assert names == ["g.yaml"]
+    gate.unlink()
+    with pytest.raises(FileNotFoundError):
+        chip_policy_identity(PolicyChips(arm="gated"))
 
 
 def test_run_fingerprint_extra_is_optional_and_hashed(tmp_path: Path) -> None:

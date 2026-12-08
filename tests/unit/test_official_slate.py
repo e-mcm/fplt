@@ -17,7 +17,8 @@ from fplt.automation.official_slate import (
 from fplt.automation.ops_tick import run_ops_tick
 from fplt.automation.production import OfficialLine, ProductionOps, load_production_ops
 from fplt.data.store import DataStore
-from fplt.models.pipeline_spec import live_pipeline_defaults
+from fplt.models.pipeline_spec import PolicyChips, live_pipeline_defaults
+from fplt.optimise.chip_gate import chip_hold_gate_config_path
 from fplt.settings import Settings, get_settings
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.push import maybe_push_official, push_official
@@ -594,7 +595,7 @@ def test_official_plan_success_and_bad_squad(
             parent_run_id="p",
             checkpoint="T-90m",
             squad=squad,
-            chip_arm="off",
+            chips=PolicyChips(arm="off"),
             build_id="build1",
             fp="f" * 64,
             prod_tag=None,
@@ -615,7 +616,7 @@ def test_official_plan_success_and_bad_squad(
             build_id="build1",
             fp="f" * 64,
             prod_tag=None,
-            chip_arm="off",
+            chips=PolicyChips(arm="off"),
             kind="official",
             purpose=None,
         )
@@ -634,7 +635,7 @@ def test_official_plan_success_and_bad_squad(
             parent_run_id="p",
             checkpoint=None,
             squad=squad,
-            chip_arm="off",
+            chips=PolicyChips(arm="off"),
             build_id="build1",
             fp="f" * 64,
             prod_tag=None,
@@ -888,10 +889,13 @@ def test_ensure_slate_runs_skip_and_execute(
         "fplt.automation.official_slate.slate_predict",
         lambda *a, **k: "pred-new",
     )
-    monkeypatch.setattr(
-        "fplt.automation.official_slate._slate_plan",
-        lambda *a, **k: "plan-new",
-    )
+    planned_chips: list[PolicyChips] = []
+
+    def fake_slate_plan(*_a: Any, **kwargs: Any) -> str:
+        planned_chips.append(kwargs["chips"])
+        return "plan-new"
+
+    monkeypatch.setattr("fplt.automation.official_slate._slate_plan", fake_slate_plan)
     bid2, pairs2 = ensure_slate_runs(
         tmp_path,
         ops,
@@ -903,6 +907,8 @@ def test_ensure_slate_runs_skip_and_execute(
     )
     assert bid2 == build.build_id
     assert pairs2[0].predict_run_id == "pred-new"
+    # The plan uses the config's chip policy, not a hardcoded arm.
+    assert planned_chips == [ops.pipeline.policy.chips]
     assert pairs2[0].plan_run_id == "plan-new"
 
 
@@ -1337,3 +1343,86 @@ def test_run_shadow_predicts_computes_decisions_and_reuses_shared_spec(
         ("shadow_b", "shared-pred"),
     )
     assert predict_calls == ["pred"]
+
+
+def _gated_ops(hold_gate: str | None = "squad.yaml") -> ProductionOps:
+    ops = _tiny_ops()
+    chips = PolicyChips(arm="gated", force_play=False, hold_gate=hold_gate)
+    policy = ops.pipeline.policy.model_copy(update={"chips": chips})
+    return ops.model_copy(
+        update={"pipeline": ops.pipeline.model_copy(update={"policy": policy})}
+    )
+
+
+def test_resolved_chips_uses_config_unless_overridden() -> None:
+    """Regression (bug:workflow): the slate hardcoded ``optimised`` and never
+    read ``pipeline.policy.chips``, so a config change could not take effect."""
+    from pydantic import ValidationError
+
+    from fplt.automation.official_slate import _resolved_chips
+
+    plain = _tiny_ops()
+    gated = _gated_ops()
+    assert _resolved_chips(plain, None) == plain.pipeline.policy.chips
+    assert _resolved_chips(gated, None) == gated.pipeline.policy.chips
+    assert _resolved_chips(gated, "gated") == gated.pipeline.policy.chips
+    # An override keeps force-play; only ``gated`` keeps the hold-gate file.
+    assert _resolved_chips(gated, "off") == PolicyChips(arm="off", force_play=False)
+    assert _resolved_chips(plain, "gated") == PolicyChips(arm="gated")
+    with pytest.raises(ValidationError, match="arm"):
+        _resolved_chips(plain, "nope")
+
+
+@pytest.mark.parametrize(
+    ("chips", "gate_name"),
+    [
+        (PolicyChips(arm="optimised"), None),
+        (PolicyChips(arm="off", force_play=False), None),
+        (PolicyChips(arm="gated"), "chip_hold_gate.yaml"),
+        (
+            PolicyChips(arm="gated", force_play=False, hold_gate="squad.yaml"),
+            "squad.yaml",
+        ),
+    ],
+)
+def test_slate_plan_passes_chip_policy_to_run_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chips: PolicyChips,
+    gate_name: str | None,
+) -> None:
+    from fplt.automation.official_slate import _slate_plan
+    from fplt.optimise.state import SquadState
+
+    seen: dict[str, Any] = {}
+
+    def fake_plan(*_a: Any, **kwargs: Any) -> tuple[object, object, object, str]:
+        seen.update(kwargs)
+        return None, None, None, "plan-id"
+
+    monkeypatch.setattr("fplt.automation.official_slate.run_plan", fake_plan)
+    line = OfficialLine(
+        line="e2e_primary",
+        spec="rolling_mean_v1",
+        horizon=1,
+        role="primary",
+        squad_mode="real",
+    )
+    _slate_plan(
+        tmp_path,
+        line,
+        key=GWKey("2024-25", 2),
+        parent_run_id="p",
+        checkpoint="T-90m",
+        squad=SquadState(bank=1000, free_transfers=1, ft_bank_cap=5, owned=[]),
+        chips=chips,
+        build_id="build1",
+        fp="f" * 64,
+        prod_tag=None,
+        kind="official",
+        purpose=None,
+    )
+    assert seen["chip_arm"] == chips.arm
+    assert seen["force_play"] is chips.force_play
+    expected = None if gate_name is None else chip_hold_gate_config_path(gate_name)
+    assert seen["chip_hold_gate_path"] == expected

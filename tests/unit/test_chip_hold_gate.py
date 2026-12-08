@@ -17,6 +17,7 @@ from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
     best_xi_points,
+    chip_hold_gate_config_path,
     chip_points_gain,
     expected_max,
     load_chip_hold_gate,
@@ -756,3 +757,21 @@ def _simulate(
         fixtures=_ordinary_fixtures(),
         chip_hold_gate=gate,
     )
+
+
+def test_chip_hold_gate_config_path_names_files_under_configs_optimise() -> None:
+    default = chip_hold_gate_config_path()
+    assert default.name == "chip_hold_gate.yaml"
+    assert default.parent.parts[-2:] == ("configs", "optimise")
+    assert default.is_file()
+    assert chip_hold_gate_config_path("other.yaml") == default.with_name("other.yaml")
+
+
+def test_squad_gate_file_is_the_fitted_gate_with_squad_centre() -> None:
+    """Guard: a refit of the default file must be copied to the squad file."""
+    fitted = load_chip_hold_gate()
+    squad = load_chip_hold_gate(chip_hold_gate_config_path("chip_hold_gate_squad.yaml"))
+    assert fitted.centre == "calibrated"
+    assert squad.centre == "squad"
+    assert squad.model_copy(update={"centre": "calibrated"}) == fitted
+    squad.require_windows(ChipRules.for_season("2026-27"))

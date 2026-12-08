@@ -366,6 +366,18 @@ def landmark_gameweeks(
     }
 
 
+def chip_hold_gate_config_path(name: str | None = None) -> Path:
+    """Return the path of a hold-gate file under ``configs/optimise/``.
+
+    Args:
+        name: File name (``None``: the default ``chip_hold_gate.yaml``).
+
+    Returns:
+        The path; it is not checked for existence.
+    """
+    return _DEFAULT_PATH if name is None else _DEFAULT_PATH.with_name(name)
+
+
 def load_chip_hold_gate(path: Path | None = None) -> ChipHoldGate:
     """Load and validate the chip hold-gate calibration.
 

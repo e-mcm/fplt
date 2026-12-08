@@ -14,9 +14,9 @@ ModelSpec payload (typed component defaults included). ModelSpec
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import (
@@ -35,7 +35,7 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 CaptureCheckpoint = Literal["T-90m"]
 PlannerObjective = Literal["mean", "mean_minus_sd"]
 ChipScheduler = Literal["season_v1"]
-ChipArmName = Literal["off", "rule_based", "optimised"]
+ChipArmName = Literal["off", "rule_based", "optimised", "gated"]
 CaptainPolicy = Literal["max_xpts"]
 PriceForecastName = Literal["flat", "mean_gw_delta"]
 McBackend = Literal["python", "native"]
@@ -89,13 +89,36 @@ class PlannerSpec(BaseModel):
 
 
 class PolicyChips(BaseModel):
-    """Chip scheduler identity and live arm / force-play flags."""
+    """Chip scheduler identity, live arm, force-play flag and hold-gate file.
+
+    ``hold_gate`` names a calibration file under ``configs/optimise/`` for
+    ``arm: gated`` (``None``: the default ``chip_hold_gate.yaml``). It is
+    left out of ``pipeline_hash`` when unset, so pipelines written before
+    the field existed keep their hash.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     scheduler: ChipScheduler = "season_v1"
     arm: ChipArmName = DEFAULT_LIVE_CHIP_ARM
     force_play: bool = True
+    hold_gate: str | None = None
+
+    @model_validator(mode="after")
+    def _hold_gate_is_a_gated_file_name(self) -> Self:
+        if self.hold_gate is None:
+            return self
+        if self.arm != "gated":
+            raise ValueError(
+                f"policy.chips.hold_gate needs arm 'gated' (got arm {self.arm!r})"
+            )
+        name = self.hold_gate
+        if "/" in name or "\\" in name or not name.endswith(".yaml"):
+            raise ValueError(
+                "policy.chips.hold_gate must be a .yaml file name under "
+                f"configs/optimise/ (got {name!r})"
+            )
+        return self
 
 
 class PolicySpec(BaseModel):
@@ -237,6 +260,9 @@ def resolved_pipeline_payload(
     model = resolve_pipeline_model(pipeline, specs=specs)
     dump = pipeline.model_dump(mode="json")
     dump.pop("name", None)
+    # Unset since before the field existed: omit so those hashes are stable.
+    if dump["policy"]["chips"]["hold_gate"] is None:
+        del dump["policy"]["chips"]["hold_gate"]
     dump["model"] = resolved_spec_payload(model)
     return dump
 
