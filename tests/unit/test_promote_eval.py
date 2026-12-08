@@ -700,6 +700,7 @@ def test_repo_example_evals_load() -> None:
     assert odds.claim == "forecasts"
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_orientation_pens(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -716,6 +717,7 @@ def test_preflight_orientation_pens(tmp_path: Path) -> None:
     assert result.effective_flags["treatment.use_penalties_order"] is True
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_shared_market_cs_does_not_fail_odds_orientation(tmp_path: Path) -> None:
     """Production CS on both arms must not trip ``no contrast`` (FDB-267)."""
     before = datetime(2024, 8, 16, 12, tzinfo=UTC)
@@ -761,6 +763,7 @@ def test_shared_market_cs_does_not_fail_odds_orientation(tmp_path: Path) -> None
     assert result.effective_flags.get("control.market_prior_strength") == 0.0
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_pens_coverage_drop_on_all_null(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=None, source="vaastav")
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -908,6 +911,7 @@ def test_preflight_dirty_tree_fails(tmp_path: Path) -> None:
     assert any("dirty" in f for f in result.failures)
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_allow_dirty_forces_inconclusive(tmp_path: Path) -> None:
     _seed_pens_store(tmp_path, order=1)
     spec = load_eval_spec("pens_order_involvement_ab")
@@ -1082,6 +1086,7 @@ def test_render_recommendation_order() -> None:
     assert positions == sorted(positions)
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_odds_join_passes_when_available_before_deadline(tmp_path: Path) -> None:
     before = datetime(2024, 8, 16, 12, tzinfo=UTC)  # before deadline 17:00
     _seed_odds_store(tmp_path, available_at=before)
@@ -1166,6 +1171,7 @@ def test_closing_proxy_read_requires_flag(tmp_path: Path) -> None:
     assert any("closing_proxy_labelled" in f for f in result.failures)
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_prematch_coverage_passes_for_cs_only_arm(tmp_path: Path) -> None:
     # Prematch collected Fri afternoon; FPL deadline Sat 11:00 → legal.
     available = datetime(2024, 8, 16, 16, tzinfo=UTC)
@@ -1512,6 +1518,7 @@ def test_preflight_injury_overlay_fails_when_empty(tmp_path: Path) -> None:
     assert any("empty" in f for f in result.failures)
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_injury_overlay_passes_with_mapped_row(tmp_path: Path) -> None:
     _seed_overlay_base(tmp_path)
     store = DataStore(tmp_path)
@@ -1576,6 +1583,7 @@ def test_preflight_injury_overlay_passes_with_mapped_row(tmp_path: Path) -> None
     assert result.coverage.rate >= 0.01
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_predicted_lineups_fails_without_pit_rows(tmp_path: Path) -> None:
     _seed_overlay_base(tmp_path)
     store = DataStore(tmp_path)
@@ -1640,6 +1648,7 @@ def test_preflight_predicted_lineups_fails_without_pit_rows(tmp_path: Path) -> N
     assert result.coverage.rate == 0.0
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_fpl_api_status_fails_on_vaastav(tmp_path: Path) -> None:
     _seed_overlay_base(tmp_path, status_source="vaastav")
     payload = _base_payload(
@@ -1682,6 +1691,7 @@ def test_preflight_fpl_api_status_fails_on_vaastav(tmp_path: Path) -> None:
     assert result.coverage.rate == 0.0
 
 
+@pytest.mark.usefixtures("skip_coverage_check")  # lever-coverage world
 def test_preflight_forecast_combine_member_join_universe(tmp_path: Path) -> None:
     _seed_overlay_base(tmp_path)
     payload = _base_payload(

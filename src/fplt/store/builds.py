@@ -52,7 +52,9 @@ logger = logging.getLogger(__name__)
 #    preferred over vaastav per entity).
 # 10: football_data ``prematch_scheduled`` stamps a Tuesday / Friday kickoff at
 #    or before 17:00 London at the previous collection.
-STAGING_VERSION = 10
+# 11: API-Football ``player_injuries.fixture_id`` mapped to the FPL fixture on
+#    season + ``team_key`` + match date (was always null; step 30).
+STAGING_VERSION = 11
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

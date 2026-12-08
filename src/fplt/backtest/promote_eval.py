@@ -485,6 +485,7 @@ def preflight_promote_eval(
             if leak_msg is not None:
                 leak = True
                 failures.append(leak_msg)
+            failures.extend(_declared_coverage_failures(spec, plan, data_dir, specs))
 
     power = None if failures else _window_power(spec, plan, data_dir)
     gate_warning = _gate_power_warning(spec, power)
@@ -513,6 +514,42 @@ def preflight_promote_eval(
         treatment_ref_sha=treatment_ref_sha,
         power=power,
     )
+
+
+def _declared_coverage_failures(
+    spec: EvalSpec,
+    plan: PromoteEvalPlan,
+    data_dir: Path,
+    specs: dict[str, ModelSpec],
+) -> list[str]:
+    """F4 preflight over every arm × deadline of the plan's window (§2.9).
+
+    The compare runs fit with ``plan.seasons_back`` and predict
+    ``suites.steps`` GWs; decisions re-read that ledger and fit nothing.
+    """
+    from fplt.backtest.coverage_preflight import (
+        PreflightWindow,
+        require_window_coverage,
+    )
+    from fplt.data.coverage import MissingDataError
+
+    names = (spec.control, spec.treatment, *spec.extra_arms)
+    windows = [
+        PreflightWindow(
+            "selection", season, plan.from_gw, plan.to_gw, plan.seasons_back
+        )
+        for season in plan.seasons
+    ]
+    try:
+        require_window_coverage(
+            data_dir,
+            {name: specs[name] for name in names if name in specs},
+            windows,
+            horizon=max(plan.suites.steps, 1),
+        )
+    except MissingDataError as exc:
+        return [str(exc)]
+    return []
 
 
 def _window_power(

@@ -41,7 +41,7 @@ from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
-from fplt.schemas.manifests import RETEST_ROLES, ExperimentManifest
+from fplt.schemas.manifests import RETEST_ROLES, ExperimentManifest, ExperimentWindow
 from fplt.types import GWKey
 from fplt.utils.rng import seed_for
 
@@ -71,6 +71,16 @@ class DecisionWindow:
 def windows_from_manifest(
     manifest: ExperimentManifest,
 ) -> tuple[list[DecisionWindow], DecisionWindow | None]:
+    """Split a manifest's windows into selection windows and the holdout.
+
+    See ``decision_windows``.
+    """
+    return decision_windows(manifest.windows)
+
+
+def decision_windows(
+    windows: Sequence[ExperimentWindow],
+) -> tuple[list[DecisionWindow], DecisionWindow | None]:
     """Split manifest windows into selection windows and the holdout.
 
     Selection windows are every non-re-test role (primary, confirm, ...), one
@@ -89,7 +99,7 @@ def windows_from_manifest(
     """
     selection: list[DecisionWindow] = []
     holdout: DecisionWindow | None = None
-    for window in manifest.windows:
+    for window in windows:
         if window.role in RETEST_ROLES:
             holdout = DecisionWindow(window.seasons[-1], window.from_gw, window.to_gw)
         else:
@@ -272,4 +282,9 @@ class DecisionSeriesProducer:
         return int(rng.integers(2**31 - 1))
 
 
-__all__ = ["DecisionSeriesProducer", "DecisionWindow", "windows_from_manifest"]
+__all__ = [
+    "DecisionSeriesProducer",
+    "DecisionWindow",
+    "decision_windows",
+    "windows_from_manifest",
+]

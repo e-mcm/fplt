@@ -6,7 +6,6 @@ import shutil
 import sys
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
 
 import polars as pl
 import pytest
@@ -19,7 +18,6 @@ import fplt.models.external.openfpl  # noqa: F401 — runs @register_model
 from fplt.data.coverage import MissingDataError
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
-from fplt.models.data_sources import resolved_data_sources
 from fplt.models.simulation_native import native_kernel_available
 from fplt.models.spec import ModelSpec, get_model, load_model_specs, registered_kinds
 from fplt.models.universe import player_fixtures
@@ -78,32 +76,6 @@ def _contract_specs() -> list[ModelSpec]:
     return specs
 
 
-def _declares_unstaged_column(spec: ModelSpec) -> bool:
-    """``player_injuries.fixture_id``: never staged (known bug), so F4 raises."""
-    source = resolved_data_sources(spec).get("player_injuries")
-    return source is not None and "fixture_id" in source.columns
-
-
-def _contract_params() -> list[Any]:
-    """``_contract_specs`` as params; unstaged-column specs strictly xfail.
-
-    Removed with the injury staging fix (tests/unit/test_injury_fixture_mapping.py).
-    """
-    mark = pytest.mark.xfail(
-        raises=MissingDataError,
-        strict=True,
-        reason="declares player_injuries.fixture_id, never staged (known bug)",
-    )
-    return [
-        pytest.param(
-            spec,
-            id=spec.name,
-            marks=[mark] if _declares_unstaged_column(spec) else [],
-        )
-        for spec in _contract_specs()
-    ]
-
-
 def _predict(spec: ModelSpec, store: DataStore) -> pl.DataFrame:
     model = get_model(spec.kind)(spec)
     view = PITData(store).view(_AS_OF)
@@ -131,7 +103,7 @@ def league_store(tmp_path: Path, contract_league_template: Path) -> DataStore:
     return DataStore(dest)
 
 
-@pytest.mark.parametrize("spec", _contract_params())
+@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_predictions_match_the_schema_and_cover_the_horizon(
     spec: ModelSpec, league_store: DataStore
 ) -> None:
@@ -187,7 +159,7 @@ def test_degraded_status_covers_the_horizon_or_raises(
     assert _sorted(got).equals(_sorted(want))
 
 
-@pytest.mark.parametrize("spec", _contract_params())
+@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_predictions_are_deterministic(
     spec: ModelSpec, league_store: DataStore
 ) -> None:
@@ -196,7 +168,7 @@ def test_predictions_are_deterministic(
     assert first.equals(second)
 
 
-@pytest.mark.parametrize("spec", _contract_params())
+@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_save_and_load_round_trip(
     spec: ModelSpec, league_store: DataStore, tmp_path: Path
 ) -> None:
@@ -212,7 +184,7 @@ def test_save_and_load_round_trip(
         model.save(dest)
 
 
-@pytest.mark.parametrize("spec", _contract_params())
+@pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_rows_after_the_cutoff_do_not_change_predictions(
     spec: ModelSpec, league_store: DataStore
 ) -> None:

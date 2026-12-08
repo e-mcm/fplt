@@ -426,6 +426,8 @@ def test_only_baselines_surviving_reverts_at_stage1(tmp_path: Path) -> None:
     assert scorer.asked == []
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(120)
 def test_exp_run_screens_baselines_as_readout(tmp_path: Path) -> None:
     """Submit + stage 1: a dose arm is a ``dose`` candidate, a baseline readout."""
     data_dir = _league(tmp_path)

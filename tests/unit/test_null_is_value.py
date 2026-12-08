@@ -25,8 +25,8 @@ _NULL_IS_MISSING: dict[str, frozenset[str]] = {
     ),
     # fixture_id: every API-Football row names a fixture (api_fixture_id), so a
     # null FPL fixture_id is a missing mapping, not a player-level tag. Staging
-    # never fills it (tests/unit/test_injury_fixture_mapping.py, known bug), so
-    # a spec that declares it fails F4 coverage instead of reading a dead column.
+    # maps it (tests/unit/test_injury_fixture_mapping.py); a row it cannot map
+    # counts against a spec that declares the column in F4 coverage.
     "player_injuries": frozenset({"player_key", "team_key", "fixture_id"}),
     "match_odds": frozenset({"fixture_id", "over_25_odds", "under_25_odds"}),
     "predicted_lineups": frozenset(
