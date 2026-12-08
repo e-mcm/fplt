@@ -244,9 +244,10 @@ class PlayerInjuriesSchema(pa.DataFrameModel):
 
     ``player_key`` / ``team_key`` are null when the API id is unmapped.
     ``api_fixture_id`` is the upstream fixture id (0 when the payload names
-    none). ``fixture_id`` is meant to be its FPL fixture, but staging never
-    maps it (``rows_from_injuries_payload`` writes null; known bug, step 30),
-    so null means the mapping is missing, not that the tag is player-level.
+    none). ``fixture_id`` is its FPL fixture, mapped at staging on season +
+    ``team_key`` + UTC match date (``STAGING_VERSION`` 11). Null means the
+    mapping is missing (no or ambiguous match), not that the tag is
+    player-level, so the F4 coverage check counts it as missing.
     ``category`` is ``out`` or ``doubtful`` for the minutes gate overlay.
     """
 

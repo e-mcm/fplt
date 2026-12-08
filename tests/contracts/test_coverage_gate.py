@@ -24,9 +24,6 @@ from fplt.models.data_sources import resolved_data_sources
 from fplt.models.spec import get_component, get_model
 from fplt.types import GWKey
 from tests.builders import add_declared_sources
-from tests.contracts.test_predictors import (
-    _declares_unstaged_column,  # pyright: ignore[reportPrivateUsage]
-)
 from tests.contracts.test_read_sets import (
     _AS_OF,  # pyright: ignore[reportPrivateUsage]
     _MODEL_KINDS,  # pyright: ignore[reportPrivateUsage]
@@ -58,10 +55,7 @@ def _cases() -> list[Any]:
     """One case per spec, declared side table and phase with a floor."""
     cases: list[Any] = []
     for name in sorted(_SPECS):
-        spec = _SPECS[name]
-        if _declares_unstaged_column(spec):
-            continue  # raises on player_injuries whatever is dropped
-        for table, source in resolved_data_sources(spec).items():
+        for table, source in resolved_data_sources(_SPECS[name]).items():
             if table in _SCHEDULE:
                 continue
             floors = {"fit": source.train_coverage, "predict": source.predict_coverage}
@@ -106,10 +100,7 @@ def test_a_missing_declared_source_raises_naming_it(
 def test_every_side_table_is_guarded_somewhere() -> None:
     """The cases above reach each side table some spec declares."""
     declared = {
-        table
-        for spec in _SPECS.values()
-        if not _declares_unstaged_column(spec)
-        for table in resolved_data_sources(spec)
+        table for spec in _SPECS.values() for table in resolved_data_sources(spec)
     }
     guarded = {case.values[1] for case in _cases()}
     assert guarded == declared - _SCHEDULE
