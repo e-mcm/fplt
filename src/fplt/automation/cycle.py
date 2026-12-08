@@ -28,7 +28,7 @@ Horizon stays ``DEFAULT_PLAN_HORIZON`` (3).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -240,6 +240,7 @@ def plan_deadline(
     horizon: int | None = None,
     *,
     refresh_if_stale: bool = True,
+    ready: Callable[[GWKey], bool] | None = None,
 ) -> bool:
     """Plan a specific deadline when missing, or refresh when stale.
 
@@ -256,6 +257,8 @@ def plan_deadline(
         refresh_if_stale: When true (default), create a new plan run when the
             newest plan run finished before the latest ``player_status`` /
             ``predicted_lineups`` / ``player_injuries`` signal.
+        ready: Called with ``key`` just before planning; ``False`` skips the
+            plan (ops pass the F6 slate gate, design §5.2).
 
     Returns:
         True when a plan was written (or rebuilt) this call.
@@ -279,6 +282,9 @@ def plan_deadline(
         else:
             logger.info("plan_deadline: plan already exists for %s", key)
             return False
+    if ready is not None and not ready(key):
+        logger.warning("plan_deadline: not planning %s: slate gate failed", key)
+        return False
     logger.info("plan_deadline: planning %s models=%s", key, chosen)
     _play(data_dir, chosen, key, steps)
     return True
@@ -291,6 +297,7 @@ def pre_deadline(
     horizon: int | None = None,
     *,
     refresh_if_stale: bool = True,
+    ready: Callable[[GWKey], bool] | None = None,
 ) -> GWKey | None:
     """Plan the deadline inside the next three hours when missing or stale.
 
@@ -303,6 +310,7 @@ def pre_deadline(
         refresh_if_stale: When true (default), create a new plan run when the
             newest plan run finished before the latest ``player_status`` /
             ``predicted_lineups`` / ``player_injuries`` signal.
+        ready: Forwarded to ``plan_deadline``.
 
     Returns:
         The deadline that was planned, or ``None`` when nothing was due.
@@ -322,6 +330,7 @@ def pre_deadline(
         chosen,
         steps,
         refresh_if_stale=refresh_if_stale,
+        ready=ready,
     )
     return key if wrote else None
 

@@ -115,7 +115,9 @@ def test_run_ops_tick_calls_catch_up_and_pre_deadline(
         horizon: int | None = None,
         *,
         refresh_if_stale: bool = True,
+        ready: object = None,
     ) -> GWKey | None:
+        assert callable(ready)  # F6: unscheduled plans are gated
         calls.append(f"pre_deadline:{now.isoformat()}:{models}:{horizon}")
         return GWKey("2024-25", 2)
 
@@ -396,9 +398,11 @@ def test_run_checkpoint_writes_ops_log_jsonl(
         ops_log_path,
         reset_logging_for_tests,
     )
+    from tests.unit._ops_tick_curated import pass_slate_gate
 
     reset_logging_for_tests()
     configure_logging(secrets=())
+    pass_slate_gate(monkeypatch)
     monkeypatch.setattr(
         "fplt.automation.ops_tick.plan_deadline",
         lambda *a, **k: True,

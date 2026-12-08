@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+from fplt.automation.production import ProductionOps
+from fplt.automation.slate_gate import GateResult
 from fplt.schemas.manifests import (
     BuildManifest,
     BuildTableEntry,
@@ -71,4 +73,30 @@ def patch_curated_ops_path(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, .
         "fplt.automation.ops_tick.ensure_slate_runs",
         lambda *a, **k: ("c" * 64, ()),
     )
+    pass_slate_gate(monkeypatch)
     return pulls
+
+
+def pass_slate_gate(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Let every line pass the F6 slate gate; return the gated checkpoints.
+
+    For tests that isolate another ops path on a world that does not stage
+    every declared source (``tests/unit/test_slate_gate.py`` tests the gate).
+    """
+    seen: list[str] = []
+
+    def _gate(
+        root: object, ops: ProductionOps, key: Any, *, checkpoint: str, **kwargs: Any
+    ) -> GateResult:
+        del root
+        seen.append(checkpoint)
+        lines = kwargs.get("lines")
+        chosen = ops.decision_lines() if lines is None else tuple(lines)
+        return GateResult(key, chosen, ())
+
+    for target in (
+        "fplt.automation.ops_tick.check_slate",
+        "fplt.automation.official_slate.check_slate",
+    ):
+        monkeypatch.setattr(target, _gate)
+    return seen

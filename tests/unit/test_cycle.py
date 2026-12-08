@@ -687,3 +687,30 @@ def _predictions(root: Path, players: list[dict[str, object]]) -> None:
     path = ledger_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     checked.write_parquet(path)
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_plan_deadline_and_pre_deadline_ask_ready_before_planning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    """F6 (step 30): an unscheduled plan is skipped when the gate fails."""
+    played: list[GWKey] = []
+    asked: list[GWKey] = []
+    key = GWKey("2024-25", 3)
+    monkeypatch.setattr(
+        "fplt.automation.cycle.archive_if_missing", lambda *a, **k: None
+    )
+    monkeypatch.setattr("fplt.automation.cycle.plans_exist", lambda *a, **k: False)
+    monkeypatch.setattr("fplt.automation.cycle.due_gameweek", lambda *a: key)
+    monkeypatch.setattr(
+        "fplt.automation.cycle._play", lambda _d, _m, gw, _h: played.append(gw)
+    )
+
+    def ready(gw: GWKey) -> bool:
+        asked.append(gw)
+        return passes
+
+    got = pre_deadline(tmp_path, _GW3, ["rolling_mean_v1"], horizon=1, ready=ready)
+    assert asked == [key]
+    assert played == ([key] if passes else [])
+    assert got == (key if passes else None)
