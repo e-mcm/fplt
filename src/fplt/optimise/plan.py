@@ -11,12 +11,15 @@ Pass ``season`` and ``gameweeks`` to enable chips from ``ChipRules`` and
 suppression; next free transfer resets to 1), and Free Hit (temporary
 squad; step ``t+1`` continues from ``t-1``; free-transfer banking passes
 through when ``free_hit_keeps_free_transfers``). Optional ``chip_windows``
-restricts or forces chips by gameweek (Wave C3 hooks for C5).
+restricts or forces chips by gameweek (Wave C3 hooks for C5). Optional
+``chip_terminal_values`` gives a chip kept past the horizon a value, so the
+solver plays a chip only when it beats holding it.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -92,7 +95,7 @@ from fplt.schemas.plan import (
     PlanSchema,
     PriceForecastSchema,
 )
-from fplt.scoring.chips import ChipName, ChipRules, ChipWindow
+from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, ChipWindow
 from fplt.utils.frames import require_dataframe
 from fplt.utils.timing import timed_phase
 
@@ -121,6 +124,9 @@ DEFAULT_KEEP_CHEAPEST = CANDIDATE_KEEP_CHEAPEST
 @dataclass(frozen=True)
 class GameweekPlan:
     """Solved horizon. ``points`` is decayed XI plus captain, minus hits.
+
+    ``points`` never includes ``chip_terminal_values``: it is the expected
+    points of the plan, not the MILP objective.
 
     ``chips`` is one entry per horizon step: ``\"wildcard\"``, ``\"freehit\"``,
     ``\"bboost\"``, ``\"3xc\"``, or ``None``.
@@ -151,6 +157,7 @@ def plan_squad(
     gameweeks: list[int] | None = None,
     chip_windows: ChipUseWindows | None = None,
     chip_rules_season: str | None = None,
+    chip_terminal_values: Mapping[ChipGrant, float] | None = None,
     prune: bool | None = None,
     prune_policy: CandidatePrunePolicy | None = None,
     highs_options: HighsSolveOptions | None = None,
@@ -191,6 +198,14 @@ def plan_squad(
         chip_rules_season: Optional season whose ``configs/chips`` file
             to load. Defaults to ``season``. Use to score an older fixture
             season under current chip rules (counterfactual).
+        chip_terminal_values: Optional xPts value of holding one unused
+            use of each ``ChipGrant`` past the horizon's end (finite,
+            ``>= 0``). Weighted by the last step's weight, it makes keeping
+            a chip worth something, so a chip is played inside the horizon
+            only when its weighted gain beats it. ``None`` or all zeros
+            leave the solve unchanged; ``points`` never includes it. A
+            positive value needs ``season`` / ``gameweeks`` and a grant
+            whose window ends after the horizon's last gameweek.
         prune: Drop low-value candidates before the MILP. ``None``
             auto-enables when ``horizon >= policy.auto_min_horizon``;
             ``True`` / ``False`` force on / off.
@@ -248,6 +263,7 @@ def plan_squad(
     if chip_windows is not None and targets is None:
         raise ValueError("chip_windows requires season and gameweeks")
     rules = ChipRules.for_season(rules_season) if rules_season is not None else None
+    terminal = _chip_terminal_costs(chip_terminal_values, rules, targets, weights)
     pool = _frame(players.sort("player_key"), CandidateSchema)
     # HorizonPointsSchema is strict; optional p_60 / xpts_sd peel off first.
     point_cols = ["player_key", "step", "xpts"]
@@ -356,6 +372,12 @@ def plan_squad(
         coarsen_steps=coarse_steps,
         step_weights=weights,
     )
+    if terminal:
+        chip_cols = {"wildcard": columns.wc, "freehit": columns.fh}
+        chip_cols |= {"bboost": columns.bb, "3xc": columns.tc}
+        for (chip, step), cost in terminal.items():
+            columns.add_cost(chip_cols[chip][step], cost)
+        _log.info("plan_squad chip terminal costs %s", terminal)
     solver = _solver(columns.costs, options)
     _constrain(
         solver,
@@ -720,6 +742,9 @@ class _Columns:
         start = len(self._cost)
         self._cost.extend(float(value) for value in costs)
         return np.arange(start, start + costs.shape[0], dtype=np.int32)
+
+    def add_cost(self, index: int, cost: float) -> None:
+        self._cost[index] += cost
 
     def flag(self, cost: float = 0.0) -> int:
         index = len(self._cost)
@@ -1188,6 +1213,80 @@ def _chip_gameweeks(
         if gameweek < 1 or gameweek > 38:
             raise ValueError(f"gameweek must be in 1..38, got {gameweek}")
     return gameweeks
+
+
+def _chip_terminal_costs(
+    values: Mapping[ChipGrant, float] | None,
+    rules: ChipRules | None,
+    gameweeks: list[int] | None,
+    weights: Sequence[float],
+) -> dict[tuple[ChipName, int], float]:
+    """Return the terminal-value cost on each ``(chip, step)`` use binary.
+
+    Holding one unused use of grant ``g`` past the horizon adds
+    ``w_end * V_g * (remaining_g - played_g)`` to the objective. Only
+    ``-w_end * V_g`` on each use binary in ``g``'s window varies. ``w_end``
+    is the last step's objective weight: a held chip is next playable after
+    the horizon, so its value is discounted at least as much as a play at
+    the horizon's edge, under whatever schedule (geometric or skill) the
+    objective already uses. A chip is then held unless some step ``t``
+    has ``weights[t] * gain_t > w_end * V_g``.
+
+    Raises:
+        ValueError: A value is negative or not finite, or names a grant the
+            rules lack; a positive value has no ``season`` / ``gameweeks``,
+            or its grant's window ends inside the horizon (it cannot be held
+            past it), or two windows grant that chip in one horizon week.
+    """
+    if values is None:
+        return {}
+    for grant, value in values.items():
+        label = f"{grant.name}/{grant.window}"
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError(
+                f"chip terminal value for {label} must be >= 0, got {value}"
+            )
+        if rules is not None and grant not in rules.grants:
+            raise ValueError(f"chip terminal value for unknown grant {label}")
+    positive = {grant: float(value) for grant, value in values.items() if value > 0.0}
+    if not positive:
+        return {}
+    if rules is None or gameweeks is None:
+        raise ValueError("chip_terminal_values requires season and gameweeks")
+    windows = {window.id: window for window in rules.windows}
+    last = max(gameweeks)
+    for grant in positive:
+        stop = windows[grant.window].stop_event
+        if stop <= last:
+            raise ValueError(
+                f"chip terminal value for {grant.name}/{grant.window}: window ends "
+                f"at gw {stop}, inside the horizon (last gw {last}), so it "
+                "cannot be held past it; pass 0"
+            )
+    w_end = float(weights[-1])
+    costs: dict[tuple[ChipName, int], float] = {}
+    chips: list[ChipName] = sorted({grant.name for grant in positive})
+    for step, gameweek in enumerate(gameweeks):
+        for chip in chips:
+            owners = {
+                grant.window
+                for grant in rules.grants
+                if grant.name == chip
+                and windows[grant.window].start_event
+                <= gameweek
+                <= windows[grant.window].stop_event
+            }
+            value = sum(
+                positive.get(ChipGrant(name=chip, window=w), 0.0) for w in owners
+            )
+            if value > 0.0 and len(owners) > 1:
+                raise ValueError(
+                    f"chip terminal value: gw {gameweek} {chip} belongs to "
+                    f"windows {sorted(owners)}, so a use has no single grant"
+                )
+            if value > 0.0:
+                costs[chip, step] = -w_end * value
+    return costs
 
 
 def _window_remaining(
