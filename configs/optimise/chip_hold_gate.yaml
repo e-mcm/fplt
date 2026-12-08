@@ -5,10 +5,14 @@
 # Covers the 2025/26 chip-rules windows (first / second) only; a gate run
 # under one-window rules (2024/25) fails ChipHoldGate.require_windows.
 # Backtest-only (gated chip arm); live chips do not read this file.
+# centre: calibrated uses the fitted quantiles as they are; squad re-centres
+# them on the squad's own forecast median each deadline (hand-set policy,
+# not fitted; write_chip_hold_gate keeps it).
 # Chip hold-gate calibration (fplt.optimise.chip_gate), written by
 # write_chip_hold_gate. quantiles: chip -> window -> gains at evenly
 # spaced levels 0..1; p_landmark: index 0 = GW1.
 margin: 1.0
+centre: calibrated
 provenance:
   placeholder: false
   seasons: [2024-25, 2025-26]
