@@ -207,6 +207,21 @@ def test_hold_gate_threshold_fills_in_horizon_gated_weeks() -> None:
     assert all(r["threshold"] is None for r in _rows(frame, "wildcard"))
 
 
+def test_squad_centred_gate_threshold_uses_the_scheduler_shift() -> None:
+    """``centre: squad`` lifts the threshold by median(window gains) - Q(0.5)."""
+    gate = _gate(3.0).model_copy(update={"centre": "squad"})
+    fh = _rows(_outlook(hold_gate=gate), "freehit")
+    # Free Hit gains GW14-18 are 7, 7, 7, 10, 7: median 7, shift 7 - 3 = 4.
+    assert [r["threshold"] for r in fh] == pytest.approx([7.0] * 3 + [None] * 3)
+
+
+def test_horizon_week_without_forecast_has_no_threshold() -> None:
+    frame = _outlook(forecasts=_forecasts(range(14, 16)), hold_gate=_gate(3.0))
+    fh = _rows(frame, "freehit")
+    assert [r["gain"] for r in fh[:3]] == pytest.approx([7.0, 7.0, None])
+    assert [r["threshold"] for r in fh[:3]] == pytest.approx([3.0, 3.0, None])
+
+
 def test_spent_inventory_gives_empty_outlook() -> None:
     spent = ChipInventory.model_validate(
         {"remaining": {"wildcard": 0, "freehit": 0, "bboost": 0, "3xc": 0}}

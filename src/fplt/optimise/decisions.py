@@ -1065,6 +1065,7 @@ def run_plan(
                     windows=plan_windows,
                     horizon=window,
                     plan_chips=list(solved.chips),
+                    hold_gate=hold_gate,
                 )
             report = _with_explain_sections(
                 report,
@@ -2369,6 +2370,7 @@ def _chip_outlook_section(
     windows: ChipUseWindows,
     horizon: list[int],
     plan_chips: list[str | None],
+    hold_gate: ChipHoldGate | None,
 ) -> str:
     """Build and log the deadline's chip outlook; return its report section.
 
@@ -2394,6 +2396,7 @@ def _chip_outlook_section(
         windows=windows,
         horizon=horizon,
         plan_chips=plan_chips,
+        hold_gate=hold_gate,
     )
     log_chip_outlook(outlook)
     return f"\n## Chip outlook\n\n{format_chip_outlook(outlook)}\n"

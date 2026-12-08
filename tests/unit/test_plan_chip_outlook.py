@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from fplt.optimise.chip_gate import ChipHoldGate, write_chip_hold_gate
 from fplt.optimise.chip_outlook import CHIP_LABELS
 from fplt.optimise.decisions import run_plan
 from fplt.optimise.state import SquadState
@@ -111,3 +112,30 @@ def test_chips_off_has_no_chip_outlook(world: Path) -> None:
     _solved, _path, report, _run_id = _plan(world, chip_arm="off")
     assert "## Chip outlook" not in report
     assert "## Chip windows" not in report
+
+
+@pytest.mark.slow
+def test_gated_plan_outlook_shows_hold_gate_thresholds(world: Path) -> None:
+    """The outlook is given the plan's hold gate, so held weeks show why."""
+    pair = {"normal": [1000.0] * 3, "landmark": [1000.0] * 3}
+    gate = ChipHoldGate.model_validate(
+        {
+            "provenance": {"placeholder": False},
+            "quantiles": {
+                chip: {"first": pair, "second": pair}
+                for chip in ("bboost", "3xc", "freehit")
+            },
+            "p_landmark": {"double": [0.0] * 38, "blank": [0.0] * 38},
+        }
+    )
+    path = write_chip_hold_gate(gate, world / "gate.yaml")
+    solved, _path, report, _run_id = _plan(
+        world, chip_arm="gated", chip_hold_gate_path=path
+    )
+    assert not {"bboost", "3xc", "freehit"} & set(solved.chips)
+    section = report.split("## Chip outlook\n\n", 1)[1].split("\n## ", 1)[0]
+    for chip in ("bboost", "3xc", "freehit"):
+        rows = _table_rows(section, CHIP_LABELS[chip])
+        # No gain reaches 1000 points: both horizon weeks are held at it.
+        assert [row[4] for row in rows[:2]] == ["1000.0", "1000.0"]
+    assert all(row[4] == "" for row in _table_rows(section, CHIP_LABELS["wildcard"]))
