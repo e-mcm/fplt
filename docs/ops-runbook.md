@@ -208,6 +208,14 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 
 Each predict / plan run that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING, so a degraded official run is visible afterwards: `jq .tags.missing_inputs runs/run=<id>/manifest.json`.
 
+### T-90m declared input missing
+
+| | |
+|---|---|
+| **Means** | The slate gate (`fplt.automation.slate_gate`, F6, design §5.2) found a source that a decision line's spec declares (`data_sources`) below its F4 floor for this deadline. The alert names line / table / column / season / GW / coverage / floor. **T-90m** (official slate): a failing **primary** writes no predict, plan, PMF or pointer for any line, writes `official/season=<s>/gw=<n>/checkpoint=T-90m/slate_failed=<line>.json` for every decision line, and fails the job; a failing **candidate** gets its marker and is skipped, the rest of the slate runs, and the job fails at the end. **T-24h / T-6h / T-30m**: alert only, the job stays green, and a failing primary is not planned at that checkpoint. Mid-week ad hoc runs and the pre-deadline refresh only log a WARNING and retry on the next tick. |
+| **Urgency** | **Urgent** at T-90m for the primary: no team decision until fixed (ops-tick retries the slate every tick until the deadline; only the first failure alerts). **High** at T-24h / T-6h. **Warning** for a candidate. |
+| **Fix** | Fix the named table's source (per table: [Production inputs missing](#production-inputs-missing); upcoming-GW `match_odds` come from football_data `fixtures.csv`, see [Fixtures capture stale](#fixtures-capture-stale)), let curate publish a new build, then `gh workflow run ops-tick.yml -f force_live=true`. A pointer written later supersedes the marker; post_gw scores a GW that keeps only the marker as "no decision" for that line. There is no fallback spec and no degraded run: to stop declaring a source, change the spec's `data_sources` in a reviewed PR. |
+
 ### ops-07: Season rollover
 
 | | |
