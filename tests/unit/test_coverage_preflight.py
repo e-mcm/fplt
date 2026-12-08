@@ -23,6 +23,7 @@ from fplt.backtest.coverage_preflight import (
     CoveragePreflightError,
     PreflightWindow,
     eval_spec_preflight_windows,
+    preflight_windows,
     require_window_coverage,
 )
 from fplt.backtest.decision_engine import standing_holdout_season
@@ -36,7 +37,9 @@ from fplt.backtest.walk_forward import horizon_for
 from fplt.cli import main
 from fplt.data.coverage import MissingDataError
 from fplt.data.store import DataStore
+from fplt.loop.proposal_run import run_proposal_experiment
 from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.schemas.manifests import ExperimentWindow
 from fplt.store.experiment_submit import submit_batch
 from fplt.types import GWKey
 from tests.builders import add_declared_sources, build_league
@@ -330,6 +333,64 @@ def test_cli_exp_run_validate_only_reads_no_data(
     )
     main(["exp", "run", "short", "--evals-dir", str(evals), "--validate-only"])
     assert "spec_ok=short" in capsys.readouterr().out
+
+
+def _proposal(folder: Path) -> Path:
+    """A minutes-blend proposal on ``dc_layered_v4`` (declares ``match_odds``)."""
+    payload = {
+        "hypothesis": "Stronger logistic blend improves minutes Brier.",
+        "gap_ids": ["minutes.calibration.def.price_lt_5"],
+        "base": _CONTROL,
+        "intervention": {
+            "patch": {"model.components.minutes.params.logistic_blend": 0.8}
+        },
+        "measures": [{"stage": "component:minutes", "metrics": ["brier_60"]}],
+        "expected_effect": {"direction": "improve", "rough_size": 0.02},
+        "gates": {
+            "type": "superiority",
+            "primary": {
+                "stage": "season",
+                "metric": "season_points",
+                "window": "holdout",
+            },
+        },
+        "est_cost_minutes": 5,
+        "windows": {"primary": "2024-25:1-2"},
+    }
+    folder.mkdir(exist_ok=True)
+    path = folder / "blend.yaml"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def test_proposal_windows_are_screening_then_the_holdout() -> None:
+    windows = [
+        ExperimentWindow(role="primary", seasons=["2024-25"], from_gw=1, to_gw=19),
+        ExperimentWindow(role="confirm", seasons=["2024-25"], from_gw=20, to_gw=38),
+        ExperimentWindow(role="holdout", seasons=["2025-26"], from_gw=1, to_gw=38),
+    ]
+    assert preflight_windows(windows) == [
+        PreflightWindow("selection", "2024-25", 1, 19),
+        PreflightWindow("selection", "2024-25", 20, 38),
+        PreflightWindow("holdout", "2025-26", 1, 38),
+    ]
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(120)
+def test_proposal_run_raises_before_any_fit(
+    tmp_path: Path, model_calls: list[str]
+) -> None:
+    root = _world(tmp_path, drop="match_odds")
+    path = _proposal(tmp_path / "props")
+    with pytest.raises(CoveragePreflightError) as caught:
+        run_proposal_experiment(
+            root, str(path), code_sha="x", lockfile_hash="a" * 64, host="t"
+        )
+    assert (caught.value.arm, caught.value.table) == ("control", "match_odds")
+    assert caught.value.failing == 4  # both arms' predict at GW1 and GW2
+    assert model_calls == []
+    assert not (root / "experiments").exists()
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ from fplt.data.pit import PITData, PITView, staged_as_ofs
 from fplt.data.store import DataStore
 from fplt.models.data_sources import resolved_data_sources
 from fplt.models.spec import ModelSpec
-from fplt.schemas.manifests import CONFIRM_RETEST_ROLE
+from fplt.schemas.manifests import CONFIRM_RETEST_ROLE, ExperimentWindow
 from fplt.types import GWKey
 
 if TYPE_CHECKING:  # pragma: no cover - import for annotations only
@@ -112,20 +112,28 @@ class CoveragePreflightError(MissingDataError):
 
 
 def eval_spec_preflight_windows(spec: EvalSpec) -> list[PreflightWindow]:
-    """Every window ``fplt exp run`` may play for ``spec``, selection first.
-
-    The selection seasons, then the re-test window stage 2 would play: the
-    ``protocol: confirm`` window, else the standing holdout season
-    (``decision_windows``, as ``decide_and_summarise`` reads the manifest).
-    """
+    """Every window ``fplt exp run`` may play for ``spec`` (``preflight_windows``)."""
     from fplt.store.experiment_submit import eval_spec_windows
 
-    windows = eval_spec_windows(spec)
+    return preflight_windows(eval_spec_windows(spec), spec.window.seasons_back)
+
+
+def preflight_windows(
+    windows: Sequence[ExperimentWindow], seasons_back: int | None = None
+) -> list[PreflightWindow]:
+    """Every window an experiment with these manifest windows may play.
+
+    The selection seasons, then the re-test window stage 2 would play: a
+    ``holdout`` or ``protocol: confirm`` window, else the standing holdout
+    season (``decision_windows``, as ``decide_and_summarise`` reads them).
+
+    Args:
+        windows: Manifest windows, as submit freezes them.
+        seasons_back: ``PreflightWindow.seasons_back`` of the selection windows.
+    """
     selection, retest = decision_windows(windows)
     out = [
-        PreflightWindow(
-            "selection", w.season, w.from_gw, w.to_gw, spec.window.seasons_back
-        )
+        PreflightWindow("selection", w.season, w.from_gw, w.to_gw, seasons_back)
         for w in selection
     ]
     if retest is not None:
