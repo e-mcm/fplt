@@ -113,8 +113,9 @@ logger = logging.getLogger(__name__)
 # the missing rows are being treated as zero and the plan is not usable.
 _MIN_COVERAGE = 0.5
 _CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
-# Default board arms and the arms live ``run_plan`` accepts. ``gated`` (the
-# optimised arm with the points hold gate) is opt-in and backtest-only.
+# Default board arms. ``gated`` (the optimised arm with the points hold gate)
+# is opt-in: boards add it with ``--chip-arms``, ``run_plan`` with
+# ``chip_arm="gated"``; it is never a live default.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
@@ -745,6 +746,7 @@ def run_plan(
     squad_source: str | None = None,
     chip_arm: ChipArm = DEFAULT_LIVE_CHIP_ARM,
     chip_rules_season: str | None = None,
+    chip_hold_gate_path: Path | None = None,
     force_play: bool = True,
     price_forecast_method: PriceForecastMethod | None = (
         DEFAULT_LIVE_PRICE_FORECAST_METHOD
@@ -775,7 +777,8 @@ def run_plan(
     Chip policy defaults to ``DEFAULT_LIVE_CHIP_ARM`` (``optimised``): the
     season chip scheduler rebuilds ``ChipUseWindows`` for this deadline, then
     the short-horizon MILP chooses under ``ChipRules``. Pass ``chip_arm="off"``
-    for the pre-C6 chips-off path.
+    for the pre-C6 chips-off path, or ``chip_arm="gated"`` (opt-in) for the
+    same scheduler with the points hold gate on BB / TC / FH.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -794,8 +797,12 @@ def run_plan(
             on the plan run manifest; ignored when ``squad`` is omitted
             (taken from ``resolve_squad_state`` instead).
         chip_arm: Chip policy (default ``optimised`` for live / automation).
+            ``gated`` loads the hold gate before any planning work.
         chip_rules_season: Chip-rules year when chips are on. Defaults to
             ``season``.
+        chip_hold_gate_path: Hold-gate calibration for ``chip_arm="gated"``
+            (default ``configs/optimise/chip_hold_gate.yaml``); only valid
+            with ``gated``.
         force_play: When true (default), the optimised scheduler force-packs
             remaining half-window chips. Pass false for ablations
             (``fplt plan --no-force-play``). Does not change the live default.
@@ -828,15 +835,31 @@ def run_plan(
         KeyError: The spec name or the gameweek is unknown.
         FPLAPIError: Live load fails when ``FPLT_ENTRY_ID`` is set and no
             ``entry_json`` / ``squad`` was provided.
+        FileNotFoundError: ``gated`` and the calibration file is missing.
+        ChipGateConfigError: ``gated`` and a chip-rules window has no
+            quantiles.
         ValueError: This deadline has no predictions, a horizon week is
             missing or all zero, a week covers fewer than half the
-            candidates, ``chip_arm`` is unknown, or optimised / rule-based
-            chips lack staged fixtures.
+            candidates, ``chip_arm`` is unknown, ``chip_hold_gate_path`` is
+            set without ``gated``, or chips lack staged fixtures.
     """
-    if chip_arm not in DEFAULT_CHIP_ARMS:
+    if chip_arm not in _CHIP_ARMS:
         raise ValueError(
-            f"unknown chip_arm {chip_arm!r} for run_plan: supports "
-            f"{list(DEFAULT_CHIP_ARMS)} (gated is backtest-only)"
+            f"unknown chip_arm {chip_arm!r} for run_plan: supports {list(_CHIP_ARMS)}"
+        )
+    if chip_hold_gate_path is not None and chip_arm != "gated":
+        raise ValueError(
+            f"chip_hold_gate_path needs chip_arm='gated' (got chip_arm={chip_arm!r})"
+        )
+    # Fail on a missing / uncovered calibration before any planning work.
+    hold_gate = gated_arm_gate(
+        [chip_arm],
+        chip_rules_season if chip_rules_season is not None else season,
+        chip_hold_gate_path,
+    )
+    if hold_gate is not None:
+        logger.info(
+            "chip hold gate centre=%s margin=%s", hold_gate.centre, hold_gate.margin
         )
     logger.info(
         "run_plan model=%s season=%s gw=%s horizon=%s chip_arm=%s force_play=%s "
@@ -910,7 +933,7 @@ def run_plan(
                 )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
-                if chip_arm == "optimised":
+                if chip_arm in ("optimised", "gated"):
                     plan_windows = _scheduled_windows(
                         fixtures=fixtures,
                         season=season,
@@ -922,6 +945,7 @@ def run_plan(
                         state=state,
                         gameweeks=rest_of_season,
                         force_play=force_play,
+                        hold_gate=hold_gate,
                     )
                 else:
                     plan_windows = _rule_based_windows(

@@ -343,12 +343,21 @@ def main(argv: list[str] | None = None) -> None:
     )
     plan.add_argument(
         "--chip-arm",
-        choices=["off", "rule_based", "optimised"],
+        choices=["off", "rule_based", "optimised", "gated"],
         default=DEFAULT_LIVE_CHIP_ARM,
         help=(
             "Chip policy for live planning: optimised runs the season chip "
             "scheduler then MILP (default); off disables chips; rule_based "
-            "forces landmark windows. Ignored with --decisions (stays chips-off)"
+            "forces landmark windows; gated (opt-in) adds the points hold "
+            "gate on BB / TC / FH. Ignored with --decisions (stays chips-off)"
+        ),
+    )
+    plan.add_argument(
+        "--chip-hold-gate",
+        type=Path,
+        help=(
+            "Hold-gate calibration YAML for --chip-arm gated "
+            "(default: configs/optimise/chip_hold_gate.yaml)"
         ),
     )
     plan.add_argument(
@@ -4088,6 +4097,7 @@ def _plan(args: argparse.Namespace) -> None:
             squad_source=squad_source,
             chip_arm=args.chip_arm,
             chip_rules_season=args.chip_rules_season,
+            chip_hold_gate_path=args.chip_hold_gate,
             force_play=not bool(args.no_force_play),
             joint_scenarios=bool(args.joint_scenarios),
             n_scenario_sims=args.n_scenario_sims,

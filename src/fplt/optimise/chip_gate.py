@@ -20,12 +20,18 @@ fixed set of empirical quantiles fitted on past seasons
 (``fplt.optimise.chip_calibration``); the threshold is ``margin * V``. The
 calibration lives in ``configs/optimise/chip_hold_gate.yaml``; the gate is
 used only when a ``ChipHoldGate`` is passed to ``schedule_chip_windows``.
+
+``centre: squad`` keeps the fitted spread but moves its location to the
+squad: both quantile sets shift by ``median(squad gains over the rest of the
+window) - median(normal-week quantiles)``, floored at 0, because a real
+squad's bench or Free Hit gain sits far from the backtest squads' level.
 """
 
 from __future__ import annotations
 
 import logging
 import math
+import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +45,7 @@ from fplt.optimise.chip_windows import gameweek_landmarks, team_fixture_counts
 from fplt.scoring.chips import ChipRules
 
 GatedChip = Literal["bboost", "3xc", "freehit"]
+GateCentre = Literal["calibrated", "squad"]
 LandmarkKind = Literal["double", "blank"]
 GATED_CHIPS: tuple[GatedChip, ...] = ("bboost", "3xc", "freehit")
 LANDMARK_OF: dict[GatedChip, LandmarkKind] = {
@@ -108,11 +115,15 @@ class ChipHoldGate(BaseModel):
     landmark quantiles were pooled over all windows (none observed in that
     window). Wildcard is not gated: it keeps the option-value cut, since its
     value is the MILP's transfer plan rather than a one-week points gain.
+    ``centre`` is a policy, not a fitted value: ``calibrated`` (default)
+    uses the quantiles as fitted; ``squad`` re-centres them on the squad's
+    own forecast gains each deadline (``squad_shift``).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     margin: float = Field(default=1.0, ge=0.0)
+    centre: GateCentre = "calibrated"
     provenance: ChipGateProvenance
     quantiles: dict[GatedChip, dict[str, GainQuantiles]]
     p_landmark: dict[LandmarkKind, tuple[float, ...]]
@@ -159,6 +170,15 @@ class ChipHoldGate(BaseModel):
                 "the chip rules the scheduler uses"
             )
 
+    def _pair(self, chip: GatedChip, window: str) -> GainQuantiles:
+        pair = self.quantiles[chip].get(window)
+        if pair is None:
+            raise ChipGateConfigError(
+                f"chip hold gate has no {chip} quantiles for window {window!r}; "
+                "calibrate under the chip rules the scheduler uses"
+            )
+        return pair
+
     def hold_value(
         self,
         chip: GatedChip,
@@ -167,6 +187,7 @@ class ChipHoldGate(BaseModel):
         gameweek: int,
         stop: int,
         visible_landmarks: Iterable[int] = (),
+        shift: float = 0.0,
     ) -> float:
         """Return the expected gain of holding ``chip`` past ``gameweek``.
 
@@ -180,6 +201,9 @@ class ChipHoldGate(BaseModel):
             stop: Window's last gameweek (``stop_event``).
             visible_landmarks: Weeks the deadline's fixtures already show as
                 doubles (BB / TC) or blanks (FH); their ``p`` is 1.
+            shift: Added to every normal and landmark quantile, then floored
+                at 0 (a gain cannot be negative); see ``squad_shift``. 0
+                uses the fitted quantiles unchanged.
 
         Returns:
             ``V`` before ``margin``; 0 on the window's last gameweek.
@@ -190,19 +214,18 @@ class ChipHoldGate(BaseModel):
         """
         if not 1 <= gameweek <= stop <= N_GAMEWEEKS:
             raise ValueError(f"need 1 <= gameweek ({gameweek}) <= stop ({stop}) <= 38")
-        pair = self.quantiles[chip].get(window)
-        if pair is None:
-            raise ChipGateConfigError(
-                f"chip hold gate has no {chip} quantiles for window {window!r}; "
-                "calibrate under the chip rules the scheduler uses"
-            )
+        pair = self._pair(chip, window)
+        normal, landmark = pair.normal, pair.landmark
+        if shift != 0.0:
+            normal = tuple(max(q + shift, 0.0) for q in normal)
+            landmark = tuple(max(q + shift, 0.0) for q in landmark)
         probs = self.p_landmark[LANDMARK_OF[chip]]
         seen = set(visible_landmarks)
         value = 0.0
         for week in range(stop, gameweek, -1):
             p = 1.0 if week in seen else probs[week - 1]
-            value = p * expected_max(pair.landmark, value) + (1.0 - p) * (
-                expected_max(pair.normal, value)
+            value = p * expected_max(landmark, value) + (1.0 - p) * (
+                expected_max(normal, value)
             )
         return value
 
@@ -214,6 +237,7 @@ class ChipHoldGate(BaseModel):
         gameweek: int,
         stop: int,
         visible_landmarks: Iterable[int] = (),
+        shift: float = 0.0,
     ) -> float:
         """Return ``margin * hold_value(...)``: the gain needed to play now."""
         return self.margin * self.hold_value(
@@ -222,7 +246,41 @@ class ChipHoldGate(BaseModel):
             gameweek=gameweek,
             stop=stop,
             visible_landmarks=visible_landmarks,
+            shift=shift,
         )
+
+    def squad_shift(
+        self, chip: GatedChip, window: str, gains: Sequence[float]
+    ) -> float:
+        """Return the quantile shift that centres the gate on the squad.
+
+        ``median(gains) - Q(0.5)`` of the chip × window normal-week
+        quantiles under ``centre: squad``; 0 under ``calibrated``. The
+        median is robust to the one landmark week a squad's forecasts may
+        hold. With one forecast week the shift makes that week the squad's
+        typical week.
+
+        Args:
+            chip: Gated chip name.
+            window: ``ChipRules`` window id of the grant.
+            gains: The squad's forecast gains (``deadline_chip_gain``) for
+                every remaining week of the window that has forecasts.
+
+        Returns:
+            The ``shift`` to pass to ``hold_value`` / ``threshold``.
+
+        Raises:
+            ChipGateConfigError: No quantiles for this chip × window.
+            ValueError: ``centre`` is ``squad`` and ``gains`` is empty.
+        """
+        if self.centre == "calibrated":
+            return 0.0
+        pair = self._pair(chip, window)
+        if not gains:
+            raise ValueError(
+                f"squad-centred chip gate needs forecast gains for {chip}/{window}"
+            )
+        return statistics.median(gains) - quantile_at(pair.normal, 0.5)
 
 
 def expected_max(quantiles: Sequence[float], floor: float) -> float:
@@ -255,6 +313,29 @@ def expected_max(quantiles: Sequence[float], floor: float) -> float:
             below = (floor - low) / (high - low)
             total += below * floor + (1.0 - below) * 0.5 * (floor + high)
     return total / (len(quantiles) - 1)
+
+
+def quantile_at(quantiles: Sequence[float], level: float) -> float:
+    """Return ``Q(level)`` of evenly spaced quantiles, linearly interpolated.
+
+    Args:
+        quantiles: Non-decreasing gains at levels ``0 .. 1`` (at least two).
+        level: Probability level in ``[0, 1]``.
+
+    Returns:
+        The interpolated quantile (``expected_max``'s distribution).
+
+    Raises:
+        ValueError: Fewer than two quantiles, or ``level`` outside ``[0, 1]``.
+    """
+    if len(quantiles) < 2:
+        raise ValueError("quantile_at needs at least two quantiles")
+    if not 0.0 <= level <= 1.0:
+        raise ValueError(f"level must be in [0, 1], got {level}")
+    position = level * (len(quantiles) - 1)
+    low = min(int(position), len(quantiles) - 2)
+    weight = position - low
+    return (1.0 - weight) * quantiles[low] + weight * quantiles[low + 1]
 
 
 def landmark_gameweeks(

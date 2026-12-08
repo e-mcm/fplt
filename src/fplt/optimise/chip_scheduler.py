@@ -207,6 +207,9 @@ def _points_gated(
     """Rescore BB / TC / FH in points and build per-grant near-week thresholds.
 
     Far weeks without forecasts score 0 (used only to rank force-play packing).
+    Under ``centre: squad`` each grant's thresholds shift by
+    ``hold_gate.squad_shift`` of its forecast gains over the window's
+    remaining weeks (near and far).
     """
     owned = list(owned_player_keys or ())
     if not owned:
@@ -230,6 +233,24 @@ def _points_gated(
         xpts_by_gw.setdefault(int(gw), {})[int(key)] = float(xpts)
     landmarks = landmark_gameweeks(fixtures, season=season)
     stops = {window.id: window.stop_event for window in rules.windows}
+    gains: dict[ChipOpportunity, float] = {}
+    forecast_gains: dict[ChipGrant, list[float]] = {}
+    for row in opportunities:
+        chip = row.chip
+        if chip == "wildcard":
+            continue
+        week = xpts_by_gw.get(row.gameweek, {})
+        if row.gameweek <= near_end and not week:
+            raise ValueError(
+                f"chip hold gate at GW{as_of_gw} has no forecasts for "
+                f"GW{row.gameweek} inside the short horizon"
+            )
+        if week:
+            gains[row] = deadline_chip_gain(
+                chip, week=week, positions=positions, owned=owned
+            )
+            forecast_gains.setdefault(row.grant, []).append(gains[row])
+    shifts: dict[ChipGrant, float] = {}
     rows: list[ChipOpportunity] = []
     thresholds: dict[ChipGrant, dict[int, float]] = {}
     for row in opportunities:
@@ -238,12 +259,12 @@ def _points_gated(
             rows.append(row)
             continue
         gate = thresholds.setdefault(row.grant, {})
-        week = xpts_by_gw.get(row.gameweek, {})
         if row.gameweek <= near_end:
-            if not week:
-                raise ValueError(
-                    f"chip hold gate at GW{as_of_gw} has no forecasts for "
-                    f"GW{row.gameweek} inside the short horizon"
+            # ``centre: squad``: one shift per grant from every forecast week
+            # left in its window (a near week always has forecasts).
+            if row.grant not in shifts:
+                shifts[row.grant] = hold_gate.squad_shift(
+                    chip, row.window, forecast_gains[row.grant]
                 )
             gate[row.gameweek] = hold_gate.threshold(
                 chip,
@@ -251,17 +272,17 @@ def _points_gated(
                 gameweek=row.gameweek,
                 stop=stops[row.window],
                 visible_landmarks=landmarks[LANDMARK_OF[chip]],
+                shift=shifts[row.grant],
             )
-        gain = 0.0
-        if week:
-            gain = deadline_chip_gain(chip, week=week, positions=positions, owned=owned)
+        gain = gains.get(row, 0.0)
         logger.debug(
-            "chip gate gw=%s chip=%s target_gw=%s gain=%.2f threshold=%s",
+            "chip gate gw=%s chip=%s target_gw=%s gain=%.2f threshold=%s shift=%s",
             as_of_gw,
             chip,
             row.gameweek,
             gain,
             gate.get(row.gameweek),
+            shifts.get(row.grant),
         )
         rows.append(replace(row, score=gain))
     return tuple(rows), thresholds
