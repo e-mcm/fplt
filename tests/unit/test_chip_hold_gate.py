@@ -81,6 +81,31 @@ def _positions() -> dict[int, str]:
     return dict(zip(_OWNED, _POSITIONS, strict=True))
 
 
+def _valid_owned_xis() -> tuple[tuple[int, ...], ...]:
+    """Every 11 of the owned 15 that meets the XI position floors.
+
+    The squad's positions do not depend on the sampled xPts, so the
+    brute-force oracle filters ``C(15, 11)`` once.
+    """
+    positions = _positions()
+    valid: list[tuple[int, ...]] = []
+    for xi in combinations(_OWNED, 11):
+        counts = {"GK": 0, "DEF": 0, "MID": 0, "FWD": 0}
+        for key in xi:
+            counts[positions[key]] += 1
+        if (
+            counts["GK"] == 1
+            and counts["DEF"] >= 3
+            and counts["MID"] >= 2
+            and counts["FWD"] >= 1
+        ):
+            valid.append(xi)
+    return tuple(valid)
+
+
+_VALID_OWNED_XIS = _valid_owned_xis()
+
+
 def _owned_xpts() -> dict[int, float]:
     return dict(zip(_OWNED, _OWNED_XPTS, strict=True))
 
@@ -204,21 +229,33 @@ def test_best_xi_errors() -> None:
         best_xi_points({}, only_gk_def, _OWNED)
 
 
+def test_valid_owned_xis_match_the_position_filter() -> None:
+    """The cached XI list is the filter the property test used to rerun."""
+    positions = _positions()
+    brute: list[tuple[int, ...]] = []
+    for xi in combinations(_OWNED, 11):
+        counts = {
+            pos: sum(positions[key] == pos for key in xi)
+            for pos in ("GK", "DEF", "MID", "FWD")
+        }
+        if (
+            counts["GK"] == 1
+            and counts["DEF"] >= 3
+            and counts["MID"] >= 2
+            and counts["FWD"] >= 1
+        ):
+            brute.append(xi)
+    assert _VALID_OWNED_XIS == tuple(brute)
+    assert _VALID_OWNED_XIS
+
+
 @settings(max_examples=40, deadline=None)
 @given(st.lists(st.integers(-2, 15), min_size=15, max_size=15))
 def test_greedy_best_xi_matches_brute_force(values: list[int]) -> None:
     """Greedy XI equals exhaustive search over every valid 11 of the 15."""
     xpts = {key: float(v) for key, v in zip(_OWNED, values, strict=True)}
-    positions = _positions()
-    best = float("-inf")
-    for xi in combinations(_OWNED, 11):
-        counts = {pos: sum(positions[k] == pos for k in xi) for pos in _POSITIONS}
-        if counts["GK"] != 1 or counts["DEF"] < 3 or counts["MID"] < 2:
-            continue
-        if counts["FWD"] < 1:
-            continue
-        best = max(best, sum(xpts[k] for k in xi))
-    assert best_xi_points(xpts, positions, _OWNED) == pytest.approx(best)
+    best = max(sum(xpts[key] for key in xi) for xi in _VALID_OWNED_XIS)
+    assert best_xi_points(xpts, _positions(), _OWNED) == pytest.approx(best)
 
 
 # --- hold values (optimal stopping) --------------------------------------------

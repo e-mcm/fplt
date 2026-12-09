@@ -274,6 +274,32 @@ def test_split_point_parity_example_budget() -> None:
     assert any(s <= 2 for s in _SPLIT_POINT_PARITY_SPLITS)
 
 
+_SPLIT_PARITY_FULL_SHAS: dict[str, str] | None = None
+
+
+def _split_parity_full_shas() -> dict[str, str]:
+    """Table shas of one full ingest of the split-parity capture set.
+
+    The full raw set does not depend on the split, so both hypothesis
+    examples compare against this build instead of ingesting it twice.
+    """
+    global _SPLIT_PARITY_FULL_SHAS
+    if _SPLIT_PARITY_FULL_SHAS is not None:
+        return _SPLIT_PARITY_FULL_SHAS
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        raw = root / "raw"
+        for i in range(5):
+            _write_bootstrap(raw, index=i)
+        _write_event_live(raw, index=2)
+        ingest_raw(DataStore(root), raw)
+        full = build_from_staged(root, code_sha="full")
+        _SPLIT_PARITY_FULL_SHAS = _table_shas(root, full.build_id)
+    return _SPLIT_PARITY_FULL_SHAS
+
+
 @given(st.sampled_from(_SPLIT_POINT_PARITY_SPLITS))
 @settings(max_examples=_SPLIT_POINT_PARITY_EXAMPLES, deadline=None)
 def test_hypothesis_split_point_parity(split: int) -> None:
@@ -285,6 +311,7 @@ def test_hypothesis_split_point_parity(split: int) -> None:
     import tempfile
 
     assert split in _SPLIT_POINT_PARITY_SPLITS
+    full_shas = _split_parity_full_shas()
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -292,11 +319,6 @@ def test_hypothesis_split_point_parity(split: int) -> None:
         for i in range(5):
             _write_bootstrap(raw, index=i)
         _write_event_live(raw, index=2)
-
-        full_root = root / "full"
-        shutil.copytree(raw, full_root / "raw")
-        ingest_raw(DataStore(full_root), full_root / "raw")
-        full = build_from_staged(full_root, code_sha="full")
 
         cutoff = datetime(2024, 8, 10 + split - 1, 12, 0, tzinfo=UTC)
         inc_root = root / "inc"
@@ -318,9 +340,7 @@ def test_hypothesis_split_point_parity(split: int) -> None:
             event_live_after=cutoff,
         )
         second = build_from_staged(inc_root, code_sha="p2")
-        assert _table_shas(inc_root, second.build_id) == _table_shas(
-            full_root, full.build_id
-        )
+        assert _table_shas(inc_root, second.build_id) == full_shas
 
 
 def test_no_new_raw_leaves_pointer_untouched(
