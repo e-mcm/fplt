@@ -18,8 +18,27 @@ from fplt.models.direct.lgbm import _fit_binary_head, _predict_binary
 from fplt.models.spec import get_model, load_model_specs
 from fplt.types import GWKey
 from tests.builders import build_league, uncollapsed_writes
+from tests.reference_fit import copy_store
 
 _AS_OF = GWKey("2024-25", 2)
+
+
+@pytest.fixture(scope="module")
+def league(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """One builder league. Tests that write rows copy it first."""
+    return build_league(DataStore(tmp_path_factory.mktemp("lgbm-league")))
+
+
+@pytest.fixture(scope="module")
+def fitted_v1(league: DataStore) -> tuple[object, object, LGBMDirectPredictor]:
+    """One ``lgbm_direct_v1`` fit. Save/load fits again on purpose."""
+    spec = load_model_specs()["lgbm_direct_v1"]
+    view = PITData(league).view(_AS_OF)
+    model = LGBMDirectPredictor(spec)
+    model.fit(view)
+    return spec, view, model
+
+
 _KEYS = [
     "as_of_season",
     "as_of_gw",
@@ -40,8 +59,8 @@ def test_registry_matches_the_yaml_spec() -> None:
     ]
 
 
-def test_feature_matrix_carries_base_columns(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_feature_matrix_carries_base_columns(league: DataStore) -> None:
+    store = league
     view = PITData(store).view(_AS_OF)
     matrix = build_feature_matrix(
         view,
@@ -55,8 +74,8 @@ def test_feature_matrix_carries_base_columns(tmp_path: Path) -> None:
     assert get_feature("context", 1).grain == "player_fixture"
 
 
-def test_training_frame_shifts_the_label_row(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_training_frame_shifts_the_label_row(league: DataStore) -> None:
+    store = league
     view = PITData(store).view(_AS_OF)
     train = training_frame(view)
     assert train.height == 2
@@ -68,8 +87,9 @@ def test_training_frame_shifts_the_label_row(tmp_path: Path) -> None:
     assert train["minutes"].null_count() == 0
 
 
-def test_fit_predict_save_and_load(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path / "league"))
+def test_fit_predict_save_and_load(league: DataStore, tmp_path: Path) -> None:
+    # Save/load is the assertion, so this fit stays fresh.
+    store = league
     spec = load_model_specs()["lgbm_direct_v1"]
     view = PITData(store).view(_AS_OF)
     model = LGBMDirectPredictor(spec)
@@ -87,8 +107,10 @@ def test_fit_predict_save_and_load(tmp_path: Path) -> None:
         model.save(dest)
 
 
-def test_lgbm_probs_emits_bounded_event_heads(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path / "league"))
+def test_lgbm_probs_emits_bounded_event_heads(
+    league: DataStore, tmp_path: Path
+) -> None:
+    store = league
     specs = load_model_specs()
     spec = specs["lgbm_probs_v1"]
     assert spec.params.get("emit_probs") is True
@@ -115,12 +137,10 @@ def test_lgbm_probs_emits_bounded_event_heads(tmp_path: Path) -> None:
     )
 
 
-def test_lgbm_direct_v1_still_leaves_probs_null(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path / "league"))
-    spec = load_model_specs()["lgbm_direct_v1"]
-    view = PITData(store).view(_AS_OF)
-    model = LGBMDirectPredictor(spec)
-    model.fit(view)
+def test_lgbm_direct_v1_still_leaves_probs_null(
+    fitted_v1: tuple[object, object, LGBMDirectPredictor],
+) -> None:
+    _spec, view, model = fitted_v1
     predicted = model.predict(view, [_AS_OF])
     assert predicted["p_haul"].null_count() == predicted.height
     assert predicted["p_60"].null_count() == predicted.height
@@ -158,8 +178,8 @@ def test_binary_head_trains_when_both_classes_present() -> None:
     assert scored[labels == 1].mean() > scored[labels == 0].mean()
 
 
-def test_layered_and_direct_share_walk_forward_slices(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_layered_and_direct_share_walk_forward_slices(league: DataStore) -> None:
+    store = league
     pit = PITData(store)
     as_ofs = [GWKey("2024-25", 1), GWKey("2024-25", 2)]
     specs = load_model_specs()
@@ -181,13 +201,15 @@ def test_layered_and_direct_share_walk_forward_slices(tmp_path: Path) -> None:
     assert not left.is_empty()
 
 
-def test_rolling_form_v2_counts_each_appearance_once(tmp_path: Path) -> None:
+def test_rolling_form_v2_counts_each_appearance_once(
+    league: DataStore, tmp_path: Path
+) -> None:
     """Regression (#609): v1 rolls over snapshot copies of the latest match."""
     from fplt.features.form import latest_form
     from tests.builders import add_recaptured_history
 
     store = add_recaptured_history(
-        build_league(DataStore(tmp_path)), player_key=100, season="2023-24"
+        copy_store(league, tmp_path / "league"), player_key=100, season="2023-24"
     )
     view = PITData(store).view(GWKey("2024-25", 2))
     v1 = get_feature("rolling_form", 1).fn(view, [GWKey("2024-25", 2)])
@@ -205,8 +227,10 @@ def test_rolling_form_v2_counts_each_appearance_once(tmp_path: Path) -> None:
     )
 
 
-def test_training_frame_unique_has_one_row_per_appearance(tmp_path: Path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_training_frame_unique_has_one_row_per_appearance(
+    league: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(league, tmp_path / "league")
     # The builder's late-published row (after the GW2 deadline) stays hidden.
     cutoff = PITData(store).view(_AS_OF).cutoff
     gw1 = store.read("player_fixture_stats").filter(pl.col("available_at") <= cutoff)

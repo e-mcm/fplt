@@ -27,6 +27,7 @@ from fplt.models.ensemble.anchored import (
 from fplt.models.predictions import prediction_frame
 from fplt.models.simulation_native import native_kernel_available
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
+from fplt.models.spec_identity import spec_hash
 from fplt.models.universe import player_fixtures
 from fplt.schemas.predictions import PredictionSchema
 from fplt.schemas.scenarios import PredictionSampleSchema
@@ -69,20 +70,64 @@ class _StubAnchor:
         return prediction_frame(spec, view.as_of, rows, values, null, null, null)
 
 
+# Plain dc_layered_v4 components, fitted once per module.
+_LAYERS: dict[str, Any] = {}
+
+
+def _plain_spec() -> ModelSpec:
+    """``dc_layered_v4`` at this file's sim count."""
+    plain = load_model_specs()["dc_layered_v4"]
+    return plain.model_copy(update={"params": {**plain.params, "n_sims": 200}})
+
+
 def _fitted(
     store: DataStore, spec: ModelSpec, anchor: _StubAnchor | None = None
 ) -> tuple[AnchoredLayeredPredictor, PITView]:
+    """Fit ``spec`` on ``store``, reusing the module's layered components.
+
+    A stub anchor is installed before ``fit`` so the direct model is not
+    trained and thrown away. Save/load fits a fresh model itself.
+    """
     view = PITData(store).view(_AS_OF)
     model = AnchoredLayeredPredictor(spec)
-    model.fit(view)
     if anchor is not None:
         model._anchor = anchor
+    precomputed = _LAYERS.get("pre") if id(store) == _LAYERS.get("store_id") else None
+    model.fit(view, precomputed=precomputed)
     return model, view
 
 
-@pytest.fixture
-def league(tmp_path: Path) -> DataStore:
-    return add_declared_sources(build_league(DataStore(tmp_path / "league")))
+@pytest.fixture(scope="module")
+def league(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """One builder league. These tests only read it."""
+    return add_declared_sources(
+        build_league(DataStore(tmp_path_factory.mktemp("league")))
+    )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fit_plain_layers(league: DataStore) -> Any:
+    """Fit ``dc_layered_v4`` once and share its components."""
+    plain_spec = _plain_spec()
+    anchored = _spec()
+    for slot in ("score", "minutes", "involvement", "other"):
+        if spec_hash(plain_spec.components[slot]) != spec_hash(
+            anchored.components[slot]
+        ):
+            raise AssertionError(f"{slot} spec drifted from the anchored model")
+    view = PITData(league).view(_AS_OF)
+    plain = CompositePredictor(plain_spec)
+    plain.fit(view)
+    _LAYERS["store_id"] = id(league)
+    _LAYERS["plain"] = plain
+    _LAYERS["pre"] = {
+        "score": plain.score_model,
+        "minutes": plain.minutes_model,
+        "involvement": plain.involvement_model,
+        "other": plain.other_model,
+    }
+    yield
+    _LAYERS.clear()
 
 
 # --- calibration maths -------------------------------------------------------
@@ -261,12 +306,7 @@ def test_fit_fits_the_anchor_on_the_same_view(league: DataStore) -> None:
 def test_strength_zero_is_the_plain_layered_model(league: DataStore) -> None:
     spec = _spec(anchor_strength=0.0)
     model, view = _fitted(league, spec, _StubAnchor({100: 9.0, 200: 9.0}))
-    plain_spec = load_model_specs()["dc_layered_v4"]
-    plain_spec = plain_spec.model_copy(
-        update={"params": {**plain_spec.params, "n_sims": 200}}
-    )
-    plain = CompositePredictor(plain_spec)
-    plain.fit(view)
+    plain = _LAYERS["plain"]
     with paired_eval_seed(11):
         got = model.predict(view, [_AS_OF]).sort(_KEYS)
         want = plain.predict(view, [_AS_OF]).sort(_KEYS)

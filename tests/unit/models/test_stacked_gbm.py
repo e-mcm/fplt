@@ -31,6 +31,7 @@ from fplt.store.fingerprint import required_tables
 from fplt.types import GWKey
 from fplt.utils.rng import paired_eval_seed
 from tests.builders import add_declared_sources, build_league
+from tests.reference_fit import copy_store
 
 _GW1 = GWKey("2024-25", 1)
 _GW2 = GWKey("2024-25", 2)
@@ -58,9 +59,26 @@ def _spec(**params: object) -> ModelSpec:
     )
 
 
-@pytest.fixture
-def league(tmp_path: Path) -> DataStore:
-    return add_declared_sources(build_league(DataStore(tmp_path / "league")))
+@pytest.fixture(scope="module")
+def league(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """One builder league for the module. Tests that write copy it first."""
+    return add_declared_sources(
+        build_league(DataStore(tmp_path_factory.mktemp("league")))
+    )
+
+
+@pytest.fixture(scope="module")
+def layered_reference(league: DataStore) -> dict[GWKey, pl.DataFrame]:
+    """Layered member predictions at GW1 and GW2, fitted once."""
+    return {gw: _layered(league, gw) for gw in (_GW1, _GW2)}
+
+
+@pytest.fixture(scope="module")
+def stacked_reference(
+    league: DataStore,
+) -> dict[GWKey, tuple[StackedGBMPredictor, pl.DataFrame]]:
+    """Default stacked fit at GW1 and GW2. Save/load and walk-forward fit again."""
+    return {gw: _fit_predict(league, _spec(), gw) for gw in (_GW1, _GW2)}
 
 
 def _fit_predict(
@@ -172,19 +190,25 @@ def test_predict_before_fit_raises(league: DataStore) -> None:
         StackedGBMPredictor(_spec()).predict(PITData(league).view(_GW1), [_GW1])
 
 
-def test_empty_horizon_gives_an_empty_frame(league: DataStore) -> None:
-    model, _ = _fit_predict(league, _spec(), _GW1)
+def test_empty_horizon_gives_an_empty_frame(
+    league: DataStore,
+    stacked_reference: dict[GWKey, tuple[StackedGBMPredictor, pl.DataFrame]],
+) -> None:
+    model, _ = stacked_reference[_GW1]
     assert model.predict(PITData(league).view(_GW1), [GWKey("2024-25", 30)]).is_empty()
 
 
 def test_no_history_falls_back_to_layered_xpts(
-    league: DataStore, caplog: pytest.LogCaptureFixture
+    league: DataStore,
+    layered_reference: dict[GWKey, pl.DataFrame],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # The log line is emitted by this fit, so it stays fresh.
     with caplog.at_level(logging.INFO):
         model, got = _fit_predict(league, _spec(), _GW1)
     assert model.train_rows == 0
     assert any("min_train_rows" in r.getMessage() for r in caplog.records)
-    want = _layered(league, _GW1)
+    want = layered_reference[_GW1]
     PredictionSchema.validate(got)
     np.testing.assert_allclose(got["xpts"].to_numpy(), want["xpts"].to_numpy())
     for column in ("p_played", "p_60", "p_goal", "p_assist", "p_cs"):
@@ -193,18 +217,22 @@ def test_no_history_falls_back_to_layered_xpts(
     assert got["p_haul"].is_null().all()
 
 
-def test_booster_trains_on_out_of_sample_layered_rows(league: DataStore) -> None:
-    model, got = _fit_predict(league, _spec(), _GW2)
+def test_booster_trains_on_out_of_sample_layered_rows(
+    league: DataStore,
+    layered_reference: dict[GWKey, pl.DataFrame],
+    stacked_reference: dict[GWKey, tuple[StackedGBMPredictor, pl.DataFrame]],
+) -> None:
+    model, got = stacked_reference[_GW2]
     assert model.train_rows == 2
     # Trained on labels 8 and 2: predictions stay inside that range and are
     # the booster's, not the layered xpts.
     values = got["xpts"].to_numpy()
     assert np.all((values > 2.0) & (values < 8.0))
-    assert not np.allclose(values, _layered(league, _GW2)["xpts"].to_numpy())
+    assert not np.allclose(values, layered_reference[_GW2]["xpts"].to_numpy())
     # The GW1 training row is the layered forecast made at the GW1 deadline.
     oos = model._oos[(_GW1.season, _GW1.gw, league.deadline(_GW1))].sort(_KEYS)
     np.testing.assert_allclose(
-        oos["xpts"].to_numpy(), _layered(league, _GW1)["xpts"].to_numpy()
+        oos["xpts"].to_numpy(), layered_reference[_GW1]["xpts"].to_numpy()
     )
     assert set(FEATURE_COLUMNS) <= set(oos.columns)
     assert oos["team_lambda"].is_not_null().all()
@@ -212,10 +240,12 @@ def test_booster_trains_on_out_of_sample_layered_rows(league: DataStore) -> None
     assert oos["team_lambda"].to_list() == oos["opp_lambda"].reverse().to_list()
 
 
-def test_min_train_rows_gates_the_booster(league: DataStore) -> None:
+def test_min_train_rows_gates_the_booster(
+    league: DataStore, layered_reference: dict[GWKey, pl.DataFrame]
+) -> None:
     model, got = _fit_predict(league, _spec(min_train_rows=3), _GW2)
     assert model.train_rows == 2
-    want = _layered(league, _GW2)
+    want = layered_reference[_GW2]
     np.testing.assert_allclose(got["xpts"].to_numpy(), want["xpts"].to_numpy())
 
 
@@ -241,12 +271,18 @@ def test_walk_forward_reuses_the_forecast_issued_last_week(
     assert model.train_rows == 2
 
 
-def test_future_rows_do_not_change_predictions(league: DataStore) -> None:
-    _, before = _fit_predict(league, _spec(), _GW2)
-    cutoff = league.deadline(_GW2)
-    stats = league.read("player_fixture_stats")
+def test_future_rows_do_not_change_predictions(
+    league: DataStore,
+    stacked_reference: dict[GWKey, tuple[StackedGBMPredictor, pl.DataFrame]],
+    tmp_path: Path,
+) -> None:
+    # Reference fit is the module's. This fit is on the mutated copy.
+    _, before = stacked_reference[_GW2]
+    mutated = copy_store(league, tmp_path / "mutated")
+    cutoff = mutated.deadline(_GW2)
+    stats = mutated.read("player_fixture_stats")
     assert stats.filter(pl.col("available_at") > cutoff).height == 1
-    league.write(
+    mutated.write(
         "player_fixture_stats",
         stats.with_columns(
             pl.when(pl.col("available_at") > cutoff)
@@ -256,8 +292,8 @@ def test_future_rows_do_not_change_predictions(league: DataStore) -> None:
         ),
     )
     late = cutoff + timedelta(hours=1)
-    status = league.read("player_status")
-    league.write(
+    status = mutated.read("player_status")
+    mutated.write(
         "player_status",
         pl.concat(
             [
@@ -270,7 +306,7 @@ def test_future_rows_do_not_change_predictions(league: DataStore) -> None:
             ]
         ),
     )
-    _, after = _fit_predict(league, _spec(), _GW2)
+    _, after = _fit_predict(mutated, _spec(), _GW2)
     assert after.equals(before)
 
 
