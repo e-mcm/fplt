@@ -3,6 +3,7 @@
 import gzip
 import json
 import logging
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,6 +17,7 @@ from fplt.data.pit import PITData, gameweek_window, horizon_gameweeks, staged_as
 from fplt.data.raw import ingest_raw
 from fplt.data.staging import stage_bootstrap
 from fplt.data.store import DataStore
+from fplt.schemas.staged import POLARS_SCHEMAS
 from fplt.types import GWKey
 from tests.builders import build_league
 
@@ -169,6 +171,58 @@ def test_append_aligns_columns_before_concat(tmp_path: Path) -> None:
     store.write("teams", flipped)
     saved = store.read("teams").sort("team_key")
     assert saved["team_key"].to_list() == [1, 2]
+
+
+def test_write_normalizes_utc_without_a_second_collect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validate and append the eager batch.
+
+    ``write`` used to ``collect`` the same rows before pandera and again
+    after it. A naive ``available_at`` is stamped UTC, an aware one is left
+    alone, and appending keeps every schema column.
+    """
+    from_store: list[str] = []
+    real = pl.LazyFrame.collect
+
+    def spy(self: pl.LazyFrame, *args: object, **kwargs: object) -> pl.DataFrame:
+        caller = traceback.extract_stack()[-2]
+        if caller.filename.endswith("src/fplt/data/store.py"):
+            from_store.append(caller.name)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", spy)
+    store = DataStore(tmp_path)
+    naive = datetime(2024, 8, 1)
+    frame = pl.DataFrame(
+        {
+            "season": ["2024-25"],
+            "team_key": [1],
+            "team_id": [1],
+            "name": ["A"],
+            "short_name": ["ARS"],
+            "available_at": [naive],
+            "source": ["fpl_api"],
+        }
+    )
+    first = store.write("teams", frame)
+    assert from_store == []
+    assert first.columns == list(POLARS_SCHEMAS["teams"])
+    assert first.schema["available_at"].time_zone == "UTC"
+    assert first["available_at"][0] == datetime(2024, 8, 1, tzinfo=UTC)
+    aware = frame.with_columns(
+        pl.lit(2).alias("team_key"),
+        pl.lit("B").alias("name"),
+        pl.lit(datetime(2024, 8, 2, tzinfo=UTC)).alias("available_at"),
+    )
+    store.write("teams", aware)
+    assert from_store == []
+    saved = store.read("teams").sort("team_key")
+    assert from_store == ["read"]
+    assert saved.columns == list(POLARS_SCHEMAS["teams"])
+    assert saved["name"].to_list() == ["A", "B"]
+    assert saved["short_name"].to_list() == ["ARS", "ARS"]
+    assert saved.schema["available_at"].time_zone == "UTC"
 
 
 def test_rewind_moves_the_cutoff_back_and_keeps_the_season_window(

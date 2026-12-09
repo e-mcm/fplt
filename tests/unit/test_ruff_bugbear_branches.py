@@ -24,7 +24,7 @@ from fplt.backtest.promote_eval import (
 )
 from fplt.data.fpl_client import FPLAPIError, FPLClient
 from fplt.data.store import DataStore
-from fplt.models.spec import ModelSpec, _package_version
+from fplt.models.spec import ModelSpec, _installed_package_version, _package_version
 from fplt.schemas.manifests import AsOfDeadline
 from fplt.store.experiments import arm_reuse_key, find_reusable_arm
 from fplt.store.runs import fplt_mc_version
@@ -64,8 +64,11 @@ def test_package_version_missing_distribution(
     def boom(_name: str) -> str:
         raise PackageNotFoundError("fplt")
 
+    # A warm process cache would hide the missing-distribution branch.
+    _installed_package_version.cache_clear()
     monkeypatch.setattr("fplt.models.spec.version", boom)
     assert _package_version() == "0.0.0"
+    assert _installed_package_version.cache_info().currsize == 0
 
 
 def test_fplt_mc_version_missing_distribution(
