@@ -1086,7 +1086,6 @@ def test_pull_build_tables_none_and_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``tables=None`` pulls every sha; an allow-list skips the rest."""
-    from fplt.store import pull_official as po
     from fplt.store.builds import table_sha_path
     from fplt.store.pull_official import pull_build
 
@@ -1098,23 +1097,24 @@ def test_pull_build_tables_none_and_filter(
     shutil.copytree(tmp_path / "curated", bucket / "curated")
     remote = Remote(target=str(bucket), kind="data", env={})
 
-    def fake_safe_pull(_remote: Remote, prefix: str, dest: Path) -> int:
-        src = bucket / prefix
-        if not src.exists():
-            return 0
-        dest.mkdir(parents=True, exist_ok=True)
-        if src.is_file():
-            target = dest / src.name
-            if target.is_file():
-                return 0
-            shutil.copy2(src, target)
-            return 1
-        before = {p for p in dest.rglob("*") if p.is_file()}
-        shutil.copytree(src, dest, dirs_exist_ok=True)
-        after = {p for p in dest.rglob("*") if p.is_file()}
-        return len(after - before)
+    def fake_rclone(args: list[str], *, env: dict[str, str]) -> None:
+        del env
+        assert args[0] == "copy"
+        src, dest = Path(args[1]), Path(args[2])
+        list_path = Path(args[args.index("--files-from") + 1])
+        rels = [
+            line for line in list_path.read_text(encoding="utf-8").splitlines() if line
+        ]
+        for rel in rels:
+            path = src / rel
+            if not path.is_file():
+                continue
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file():
+                shutil.copy2(path, target)
 
-    monkeypatch.setattr(po, "_safe_pull", fake_safe_pull)
+    monkeypatch.setattr("fplt.data.remote._rclone", fake_rclone)
 
     dest_all = tmp_path / "local_all"
     dest_all.mkdir()

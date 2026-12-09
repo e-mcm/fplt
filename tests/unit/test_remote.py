@@ -19,7 +19,9 @@ from fplt.data.remote import (
     lsf,
     lsjson,
     pull,
+    pull_files,
     push,
+    push_files,
     push_replace,
 )
 from fplt.settings import Settings, get_settings
@@ -196,6 +198,51 @@ def test_push_argv_shape(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
         "--immutable",
         "--fast-list",
     ]
+
+
+def test_pull_files_and_push_files_use_one_files_from(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Named objects are one ``rclone copy --files-from``, not one per path."""
+    seen: dict[str, object] = {}
+
+    def fake_rclone(args: list[str], *, env: dict[str, str]) -> None:
+        del env
+        idx = args.index("--files-from")
+        seen["args"] = args
+        seen["rels"] = Path(args[idx + 1]).read_text(encoding="utf-8").splitlines()
+        seen["list_path"] = args[idx + 1]
+
+    monkeypatch.setattr(remote_mod, "_rclone", fake_rclone)
+    remote = Remote(target="fplt:fplt-data", kind="data", env={})
+    dest = tmp_path / "dest"
+    assert pull_files(remote, "curated", dest, []) == []
+    assert "args" not in seen
+    rels = ["builds/build=ab.json", "tables/players/sha=cd.parquet"]
+    assert pull_files(remote, "curated", dest, rels) == []
+    args = seen["args"]
+    assert isinstance(args, list)
+    assert args[:3] == ["copy", "fplt:fplt-data/curated", str(dest)]
+    assert "--immutable" in args
+    assert "--no-traverse" in args
+    assert "--transfers" in args
+    assert seen["rels"] == rels
+    assert not Path(str(seen["list_path"])).exists()
+
+    src = tmp_path / "src"
+    (src / "builds").mkdir(parents=True)
+    (src / "builds" / "build=ab.json").write_text("{}", encoding="utf-8")
+    push_files(remote, src, "curated", ["builds/build=ab.json"])
+    pushed = seen["args"]
+    assert isinstance(pushed, list)
+    assert pushed[:3] == ["copy", str(src), "fplt:fplt-data/curated"]
+    assert "--no-traverse" in pushed
+    assert seen["rels"] == ["builds/build=ab.json"]
+    with pytest.raises(ValueError, match="at least one"):
+        push_files(remote, src, "curated", [])
+    lab = Remote(target="fplt:fplt-lab", kind="lab", env={})
+    with pytest.raises(ValueError, match="not pushable"):
+        push_files(lab, src, "curated", ["builds/build=ab.json"])
 
 
 def test_push_refuses_non_whitelisted_prefix() -> None:
@@ -431,6 +478,46 @@ def test_push_emits_remote_timing_with_source_bytes(
     assert records[0]["meta"]["bytes"] == 4
     assert records[0]["meta"]["n_objects"] == 1
     assert "remote/push" in records[0]["phases"]
+
+
+@pytest.mark.skipif(not _HAS_RCLONE, reason="rclone binary not installed")
+def test_local_rclone_files_from_skips_unnamed_and_guards_immutable(
+    tmp_path: Path,
+) -> None:
+    """A named copy transfers only the listed files and still refuses a clash."""
+    bucket = tmp_path / "bucket" / "curated"
+    (bucket / "builds").mkdir(parents=True)
+    (bucket / "tables" / "players").mkdir(parents=True)
+    (bucket / "builds" / "build=ab.json").write_text("manifest", encoding="utf-8")
+    (bucket / "tables" / "players" / "sha=aa.parquet").write_text("a", encoding="utf-8")
+    (bucket / "tables" / "players" / "sha=bb.parquet").write_text("b", encoding="utf-8")
+    remote = Remote(target=str(tmp_path / "bucket"), kind="data", env={})
+    dest = tmp_path / "dest" / "curated"
+    written = pull_files(
+        remote,
+        "curated",
+        dest,
+        ["builds/build=ab.json", "tables/players/sha=aa.parquet"],
+    )
+    assert sorted(path.name for path in written) == ["build=ab.json", "sha=aa.parquet"]
+    assert not (dest / "tables" / "players" / "sha=bb.parquet").exists()
+    assert (
+        pull_files(
+            remote,
+            "curated",
+            dest,
+            ["builds/build=ab.json", "tables/players/sha=aa.parquet"],
+        )
+        == []
+    )
+    sha = dest / "tables" / "players" / "sha=aa.parquet"
+    sha.write_text("changed", encoding="utf-8")
+    with pytest.raises(RemoteError, match="immutable"):
+        pull_files(remote, "curated", dest, ["tables/players/sha=aa.parquet"])
+    missing = pull_files(
+        remote, "curated", dest, ["tables/players/sha=missing.parquet"]
+    )
+    assert missing == []
 
 
 @pytest.mark.skipif(not _HAS_RCLONE, reason="rclone binary not installed")
