@@ -35,7 +35,7 @@ from fplt.store.experiments import (
     list_experiment_ids,
     load_experiment_manifest,
 )
-from tests.experiment_support import builder_league_copy
+from tests.experiment_support import builder_league_copy, stage1_cache_copy
 
 _BLEND = "model.components.minutes.params.logistic_blend"
 _LOCK = "a" * 64
@@ -140,7 +140,7 @@ def _run(data_dir: Path, ref: str, **kwargs: Any):
 @pytest.mark.timeout(120)
 def test_run_proposal_e2e_manifest_results_and_resume(tmp_path: Path) -> None:
     """Real stage 1 on the builder league: proposal manifest, results, resume."""
-    data_dir = _league(tmp_path)
+    data_dir = stage1_cache_copy(tmp_path / "data", "minutes_blend")
     path = _write(tmp_path / "props", _payload(), "gw13-blend")
 
     first = _run(data_dir, str(path))
@@ -171,7 +171,7 @@ def test_run_proposal_e2e_manifest_results_and_resume(tmp_path: Path) -> None:
 
 
 def test_run_proposal_by_stem(tmp_path: Path) -> None:
-    data_dir = _league(tmp_path)
+    data_dir = stage1_cache_copy(tmp_path / "data", "minutes_blend")
     props = tmp_path / "props"
     _write(props, _payload(), "by-stem")
     result = _run(data_dir, "by-stem", proposals_dir=props)
@@ -387,7 +387,7 @@ def test_run_score_only_proposal_screens_declared_metric_and_resumes(
     tmp_path: Path,
 ) -> None:
     """Real score-only stage 1: no prediction rows, declared metric, resume."""
-    data_dir = _league(tmp_path)
+    data_dir = stage1_cache_copy(tmp_path / "data", "score_two_arm")
     path = _write(tmp_path / "props", _score_payload(), "score-real")
     first = _run(data_dir, str(path))
     assert first.screen_metric == "components/scoreline_logloss"
@@ -415,7 +415,7 @@ def test_run_score_only_proposal_screens_declared_metric_and_resumes(
 @pytest.mark.timeout(120)
 def test_missing_declared_metric_raises_including_on_resume(tmp_path: Path) -> None:
     """A minutes gate on a metric the run never emits fails loudly (#601)."""
-    data_dir = _league(tmp_path)
+    data_dir = stage1_cache_copy(tmp_path / "data", "minutes_blend")
     gates = {
         "type": "superiority",
         "primary": _SEASON_PRIMARY,
