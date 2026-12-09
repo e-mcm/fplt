@@ -40,14 +40,13 @@ from fplt.backtest.exp_run import (
     stage1_scores_from_arm_metrics,
 )
 from fplt.backtest.metrics import event_score_rows, overall_summary
-from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.component_eval import COMPONENT_EVAL_COLUMNS
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.store.experiments import hash_eval_spec_payload
 from fplt.types import GWKey
-from tests.builders import add_declared_sources, build_league
+from tests.experiment_support import builder_league_copy
 from tests.unit.eval_fixtures import load_fixture_eval
 
 
@@ -602,8 +601,7 @@ def test_exp_run_involvement_lever_screens_on_goal_log_loss(
     tmp_path: Path, declared: str | None, expected: str
 ) -> None:
     """Regression (#612): the penalty evals screened on prediction/mean_rps."""
-    data_dir = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(data_dir)))
+    data_dir = builder_league_copy(tmp_path / "data")
     evals = tmp_path / "evals"
     evals.mkdir()
     _write_pen_eval(evals, "pen_screen", declared)

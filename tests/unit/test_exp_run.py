@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from fplt.backtest.eval_spec import (
     load_eval_spec,
 )
 from fplt.backtest.exp_run import (
+    ExpRunResult,
     _assemble_stage1_by_gw,
     _assemble_stage1_metrics,
     _read_by_gw,
@@ -37,7 +39,6 @@ from fplt.backtest.exp_run import (
     validate_eval_spec,
 )
 from fplt.cli import main
-from fplt.data.store import DataStore
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.two_stage_screening import TwoStageScreenSchema
@@ -48,17 +49,84 @@ from fplt.store.experiments import (
     load_experiment_manifest,
     mark_stage1_arm_complete,
 )
-from tests.builders import add_declared_sources, build_league
+from tests.experiment_support import (
+    build_once,
+    builder_league_copy,
+    clone_cache,
+    copy_tree,
+    dump_pickle,
+    load_pickle,
+)
 
 _LOCK = "a" * 64
 _SHA = "deadbeef"
 _TS = datetime(2026, 11, 29, 2, 0, 0, tzinfo=UTC)
+_STAGE1: tuple[Path, ExpRunResult] | None = None
 
 
 def _league(tmp_path: Path) -> Path:
-    root = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(root)))
-    return root
+    return builder_league_copy(tmp_path / "data")
+
+
+def _minutes_stage1_template() -> tuple[Path, ExpRunResult]:
+    """Fit the default minutes stage-1 experiment once per pytest run."""
+    global _STAGE1
+    if _STAGE1 is None:
+
+        def build(root: Path) -> None:
+            data_dir = builder_league_copy(root / "data")
+            evals = root / "evals"
+            evals.mkdir()
+            _write_eval(evals)
+            result = run_experiment(
+                data_dir,
+                "minutes_stage1",
+                evals_dir=evals,
+                batch_label="stage1-test",
+                batch_id="batch_20261129T020000Z_aaaaaa",
+                code_sha=_SHA,
+                lockfile_hash=_LOCK,
+                build_id="build_exp_run",
+                n_sims_override=40,
+                stage1_n_sims=40,
+                host="test",
+                submitted_by="test",
+            )
+            dump_pickle(root / "result.pkl", result)
+
+        root = build_once("minutes-stage1", build)
+        _STAGE1 = (root / "data", load_pickle(root / "result.pkl"))
+    return _STAGE1
+
+
+def _copy_stage1(
+    tmp_path: Path, template: tuple[Path, ExpRunResult]
+) -> tuple[Path, ExpRunResult]:
+    """Isolated data directory plus a private copy of the stage-1 result."""
+    src, result = template
+    cloned = dataclasses.replace(
+        result,
+        arm_metrics=result.arm_metrics.clone(),
+        screen=result.screen.clone(),
+        cache=clone_cache(result.cache),
+        phases=dict(result.phases),
+        arm_models=dict(result.arm_models),
+    )
+    return copy_tree(src, tmp_path / "data"), cloned
+
+
+@pytest.fixture(scope="module")
+def _minutes_stage1_ran() -> tuple[Path, ExpRunResult]:
+    """The default minutes stage-1 experiment, once per module."""
+    return _minutes_stage1_template()
+
+
+@pytest.fixture
+def minutes_stage1(
+    tmp_path: Path, _minutes_stage1_ran: tuple[Path, ExpRunResult]
+) -> tuple[Path, ExpRunResult]:
+    """Per-test copy of the module stage-1 directory."""
+    return _copy_stage1(tmp_path, _minutes_stage1_ran)
 
 
 def _write_eval(
@@ -389,26 +457,14 @@ def test_stage1_scores_edge_cases() -> None:
     assert [s.arm for s in skipped] == ["baseline"]
 
 
-def test_exp_run_e2e_schema_cache_and_resume(tmp_path: Path) -> None:
+def test_exp_run_e2e_schema_cache_and_resume(
+    tmp_path: Path, minutes_stage1: tuple[Path, ExpRunResult]
+) -> None:
     """Builder e2e: results schema, cache reuse, resume skips completed arms."""
-    data_dir = _league(tmp_path)
+    data_dir, first = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
     _write_eval(evals)
-    first = run_experiment(
-        data_dir,
-        "minutes_stage1",
-        evals_dir=evals,
-        batch_label="stage1-test",
-        batch_id="batch_20261129T020000Z_aaaaaa",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_exp_run",
-        n_sims_override=40,
-        stage1_n_sims=40,
-        host="test",
-        submitted_by="test",
-    )
     assert first.resumed is False
     assert first.stage1_n_sims == 40
     ArmMetricsSchema.validate(first.arm_metrics)
@@ -461,31 +517,20 @@ def test_exp_run_e2e_schema_cache_and_resume(tmp_path: Path) -> None:
     TwoStageScreenSchema.validate(second.screen)
 
 
-def test_exp_run_resume_rebuilds_missing_screen(tmp_path: Path) -> None:
-    data_dir = _league(tmp_path)
+def test_exp_run_resume_rebuilds_missing_screen(
+    tmp_path: Path, minutes_stage1: tuple[Path, ExpRunResult]
+) -> None:
+    data_dir, first = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="resume_screen")
-    first = run_experiment(
-        data_dir,
-        "resume_screen",
-        evals_dir=evals,
-        batch_id="batch_20261129T020000Z_bbbbbb",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_resume_screen",
-        n_sims_override=40,
-        stage1_n_sims=40,
-        host="test",
-        submitted_by="test",
-    )
+    _write_eval(evals)
     screen_path = (
         experiment_dir(data_dir, first.experiment_id) / "results" / "screen.parquet"
     )
     screen_path.unlink()
     second = run_experiment(
         data_dir,
-        "resume_screen",
+        "minutes_stage1",
         evals_dir=evals,
         code_sha=_SHA,
         lockfile_hash=_LOCK,
@@ -536,12 +581,14 @@ def test_exp_run_resume_screens_on_stored_per_gw_series(tmp_path: Path) -> None:
     assert row["stop_reason"] != "stage1_insufficient_gws"
 
 
-def test_exp_run_legacy_results_without_per_gw_series(tmp_path: Path) -> None:
+def test_exp_run_legacy_results_without_per_gw_series(
+    tmp_path: Path, minutes_stage1: tuple[Path, ExpRunResult]
+) -> None:
     """Experiments from before per-GW storage resume as 'insufficient'."""
-    data_dir = _league(tmp_path)
+    data_dir, first = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="legacy_series")
+    _write_eval(evals)
     kwargs: dict[str, Any] = {
         "evals_dir": evals,
         "code_sha": _SHA,
@@ -552,39 +599,27 @@ def test_exp_run_legacy_results_without_per_gw_series(tmp_path: Path) -> None:
         "host": "test",
         "submitted_by": "test",
     }
-    first = run_experiment(data_dir, "legacy_series", **kwargs)
     results = experiment_dir(data_dir, first.experiment_id) / "results"
     (results / "arm_metrics_by_gw.parquet").unlink()
     (results / "screen.parquet").unlink()
-    second = run_experiment(data_dir, "legacy_series", **kwargs)
+    second = run_experiment(data_dir, "minutes_stage1", **kwargs)
     row = second.screen.filter(pl.col("arm") == "treatment").row(0, named=True)
     assert row["stop_reason"] == "stage1_insufficient_gws"
 
 
-def test_exp_run_resume_from_arm_markers(tmp_path: Path) -> None:
-    data_dir = _league(tmp_path)
+def test_exp_run_resume_from_arm_markers(
+    tmp_path: Path, minutes_stage1: tuple[Path, ExpRunResult]
+) -> None:
+    data_dir, first = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="resume_markers")
-    first = run_experiment(
-        data_dir,
-        "resume_markers",
-        evals_dir=evals,
-        batch_id="batch_20261129T020000Z_cccccc",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_resume_markers",
-        n_sims_override=40,
-        stage1_n_sims=40,
-        host="test",
-        submitted_by="test",
-    )
+    _write_eval(evals)
     results = experiment_dir(data_dir, first.experiment_id) / "results"
     (results / "arm_metrics.parquet").unlink()
     (results / "screen.parquet").unlink()
     third = run_experiment(
         data_dir,
-        "resume_markers",
+        "minutes_stage1",
         evals_dir=evals,
         code_sha=_SHA,
         lockfile_hash=_LOCK,
@@ -601,24 +636,13 @@ def test_exp_run_resume_from_arm_markers(tmp_path: Path) -> None:
 
 @pytest.mark.slow
 @pytest.mark.timeout(120)
-def test_exp_run_partial_arm_marker_skip(tmp_path: Path) -> None:
-    data_dir = _league(tmp_path)
+def test_exp_run_partial_arm_marker_skip(
+    tmp_path: Path, minutes_stage1: tuple[Path, ExpRunResult]
+) -> None:
+    data_dir, first = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="partial_mark")
-    first = run_experiment(
-        data_dir,
-        "partial_mark",
-        evals_dir=evals,
-        batch_id="batch_20261129T020000Z_dddddd",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_partial",
-        n_sims_override=40,
-        stage1_n_sims=40,
-        host="test",
-        submitted_by="test",
-    )
+    _write_eval(evals)
     root = experiment_dir(data_dir, first.experiment_id)
     (root / "results" / "arm_metrics.parquet").unlink()
     (root / "results" / "screen.parquet").unlink()
@@ -632,7 +656,7 @@ def test_exp_run_partial_arm_marker_skip(tmp_path: Path) -> None:
         timing.unlink()
     again = run_experiment(
         data_dir,
-        "partial_mark",
+        "minutes_stage1",
         evals_dir=evals,
         code_sha=_SHA,
         lockfile_hash=_LOCK,
@@ -717,18 +741,22 @@ def _skip_structural_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_cli_exp_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    data_dir = _league(tmp_path)
+def test_cli_exp_run(
+    tmp_path: Path,
+    minutes_stage1: tuple[Path, ExpRunResult],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir, _result = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="cli_stage1")
+    _write_eval(evals)
     monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
     _skip_structural_checks(monkeypatch)
     main(
         [
             "exp",
             "run",
-            "cli_stage1",
+            "minutes_stage1",
             "--evals-dir",
             str(evals),
             "--batch",
@@ -746,7 +774,7 @@ def test_cli_exp_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         [
             "exp",
             "run",
-            "cli_stage1",
+            "minutes_stage1",
             "--evals-dir",
             str(evals),
             "--batch",
@@ -780,16 +808,17 @@ def test_cli_exp_run_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.timeout(120)
 def test_cli_exp_run_writes_verdict_and_stage1_only_skips_it(
     tmp_path: Path,
+    minutes_stage1: tuple[Path, ExpRunResult],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    data_dir = _league(tmp_path)
+    data_dir, _result = minutes_stage1
     evals = tmp_path / "evals"
     evals.mkdir()
-    _write_eval(evals, name="cli_verdict")
+    _write_eval(evals)
     monkeypatch.setenv("FPLT_DATA_DIR", str(data_dir))
     _skip_structural_checks(monkeypatch)
-    argv = ["exp", "run", "cli_verdict", "--evals-dir", str(evals)]
+    argv = ["exp", "run", "minutes_stage1", "--evals-dir", str(evals)]
     argv += ["--n-sims", "40", "--stage1-n-sims", "40", "--build-id", "cli_build"]
     main([*argv, "--stage1-only"])
     out = capsys.readouterr().out
