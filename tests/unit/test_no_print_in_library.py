@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
+
+from tests.source_scan import FpltSourceScan
 
 _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "fplt"
 
@@ -34,29 +35,17 @@ def _is_allowed(relative: str) -> bool:
     return any(relative.startswith(prefix) for prefix in _ALLOWED_PREFIXES)
 
 
-def _print_call_lines(path: Path) -> list[int]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    hits: list[int] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Name) and func.id == "print":
-            hits.append(node.lineno)
-    return hits
-
-
-def test_no_print_outside_allowed_modules() -> None:
+def test_no_print_outside_allowed_modules(fplt_source_scan: FpltSourceScan) -> None:
     """Fail when ``print(`` appears outside CLI / UI modules."""
+    by_file: dict[str, list[int]] = {}
+    for relative, lineno in fplt_source_scan.print_calls:
+        by_file.setdefault(relative, []).append(lineno)
     offenders: list[str] = []
-    for path in sorted(_SRC_ROOT.rglob("*.py")):
-        relative = path.relative_to(_SRC_ROOT).as_posix()
+    for relative in sorted(by_file):
         if _is_allowed(relative):
             continue
-        lines = _print_call_lines(path)
-        if lines:
-            joined = ", ".join(str(n) for n in lines)
-            offenders.append(f"{relative}: print( at line(s) {joined}")
+        joined = ", ".join(str(n) for n in by_file[relative])
+        offenders.append(f"{relative}: print( at line(s) {joined}")
     assert not offenders, "library print( calls:\n" + "\n".join(offenders)
 
 

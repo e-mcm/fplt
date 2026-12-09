@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "fplt"
+from tests.source_scan import FpltSourceScan
 
 # (path relative to src/fplt, enclosing function) -> why it is safe.
 _ALLOWED = {
@@ -111,27 +110,10 @@ def _is_gw_offset_expansion(node: ast.AST) -> bool:
     return False
 
 
-def _violations(path: Path) -> list[tuple[str, str]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    rel = path.relative_to(_SRC).as_posix()
-    found: list[tuple[str, str]] = []
-
-    def visit(node: ast.AST, func: str) -> None:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            func = node.name
-        if (isinstance(node, ast.Call) and _is_gw_range(node)) or (
-            _is_gw_offset_expansion(node)
-        ):
-            found.append((rel, func))
-        for child in ast.iter_child_nodes(node):
-            visit(child, func)
-
-    visit(tree, "<module>")
-    return found
-
-
-def test_gw_range_expansions_go_through_pit_helpers() -> None:
-    found = {hit for path in sorted(_SRC.rglob("*.py")) for hit in _violations(path)}
+def test_gw_range_expansions_go_through_pit_helpers(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
+    found = fplt_source_scan.gw_hits
     unexpected = sorted(found - set(_ALLOWED))
     assert not unexpected, (
         "expand deadlines with PITData.window / gameweek_window / "

@@ -10,6 +10,7 @@ import pytest
 from hypothesis import settings as hypothesis_settings
 
 from fplt.settings import get_settings
+from tests.source_scan import FpltSourceScan, scan_fplt
 
 _DATA = (
     Path(__file__).resolve().parents[1] / "data" / "2024-25" / "gws" / "merged_gw.csv"
@@ -69,6 +70,16 @@ def pytest_collection_modifyitems(
             marker.name == "timeout" for marker in item.iter_markers()
         ):
             item.add_marker(unit_timeout)
+
+
+@pytest.fixture(scope="session")
+def fplt_source_scan() -> FpltSourceScan:
+    """Parse and walk ``src/fplt`` once for the source-scan guards.
+
+    The guards under ``tests/unit/`` each assert their own rule on this
+    result instead of rglobbing and parsing the tree again.
+    """
+    return scan_fplt()
 
 
 @pytest.fixture(autouse=True)

@@ -4,18 +4,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.check_workflow_secret_xtrace import main, xtrace_secret_violations
+from tests.source_scan import memoize
 
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _REPO / ".github" / "workflows"
 _ACTIONS = _REPO / ".github" / "actions"
 
 
-def test_repo_workflows_have_no_secret_xtrace() -> None:
+def test_repo_workflows_have_no_secret_xtrace(monkeypatch: pytest.MonkeyPatch) -> None:
     """Live workflows and composite actions must pass the lint."""
-    assert (
-        xtrace_secret_violations(workflows_dir=_WORKFLOWS, actions_dir=_ACTIONS) == []
+    cached = memoize(xtrace_secret_violations)
+    monkeypatch.setattr(
+        "scripts.check_workflow_secret_xtrace.xtrace_secret_violations",
+        cached,
     )
+    assert cached(workflows_dir=_WORKFLOWS, actions_dir=_ACTIONS) == []
     assert main([]) == 0
 
 

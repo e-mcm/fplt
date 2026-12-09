@@ -12,9 +12,8 @@ allowlist holds the uses that read no results.
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "fplt"
+from tests.source_scan import FpltSourceScan
 
 # (path relative to src/fplt, enclosing function) -> why it is safe.
 _ALLOWED = {
@@ -43,26 +42,10 @@ def _is_finished_or_checked(node: ast.AST) -> bool:
     return finished and checked
 
 
-def _violations(path: Path) -> list[tuple[str, str]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    rel = path.relative_to(_SRC).as_posix()
-    found: list[tuple[str, str]] = []
-
-    def visit(node: ast.AST, func: str) -> None:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            func = node.name
-        if _is_finished_or_checked(node):
-            found.append((rel, func))
-            return
-        for child in ast.iter_child_nodes(node):
-            visit(child, func)
-
-    visit(tree, "<module>")
-    return found
-
-
-def test_results_final_filters_use_data_checked() -> None:
-    found = {hit for path in sorted(_SRC.rglob("*.py")) for hit in _violations(path)}
+def test_results_final_filters_use_data_checked(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
+    found = fplt_source_scan.results_hits
     unexpected = sorted(found - set(_ALLOWED))
     assert not unexpected, (
         "a GW's results are final only once data_checked; filter on "

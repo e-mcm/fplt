@@ -40,7 +40,8 @@ from pathlib import Path
 
 import pytest
 
-_SRC = Path(__file__).resolve().parents[2] / "src" / "fplt"
+from tests.source_scan import FpltSourceScan
+
 _ALLOWLIST = Path(__file__).with_name("join_validate_allowlist.txt")
 
 _POLARS_ONLY_KWARGS = frozenset(
@@ -151,11 +152,8 @@ def _problems(found: Counter[Key], allowed: dict[Key, int]) -> list[str]:
     return problems
 
 
-def test_polars_joins_pass_validate() -> None:
-    found: Counter[Key] = Counter()
-    for path in sorted(_SRC.rglob("*.py")):
-        rel = path.relative_to(_SRC).as_posix()
-        found.update(_scan(path.read_text(encoding="utf-8"), rel))
+def test_polars_joins_pass_validate(fplt_source_scan: FpltSourceScan) -> None:
+    found: Counter[Key] = Counter(fplt_source_scan.join_counts)
     problems = _problems(found, _load_allowlist(_ALLOWLIST.read_text("utf-8")))
     assert not problems, "\n".join(problems)
 
