@@ -18,6 +18,7 @@ from fplt.loop.signal_inputs import (
 )
 from fplt.schemas.signal_inputs import SignalCovariatesSchema
 from fplt.schemas.signal_screen import SignalScreenSchema
+from tests.reference_fit import copy_store
 
 _SEASON = "2024-25"
 _START = datetime(2024, 7, 1, tzinfo=UTC)
@@ -104,6 +105,12 @@ def _store(root: Path, *, gws: int = 5) -> DataStore:
     return store
 
 
+@pytest.fixture(scope="module")
+def base_store(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """The five-gameweek panel, built once. Writers copy it and change one table."""
+    return _store(tmp_path_factory.mktemp("signal-base"))
+
+
 def _panel(gws: list[int], seed: int = 0) -> pl.DataFrame:
     rng = np.random.default_rng(seed)
     rows = [(g, p) for g in gws for p in _PLAYERS]
@@ -121,8 +128,8 @@ def _panel(gws: list[int], seed: int = 0) -> pl.DataFrame:
     )
 
 
-def test_covariate_values(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_covariate_values(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = build_pit_covariates(_panel([1, 3, 4]), data)
     SignalCovariatesSchema.validate(out)
     by = {(r["gw"], r["player_key"]): r for r in out.iter_rows(named=True)}
@@ -135,25 +142,27 @@ def test_covariate_values(tmp_path: Path) -> None:
     assert by[(4, 200)]["rest_days"] == 7.0
 
 
-def test_minutes_last_3_caps_at_three_fixtures(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_minutes_last_3_caps_at_three_fixtures(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = build_pit_covariates(_panel([5]), data)
     row = out.filter(pl.col("player_key") == 101).row(0, named=True)
     assert row["minutes_last_3"] == float(sum(_mins(g, 101) for g in (2, 3, 4)))
 
 
-def test_row_order_matches_panel(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_row_order_matches_panel(base_store: DataStore) -> None:
+    data = PITData(base_store)
     panel = _panel([4, 2, 3]).sample(fraction=1.0, shuffle=True, seed=3)
     out = build_pit_covariates(panel, data)
     keys = ["season", "gw", "player_key", "fixture_id"]
     assert out.select(keys).equals(panel.select(keys))
 
 
-def test_leakage_future_rows_do_not_change_covariates(tmp_path: Path) -> None:
+def test_leakage_future_rows_do_not_change_covariates(
+    base_store: DataStore, tmp_path: Path
+) -> None:
     """Rows published after a row's deadline never affect its covariates."""
-    clean = _store(tmp_path / "a")
-    leaky = _store(tmp_path / "b")
+    clean = base_store
+    leaky = copy_store(base_store, tmp_path / "b")
     # Late-stamped stats for GW2 (published after GW3's deadline) and a
     # late-published reschedule of GW3's fixture that would shift rest_days.
     late = _kick(3) + timedelta(days=30)
@@ -179,8 +188,8 @@ def test_leakage_future_rows_do_not_change_covariates(tmp_path: Path) -> None:
     assert a.equals(b)
 
 
-def test_deterministic(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_deterministic(base_store: DataStore) -> None:
+    data = PITData(base_store)
     panel = _panel([2, 3, 4, 5])
     assert build_pit_covariates(panel, data).equals(build_pit_covariates(panel, data))
     s1 = screen_pit_signals(panel, data)
@@ -188,21 +197,21 @@ def test_deterministic(tmp_path: Path) -> None:
     assert s1.equals(s2)
 
 
-def test_empty_panel_returns_empty_valid_frame(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_empty_panel_returns_empty_valid_frame(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = build_pit_covariates(_panel([1]).head(0), data)
     assert out.height == 0
     assert out.columns[4:] == list(COVARIATE_COLUMNS)
 
 
-def test_missing_key_column_raises(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_missing_key_column_raises(base_store: DataStore) -> None:
+    data = PITData(base_store)
     with pytest.raises(ValueError, match="missing columns"):
         build_pit_covariates(_panel([2]).drop("fixture_id"), data)
 
 
-def test_thin_history_screen_is_valid_with_null_stats(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_thin_history_screen_is_valid_with_null_stats(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = screen_pit_signals(_panel([1]), data)
     SignalScreenSchema.validate(out)
     assert sorted(out["covariate"].to_list()) == sorted(COVARIATE_COLUMNS)
@@ -210,8 +219,8 @@ def test_thin_history_screen_is_valid_with_null_stats(tmp_path: Path) -> None:
     assert set(out["source"].to_list()) == {"derived"}
 
 
-def test_screen_with_history_has_rows(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path, gws=5))
+def test_screen_with_history_has_rows(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = screen_pit_signals(_panel([2, 3, 4, 5]), data, component="points")
     SignalScreenSchema.validate(out)
     assert out.height == len(COVARIATE_COLUMNS)
@@ -304,8 +313,10 @@ def _deadline(gw: int) -> datetime:
     return _kick(gw) - timedelta(days=1)
 
 
-def test_lineup_confidence_uses_latest_visible_row(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_lineup_confidence_uses_latest_visible_row(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write(
         "predicted_lineups",
         _lineups(
@@ -324,8 +335,11 @@ def test_lineup_confidence_uses_latest_visible_row(tmp_path: Path) -> None:
     assert _row(out, 3, 200)["lineup_confidence"] is None
 
 
-def test_lineup_confidence_ignores_post_deadline_rows(tmp_path: Path) -> None:
-    clean, leaky = _store(tmp_path / "a"), _store(tmp_path / "b")
+def test_lineup_confidence_ignores_post_deadline_rows(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    clean = copy_store(base_store, tmp_path / "a")
+    leaky = copy_store(base_store, tmp_path / "b")
     early = (3, 100, "start", 0.4, _deadline(3) - timedelta(hours=5))
     late = (3, 100, "out", 0.99, _deadline(3) + timedelta(minutes=1))
     clean.write("predicted_lineups", _lineups([early]))
@@ -337,8 +351,8 @@ def test_lineup_confidence_ignores_post_deadline_rows(tmp_path: Path) -> None:
     assert _row(b, 3, 100)["lineup_confidence"] == 0.4
 
 
-def test_odds_implied_goals_values(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_odds_implied_goals_values(base_store: DataStore, tmp_path: Path) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write("match_odds", _odds(3, _deadline(3) - timedelta(hours=6)))
     out = build_pit_covariates(_panel([3]), PITData(store))
     home, away = _row(out, 3, 100), _row(out, 3, 200)
@@ -350,15 +364,20 @@ def test_odds_implied_goals_values(tmp_path: Path) -> None:
     assert 2.0 < total < 3.5
 
 
-def test_odds_implied_goals_null_without_ou_or_fixture(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_odds_implied_goals_null_without_ou_or_fixture(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write("match_odds", _odds(3, _deadline(3) - timedelta(hours=6), over=None))
     out = build_pit_covariates(_panel([3, 4]), PITData(store))
     assert out["odds_implied_goals"].null_count() == out.height
 
 
-def test_odds_ignore_closing_proxy_and_post_deadline(tmp_path: Path) -> None:
-    clean, leaky = _store(tmp_path / "a"), _store(tmp_path / "b")
+def test_odds_ignore_closing_proxy_and_post_deadline(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    clean = copy_store(base_store, tmp_path / "a")
+    leaky = copy_store(base_store, tmp_path / "b")
     ok = _odds(3, _deadline(3) - timedelta(hours=6))
     clean.write("match_odds", ok)
     closing = _odds(3, _kick(3), kind="closing_proxy", home=1.2)
@@ -368,18 +387,20 @@ def test_odds_ignore_closing_proxy_and_post_deadline(tmp_path: Path) -> None:
     assert build_pit_covariates(panel, PITData(clean)).equals(
         build_pit_covariates(panel, PITData(leaky))
     )
-    only_late = _store(tmp_path / "d")
+    only_late = copy_store(base_store, tmp_path / "d")
     only_late.write("match_odds", late)
     out = build_pit_covariates(panel, PITData(only_late))
     assert out["odds_implied_goals"].null_count() == out.height
-    only_closing = _store(tmp_path / "c")
+    only_closing = copy_store(base_store, tmp_path / "c")
     only_closing.write("match_odds", closing)
     out = build_pit_covariates(panel, PITData(only_closing))
     assert out["odds_implied_goals"].null_count() == out.height
 
 
-def test_set_piece_duty_counts_first_choice_roles(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_set_piece_duty_counts_first_choice_roles(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write("player_status", _status("fpl_api", pen=1))
     out = build_pit_covariates(_panel([3]), PITData(store))
     assert _row(out, 3, 100)["set_piece_duty"] == 2.0
@@ -387,15 +408,20 @@ def test_set_piece_duty_counts_first_choice_roles(tmp_path: Path) -> None:
     assert _row(out, 3, 200)["set_piece_duty"] is None
 
 
-def test_set_piece_duty_null_when_vaastav_degraded(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_set_piece_duty_null_when_vaastav_degraded(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write("player_status", _status("vaastav", pen=1))
     out = build_pit_covariates(_panel([3]), PITData(store))
     assert out["set_piece_duty"].null_count() == out.height
 
 
-def test_set_piece_duty_ignores_post_deadline_snapshot(tmp_path: Path) -> None:
-    clean, leaky = _store(tmp_path / "a"), _store(tmp_path / "b")
+def test_set_piece_duty_ignores_post_deadline_snapshot(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    clean = copy_store(base_store, tmp_path / "a")
+    leaky = copy_store(base_store, tmp_path / "b")
     first = _status("fpl_api", pen=2)
     clean.write("player_status", first)
     later = _status("fpl_api", pen=1, at=_deadline(3) + timedelta(hours=1))
@@ -406,8 +432,8 @@ def test_set_piece_duty_ignores_post_deadline_snapshot(tmp_path: Path) -> None:
     )
 
 
-def test_rotation_index_is_minutes_std_over_last_five(tmp_path: Path) -> None:
-    data = PITData(_store(tmp_path))
+def test_rotation_index_is_minutes_std_over_last_five(base_store: DataStore) -> None:
+    data = PITData(base_store)
     out = build_pit_covariates(_panel([2, 3, 4, 5]), data)
     # GW2 has one prior fixture, GW3 two: below the three-fixture minimum.
     assert _row(out, 2, 100)["rotation_index"] is None
@@ -418,8 +444,11 @@ def test_rotation_index_is_minutes_std_over_last_five(tmp_path: Path) -> None:
     assert _row(out, 5, 101)["rotation_index"] == pytest.approx(float(np.std(five)))
 
 
-def test_rotation_index_ignores_late_published_stats(tmp_path: Path) -> None:
-    clean, leaky = _store(tmp_path / "a"), _store(tmp_path / "b")
+def test_rotation_index_ignores_late_published_stats(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    clean = base_store
+    leaky = copy_store(base_store, tmp_path / "b")
     stats = leaky.read("player_fixture_stats").filter(pl.col("gw") == 3)
     leaky.write(
         "player_fixture_stats",
@@ -434,8 +463,10 @@ def test_rotation_index_ignores_late_published_stats(tmp_path: Path) -> None:
     )
 
 
-def test_new_covariates_deterministic_and_screened(tmp_path: Path) -> None:
-    store = _store(tmp_path)
+def test_new_covariates_deterministic_and_screened(
+    base_store: DataStore, tmp_path: Path
+) -> None:
+    store = copy_store(base_store, tmp_path / "s")
     store.write("match_odds", _odds(3, _deadline(3) - timedelta(hours=6)))
     store.write("player_status", _status("fpl_api", pen=1))
     store.write(
@@ -451,9 +482,11 @@ def test_new_covariates_deterministic_and_screened(tmp_path: Path) -> None:
     assert set(screen["covariate"].to_list()) == set(COVARIATE_COLUMNS)
 
 
-def test_minutes_last_3_counts_each_appearance_once(tmp_path: Path) -> None:
+def test_minutes_last_3_counts_each_appearance_once(
+    base_store: DataStore, tmp_path: Path
+) -> None:
     """Regression (#609): live captures restage played fixtures every capture."""
-    store = _store(tmp_path)
+    store = copy_store(base_store, tmp_path / "s")
     stats = store.read("player_fixture_stats").filter(pl.col("gw") <= 2)
     # Recapture GW1-2 three more times before the GW3 deadline.
     for i in range(1, 4):
