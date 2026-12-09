@@ -15,7 +15,6 @@ from fplt.backtest.component_experiment import CacheStats
 from fplt.backtest.exp_run import ExpRunResult, execute_stage1
 from fplt.cli import main
 from fplt.data.remote import Remote
-from fplt.data.store import DataStore
 from fplt.loop import exp_delivery, proposal_run, runner
 from fplt.loop.proposal_run import (
     component_slot,
@@ -36,7 +35,7 @@ from fplt.store.experiments import (
     list_experiment_ids,
     load_experiment_manifest,
 )
-from tests.builders import add_declared_sources, build_league
+from tests.experiment_support import builder_league_copy
 
 _BLEND = "model.components.minutes.params.logistic_blend"
 _LOCK = "a" * 64
@@ -74,9 +73,7 @@ def _write(folder: Path, payload: dict[str, Any], name: str = "p") -> Path:
 
 
 def _league(tmp_path: Path) -> Path:
-    root = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(root)))
-    return root
+    return builder_league_copy(tmp_path / "data")
 
 
 def test_resolve_by_path_and_by_stem(tmp_path: Path) -> None:

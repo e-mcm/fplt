@@ -16,7 +16,7 @@ from fplt.backtest.component_experiment import (
     cached_fit_predictor,
     resolve_arm_models,
 )
-from fplt.backtest.exp_run import ExpRunResult, decide_and_summarise, run_experiment
+from fplt.backtest.exp_run import ExpRunResult, decide_and_summarise
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
@@ -25,7 +25,10 @@ from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
 from fplt.types import GWKey
-from tests.unit.test_exp_run import _league, _write_eval
+from tests.unit.test_exp_run import (
+    _copy_stage1,
+    _minutes_stage1_template,
+)
 
 
 class _Sim:
@@ -52,26 +55,18 @@ class _Sim:
         )
 
 
+@pytest.fixture(scope="module")
+def _stage1_template() -> tuple[Path, ExpRunResult]:
+    """The minutes stage-1 experiment, once per module."""
+    return _minutes_stage1_template()
+
+
 @pytest.fixture
-def stage1(tmp_path: Path) -> tuple[Path, ExpRunResult]:
-    data_dir = _league(tmp_path)
-    evals = tmp_path / "evals"
-    evals.mkdir()
-    _write_eval(evals)
-    result = run_experiment(
-        data_dir,
-        "minutes_stage1",
-        evals_dir=evals,
-        batch_id="batch_20261129T020000Z_aaaaaa",
-        code_sha="deadbeef",
-        lockfile_hash="a" * 64,
-        build_id="build_decide",
-        n_sims_override=40,
-        stage1_n_sims=40,
-        host="test",
-        submitted_by="test",
-    )
-    return data_dir, result
+def stage1(
+    tmp_path: Path, _stage1_template: tuple[Path, ExpRunResult]
+) -> tuple[Path, ExpRunResult]:
+    """Isolated copy of the module stage-1 directory."""
+    return _copy_stage1(tmp_path, _stage1_template)
 
 
 def _with_survivor(result: ExpRunResult, selected: bool = True) -> ExpRunResult:

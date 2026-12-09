@@ -13,14 +13,13 @@ from fplt.backtest.component_experiment import (
     parse_component_window,
 )
 from fplt.backtest.decision_engine import standing_holdout_season
-from fplt.data.store import DataStore
 from fplt.loop.ideas import load_proposal_spec
 from fplt.loop.proposal_run import component_slot, run_proposal_experiment
 from fplt.loop.proposal_submit import resolve_proposal_arms
 from fplt.loop.validate import validate_proposal
 from fplt.models.component_params import resolve_component_params
 from fplt.models.spec import get_component
-from tests.builders import add_declared_sources, build_league
+from tests.experiment_support import builder_league_copy
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DIR = _ROOT / "configs/experiments/proposals"
@@ -119,8 +118,7 @@ def test_stage1_screens_scoreline_logloss_score_only(
     folder = tmp_path / "props"
     folder.mkdir()
     (folder / "long.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
-    data_dir = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(data_dir)))
+    data_dir = builder_league_copy(tmp_path / "data")
     result = run_proposal_experiment(
         data_dir,
         "long",

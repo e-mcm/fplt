@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,18 +45,132 @@ from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSche
 from fplt.schemas.measure import MeasureMetricsSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
 from fplt.types import GWKey
-from tests.builders import add_declared_sources, build_league
+from tests.builders import add_declared_sources
+from tests.experiment_support import (
+    build_once,
+    builder_league_copy,
+    clone_cache,
+    copy_tree,
+    dump_pickle,
+    load_pickle,
+)
 from tests.unit.test_pit_digest import _post_deadline_capture, _pre_deadline_capture
 
 _LOCK = "a" * 64
 _SHA = "deadbeef"
 _TS = datetime(2026, 11, 29, 0, 0, 0, tzinfo=UTC)
+_MINUTES_BLEND: tuple[Path, ComponentExperimentResult] | None = None
+_SCORE_TWO_ARM: tuple[Path, ComponentExperimentResult] | None = None
 
 
 def _league(tmp_path: Path) -> Path:
-    root = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(root)))
-    return root
+    return builder_league_copy(tmp_path / "data")
+
+
+def _clone_component(
+    result: ComponentExperimentResult,
+) -> ComponentExperimentResult:
+    """Private frames and cache so one test cannot mutate another's result."""
+    return dataclasses.replace(
+        result,
+        arm_metrics=result.arm_metrics.clone(),
+        measure_metrics=result.measure_metrics.clone(),
+        arm_metrics_by_gw=result.arm_metrics_by_gw.clone(),
+        cache=clone_cache(result.cache),
+        phases=dict(result.phases),
+    )
+
+
+def _copy_component(
+    tmp_path: Path, template: tuple[Path, ComponentExperimentResult]
+) -> tuple[Path, ComponentExperimentResult]:
+    src, result = template
+    return copy_tree(src, tmp_path / "data"), _clone_component(result)
+
+
+def _minutes_blend_template() -> tuple[Path, ComponentExperimentResult]:
+    """One minutes-slot stage 1 (logistic blend 0.8) per pytest run."""
+    global _MINUTES_BLEND
+    if _MINUTES_BLEND is None:
+
+        def build(root: Path) -> None:
+            data_dir = builder_league_copy(root / "data")
+            result = run_component_experiment(
+                data_dir,
+                base="dc_layered_v4",
+                component="minutes",
+                arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
+                window="2024-25:1-1",
+                code_sha=_SHA,
+                lockfile_hash=_LOCK,
+                build_id="build_test",
+                n_sims_override=40,
+                host="test",
+                submitted_by="test",
+            )
+            dump_pickle(root / "result.pkl", result)
+
+        root = build_once("minutes-blend-08", build)
+        _MINUTES_BLEND = (root / "data", load_pickle(root / "result.pkl"))
+    return _MINUTES_BLEND
+
+
+@pytest.fixture(scope="module")
+def _minutes_blend_ran() -> tuple[Path, ComponentExperimentResult]:
+    """The shared minutes stage-1 experiment for this module."""
+    return _minutes_blend_template()
+
+
+@pytest.fixture
+def minutes_blend(
+    tmp_path: Path, _minutes_blend_ran: tuple[Path, ComponentExperimentResult]
+) -> tuple[Path, ComponentExperimentResult]:
+    """Isolated copy of the module minutes stage-1 directory."""
+    return _copy_component(tmp_path, _minutes_blend_ran)
+
+
+def _score_two_arm_template() -> tuple[Path, ComponentExperimentResult]:
+    """One score-slot stage 1 (two xi arms) per pytest run."""
+    global _SCORE_TWO_ARM
+    if _SCORE_TWO_ARM is None:
+
+        def build(root: Path) -> None:
+            data_dir = builder_league_copy(root / "data")
+            result = run_component_experiment(
+                data_dir,
+                base="dc_layered_v4",
+                component="score",
+                arms=[
+                    {"model.components.score.params.xi": 0.01},
+                    {"model.components.score.params.xi": 0.02},
+                ],
+                window="2024-25:1-1",
+                code_sha=_SHA,
+                lockfile_hash=_LOCK,
+                build_id="build_test",
+                n_sims_override=40,
+                host="test",
+                submitted_by="test",
+            )
+            dump_pickle(root / "result.pkl", result)
+
+        root = build_once("score-two-arm", build)
+        _SCORE_TWO_ARM = (root / "data", load_pickle(root / "result.pkl"))
+    return _SCORE_TWO_ARM
+
+
+@pytest.fixture(scope="module")
+def _score_two_arm_ran() -> tuple[Path, ComponentExperimentResult]:
+    """The shared score stage-1 experiment for this module."""
+    return _score_two_arm_template()
+
+
+@pytest.fixture
+def score_two_arm(
+    tmp_path: Path, _score_two_arm_ran: tuple[Path, ComponentExperimentResult]
+) -> tuple[Path, ComponentExperimentResult]:
+    """Isolated copy of the module score stage-1 directory."""
+    return _copy_component(tmp_path, _score_two_arm_ran)
 
 
 def test_parse_component_window_forms() -> None:
@@ -516,58 +631,23 @@ def test_exp_component_handler_errors(tmp_path: Path) -> None:
     assert exc.value.code == 1
 
 
-def test_score_slot_arm_metrics_keep_every_treatment_arm(tmp_path: Path) -> None:
+def test_score_slot_arm_metrics_keep_every_treatment_arm(
+    score_two_arm: tuple[Path, ComponentExperimentResult],
+) -> None:
     """Regression: only the first arm's forecast scores used to survive.
 
     The score slot has no component-stage rows, so arm_metrics came from the
     prediction-stage aggregate alone, which kept the control and dropped every
     treatment (stage 1 then had nothing to compare).
     """
-    result = run_component_experiment(
-        _league(tmp_path),
-        base="dc_layered_v4",
-        component="score",
-        arms=[
-            {"model.components.score.params.xi": 0.01},
-            {"model.components.score.params.xi": 0.02},
-        ],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+    _, result = score_two_arm
     assert len(result.arms) == 3
     assert set(result.arm_metrics["arm"].to_list()) == set(result.arms)
 
 
-def _run_score_experiment(
-    tmp_path: Path,
-) -> tuple[Path, ComponentExperimentResult]:
-    data_dir = _league(tmp_path)
-    result = run_component_experiment(
-        data_dir,
-        base="dc_layered_v4",
-        component="score",
-        arms=[
-            {"model.components.score.params.xi": 0.01},
-            {"model.components.score.params.xi": 0.02},
-        ],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
-    return data_dir, result
-
-
 def test_score_slot_emits_component_score_metrics_for_every_arm(
     tmp_path: Path,
+    score_two_arm: tuple[Path, ComponentExperimentResult],
 ) -> None:
     """Regression: the score slot never produced component:score rows.
 
@@ -577,7 +657,7 @@ def test_score_slot_emits_component_score_metrics_for_every_arm(
     """
     from fplt.backtest.component_eval import run_component_eval
 
-    data_dir, result = _run_score_experiment(tmp_path)
+    data_dir, result = score_two_arm
     comp = result.arm_metrics.filter(pl.col("stage") == "components")
     metrics = (
         "rps",
@@ -620,11 +700,13 @@ def test_score_slot_emits_component_score_metrics_for_every_arm(
             assert got == pytest.approx(expected, rel=1e-6)
 
 
-def test_score_slot_stage1_screen_uses_component_rps(tmp_path: Path) -> None:
+def test_score_slot_stage1_screen_uses_component_rps(
+    score_two_arm: tuple[Path, ComponentExperimentResult],
+) -> None:
     """Stage-1 metric selection picks component:score rps over prediction."""
     from fplt.backtest.exp_run import _pick_stage1_metric_frame
 
-    _, result = _run_score_experiment(tmp_path)
+    _, result = score_two_arm
     stage, metric, frame = _pick_stage1_metric_frame(result.arm_metrics)
     assert (stage, metric) == ("components", "rps")
     assert set(frame["arm"].to_list()) == set(result.arms)
@@ -675,43 +757,22 @@ def test_score_eval_from_fixtures_and_empty_outcomes(tmp_path: Path) -> None:
     assert scoreline_fixture_metrics(fitted, view, key, unfinished) is None
 
 
-def test_minutes_slot_component_rows_unchanged(tmp_path: Path) -> None:
+def test_minutes_slot_component_rows_unchanged(
+    minutes_blend: tuple[Path, ComponentExperimentResult],
+) -> None:
     """Minutes slot still reports only minutes component metrics."""
-    result = run_component_experiment(
-        _league(tmp_path),
-        base="dc_layered_v4",
-        component="minutes",
-        arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+    _, result = minutes_blend
     metrics = set(
         result.arm_metrics.filter(pl.col("stage") == "components")["metric"].to_list()
     )
     assert metrics == {"brier_played", "brier_60", "log_played", "log_60"}
 
 
-def test_minutes_slot_per_gw_metrics_match_one_gw_aggregate(tmp_path: Path) -> None:
+def test_minutes_slot_per_gw_metrics_match_one_gw_aggregate(
+    minutes_blend: tuple[Path, ComponentExperimentResult],
+) -> None:
     """Per-deadline rows use the aggregate's definitions (minutes slot)."""
-    data_dir = _league(tmp_path)
-    result = run_component_experiment(
-        data_dir,
-        base="dc_layered_v4",
-        component="minutes",
-        arms=[{"model.components.minutes.params.logistic_blend": 0.8}],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+    data_dir, result = minutes_blend
     by_gw = ArmMetricsByGwSchema.validate(result.arm_metrics_by_gw)
     assert set(by_gw["arm"].to_list()) == set(result.arms)
     assert set(by_gw["gw"].to_list()) == {1}
@@ -807,15 +868,33 @@ _SCORE_ARMS = [
 ]
 
 
-def _score_history_league(tmp_path: Path) -> Path:
-    """Builder league plus two clubs and finished GW1-GW3 results.
+_SCORE_HISTORY: Path | None = None
 
-    Gives the score slot two finished fixtures per deadline and a growing
-    history, so the score-only equality check covers several deadlines.
+
+def _score_history_league(tmp_path: Path) -> Path:
+    """Copy of the shared GW1–GW3 score league.
+
+    The league is built once per pytest run. Each test gets its own directory,
+    so deleting staged tables cannot change the next test's world. The extra
+    clubs and finished GW1–GW3 results give the score slot two finished
+    fixtures per deadline.
     """
+    global _SCORE_HISTORY
+    if _SCORE_HISTORY is None:
+
+        def publish(root: Path) -> None:
+            _build_score_history_league(root)
+
+        root = build_once("score-history", publish)
+        _SCORE_HISTORY = root / "data"
+    return copy_tree(_SCORE_HISTORY, tmp_path / "data")
+
+
+def _build_score_history_league(root: Path) -> Path:
+    """Builder league plus two clubs and finished GW1–GW3 results."""
     from datetime import timedelta
 
-    data_dir = _league(tmp_path)
+    data_dir = builder_league_copy(root / "data")
     store = DataStore(data_dir)
     season = "2024-25"
     start = datetime(2024, 8, 1, tzinfo=UTC)
@@ -1177,8 +1256,8 @@ def test_cached_fit_keys_on_visible_content_not_build(tmp_path: Path) -> None:
         update={"params": {**base.params, "n_sims": 40, "mc_backend": "python"}}
     )
     address = FitCacheAddress(lockfile_hash="e" * 64)
-    league = tmp_path / "league"
-    store = add_declared_sources(build_league(DataStore(league)))
+    league = builder_league_copy(tmp_path / "league")
+    store = DataStore(league)
 
     def fit_counts() -> tuple[int, int]:
         model = cached_fit_predictor(spec, data_dir=tmp_path / "cache", address=address)

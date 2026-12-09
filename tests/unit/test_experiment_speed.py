@@ -21,21 +21,18 @@ from fplt.backtest.experiment_speed import (
     write_experiment_timing,
 )
 from fplt.backtest.two_stage_screening import ScreeningConfig
-from fplt.data.store import DataStore
 from fplt.models.component_cache import component_cache_key
 from fplt.store.experiments import load_experiment_manifest
 from fplt.types import GWKey
 from fplt.utils.timing import TimingSession, timed_phase, timing_session
-from tests.builders import add_declared_sources, build_league
+from tests.experiment_support import builder_league_copy
 
 _LOCK = "b" * 64
 _SHA = "cafebabe"
 
 
 def _league(tmp_path: Path) -> Path:
-    root = tmp_path / "data"
-    add_declared_sources(build_league(DataStore(root)))
-    return root
+    return builder_league_copy(tmp_path / "data")
 
 
 def test_n_sims_for_screening_stage_rules() -> None:
