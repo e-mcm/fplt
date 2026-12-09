@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import polars as pl
 import pytest
@@ -33,6 +34,7 @@ from fplt.optimise.plan import (
 from fplt.optimise.state import OwnedPlayer, SquadState
 
 
+@lru_cache(maxsize=1)
 def _players() -> pl.DataFrame:
     """Build a deep midfield-heavy pool with a few cheap fillers."""
     rows: list[dict[str, object]] = []

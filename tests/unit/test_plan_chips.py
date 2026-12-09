@@ -6,9 +6,9 @@ import polars as pl
 import pytest
 
 from fplt.optimise.chip_windows import ChipUseWindows
-from fplt.optimise.plan import plan_squad
-from fplt.optimise.squad import select_squad
 from fplt.optimise.state import ChipInventory, ChipPlay, OwnedPlayer, SquadState
+from tests.squad_builder import memo_plan_squad as plan_squad
+from tests.squad_builder import selected_six_club, six_club_pool
 
 
 def test_chips_stay_off_without_season_and_gameweeks() -> None:
@@ -191,7 +191,7 @@ def test_zero_remaining_keeps_chips_off_with_season() -> None:
 def test_transfer_plan_respects_one_chip_and_remaining() -> None:
     """Owned-squad path still satisfies chip caps (constraint check)."""
     pool = _pool()
-    selected = select_squad(pool).players
+    selected = selected_six_club().players
     owned = [
         OwnedPlayer(player_key=int(key), selling_price=int(price))
         for key, price in selected.select("player_key", "price").iter_rows()
@@ -540,26 +540,12 @@ def _state(**overrides: object) -> SquadState:
 
 
 def _pool() -> pl.DataFrame:
-    rows: list[dict[str, object]] = []
-    player = 1
-    for club in range(1, 7):
-        for position in ("GK", "DEF", "DEF", "MID", "FWD"):
-            rows.append(
-                {
-                    "player_key": player,
-                    "position": position,
-                    "team_key": club,
-                    "price": 40 + club,
-                    "xpts": float(club + (1 if position == "DEF" else 0)),
-                }
-            )
-            player += 1
-    return pl.DataFrame(rows)
+    return six_club_pool()
 
 
 def _owned_squad() -> tuple[pl.DataFrame, list[OwnedPlayer], int]:
     pool = _pool()
-    selected = select_squad(pool).players
+    selected = selected_six_club().players
     owned = [
         OwnedPlayer(player_key=int(key), selling_price=int(price))
         for key, price in selected.select("player_key", "price").iter_rows()
@@ -573,7 +559,7 @@ def _mirror_swap(
 ) -> tuple[pl.DataFrame, pl.DataFrame, list[OwnedPlayer], int]:
     """Two mirror replacements worth ``gain`` each (same pattern as test_plan)."""
     pool = _pool()
-    selected = select_squad(pool).players
+    selected = selected_six_club().players
     templates = selected.head(2)
     mirrors = templates.with_columns((pl.col("player_key") + 1000).alias("player_key"))
     candidates = pl.concat(
@@ -604,7 +590,7 @@ def _mirror_swap(
 
 def _wildcard_horizon_points(pool: pl.DataFrame) -> pl.DataFrame:
     """Week 0: outsiders haul; week 1: flat — WC pays for a multi-buy redraft."""
-    selected = set(select_squad(pool).players["player_key"].to_list())
+    selected = set(selected_six_club().players["player_key"].to_list())
     rows: list[dict[str, object]] = []
     for row in pool.iter_rows(named=True):
         key = int(row["player_key"])

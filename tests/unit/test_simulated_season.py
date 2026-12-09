@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime
+from functools import lru_cache
 from unittest.mock import patch
 
 import numpy as np
@@ -35,8 +36,15 @@ from fplt.schemas.simulated_season import (
     TruthRateSchema,
 )
 from tests.builders import nominal_window, staged_fixtures
+from tests.squad_builder import install_decision_plan_memo
 
 _CUTOFFS = {1: datetime(2025, 8, 15, 17, 30, tzinfo=UTC)}
+
+
+@pytest.fixture(autouse=True)
+def _reuse_identical_decision_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Identical policies on a path reuse one squad solve."""
+    install_decision_plan_memo(monkeypatch)
 
 
 def test_path_seed_is_stable_and_varies_by_path() -> None:
@@ -1181,6 +1189,7 @@ def _truth_rates() -> pl.DataFrame:
     return rates
 
 
+@lru_cache(maxsize=1)
 def _tiny_season() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Legal 15-from-30 pool, two GWs, two prediction policies, truth rates."""
     players: list[dict[str, object]] = []
@@ -1274,6 +1283,7 @@ def _empty_diffs_frame() -> pl.DataFrame:
     )
 
 
+@lru_cache(maxsize=1)
 def _chip_toy_season() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Two gameweeks with a GW2 double so rule-based landmarks can fire."""
     cand_rows: list[dict[str, object]] = []

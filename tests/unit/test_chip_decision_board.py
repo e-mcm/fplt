@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +27,13 @@ from fplt.optimise.state import ChipInventory, SquadState
 from fplt.scoring.chips import ChipRules
 from fplt.types import GWKey
 from tests.builders import staged_fixtures
+from tests.squad_builder import install_decision_plan_memo
+
+
+@pytest.fixture(autouse=True)
+def _reuse_identical_decision_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scheduler checks reuse a solved plan when the squad problem matches."""
+    install_decision_plan_memo(monkeypatch)
 
 
 def test_three_arms_produce_distinct_ledger_ids_and_labels() -> None:
@@ -526,6 +534,7 @@ def _draft() -> SquadState:
     )
 
 
+@lru_cache(maxsize=1)
 def _toy_season() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Three gameweeks, six clubs, enough players for a legal draft."""
     cand_rows: list[dict[str, object]] = []

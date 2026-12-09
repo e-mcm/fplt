@@ -39,14 +39,17 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.state import SquadState, load_squad_state
 from fplt.settings import get_settings
-from tests.builders import (
-    CHIP_WORLD_SEASON,
-    stage_chip_world,
-    write_chip_world_predictions,
-)
+from tests.builders import CHIP_WORLD_SEASON
+from tests.squad_builder import copy_chip_world, install_decision_plan_memo
 
 _MODEL = "rolling_mean_v1"
 _GATED = ("bboost", "3xc", "freehit")
+
+
+@pytest.fixture(autouse=True)
+def _reuse_identical_decision_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repeated ``run_plan`` / board solves share a plan when inputs match."""
+    install_decision_plan_memo(monkeypatch)
 
 
 def _gate(value: float, windows: tuple[str, ...] = ("first", "second")) -> ChipHoldGate:
@@ -162,8 +165,7 @@ def test_run_plan_gated_arm_holds_what_the_gate_blocks(tmp_path: Path) -> None:
 
     The default ``optimised`` arm plays BB and TC in the same two weeks.
     """
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     path = write_chip_hold_gate(_gate(1000.0), tmp_path / "gate.yaml")
     optimised, *_ = _plan(tmp_path)
     gated, _path, report, _run = _plan(
@@ -180,8 +182,7 @@ def test_run_plan_gated_arm_holds_what_the_gate_blocks(tmp_path: Path) -> None:
 @pytest.mark.slow
 def test_run_plan_squad_centred_gate_runs_on_live_path(tmp_path: Path) -> None:
     """The shipped calibration with ``centre: squad`` plans end to end."""
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     body = load_chip_hold_gate().model_dump() | {"centre": "squad"}
     path = write_chip_hold_gate(
         ChipHoldGate.model_validate(body), tmp_path / "squad.yaml"
@@ -197,8 +198,7 @@ def test_run_plan_default_arm_unchanged_and_never_reads_gate(
 ) -> None:
     """The live default stays ``optimised`` and never loads a hold gate."""
     assert DEFAULT_LIVE_CHIP_ARM == "optimised"
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     with patch(
         "fplt.optimise.decisions.load_chip_hold_gate",
         side_effect=AssertionError("default arm read the hold gate"),
@@ -236,8 +236,7 @@ def test_cli_plan_forwards_gated_arm_and_gate_path(
 @pytest.mark.slow
 def test_board_gated_arm_holds_chips_the_optimised_arm_plays(tmp_path: Path) -> None:
     """A gate whose hold value (1000) no gain reaches keeps BB / TC / FH unplayed."""
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     path = write_chip_hold_gate(_gate(1000.0), tmp_path / "gate.yaml")
     board = run_chip_decision_board(
         tmp_path,

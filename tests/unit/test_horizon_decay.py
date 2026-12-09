@@ -18,6 +18,7 @@ from fplt.optimise.horizon_decay import (
 )
 from fplt.optimise.plan import plan_squad
 from fplt.optimise.state import SquadState
+from tests.squad_builder import six_club_pool
 
 
 def test_geometric_matches_decay_power() -> None:
@@ -101,20 +102,7 @@ def test_validate_step_weights_rejects_bad() -> None:
 
 def test_plan_squad_accepts_step_weights() -> None:
     """Explicit step_weights replace geometric decay in the objective."""
-    rows: list[dict[str, object]] = []
-    player = 1
-    for club in range(1, 7):
-        for position in ("GK", "DEF", "DEF", "MID", "FWD"):
-            rows.append(
-                {
-                    "player_key": player,
-                    "position": position,
-                    "team_key": club,
-                    "price": 40 + club,
-                }
-            )
-            player += 1
-    pool = pl.DataFrame(rows)
+    pool = six_club_pool().drop("xpts")
     keys = pool["player_key"].to_list()
     # Front-load value on step 0; back-load a different player on step 3.
     point_rows: list[dict[str, object]] = []
