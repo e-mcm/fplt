@@ -9,6 +9,8 @@ import yaml
 
 from fplt.models.spec import (
     ModelSpec,
+    _installed_package_version,  # pyright: ignore[reportPrivateUsage]
+    _package_version,  # pyright: ignore[reportPrivateUsage]
     _parse_spec_yaml,  # pyright: ignore[reportPrivateUsage]
     artifact_dir,
     deep_merge,
@@ -62,6 +64,25 @@ def test_load_rejects_a_file_that_is_not_a_mapping(tmp_path: Path) -> None:
     (tmp_path / "notes.yaml").write_text("- just\n- a\n- list\n", encoding="utf-8")
     with pytest.raises(ValueError, match="mapping"):
         load_model_specs(tmp_path)
+
+
+def test_package_version_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``load_model_specs`` / ``model_id`` must not stat package metadata per call."""
+    from fplt.models import spec as spec_module
+
+    calls = {"n": 0}
+    real = spec_module.version
+
+    def counting(name: str) -> str:
+        calls["n"] += 1
+        return real(name)
+
+    _installed_package_version.cache_clear()
+    monkeypatch.setattr("fplt.models.spec.version", counting)
+    assert _package_version() == _package_version() == real("fplt")
+    assert calls["n"] == 1
+    info = _installed_package_version.cache_info()
+    assert (info.misses, info.hits) == (1, 1)
 
 
 def test_repeated_loads_parse_each_file_once(tmp_path: Path) -> None:

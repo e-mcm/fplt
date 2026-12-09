@@ -447,6 +447,62 @@ def test_score_points_pmf_maps_target_keys_when_present() -> None:
     assert scored["gw"][0] == 3
 
 
+def test_score_points_pmf_joins_player_fixture_and_keeps_slice_columns() -> None:
+    """A join on one key, or dropping a slice column, changes this frame.
+
+    Player 1 plays two fixtures and fixture 10 has two players, so the
+    realised points are identified only by ``(player_key, fixture_id)``.
+    The first outcome row wins; a later duplicate carries other points and
+    other slice values. The PMF's ``model_id`` is not a slice column.
+    """
+    pmf = pl.DataFrame(
+        {
+            "player_key": [1, 1, 1, 2, 2],
+            "fixture_id": [10, 10, 20, 10, 99],
+            "points_bin": [4, 4, 1, 7, 3],
+            "probability": [0.5, 0.5, 1.0, 1.0, 1.0],
+            "model_id": ["from-pmf"] * 5,
+        }
+    )
+    outcomes = pl.DataFrame(
+        {
+            "player_key": [1, 1, 1, 2, 3],
+            "fixture_id": [10, 10, 20, 10, 10],
+            "pts": [4, 15, 1, 7, 0],
+            "model_id": ["keep", "drop", "keep", "keep", "no-pmf"],
+            "season": ["2024-25"] * 5,
+            "gw": [12, 12, 12, 12, 12],
+            "position": ["MID", "FWD", "DEF", "GK", "XXX"],
+            "price_band": ["mid", "premium", "budget", "mid", "mid"],
+        }
+    )
+    scored = score_points_pmf(pmf, outcomes).sort(["player_key", "fixture_id"])
+    assert scored.height == 3
+    assert set(scored.columns) == {
+        "player_key",
+        "fixture_id",
+        "rps",
+        "log_score",
+        "mse_mean",
+        "model_id",
+        "season",
+        "gw",
+        "position",
+        "price_band",
+    }
+    assert scored.select("player_key", "fixture_id", "position", "model_id").rows() == [
+        (1, 10, "MID", "keep"),
+        (1, 20, "DEF", "keep"),
+        (2, 10, "GK", "keep"),
+    ]
+    assert scored["price_band"].to_list() == ["mid", "budget", "mid"]
+    assert scored["mse_mean"].to_list() == pytest.approx([0.0, 0.0, 0.0])
+    assert scored["rps"].to_list() == pytest.approx([0.0, 0.0, 0.0])
+    assert 99 not in scored["fixture_id"].to_list()
+    assert "XXX" not in scored["position"].to_list()
+    assert "from-pmf" not in scored["model_id"].to_list()
+
+
 def test_replace_component_error_and_oracle_paths() -> None:
     players, scorelines, minutes, other = _toy_sim_inputs(n=8)
     with pytest.raises(ValueError, match="unknown component"):

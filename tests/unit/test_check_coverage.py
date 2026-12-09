@@ -20,6 +20,7 @@ from fplt.data.coverage import (
     ROWS,
     CoverageScope,
     MissingDataError,
+    _Reads,
     check_coverage,
     measure_coverage,
     predict_scopes,
@@ -550,3 +551,49 @@ def test_one_check_reads_each_table_once(
     check_coverage(_view(_world()), _FULL, phase, horizon)  # type: ignore[arg-type]
     assert set(calls) <= {*_FULL.data_sources, "gameweeks", "fixtures", "players"}
     assert sorted(calls) == sorted(set(calls))
+
+
+def test_reads_collect_a_column_subset_from_the_cached_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second read whose columns are already collected must not collect again.
+
+    Asking for a column the cache does not have collects the union once.
+    Returning the narrower frame would drop that column. A different season
+    is not that cache.
+    """
+    collects: list[tuple[str, ...]] = []
+    real = pl.LazyFrame.collect
+
+    def spy(self: pl.LazyFrame, *args: object, **kwargs: object) -> pl.DataFrame:
+        collects.append(tuple(self.collect_schema().names()))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pl.LazyFrame, "collect", spy)
+    reads = _Reads(_view(_world()))
+
+    gameweeks = reads.gameweeks()
+    assert len(collects) == 1
+    assert reads.gameweeks().columns == ["season", "gw", "data_checked"]
+    assert len(collects) == 1
+    assert gameweeks["season"].to_list().count(_SEASON) == 4
+
+    wide = reads.season("players", _SEASON, ["player_key", "team_key", "position"])
+    assert len(collects) == 2
+    narrow = reads.season("players", _SEASON, ["team_key", "player_key"])
+    assert len(collects) == 2
+    assert narrow.columns == ["team_key", "player_key"]
+    assert narrow.height == wide.height
+
+    past = reads.season("players", _PAST, ["season", "player_key"])
+    assert len(collects) == 3
+    assert past["season"].unique().to_list() == [_PAST]
+
+    with_position = reads.season("players", _PAST, ["player_key", "position"])
+    assert len(collects) == 4
+    assert collects[-1] == ("season", "player_key", "position")
+    assert with_position.columns == ["player_key", "position"]
+    assert set(with_position["position"].to_list()) == {"MID"}
+    just_position = reads.season("players", _PAST, ["position"])
+    assert len(collects) == 4
+    assert just_position["position"].to_list() == with_position["position"].to_list()

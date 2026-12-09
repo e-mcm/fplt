@@ -286,8 +286,10 @@ def check_coverage(
             measure (rows before columns) is named.
         ValueError: ``phase`` is not ``fit`` or ``predict``.
 
-    Each table is read once per check (one ``latest()``, one collect per
-    season), not once per scope, so the reads do not grow with the horizon.
+    Each table is read once per check (one ``latest()``). A season is
+    collected once for the columns asked so far; a later request whose
+    columns are a subset of that frame does not collect again. Reads do
+    not grow with the horizon.
     """
     from fplt.models.data_sources import resolved_data_sources
 
@@ -325,15 +327,16 @@ class _Reads:
     """One coverage check's reads, each made once.
 
     A check measures many scopes (each training season, each target GW)
-    against the same few tables. Read per scope, its cost grew with the
-    horizon and the number of sources. So each table gets one ``latest()``,
-    and each ``(table, season, columns)`` one collect of only those columns.
+    against the same few tables, and each scope asks for its own columns.
+    Each table gets one ``latest()``. Each ``(table, season)`` is collected
+    for the union of columns requested so far. A later request whose columns
+    are a subset of that frame selects from it and does not collect again.
     """
 
     def __init__(self, view: PITView) -> None:
         self._view = view
         self._latest: dict[str, pl.LazyFrame] = {}
-        self._frames: dict[tuple[str, str | None, tuple[str, ...]], pl.DataFrame] = {}
+        self._frames: dict[tuple[str, str | None], pl.DataFrame] = {}
 
     def season(self, table: str, season: str, columns: Sequence[str]) -> pl.DataFrame:
         """Latest rows of ``table`` in ``season``, only ``columns``."""
@@ -347,15 +350,22 @@ class _Reads:
         self, table: str, season: str | None, columns: Sequence[str]
     ) -> pl.DataFrame:
         kept = tuple(dict.fromkeys(columns))
-        key = (table, season, kept)
-        if key not in self._frames:
-            if table not in self._latest:
-                self._latest[table] = self._view.latest(table, by=entity_key(table))
-            frame = self._latest[table]
-            if season is not None:
-                frame = frame.filter(pl.col("season") == season)
-            self._frames[key] = frame.select(kept).collect()
-        return self._frames[key]
+        key = (table, season)
+        cached = self._frames.get(key)
+        if cached is not None and set(kept) <= set(cached.columns):
+            return cached.select(kept)
+        if table not in self._latest:
+            self._latest[table] = self._view.latest(table, by=entity_key(table))
+        frame = self._latest[table]
+        if season is not None:
+            frame = frame.filter(pl.col("season") == season)
+        if cached is None:
+            want = kept
+        else:
+            want = tuple(dict.fromkeys((*cached.columns, *kept)))
+        collected = frame.select(want).collect()
+        self._frames[key] = collected
+        return collected.select(kept)
 
 
 # Schedule columns an expected fixture carries.

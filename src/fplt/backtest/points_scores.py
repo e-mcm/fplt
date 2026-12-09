@@ -154,18 +154,23 @@ def score_points_pmf(pmf: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
         )
         if c in outcomes.columns
     ]
+    # One join on the player–fixture grain. The previous loop filtered
+    # ``scored_out`` once per PMF group (a collect per pair). ``unique``
+    # still keeps the first outcome row, and PMF columns other than the
+    # bins never overwrite that row.
     scored_out = outcomes.select(keep).unique(
         subset=["player_key", "fixture_id"], keep="first"
     )
+    joined = pmf.select(["player_key", "fixture_id", "points_bin", "probability"]).join(
+        scored_out,
+        on=["player_key", "fixture_id"],
+        how="inner",
+        validate="m:1",
+    )
     rows: list[dict[str, object]] = []
-    for keys, group in pmf.group_by(["player_key", "fixture_id"]):
+    for keys, group in joined.group_by(["player_key", "fixture_id"]):
         player_key, fixture_id = int(keys[0]), int(keys[1])  # type: ignore[index]
-        match = scored_out.filter(
-            (pl.col("player_key") == player_key) & (pl.col("fixture_id") == fixture_id)
-        )
-        if match.is_empty():
-            continue
-        y = int(match[pts_col][0])
+        y = int(group[pts_col][0])
         dense = _dense_pmf(
             group["points_bin"].to_numpy(), group["probability"].to_numpy()
         )
@@ -178,11 +183,11 @@ def score_points_pmf(pmf: pl.DataFrame, outcomes: pl.DataFrame) -> pl.DataFrame:
         }
         for col in keep:
             if col not in ("player_key", "fixture_id", pts_col):
-                row[col] = match[col][0]
-        if "season" not in row and "target_season" in match.columns:
-            row["season"] = match["target_season"][0]
-        if "gw" not in row and "target_gw" in match.columns:
-            row["gw"] = match["target_gw"][0]
+                row[col] = group[col][0]
+        if "season" not in row and "target_season" in group.columns:
+            row["season"] = group["target_season"][0]
+        if "gw" not in row and "target_gw" in group.columns:
+            row["gw"] = group["target_gw"][0]
         rows.append(row)
     if not rows:
         return pl.DataFrame(

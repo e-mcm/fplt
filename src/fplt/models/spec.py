@@ -615,7 +615,21 @@ def _default_specs_dir() -> Path:
 
 
 def _package_version() -> str:
+    """Return the installed ``fplt`` version, or ``0.0.0`` when it is missing.
+
+    A successful lookup is cached for the process. ``model_id`` asks on every
+    spec load, and ``importlib.metadata.version`` stats package metadata each
+    call. The YAML text is already cached (``_parse_spec_yaml``); this is the
+    remaining per-load stat. A missing distribution is not cached, so a later
+    lookup still sees an install. Tests that replace ``version`` clear
+    ``_installed_package_version``.
+    """
     try:
-        return version("fplt")
+        return _installed_package_version()
     except PackageNotFoundError:
         return "0.0.0"
+
+
+@functools.lru_cache(maxsize=1)
+def _installed_package_version() -> str:
+    return version("fplt")
