@@ -25,7 +25,16 @@ from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.schemas.manifests import BuildManifest, BuildTableEntry, CuratedLatestPointer
 from fplt.settings import Settings
 from fplt.types import GWKey
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_decision_scoring import _decision_gw
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _TS = datetime(2024, 9, 1, 12, 0, tzinfo=UTC)
 _SEASON = "2024-25"

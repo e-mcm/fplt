@@ -29,6 +29,15 @@ from fplt.schemas.model_health import (
     ModelHealthGapSchema,
     ModelHealthSummarySchema,
 )
+from tests.post_gw_slate import scored_slate
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _SEASON = "2025-26"
 _PROD = "prod"

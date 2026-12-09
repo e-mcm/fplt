@@ -25,6 +25,7 @@ from fplt.store.official import pointer_path
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
 from tests.builders import write_test_post_gw_run
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_biggest_misses import _fixtures, _outcomes
 from tests.unit.test_post_gw import (
     _SEASON,
@@ -32,6 +33,14 @@ from tests.unit.test_post_gw import (
     _decisions_for,
     _write_gameweeks,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _KEY = GWKey(_SEASON, 1)
 _SPECS = load_model_specs()

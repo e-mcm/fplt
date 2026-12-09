@@ -20,8 +20,16 @@ from fplt.store.official import official_checkpoint_dir
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
 from tests.builders import write_test_post_gw_run
+from tests.post_gw_slate import scored_slate
 from tests.post_gw_world import LINE, MODEL_ID, SEASON, build_world
 from tests.unit.test_post_gw import _build, _decisions_for, _ops
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
 
 
 def _ctx(
