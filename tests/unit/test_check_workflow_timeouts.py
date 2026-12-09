@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.check_workflow_timeouts import (
@@ -11,15 +12,23 @@ from scripts.check_workflow_timeouts import (
     main,
     missing_timeouts,
 )
+from tests.source_scan import memoize
 
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _REPO / ".github" / "workflows"
 _OPS_PROD = _REPO / "configs" / "ops" / "production.yaml"
 
 
-def test_repo_workflows_all_have_timeout_minutes() -> None:
+def test_repo_workflows_all_have_timeout_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Live ``.github/workflows`` must pass the lint (acceptance criterion)."""
-    assert missing_timeouts(_WORKFLOWS) == []
+    cached = memoize(missing_timeouts)
+    monkeypatch.setattr(
+        "scripts.check_workflow_timeouts.missing_timeouts",
+        cached,
+    )
+    assert cached(_WORKFLOWS) == []
     assert main([]) == 0
 
 

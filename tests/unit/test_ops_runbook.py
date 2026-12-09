@@ -12,12 +12,11 @@ import re
 from pathlib import Path
 
 from fplt.automation import runbook as runbook_mod
+from tests.source_scan import FpltSourceScan, NotifySite
 
 _REPO = Path(__file__).resolve().parents[2]
 _RUNBOOK = _REPO / "docs" / "ops-runbook.md"
-_SRC = _REPO / "src"
 _NOTIFY_FAILURE = _REPO / ".github" / "actions" / "notify-failure" / "action.yml"
-_NOTIFY_PY = _SRC / "fplt" / "automation" / "notify.py"
 
 _ANCHOR_RE = re.compile(r"docs/ops-runbook\.md#([a-z0-9-]+)")
 _HEADING_RE = re.compile(r"^#{2,3}\s+(.+)$", re.MULTILINE)
@@ -40,42 +39,14 @@ def _runbook_slugs() -> set[str]:
     return {_github_slug(match.group(1)) for match in _HEADING_RE.finditer(text)}
 
 
-def _call_name(node: ast.Call) -> str | None:
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return None
-
-
-def _python_notify_sites() -> list[Path]:
-    """Return source files that call notify / notify_recommendation."""
-    sites: list[Path] = []
-    for path in _SRC.rglob("*.py"):
-        if path == _NOTIFY_PY:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and _call_name(node) in {
-                "notify",
-                "notify_recommendation",
-            }:
-                sites.append(path)
-                break
-    return sorted(sites)
-
-
-def _site_names_runbook(path: Path) -> bool:
+def _site_names_runbook(site: NotifySite) -> bool:
     """True when the file names a runbook section (literal, const, or default)."""
-    text = path.read_text(encoding="utf-8")
-    if _ANCHOR_RE.search(text):
+    if _ANCHOR_RE.search(site.text):
         return True
-    if _RUNBOOK_CONST_RE.search(text):
+    if _RUNBOOK_CONST_RE.search(site.text):
         return True
     # notify_recommendation applies RECOMMENDATION by default in notify.py.
-    tree = ast.parse(text, filename=str(path))
-    names = {_call_name(node) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    names = site.call_names
     return names == {"notify_recommendation"} or (
         "notify_recommendation" in names and "notify" not in names
     )
@@ -98,14 +69,18 @@ def test_runbook_anchor_constants_match_headings() -> None:
         assert match.group(1) in slugs, f"{anchor} missing from {_RUNBOOK}"
 
 
-def test_notify_call_sites_name_a_runbook_anchor() -> None:
+def test_notify_call_sites_name_a_runbook_anchor(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
     """Every live notify site greps to a real runbook anchor (ops-13)."""
     slugs = _runbook_slugs()
-    sites = _python_notify_sites()
+    sites = fplt_source_scan.notify_sites
     assert sites, "expected at least one notify call site under src/"
 
     missing = [
-        str(path.relative_to(_REPO)) for path in sites if not _site_names_runbook(path)
+        str(site.path.relative_to(_REPO))
+        for site in sites
+        if not _site_names_runbook(site)
     ]
     assert not missing, "notify sites without a runbook anchor: " + ", ".join(missing)
 
@@ -128,29 +103,16 @@ def test_docs_index_links_the_runbook() -> None:
     assert "ops-runbook.md" in text
 
 
-def _runbook_anchor_args() -> list[tuple[str, ast.expr]]:
-    """Every ``runbook_anchor=`` keyword argument passed under ``src/``."""
-    found: list[tuple[str, ast.expr]] = []
-    for path in sorted(_SRC.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            for keyword in node.keywords:
-                if keyword.arg == "runbook_anchor":
-                    where = f"{path.relative_to(_REPO)}:{node.lineno}"
-                    found.append((where, keyword.value))
-    return found
-
-
-def test_runbook_anchor_arguments_are_full_paths_to_headings() -> None:
+def test_runbook_anchor_arguments_are_full_paths_to_headings(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
     """Regression: curate passed the bare ``"data-curate"`` (no path prefix).
 
     ``footer`` prints the value verbatim, so the parity alert read
     ``Runbook: data-curate`` and pointed nowhere.
     """
     slugs = _runbook_slugs()
-    args = _runbook_anchor_args()
+    args = fplt_source_scan.anchor_args
     assert args, "expected runbook_anchor= call sites under src/"
     for where, value in args:
         if isinstance(value, ast.Constant) and value.value is None:
@@ -169,14 +131,16 @@ def test_runbook_anchor_arguments_are_full_paths_to_headings() -> None:
         assert match.group(1) in slugs, f"{where}: #{match.group(1)} not a heading"
 
 
-def test_runbook_links_in_code_and_docs_resolve() -> None:
+def test_runbook_links_in_code_and_docs_resolve(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
     """Literal anchors in src / workflows and in-page links hit real headings.
 
     GitHub ignores ``{#custom-id}`` heading suffixes (they become part of the
     slug), so an anchor that only exists as a custom id is a dead link.
     """
     slugs = _runbook_slugs()
-    texts = [p.read_text(encoding="utf-8") for p in sorted(_SRC.rglob("*.py"))]
+    texts = list(fplt_source_scan.module_texts)
     texts += [
         p.read_text(encoding="utf-8")
         for p in sorted((_REPO / ".github").rglob("*.yml"))

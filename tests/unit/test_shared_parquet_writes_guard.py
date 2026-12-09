@@ -10,32 +10,15 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from tests.source_scan import FpltSourceScan, parquet_function_names
+
 SRC = Path(__file__).resolve().parents[2] / "src" / "fplt"
 _ALLOWED = {SRC / "utils" / "locked_io.py"}
 
 
-def _first_arg_names(func: ast.AST, method: str) -> set[str]:
-    names: set[str] = set()
-    for node in ast.walk(func):
-        if not isinstance(node, ast.Call) or not node.args:
-            continue
-        callee = node.func
-        called = callee.attr if isinstance(callee, ast.Attribute) else None
-        if called == method and isinstance(node.args[0], ast.Name):
-            names.add(node.args[0].id)
-    return names
-
-
 def unlocked_read_modify_writes(source: str) -> list[str]:
     """Return function names that read and rewrite the same parquet variable."""
-    found: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            reads = _first_arg_names(node, "read_parquet")
-            writes = _first_arg_names(node, "write_parquet")
-            if reads & writes:
-                found.append(node.name)
-    return found
+    return parquet_function_names(ast.parse(source))
 
 
 def test_guard_detects_the_unlocked_pattern() -> None:
@@ -53,11 +36,30 @@ def test_guard_detects_the_unlocked_pattern() -> None:
     )
 
 
-def test_no_unlocked_read_modify_write_of_a_parquet_in_src() -> None:
+def test_guard_counts_a_nested_read_and_write_for_both_functions() -> None:
+    """A nested call is visible to the outer function, as ``ast.walk`` was."""
+    src = (
+        "def outer(path):\n"
+        "    def inner():\n"
+        "        pl.read_parquet(path)\n"
+        "    pl.DataFrame().write_parquet(path)\n"
+    )
+    assert unlocked_read_modify_writes(src) == ["outer"]
+    both = (
+        "def outer(path):\n"
+        "    def inner(path):\n"
+        "        pl.read_parquet(path)\n"
+        "        pl.write_parquet(path)\n"
+    )
+    assert unlocked_read_modify_writes(both) == ["outer", "inner"]
+
+
+def test_no_unlocked_read_modify_write_of_a_parquet_in_src(
+    fplt_source_scan: FpltSourceScan,
+) -> None:
     offenders = [
         f"{path.relative_to(SRC)}::{name}"
-        for path in sorted(SRC.rglob("*.py"))
+        for path, name in fplt_source_scan.parquet_hits
         if path not in _ALLOWED
-        for name in unlocked_read_modify_writes(path.read_text(encoding="utf-8"))
     ]
     assert offenders == [], f"use fplt.utils.locked_io.update_parquet: {offenders}"
