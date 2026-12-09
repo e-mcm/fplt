@@ -30,6 +30,7 @@ from fplt.store.official import (
 from fplt.store.plan_runs import PLAN_TABLE
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_post_gw import (
     _SEASON,
     _TS,
@@ -38,6 +39,14 @@ from tests.unit.test_post_gw import (
     _ops,
     _write_gameweeks,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _XI_PRIMARY = [2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 6]
 _XI_CAND = [2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 8]

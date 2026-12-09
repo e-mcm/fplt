@@ -33,7 +33,16 @@ from fplt.schemas.manifests import BuildManifest, BuildTableEntry
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_decision_scoring import _decision_gw
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _TS = datetime(2024, 9, 1, 12, 0, tzinfo=UTC)
 _DEADLINE = datetime(2024, 8, 16, 11, 0, tzinfo=UTC)

@@ -16,6 +16,7 @@ from fplt.schemas.error_attribution import ErrorAttributionSchema
 from fplt.schemas.signal_screen import SignalScreenSchema
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_post_gw import (
     _SEASON,
     _build,
@@ -23,6 +24,13 @@ from tests.unit.test_post_gw import (
     _ops,
     _write_gameweeks,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
 
 
 def _attr_rows() -> pl.DataFrame:
