@@ -470,7 +470,9 @@ def test_gap_is_difference_of_mses_and_antisymmetric(
         gw = 1 + i % 3
         rows.append(_row(model_id=_PROD, gw=gw, player=i, xpts=xp, pts=pts))
         rows.append(_row(model_id=_CHAL, gw=gw, player=i, xpts=xc, pts=pts))
-    ledger = _ledger(rows)
+    # ``_ledger`` validates ``LedgerSchema``. This property is the gap
+    # algebra, and that check on every example dominated the test.
+    ledger = pl.DataFrame(rows, schema=LEDGER_COLUMNS)
     sel = {
         m: select_scored_rows(
             ledger, model_id=m, season=_SEASON, horizon=1, run_kinds=["live"]

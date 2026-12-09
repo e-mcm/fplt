@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import polars as pl
 from hypothesis import given, settings
@@ -20,6 +19,12 @@ from fplt.data.store import DataStore, collapse_unchanged
 
 _T = datetime(2026, 11, 1, 18, tzinfo=UTC)
 _KEYS = ["season", "player_key", "fixture_id"]
+# Minutes 0..41. Event times in the property test are integers in 0..40, so
+# this is every distinct visibility the per-minute loop used to replay.
+_CUTOFFS = pl.DataFrame(
+    {"cutoff": [_T + timedelta(minutes=minute) for minute in range(42)]},
+    schema={"cutoff": pl.Datetime("us", "UTC")},
+)
 
 
 def _stats(rows: list[tuple[int, int, int | None, datetime]]) -> pl.DataFrame:
@@ -40,6 +45,25 @@ def _stats(rows: list[tuple[int, int, int | None, datetime]]) -> pl.DataFrame:
             "bonus": pl.Int64(),
             "available_at": pl.Datetime("us", "UTC"),
         },
+    )
+
+
+def _latest_at_cutoffs(df: pl.DataFrame) -> pl.DataFrame:
+    """Latest ``(player_key, total_points)`` at each precomputed cutoff.
+
+    One cross join replaces replaying ``filter <= cutoff`` per minute. A
+    cutoff with no visible row is absent on both sides, which matches two
+    empty per-cutoff results.
+    """
+    return (
+        df.select("player_key", "total_points", "available_at")
+        .join(_CUTOFFS, how="cross")
+        .filter(pl.col("available_at") <= pl.col("cutoff"))
+        .sort("available_at")
+        .group_by("cutoff", "player_key", maintain_order=True)
+        .last()
+        .sort("cutoff", "player_key")
+        .select("cutoff", "player_key", "total_points")
     )
 
 
@@ -141,20 +165,7 @@ def test_collapse_preserves_latest_visible_values_at_every_as_of(
     )
     out = collapse_unchanged(frame, _KEYS)
     assert out.height <= frame.height
-    for minute in range(42):
-        cutoff = _T + timedelta(minutes=minute)
-
-        def latest(
-            df: pl.DataFrame, cutoff: datetime = cutoff
-        ) -> list[tuple[Any, ...]]:
-            return (
-                df.filter(pl.col("available_at") <= cutoff)
-                .sort("available_at")
-                .group_by("player_key", maintain_order=True)
-                .last()
-                .sort("player_key")
-                .select("player_key", "total_points")
-                .rows()
-            )
-
-        assert latest(out) == latest(frame)
+    # Same as-of points as filtering each of the 42 cutoffs on its own: a
+    # cutoff sees a row iff ``available_at <= cutoff``, and the latest row
+    # per player is the last in ``available_at`` order.
+    assert _latest_at_cutoffs(out).equals(_latest_at_cutoffs(frame))
