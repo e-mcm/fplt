@@ -36,6 +36,14 @@ from fplt.schemas.experiment_register import (
 )
 from fplt.schemas.loop_ideas import IdeaRegister
 from scripts import migrate_registers as migrate_script
+from tests.proposal_inputs import install_shared_parses
+
+
+@pytest.fixture(autouse=True)
+def _shared_register_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reuse one parse of the committed experiment register."""
+    install_shared_parses(monkeypatch)
+
 
 # Byte copy of configs/evals/results/registry.yaml as it stood before B2c.
 _V1_RESULTS = Path(__file__).parents[1] / "fixtures" / "registers"
