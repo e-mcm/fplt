@@ -11,11 +11,12 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fplt.data.remote import Remote, push
+from fplt.data.remote import Remote, push, push_files
 from fplt.schemas.manifests import RunKind, RunManifest
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
     build_manifest_path,
+    curated_root,
     load_build_manifest,
     table_sha_path,
 )
@@ -175,9 +176,10 @@ def push_build(
 ) -> Remote:
     """Upload one curated build (manifest + table shas) to ``fplt-data``.
 
-    Pushes each referenced ``curated/tables/<table>/sha=…`` file and the
-    ``curated/builds/build=<build_id>.json`` manifest. Content-addressed
-    table files already present remotely are left untouched (``--immutable``).
+    One ``rclone copy`` sends the manifest and every referenced sha file.
+    Content-addressed table files already present remotely are left untouched
+    (``--immutable``). Other builds' objects in the same directories are not
+    uploaded.
 
     Args:
         data_dir: Local data root holding ``curated/``.
@@ -201,21 +203,21 @@ def push_build(
         raise ValueError(
             f"curated builds require the data bucket; got remote kind={target.kind!r}"
         )
+    curated = curated_root(data_dir)
+    rels: list[str] = []
     for name, entry in sorted(manifest.tables.items()):
         local = table_sha_path(data_dir, name, entry.sha)
         if not local.is_file():
             raise FileNotFoundError(local)
-        # Push the single-file parent so the remote path is
-        # curated/tables/<name>/sha=<sha>.parquet.
-        push(target, local.parent, f"curated/tables/{name}")
-    builds_dir = build_manifest_path(data_dir, build_id).parent
+        rels.append(local.relative_to(curated).as_posix())
+    rels.append(build_manifest_path(data_dir, build_id).relative_to(curated).as_posix())
     logger.info(
         "pushing curated build_id=%s tables=%s → %s/curated/",
         build_id,
         sorted(manifest.tables),
         target.target,
     )
-    push(target, builds_dir, "curated/builds")
+    push_files(target, curated, "curated", rels)
     return target
 
 
