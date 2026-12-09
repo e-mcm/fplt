@@ -34,7 +34,6 @@ from fplt.optimise.plan import (
     plan_table,
     render_report,
 )
-from fplt.optimise.squad import select_squad
 from fplt.optimise.state import (
     OwnedPlayer,
     SquadState,
@@ -47,15 +46,38 @@ from fplt.settings import get_settings
 from fplt.store.plan_runs import read_latest_plan
 from fplt.types import GWKey
 from tests.builders import write_test_plan_run
+from tests.squad_builder import (
+    install_decision_plan_memo,
+    memo_plan_squad,
+    selected_six_club,
+    six_club_pool,
+)
 
 _WHEN = datetime(2024, 8, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _reuse_identical_decision_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run_plan`` reuses a plan when the MILP inputs match a prior solve."""
+    install_decision_plan_memo(monkeypatch)
+
+
+def test_identical_initial_drafts_reuse_one_solved_plan() -> None:
+    """Two reads of the same initial draft share one solve."""
+    pool = _pool()
+    points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
+    args = (pool.drop("xpts"), points, _state())
+    first = memo_plan_squad(*args, initial=True, horizon=1)
+    second = memo_plan_squad(*args, initial=True, horizon=1)
+    assert second is first
+    assert first.picks.filter(~pl.col("sold")).height == 15
 
 
 def test_initial_plan_matches_the_single_gameweek_squad() -> None:
     pool = _pool()
     points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
-    plan = plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
-    squad = select_squad(pool)
+    plan = memo_plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
+    squad = selected_six_club()
     assert plan.points == pytest.approx(squad.total_xpts)
     assert plan.hits == (0.0,)
     assert plan.free_transfers == (0,)
@@ -110,7 +132,7 @@ def test_a_free_transfer_is_banked_for_a_better_week() -> None:
 def test_render_report_tables_mark_armbands_and_empty_transfers() -> None:
     pool = _pool()
     points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
-    plan = plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
+    plan = memo_plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
     report = render_report(plan, "2024-25", [1], names={1: "Raya"})
     assert "### Transfers out" in report
     assert "_None_" in report
@@ -129,12 +151,12 @@ def test_bad_plans_are_rejected() -> None:
     pool = _pool().drop("xpts")
     points = _pool().select("player_key", pl.lit(0).alias("step"), "xpts")
     with pytest.raises(ValueError, match="no plan"):
-        plan_squad(pool, points, _state(bank=0), initial=True, horizon=1)
+        memo_plan_squad(pool, points, _state(bank=0), initial=True, horizon=1)
     owned = [OwnedPlayer(player_key=1, selling_price=40)]
     with pytest.raises(ValueError, match="15"):
-        plan_squad(pool, points, _state(owned=owned), initial=False, horizon=1)
+        memo_plan_squad(pool, points, _state(owned=owned), initial=False, horizon=1)
     with pytest.raises(ValueError, match="outside"):
-        plan_squad(
+        memo_plan_squad(
             pool,
             pl.DataFrame({"player_key": [1], "step": [3], "xpts": [1.0]}),
             _state(),
@@ -158,14 +180,16 @@ def test_orphan_prediction_rows_are_ignored() -> None:
             "xpts": pl.Series([100.0], dtype=pl.Float64),
         }
     )
-    with_orphan = plan_squad(
+    with_orphan = memo_plan_squad(
         pool.drop("xpts"),
         pl.concat([points, orphan]),
         _state(),
         initial=True,
         horizon=1,
     )
-    without = plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
+    without = memo_plan_squad(
+        pool.drop("xpts"), points, _state(), initial=True, horizon=1
+    )
     assert with_orphan.points == pytest.approx(without.points)
     kept = with_orphan.picks.filter(~pl.col("sold"))["player_key"].to_list()
     assert 999_999 not in kept
@@ -210,7 +234,7 @@ def test_covered_horizon_and_plan_run_writes(tmp_path: Path) -> None:
 
     pool = _pool()
     points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
-    plan = plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
+    plan = memo_plan_squad(pool.drop("xpts"), points, _state(), initial=True, horizon=1)
     spec = load_model_specs()["rolling_mean_v1"]
     frame = plan_table(plan, spec.model_id, "2024-25", 1, [1])
     assert "chip" in frame.columns
@@ -1061,26 +1085,12 @@ def _state(**overrides: object) -> SquadState:
 
 
 def _pool() -> pl.DataFrame:
-    rows: list[dict[str, object]] = []
-    player = 1
-    for club in range(1, 7):
-        for position in ("GK", "DEF", "DEF", "MID", "FWD"):
-            rows.append(
-                {
-                    "player_key": player,
-                    "position": position,
-                    "team_key": club,
-                    "price": 40 + club,
-                    "xpts": float(club + (1 if position == "DEF" else 0)),
-                }
-            )
-            player += 1
-    return pl.DataFrame(rows)
+    return six_club_pool()
 
 
 def _swap_plan(outsider: float):
     pool = _pool()
-    selected = select_squad(pool).players
+    selected = selected_six_club().players
     templates = selected.head(2)
     mirrors = templates.with_columns((pl.col("player_key") + 1000).alias("player_key"))
     candidates = pl.concat(
@@ -1106,7 +1116,7 @@ def _swap_plan(outsider: float):
         for key, price in selected.select("player_key", "price").iter_rows()
     ]
     bank = 1000 - int(selected["price"].sum())
-    return plan_squad(
+    return memo_plan_squad(
         candidates,
         points,
         _state(bank=bank, owned=owned),
@@ -1117,7 +1127,7 @@ def _swap_plan(outsider: float):
 
 def _bank_plan():
     pool = _pool()
-    selected = select_squad(pool).players
+    selected = selected_six_club().players
     templates = selected.head(3)
     keys = templates["player_key"].to_list()
     mirrors = pl.concat(
@@ -1156,7 +1166,7 @@ def _bank_plan():
         OwnedPlayer(player_key=int(key), selling_price=int(price))
         for key, price in selected.select("player_key", "price").iter_rows()
     ]
-    return plan_squad(
+    return memo_plan_squad(
         candidates,
         pl.DataFrame(rows),
         _state(

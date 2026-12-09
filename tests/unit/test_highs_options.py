@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import highspy
 import polars as pl
 import pytest
@@ -53,6 +55,7 @@ def test_board_deterministic_is_single_threaded_seeded() -> None:
     assert _opt("parallel") == "off"
 
 
+@lru_cache(maxsize=4)
 def _synthetic_league_pool(*, n_teams: int = 20) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Build a mid-size candidate pool + H=3 xPts for prune / HiGHS tests."""
     rows: list[dict[str, int | str]] = []

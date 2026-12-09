@@ -18,6 +18,7 @@ from fplt.optimise.plan import (
 )
 from fplt.optimise.state import ChipInventory, SquadState
 from fplt.scoring.chips import ChipGrant, ChipRules
+from tests.squad_builder import memo_plan_squad, six_club_pool
 
 _EXACT = HighsSolveOptions(mip_rel_gap=0.0)
 _TC_FIRST = ChipGrant(name="3xc", window="first")
@@ -220,6 +221,7 @@ def test_raising_the_value_never_plays_the_chip_more_or_earlier(
         triple=1,
         terminal={_TC_FIRST: low + 0.5},
         scale=(1.0, 1.0, 2.0),
+        reuse=False,
     )
     second = _solve(
         gameweeks=[5, 6, 7],
@@ -227,6 +229,7 @@ def test_raising_the_value_never_plays_the_chip_more_or_earlier(
         triple=1,
         terminal={_TC_FIRST: low + bump + 0.5},
         scale=(1.0, 1.0, 2.0),
+        reuse=False,
     )
     assert second.chips.count("3xc") <= first.chips.count("3xc")
     if "3xc" in second.chips:
@@ -242,6 +245,7 @@ def _solve(
     terminal: dict[ChipGrant, float] | None = None,
     scale: tuple[float, ...] | None = None,
     chip_windows: ChipUseWindows | None = None,
+    reuse: bool = True,
 ) -> GameweekPlan:
     pool = _pool()
     factors = scale if scale is not None else (1.0,) * len(gameweeks)
@@ -256,7 +260,8 @@ def _solve(
         ]
     )
     remaining = {"wildcard": 0, "freehit": 0, "bboost": bboost, "3xc": triple}
-    return plan_squad(
+    solver = memo_plan_squad if reuse else plan_squad
+    return solver(
         pool.drop("xpts"),
         points,
         _state(decay, ChipInventory.model_validate({"remaining": remaining})),
@@ -284,18 +289,4 @@ def _state(decay: float, chips: ChipInventory) -> SquadState:
 
 
 def _pool() -> pl.DataFrame:
-    rows: list[dict[str, object]] = []
-    player = 1
-    for club in range(1, 7):
-        for position in ("GK", "DEF", "DEF", "MID", "FWD"):
-            rows.append(
-                {
-                    "player_key": player,
-                    "position": position,
-                    "team_key": club,
-                    "price": 40 + club,
-                    "xpts": float(club + (1 if position == "DEF" else 0)),
-                }
-            )
-            player += 1
-    return pl.DataFrame(rows)
+    return six_club_pool()

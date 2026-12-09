@@ -10,6 +10,7 @@ from fplt.optimise.plan import plan_squad
 from fplt.optimise.scenarios import ScenarioBundle
 from fplt.optimise.squad import select_squad
 from fplt.optimise.state import SquadState, load_squad_state
+from tests.squad_builder import six_club_pool
 
 
 def test_default_squad_state_bench_weight_is_zero() -> None:
@@ -147,21 +148,7 @@ def _state() -> SquadState:
 
 
 def _draft_pool() -> pl.DataFrame:
-    rows: list[dict[str, object]] = []
-    player = 1
-    for club in range(1, 7):
-        for position in ("GK", "DEF", "DEF", "MID", "FWD"):
-            rows.append(
-                {
-                    "player_key": player,
-                    "position": position,
-                    "team_key": club,
-                    "price": 40 + club,
-                    "xpts": float(club + (1 if position == "DEF" else 0)),
-                }
-            )
-            player += 1
-    return pl.DataFrame(rows)
+    return six_club_pool()
 
 
 def _fifteen() -> pl.DataFrame:
