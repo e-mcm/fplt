@@ -25,6 +25,7 @@ from fplt.models.universe import player_fixtures
 from fplt.schemas.predictions import PredictionSchema
 from fplt.types import GWKey
 from tests.builders import add_declared_sources, build_league
+from tests.contracts.fit_cache import readonly_fit_world
 
 _ECHO = Path(__file__).parents[1] / "fixtures" / "openfpl_echo.py"
 _AS_OF = GWKey("2024-25", 1)
@@ -124,6 +125,12 @@ def _contract_specs() -> list[ModelSpec]:
 
 
 def _predict(spec: ModelSpec, store: DataStore) -> pl.DataFrame:
+    """Fit ``spec`` from scratch and predict ``_HORIZON``.
+
+    Determinism, leakage, and degraded status call this so they do not reuse
+    the session component cache. Each of those tests already holds a copy of
+    the league template.
+    """
     model = get_model(spec.kind)(spec)
     view = PITData(store).view(_AS_OF)
     model.fit(view)
@@ -144,7 +151,12 @@ def contract_league_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def league_store(tmp_path: Path, contract_league_template: Path) -> DataStore:
-    """Fresh DataStore with the shared synthetic league copied in."""
+    """Copy of the shared league.
+
+    Leakage and degraded-status tests write this copy. The template stays
+    immutable so a cached fit from a read-only check is not trained on
+    mutated rows.
+    """
     dest = tmp_path / "league"
     shutil.copytree(contract_league_template, dest)
     return DataStore(dest)
@@ -156,12 +168,13 @@ def test_predictions_cover_the_horizon_and_are_reproducible(
 ) -> None:
     """Schema + horizon, save/load round trip, and determinism on one fit.
 
-    One fitted model serves the first two checks; determinism needs only one
-    more independent fit. (These were three tests with four fits per spec.)
+    The first fit may reuse layered components already fitted on the league
+    world. Determinism still fits a second model from scratch via ``_predict``.
     """
     model = get_model(spec.kind)(spec)
     view = PITData(league_store).view(_AS_OF)
-    model.fit(view)
+    with readonly_fit_world("league"):
+        model.fit(view)
     frame = model.predict(view, _HORIZON)
 
     checked = PredictionSchema.validate(frame)
@@ -191,6 +204,38 @@ def test_predictions_cover_the_horizon_and_are_reproducible(
     )
 
 
+def test_reproducible_check_fits_twice(
+    league_store: DataStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Determinism keeps a second fit even when the first fit is cached."""
+    spec = next(item for item in _contract_specs() if item.name == "rolling_mean_v2")
+    calls = {"n": 0}
+    cls = get_model(spec.kind)
+    original = cls.fit
+
+    def wrapped(self: object, view: object, *args: object, **kwargs: object) -> object:
+        name = getattr(getattr(self, "spec", None), "name", None)
+        if name == spec.name:
+            calls["n"] += 1
+        return original(self, view, *args, **kwargs)
+
+    monkeypatch.setattr(cls, "fit", wrapped)
+    test_predictions_cover_the_horizon_and_are_reproducible(
+        spec, league_store, tmp_path
+    )
+    assert calls["n"] == 2
+
+
+def test_readonly_fit_world_resets() -> None:
+    """A read-only fit must not leave later leakage fits on the cached world."""
+    from tests.contracts.fit_cache import _WORLD  # pyright: ignore[reportPrivateUsage]
+
+    assert _WORLD.get() is None
+    with readonly_fit_world("league"):
+        assert _WORLD.get() == "league"
+    assert _WORLD.get() is None
+
+
 @pytest.mark.parametrize("spec", _contract_specs(), ids=lambda item: item.name)
 def test_degraded_status_covers_the_horizon_or_raises(
     spec: ModelSpec, league_store: DataStore
@@ -200,7 +245,8 @@ def test_degraded_status_covers_the_horizon_or_raises(
     The latest visible status is a vaastav row, which has no ``ep_next`` and
     no availability. A predictor either still scores every player-fixture in
     the horizon or raises ``MissingDataError``; dropping rows silently (an
-    empty frame for a non-empty slate) is the bug this guards against.
+    empty frame for a non-empty slate) is the bug this guards against. The
+    fit runs on this test's copy of the league, not a cached clean model.
     """
     vaastav = league_store.read("player_status").with_columns(
         pl.lit("vaastav").alias("source"),

@@ -49,6 +49,11 @@ from fplt.schemas.staged import STAGED_SCHEMAS
 from fplt.store.fingerprint import ensure_features_registered, ensure_kinds_registered
 from fplt.types import GWKey
 from tests.builders import add_declared_sources
+from tests.contracts.fit_cache import (
+    cached_phase_reads,
+    readonly_fit_world,
+    remember_phase_reads,
+)
 from tests.contracts.test_predictors import (
     _with_contract_params,  # pyright: ignore[reportPrivateUsage]
 )
@@ -203,14 +208,24 @@ def _asked(spec: ModelSpec, store: DataStore) -> Any:
 
 
 def _reads(spec: ModelSpec, store: DataStore) -> tuple[set[str], set[str]]:
-    """Tables read at fit and at predict, each through a recording view."""
+    """Tables read at fit and at predict, each through a recording view.
+
+    The tiny world is immutable here, so a spec already recorded in this
+    worker returns those tables. Layered components fitted for an earlier
+    spec on this world are reused; their fit reads are replayed.
+    """
+    cached = cached_phase_reads("tiny", spec)
+    if cached is not None:
+        return cached
     cls = get_model(spec.kind) if spec.kind in _MODEL_KINDS else None
     model = (cls or get_component(spec.kind))(spec)
     asked = _asked(spec, store)
     fit = _Recording(store)
-    model.fit(_view(fit, store))
+    with readonly_fit_world("tiny"):
+        model.fit(_view(fit, store))
     predict = _Recording(store)
     model.predict(_view(predict, store), asked)
+    remember_phase_reads("tiny", spec, fit.seen, predict.seen)
     return fit.seen, predict.seen
 
 
