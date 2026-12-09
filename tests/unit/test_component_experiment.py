@@ -104,6 +104,7 @@ def _minutes_blend_template() -> tuple[Path, ComponentExperimentResult]:
                 code_sha=_SHA,
                 lockfile_hash=_LOCK,
                 build_id="build_test",
+                experiment_id="exp_20261129T000000Z_comp01",
                 n_sims_override=40,
                 host="test",
                 submitted_by="test",
@@ -144,10 +145,11 @@ def _score_two_arm_template() -> tuple[Path, ComponentExperimentResult]:
                     {"model.components.score.params.xi": 0.01},
                     {"model.components.score.params.xi": 0.02},
                 ],
-                window="2024-25:1-1",
+                window=ParsedWindow(("2024-25",), 1, 1),
                 code_sha=_SHA,
                 lockfile_hash=_LOCK,
                 build_id="build_test",
+                experiment_id="exp_20261129T000000Z_score1",
                 n_sims_override=40,
                 host="test",
                 submitted_by="test",
@@ -426,26 +428,14 @@ def test_run_component_experiment_bench(tmp_path: Path) -> None:
     assert phases["exp_component"] >= 0.0
 
 
-def test_score_component_arm_and_deadline_helpers(tmp_path: Path) -> None:
+def test_score_component_arm_and_deadline_helpers(
+    tmp_path: Path, score_two_arm: tuple[Path, ComponentExperimentResult]
+) -> None:
     """Non-minutes slot + ParsedWindow path still writes results."""
     from fplt.backtest import component_experiment as mod
     from fplt.types import GWKey
 
-    data_dir = _league(tmp_path)
-    result = run_component_experiment(
-        data_dir,
-        base="dc_layered_v4",
-        component="score",
-        arms=[{"model.components.score.params.xi": 0.001}],
-        window=ParsedWindow(("2024-25",), 1, 1),
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="score_build",
-        experiment_id="exp_20261129T000000Z_score1",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+    _, result = score_two_arm
     assert result.experiment_id.endswith("score1")
     key = GWKey("2024-25", 1)
     # Fallback deadline when gameweeks are empty.
@@ -513,24 +503,12 @@ def test_score_component_arm_and_deadline_helpers(tmp_path: Path) -> None:
     assert agg["value"][0] is None
 
 
-def test_component_experiment_e2e_cache_and_schema(tmp_path: Path) -> None:
+def test_component_experiment_e2e_cache_and_schema(
+    minutes_blend: tuple[Path, ComponentExperimentResult],
+) -> None:
     """End-to-end on builder data: results schema + upstream cache hits."""
-    data_dir = _league(tmp_path)
-    patch = {"model.components.minutes.params.logistic_blend": 0.85}
-    first = run_component_experiment(
-        data_dir,
-        base="dc_layered_v4",
-        component="minutes",
-        arms=[patch],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        experiment_id="exp_20261129T000000Z_comp01",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+    data_dir, first = minutes_blend
+    patch = {"model.components.minutes.params.logistic_blend": 0.8}
     assert first.experiment_id == "exp_20261129T000000Z_comp01"
     assert CONTROL_ARM in first.arms
     assert len(first.arms) == 2
@@ -792,20 +770,10 @@ def test_minutes_slot_per_gw_metrics_match_one_gw_aggregate(
     assert on_disk.is_file()
 
 
-def test_score_slot_per_gw_metrics_cover_component_rps(tmp_path: Path) -> None:
-    result = run_component_experiment(
-        _league(tmp_path),
-        base="dc_layered_v4",
-        component="score",
-        arms=[{"model.components.score.params.xi": 0.01}],
-        window="2024-25:1-1",
-        code_sha=_SHA,
-        lockfile_hash=_LOCK,
-        build_id="build_test",
-        n_sims_override=40,
-        host="test",
-        submitted_by="test",
-    )
+def test_score_slot_per_gw_metrics_cover_component_rps(
+    score_two_arm: tuple[Path, ComponentExperimentResult],
+) -> None:
+    _, result = score_two_arm
     rps = result.arm_metrics_by_gw.filter(
         (pl.col("stage") == "components") & (pl.col("metric") == "rps")
     )
@@ -1094,12 +1062,11 @@ def test_score_only_fits_only_the_score_slot(
     assert timing["meta"]["score_only"] is True
 
 
-@pytest.mark.slow
-def test_full_path_records_per_arm_timing(tmp_path: Path) -> None:
+def test_full_path_records_per_arm_timing(
+    score_two_arm: tuple[Path, ComponentExperimentResult],
+) -> None:
     """The full path records ``arm/<label>`` phases too, for the speedup."""
-    result = _run_score(
-        _league(tmp_path), score_only=False, exp_id="full02", window="2024-25:1-1"
-    )
+    _, result = score_two_arm
     for arm in result.arms:
         assert f"arm/{arm}" in result.phases
 

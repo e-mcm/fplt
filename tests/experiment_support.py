@@ -96,3 +96,53 @@ def clone_cache(cache: CacheStats) -> CacheStats:
         misses=dict(cache.misses),
         reused_fit_fps=dict(cache.reused_fit_fps),
     )
+
+
+def _stage1_source(kind: str) -> Path:
+    """Data directory of a stage-1 template already built for this pytest run."""
+    if kind == "minutes_blend":
+        from tests.unit.test_component_experiment import (
+            _minutes_blend_template,
+        )
+
+        source, _result = _minutes_blend_template()
+    elif kind == "score_two_arm":
+        from tests.unit.test_component_experiment import (
+            _score_two_arm_template,
+        )
+
+        source, _result = _score_two_arm_template()
+    elif kind == "minutes_stage1":
+        from tests.unit.test_exp_run import _minutes_stage1_template
+
+        source, _result = _minutes_stage1_template()
+    else:
+        raise ValueError(
+            f"unknown stage-1 cache {kind!r}; expected minutes_blend, "
+            "score_two_arm, or minutes_stage1"
+        )
+    return source
+
+
+def stage1_data_copy(dest: Path, kind: str) -> Path:
+    """Copy a shared stage-1 data directory, including its component cache.
+
+    ``kind`` is ``minutes_blend``, ``score_two_arm``, or ``minutes_stage1``.
+    The copy includes that run's experiment, so a later call with the same
+    spec resumes it.
+    """
+    return copy_tree(_stage1_source(kind), dest)
+
+
+def stage1_cache_copy(dest: Path, kind: str) -> Path:
+    """Copy stage-1 fitted components without the experiment that wrote them.
+
+    A later ``run_experiment`` / ``run_proposal_experiment`` on ``dest`` submits
+    a new experiment and reuses the fits. ``kind`` matches ``stage1_data_copy``.
+    """
+    copied = stage1_data_copy(dest, kind)
+    for name in ("experiments", "batches"):
+        path = copied / name
+        if path.exists():
+            shutil.rmtree(path)
+    return copied
