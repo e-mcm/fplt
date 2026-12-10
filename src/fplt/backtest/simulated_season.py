@@ -61,6 +61,7 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.realised import summarise_decisions
 from fplt.optimise.state import SquadState, load_squad_state
+from fplt.optimise.wildcard_pin import pinned_wildcard_model_id, validate_wildcard_pin
 from fplt.schemas.simulated_season import (
     JointTruthSimSchema,
     PolicyDiffSESchema,
@@ -68,6 +69,7 @@ from fplt.schemas.simulated_season import (
     SimulatedSeasonPathSchema,
     TruthRateSchema,
 )
+from fplt.scoring.chips import ChipRules
 from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
 
@@ -86,6 +88,7 @@ class DecisionPolicy:
 
     ``force_play`` is forwarded to the optimised chip scheduler (default on).
     ``chip_hold_gate`` is the points hold gate of the ``gated`` arm.
+    ``pin_wildcard`` pins the Wildcard weeks (``simulate_decisions``).
     ``horizon`` overrides the eval-level look-ahead when set — needed to CRN-
     compare H=3 force-on vs H=8 force-off in one N6 run (promote case E).
     """
@@ -98,6 +101,7 @@ class DecisionPolicy:
     force_play: bool = True
     horizon: int | None = None
     chip_hold_gate: ChipHoldGate | None = None
+    pin_wildcard: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +394,7 @@ def chip_arm_policies(
     chip_windows: Mapping[ChipArm, ChipUseWindows] | None = None,
     force_play: bool = True,
     chip_hold_gate: ChipHoldGate | None = None,
+    pin_wildcard: Sequence[int] | None = None,
 ) -> list[DecisionPolicy]:
     """Build decision policies for the C6 chip arms on shared predictions.
 
@@ -405,6 +410,7 @@ def chip_arm_policies(
             rule-based builds landmarks and optimised schedules weekly).
         force_play: Forwarded to optimised arms (default true; ablation off).
         chip_hold_gate: Points hold gate, given to the ``gated`` arm only.
+        pin_wildcard: Optional Wildcard pin, given to every non-off arm.
 
     Returns:
         One ``DecisionPolicy`` per arm.
@@ -434,6 +440,11 @@ def chip_arm_policies(
                 chip_rules_season=chip_rules_season,
                 force_play=force_play,
                 chip_hold_gate=chip_hold_gate if arm == "gated" else None,
+                pin_wildcard=(
+                    None
+                    if pin_wildcard is None or arm == "off"
+                    else tuple(pin_wildcard)
+                ),
             )
         )
     return policies
@@ -607,6 +618,7 @@ def run_simulated_season_eval(
                 fixture_cutoffs=fixture_cutoffs,
                 force_play=policy.force_play,
                 chip_hold_gate=policy.chip_hold_gate,
+                pin_wildcard=policy.pin_wildcard,
             )
             summary = summarise_decisions(decisions)
             total = int(summary["total_points"][0]) if not summary.is_empty() else 0
@@ -651,6 +663,7 @@ def run_chip_arm_sim_season(
     with_attainable: bool = False,
     force_play: bool = True,
     chip_hold_gate_path: Path | None = None,
+    pin_wildcard: Sequence[int] | None = None,
 ) -> SimulatedSeasonReport:
     """Run chip-arm simulated-season SE from staged data + the prediction ledger.
 
@@ -678,13 +691,17 @@ def run_chip_arm_sim_season(
             ``--no-force-play`` sets false). Does not flip the live default.
         chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
             (default ``configs/optimise/chip_hold_gate.yaml``).
+        pin_wildcard: Optional Wildcard gameweeks played by every chip arm
+            (``simulate_decisions``); policy ids then use
+            ``pinned_wildcard_model_id`` so the report shows the pin.
 
     Returns:
         ``SimulatedSeasonReport`` with path totals and paired SEs.
 
     Raises:
         KeyError: Unknown model spec or missing deadline.
-        ValueError: Empty arms, missing ledger actuals, or chip fixtures.
+        ValueError: Empty arms, missing ledger actuals, or chip fixtures, or
+            ``pin_wildcard`` fails ``validate_wildcard_pin``.
         FileNotFoundError: ``gated`` requested and the calibration is missing.
         ChipGateConfigError: The calibration lacks a chip-rules window.
     """
@@ -699,6 +716,15 @@ def run_chip_arm_sim_season(
     )
     store = DataStore(data_dir)
     gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
+    base_id = spec.model_id
+    if pin_wildcard is not None:
+        validate_wildcard_pin(
+            pin_wildcard,
+            ChipRules.for_season(rules_season),
+            gameweeks=gameweeks,
+            draft_gw=gameweeks[0] if gameweeks else None,
+        )
+        base_id = pinned_wildcard_model_id(spec.model_id, pin_wildcard)
     pools = [
         candidates_as_of(PITData(store).view(GWKey(season, gw))).with_columns(
             pl.lit(gw).alias("gw")
@@ -720,21 +746,23 @@ def run_chip_arm_sim_season(
     fixtures = store.read("fixtures").filter(pl.col("season") == season)
     policies = chip_arm_policies(
         predictions,
-        base_model_id=spec.model_id,
+        base_model_id=base_id,
         arms=arms,
         chip_rules_season=rules_season,
         force_play=force_play,
         chip_hold_gate=gate,
+        pin_wildcard=pin_wildcard,
     )
     logger.info(
         "chip-arm sim-season model=%s season=%s gw=%s-%s arms=%s "
-        "force_play=%s n_paths=%s",
+        "force_play=%s pin_wildcard=%s n_paths=%s",
         model_name,
         season,
         from_gw,
         to_gw,
         list(arms),
         force_play,
+        pin_wildcard,
         n_paths,
     )
     return run_simulated_season_eval(

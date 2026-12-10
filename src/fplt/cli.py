@@ -136,6 +136,11 @@ from fplt.utils.process import run_command
 
 _REFITS = ("every_gw", "every_n_gw", "never")
 _COMPARE_MODES = ("walk_forward", "fixed")
+_PIN_WILDCARD_HELP = (
+    "Backtest only: every chip arm plays its Wildcard exactly in these "
+    "gameweeks (at most one per Wildcard window; a window with no pinned "
+    "week plays none). Pinned rows use <model_id>::wc_pin_<gws> ids"
+)
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from fplt.data.remote import Remote
 
@@ -559,6 +564,13 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     decisions.add_argument(
+        "--pin-wildcard",
+        type=int,
+        nargs="+",
+        metavar="GW",
+        help=f"{_PIN_WILDCARD_HELP} (needs --chip-board)",
+    )
+    decisions.add_argument(
         "--no-force-play",
         action="store_true",
         help=(
@@ -778,6 +790,13 @@ def main(argv: list[str] | None = None) -> None:
             "Hold-gate calibration YAML for the gated arm "
             "(default: configs/optimise/chip_hold_gate.yaml)"
         ),
+    )
+    sim_season.add_argument(
+        "--pin-wildcard",
+        type=int,
+        nargs="+",
+        metavar="GW",
+        help=_PIN_WILDCARD_HELP,
     )
     sim_season.add_argument(
         "--chip-rules-season",
@@ -4508,6 +4527,7 @@ def _sim_season(args: argparse.Namespace) -> None:
                 with_attainable=bool(args.with_attainable),
                 force_play=not bool(args.no_force_play),
                 chip_hold_gate_path=args.chip_hold_gate,
+                pin_wildcard=args.pin_wildcard,
             )
             print(f"## model={model_name}")
             print(format_simulated_season_report(report))
@@ -4621,6 +4641,8 @@ def _decisions(args: argparse.Namespace) -> None:
         return
     max_mean = float(args.max_mean_ppg)
     try:
+        if args.pin_wildcard is not None and not bool(args.chip_board):
+            raise ValueError("--pin-wildcard needs --chip-board")
         if bool(args.chip_board):
             if bool(args.with_oracle):
                 raise ValueError("--with-oracle is not supported with --chip-board")
@@ -4644,6 +4666,7 @@ def _decisions(args: argparse.Namespace) -> None:
                     str(args.horizon_decay), int(args.horizon)
                 ),
                 chip_hold_gate_path=args.chip_hold_gate,
+                pin_wildcard=args.pin_wildcard,
             )
             print(format_chip_decision_scoreboard(summary))
         else:

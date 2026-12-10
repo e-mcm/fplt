@@ -89,6 +89,11 @@ from fplt.optimise.state import (
     apply_entry_picks,
     load_squad_state,
 )
+from fplt.optimise.wildcard_pin import (
+    apply_wildcard_pin,
+    pinned_wildcard_model_id,
+    validate_wildcard_pin,
+)
 from fplt.schemas.plan import CandidateSchema, ChipWindowsSchema, DecisionSchema
 from fplt.scoring.chips import ChipName, ChipRules, empty_remaining
 from fplt.settings import Settings, get_settings, secret_value
@@ -303,6 +308,7 @@ def simulate_decisions(
     objective: PlannerObjectiveName = "mean",
     risk_lambda: float = 0.0,
     chip_hold_gate: ChipHoldGate | None = None,
+    pin_wildcard: Sequence[int] | None = None,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
@@ -358,6 +364,11 @@ def simulate_decisions(
         chip_hold_gate: Points hold gate for the ``gated`` arm's weekly
             scheduler (``load_chip_hold_gate``); required for ``gated`` and
             refused for every other arm.
+        pin_wildcard: Optional Wildcard gameweeks (backtest boards only).
+            Every chip-playing arm plays its Wildcard exactly there
+            (``apply_wildcard_pin``: forced once inside the horizon, the pin
+            wins collisions) and a window with no pinned week plays none.
+            ``off`` ignores it. ``None`` (default) leaves every arm as is.
 
     Returns:
         A frame matching ``DecisionSchema``.
@@ -366,7 +377,8 @@ def simulate_decisions(
         ValueError: A week has no candidates, the squad rules cannot be met,
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
             ``gated`` without ``chip_hold_gate`` (or with precomputed
-            ``chip_windows``) or another arm with it.
+            ``chip_windows``) or another arm with it, or ``pin_wildcard``
+            fails ``validate_wildcard_pin``.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
     """
@@ -385,6 +397,16 @@ def simulate_decisions(
         raise ValueError("mean_gw_delta price forecasts require a DataStore")
     rules_season = chip_rules_season if chip_rules_season is not None else season
     rules = ChipRules.for_season(rules_season) if chip_arm != "off" else None
+    pin = (
+        None
+        if pin_wildcard is None
+        else validate_wildcard_pin(
+            pin_wildcard,
+            ChipRules.for_season(rules_season),
+            gameweeks=gameweeks,
+            draft_gw=gameweeks[0] if gameweeks and not state.owned else None,
+        )
+    )
     static_windows = _static_windows_for_arm(chip_arm, chip_windows=chip_windows)
     # Rule-based and optimised windows are rebuilt at every deadline from
     # what that deadline can see; precomputed ``chip_windows`` stay fixed.
@@ -430,6 +452,14 @@ def simulate_decisions(
                         force_play=force_play,
                         hold_gate=chip_hold_gate,
                     )
+        if pin is not None and active_windows is not None:
+            active_windows = apply_wildcard_pin(
+                active_windows,
+                pin,
+                rules=require_not_none(rules, what="rules"),
+                as_of_gw=gameweek,
+                inventory=current.chips,
+            )
         if active_windows is not None:
             logger.info(
                 "chip windows gw=%s %s",
@@ -1283,6 +1313,7 @@ def run_decisions(
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
     chip_hold_gate: ChipHoldGate | None = None,
+    pin_wildcard: Sequence[int] | None = None,
 ) -> Path:
     """Simulate an optimal GW1 squad across a season and append the ledger.
 
@@ -1311,6 +1342,8 @@ def run_decisions(
         n_scenario_sims: Draw count for joint SAA (default
             ``DEFAULT_SAA_SIMS``).
         chip_hold_gate: Points hold gate; required for ``chip_arm='gated'``.
+        pin_wildcard: Optional Wildcard pin (``simulate_decisions``). Rows,
+            ``off`` included, go under ``pinned_wildcard_model_id``.
 
     Returns:
         The decision parquet path.
@@ -1350,11 +1383,12 @@ def run_decisions(
         else None
     )
     # Chips-off keeps the historical model_id so existing boards stay stable.
-    ledger_id = (
+    base_id = (
         spec.model_id
-        if chip_arm == "off"
-        else chip_arm_model_id(spec.model_id, chip_arm)
+        if pin_wildcard is None
+        else pinned_wildcard_model_id(spec.model_id, pin_wildcard)
     )
+    ledger_id = base_id if chip_arm == "off" else chip_arm_model_id(base_id, chip_arm)
     windows_log: dict[int, ChipUseWindows] = {}
     scenario_for_gw = None
     if joint_scenarios:
@@ -1393,6 +1427,7 @@ def run_decisions(
             step_weights=step_weights,
             scenario_for_gw=scenario_for_gw,
             chip_hold_gate=chip_hold_gate,
+            pin_wildcard=pin_wildcard,
         )
         path = write_decisions(data_dir, frame)
         if windows_log:
@@ -1458,6 +1493,7 @@ def run_chip_decision_board(
     joint_scenarios: bool = False,
     n_scenario_sims: int | None = None,
     chip_hold_gate_path: Path | None = None,
+    pin_wildcard: Sequence[int] | None = None,
 ) -> pl.DataFrame:
     """Run the chip decision board and return a season scoreboard.
 
@@ -1493,12 +1529,19 @@ def run_chip_decision_board(
         n_scenario_sims: Draw count when ``joint_scenarios`` is on.
         chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
             (default ``configs/optimise/chip_hold_gate.yaml``).
+        pin_wildcard: Optional Wildcard gameweeks played by every chip arm
+            (``simulate_decisions``), validated before any simulation. Every
+            arm, ``off`` included, is written and read under
+            ``pinned_wildcard_model_id``, so the scoreboard's
+            ``base_model_id`` shows the pin and unpinned rows are untouched.
 
     Returns:
         Scoreboard from ``summarise_chip_decisions``.
 
     Raises:
-        ValueError: ``models`` or ``arms`` is empty.
+        ValueError: ``models`` or ``arms`` is empty, or ``pin_wildcard`` fails
+            ``validate_wildcard_pin`` (checked up front when ``simulate``;
+            the draft is the first staged deadline).
         FileNotFoundError: ``gated`` is requested and the calibration file
             is missing.
         ChipGateConfigError: The calibration lacks quantiles for a window
@@ -1515,18 +1558,32 @@ def run_chip_decision_board(
         else highs_options
     )
     gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
+    if pin_wildcard is not None and simulate:
+        # Fail before the first arm's fit / predict work; staged deadlines,
+        # so a pin on a blank gameweek (no deadline) is refused.
+        played = [
+            key.gw
+            for key in PITData(DataStore(data_dir)).window(season, from_gw, to_gw)
+        ]
+        validate_wildcard_pin(
+            pin_wildcard,
+            ChipRules.for_season(rules_season),
+            gameweeks=played,
+            draft_gw=played[0] if played else None,
+        )
     if simulate:
         for name in models:
             for arm in arms:
                 logger.info(
                     "chip board simulate model=%s arm=%s season=%s rules=%s "
-                    "force_play=%s lineup_reopt=%s joint_scenarios=%s "
-                    "price_forecast=%s skill_shrink=%s highs_seed=%s "
-                    "highs_threads=%s",
+                    "pin_wildcard=%s force_play=%s lineup_reopt=%s "
+                    "joint_scenarios=%s price_forecast=%s skill_shrink=%s "
+                    "highs_seed=%s highs_threads=%s",
                     name,
                     arm,
                     season,
                     rules_season,
+                    pin_wildcard,
                     force_play,
                     lineup_reopt,
                     joint_scenarios,
@@ -1552,12 +1609,19 @@ def run_chip_decision_board(
                     joint_scenarios=joint_scenarios,
                     n_scenario_sims=n_scenario_sims,
                     chip_hold_gate=gate if arm == "gated" else None,
+                    pin_wildcard=pin_wildcard,
                 )
     specs = load_model_specs()
-    id_to_name = {specs[name].model_id: name for name in models}
+    id_to_name = {
+        (
+            specs[name].model_id
+            if pin_wildcard is None
+            else pinned_wildcard_model_id(specs[name].model_id, pin_wildcard)
+        ): name
+        for name in models
+    }
     wanted: set[str] = set()
-    for name in models:
-        base = specs[name].model_id
+    for base in id_to_name:
         for arm in arms:
             wanted.add(base if arm == "off" else chip_arm_model_id(base, arm))
     frame = read_decisions(data_dir).filter(
