@@ -36,6 +36,11 @@ from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
+from fplt.optimise.chip_outlook import (
+    build_chip_outlook,
+    format_chip_outlook,
+    log_chip_outlook,
+)
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.chip_windows import (
     ChipArm,
@@ -1050,6 +1055,18 @@ def run_plan(
             if plan_windows is not None:
                 windows_line = format_chip_use_windows(plan_windows)
                 report = f"{report}\n\n## Chip windows\n\n{windows_line}\n"
+                report += _chip_outlook_section(
+                    view=view,
+                    ledger=ledger,
+                    model_id=spec.model_id,
+                    rules=ChipRules.for_season(rules_season),
+                    state=state,
+                    candidates=candidates,
+                    windows=plan_windows,
+                    horizon=window,
+                    plan_chips=list(solved.chips),
+                    hold_gate=hold_gate,
+                )
             report = _with_explain_sections(
                 report,
                 solved=solved,
@@ -2340,6 +2357,49 @@ def _scheduled_windows(
         force_play=force_play,
         hold_gate=hold_gate,
     )
+
+
+def _chip_outlook_section(
+    *,
+    view: PITView,
+    ledger: pl.DataFrame,
+    model_id: str,
+    rules: ChipRules,
+    state: SquadState,
+    candidates: pl.DataFrame,
+    windows: ChipUseWindows,
+    horizon: list[int],
+    plan_chips: list[str | None],
+    hold_gate: ChipHoldGate | None,
+) -> str:
+    """Build and log the deadline's chip outlook; return its report section.
+
+    Reads the same deadline-visible fixtures and ``as_of_gw == gw`` forecasts
+    as the scheduler (``_scheduled_windows``), so gains match what it saw.
+    """
+    season, gameweek = view.as_of.season, view.as_of.gw
+    fixtures = view.table("fixtures").filter(pl.col("season") == season).collect()
+    forecasts = (
+        _prediction_rows(ledger, model_id, season)
+        .filter(pl.col("as_of_gw") == gameweek)
+        .select("player_key", pl.col("target_gw").alias("gw"), "xpts")
+    )
+    outlook = build_chip_outlook(
+        season=season,
+        as_of_gw=gameweek,
+        rules=rules,
+        inventory=state.chips,
+        forecasts=forecasts,
+        candidates=candidates,
+        owned_player_keys=[player.player_key for player in state.owned],
+        fixtures=fixtures,
+        windows=windows,
+        horizon=horizon,
+        plan_chips=plan_chips,
+        hold_gate=hold_gate,
+    )
+    log_chip_outlook(outlook)
+    return f"\n## Chip outlook\n\n{format_chip_outlook(outlook)}\n"
 
 
 def _actuals(frame: pl.DataFrame) -> pl.DataFrame:

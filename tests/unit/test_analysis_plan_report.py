@@ -130,6 +130,29 @@ def test_unknown_headings_end_section_but_deeper_ones_stay() -> None:
     assert sections.chip_windows == "allowed=-"
 
 
+def test_chip_outlook_section_is_kept_with_its_tables() -> None:
+    """Regression (bug:workflow): ``## Chip outlook`` was an unknown heading,
+    so the This-week page dropped the section the plan run writes."""
+    outlook = (
+        "**Free Hit (first): held; best forecast week GW17**\n\n"
+        "| GW | Gain | Landmark | Status | Threshold |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| 14 | 5.9 |  | held | 7.2 |"
+    )
+    text = (
+        "## GW 14\n\nChip: —\n\n## Chip windows\n\nallowed=-\n\n"
+        f"## Chip outlook\n\n{outlook}\n\n### Decision explain\n\nx\n"
+    )
+    sections = split_plan_report(text)
+    assert sections.chip_windows == "allowed=-"
+    assert sections.chip_outlook == outlook
+    assert sections.decision_explain == "x"
+    only = split_plan_report(f"## Chip outlook\n\n{outlook}\n")
+    assert only.chip_outlook == outlook
+    assert not only.is_empty
+    assert split_plan_report(REPORT).chip_outlook is None
+
+
 def test_decision_unavailable_and_no_board() -> None:
     text = "### Decision explain\n\n_Unavailable: boom_\n"
     sections = split_plan_report(text)

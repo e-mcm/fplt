@@ -147,27 +147,39 @@ def build_chip_outlook(
     grid = score_chip_opportunities(
         fixtures, season=season, rules=rules, as_of_gw=as_of_gw, inventory=inventory
     )
-    rows: list[dict[str, Any]] = []
+    gains: dict[tuple[str, int], float] = {}
+    window_gains: dict[tuple[str, str], list[float]] = {}
     for cell in grid:
         gated = _GATED.get(cell.chip)
         week = xpts_by_gw.get(cell.gameweek)
-        gain = threshold = None
         if gated is not None and owned and week:
             gain = deadline_chip_gain(
                 gated, week=week, positions=positions, owned=owned
             )
+            gains[cell.chip, cell.gameweek] = gain
+            window_gains.setdefault((cell.chip, cell.window), []).append(gain)
+    rows: list[dict[str, Any]] = []
+    for cell in grid:
+        gated = _GATED.get(cell.chip)
+        gain = gains.get((cell.chip, cell.gameweek))
+        threshold = None
         if (
             gated is not None
             and hold_gate is not None
-            and owned
+            and gain is not None
             and cell.gameweek in played
         ):
+            # Same shift as the scheduler: one per chip x window, from every
+            # forecast week left in the window (0 under ``centre: calibrated``).
             threshold = hold_gate.threshold(
                 gated,
                 cell.window,
                 gameweek=cell.gameweek,
                 stop=stops[cell.window],
                 visible_landmarks=marks[LANDMARK_OF[gated]],
+                shift=hold_gate.squad_shift(
+                    gated, cell.window, window_gains[cell.chip, cell.window]
+                ),
             )
         rows.append(
             {
