@@ -57,6 +57,7 @@ from fplt.optimise.decisions import (
     fixture_cutoffs_for,
     gated_arm_gate,
     prediction_rows_from_ledger,
+    require_deadline_forecasts,
     simulate_decisions,
 )
 from fplt.optimise.realised import summarise_decisions
@@ -685,6 +686,8 @@ def run_chip_arm_sim_season(
     Raises:
         KeyError: Unknown model spec or missing deadline.
         ValueError: Empty arms, missing ledger actuals, or chip fixtures.
+        MissingForecastsError: The ledger has no forecast for the spec's
+            ``model_id`` at a deadline (names the model ids it does hold).
         FileNotFoundError: ``gated`` requested and the calibration is missing.
         ChipGateConfigError: The calibration lacks a chip-rules window.
     """
@@ -707,6 +710,14 @@ def run_chip_arm_sim_season(
     ]
     ledger = read_predictions(data_dir)
     predictions = prediction_rows_from_ledger(ledger, spec.model_id, season)
+    require_deadline_forecasts(
+        predictions,
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+        horizon=horizon,
+        ledger=ledger,
+    )
     actuals = actual_rows_from_ledger(ledger, spec.model_id, season)
     if actuals.is_empty():
         raise ValueError(

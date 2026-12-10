@@ -8,8 +8,10 @@ from unittest.mock import MagicMock, patch
 import polars as pl
 import pytest
 
+from fplt.models.spec_identity import load_model_id_aliases
 from fplt.optimise.chip_windows import ChipUseWindows
 from fplt.optimise.decisions import (
+    MissingForecastsError,
     _actual_rows,
     _actuals,
     _consume_chip,
@@ -29,6 +31,7 @@ from fplt.optimise.decisions import (
     prediction_rows_from_ledger,
     read_chip_windows,
     read_decisions,
+    require_deadline_forecasts,
     run_chip_decision_board,
     run_plan,
     simulate_decisions,
@@ -135,6 +138,213 @@ def test_write_decisions_adds_chip_column_when_missing(tmp_path: Path) -> None:
     assert loaded.height == 1
 
 
+def _forecasts(pairs: list[tuple[int, int]]) -> pl.DataFrame:
+    """One forecast row per ``(as_of_gw, target_gw)`` pair."""
+    return pl.DataFrame(
+        {
+            "as_of_gw": [as_of for as_of, _ in pairs],
+            "target_gw": [target for _, target in pairs],
+            "player_key": [1] * len(pairs),
+            "xpts": [1.0] * len(pairs),
+        },
+        schema={
+            "as_of_gw": pl.Int64(),
+            "target_gw": pl.Int64(),
+            "player_key": pl.Int64(),
+            "xpts": pl.Float64(),
+        },
+    )
+
+
+def _forecast_ledger(model_ids: list[str], season: str = "2024-25") -> pl.DataFrame:
+    """Ledger columns ``require_deadline_forecasts`` reads, one row per id."""
+    return pl.DataFrame(
+        {
+            "model_id": model_ids,
+            "as_of_season": [season] * len(model_ids),
+            "target_season": [season] * len(model_ids),
+        }
+    )
+
+
+def test_require_deadline_forecasts_accepts_any_forecast_inside_the_horizon() -> None:
+    # GW1 has its own week; GW2 has only next week's forecast (inside H=2).
+    predictions = _forecasts([(1, 1), (2, 3)])
+    require_deadline_forecasts(
+        predictions, model_id="m", season="2024-25", gameweeks=[1, 2], horizon=2
+    )
+    require_deadline_forecasts(
+        pl.DataFrame(), model_id="m", season="2024-25", gameweeks=[], horizon=3
+    )
+
+
+@pytest.mark.parametrize(
+    "predictions",
+    [
+        pytest.param(pl.DataFrame(), id="no-columns"),
+        pytest.param(_forecasts([]), id="no-rows"),
+        # Issued at other deadlines, or for a week outside the horizon.
+        pytest.param(_forecasts([(1, 2), (1, 3), (2, 4), (3, 5)]), id="outside"),
+    ],
+)
+def test_require_deadline_forecasts_names_model_season_and_gameweeks(
+    predictions: pl.DataFrame,
+) -> None:
+    with pytest.raises(MissingForecastsError) as caught:
+        require_deadline_forecasts(
+            predictions, model_id="m", season="2024-25", gameweeks=[2, 3], horizon=2
+        )
+    error = caught.value
+    assert isinstance(error, ValueError)
+    assert (error.model_id, error.season, error.gameweeks) == ("m", "2024-25", [2, 3])
+    assert error.other_model_ids is None
+    assert error.old_model_ids == []
+    assert str(error) == (
+        "no forecasts for model_id='m' season='2024-25' at 2 of 2 simulated "
+        "deadlines (GW2, GW3): each deadline needs predictions issued at it "
+        "(as_of_gw) for a gameweek inside its horizon"
+    )
+
+
+def test_require_deadline_forecasts_lists_only_the_missing_deadlines() -> None:
+    with pytest.raises(MissingForecastsError) as caught:
+        require_deadline_forecasts(
+            _forecasts([(1, 1), (3, 3)]),
+            model_id="m",
+            season="2024-25",
+            gameweeks=[1, 2, 3],
+            horizon=1,
+        )
+    assert caught.value.gameweeks == [2]
+    assert "1 of 3 simulated deadlines (GW2)" in str(caught.value)
+
+
+def test_require_deadline_forecasts_caps_the_horizon_at_gameweek_38() -> None:
+    # H=3 at GW38 looks at GW38 only; a GW39 row is not a forecast for it.
+    with pytest.raises(MissingForecastsError, match=r"\(GW38\)"):
+        require_deadline_forecasts(
+            _forecasts([(38, 39)]),
+            model_id="m",
+            season="2024-25",
+            gameweeks=[38],
+            horizon=3,
+        )
+
+
+def test_require_deadline_forecasts_reports_other_ledger_model_ids() -> None:
+    ledger = pl.concat(
+        [
+            _forecast_ledger(["zz", "m", "aa", "aa"]),
+            # Another season's rows are not forecasts for this one.
+            _forecast_ledger(["other-season"], season="2023-24"),
+        ]
+    )
+    with pytest.raises(MissingForecastsError) as caught:
+        require_deadline_forecasts(
+            _forecasts([]),
+            model_id="m",
+            season="2024-25",
+            gameweeks=[1],
+            horizon=1,
+            ledger=ledger,
+        )
+    assert caught.value.other_model_ids == ["aa", "zz"]
+    assert caught.value.old_model_ids == []
+    assert (
+        "the predictions ledger holds 2024-25 forecasts under other model ids: "
+        "aa, zz; run fplt predict"
+    ) in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "ledger",
+    [
+        pytest.param(pl.DataFrame(), id="empty-ledger"),
+        pytest.param(_forecast_ledger(["m"]), id="only-this-model"),
+    ],
+)
+def test_require_deadline_forecasts_says_when_no_other_model_has_rows(
+    ledger: pl.DataFrame,
+) -> None:
+    with pytest.raises(MissingForecastsError) as caught:
+        require_deadline_forecasts(
+            _forecasts([]),
+            model_id="m",
+            season="2024-25",
+            gameweeks=[1],
+            horizon=1,
+            ledger=ledger,
+        )
+    assert caught.value.other_model_ids == []
+    assert str(caught.value).endswith(
+        "; the predictions ledger holds no 2024-25 forecasts under any other "
+        "model id; run fplt predict / backtest for this spec first"
+    )
+
+
+def test_require_deadline_forecasts_flags_the_models_own_old_id() -> None:
+    alias = load_model_id_aliases()[0]
+    with pytest.raises(MissingForecastsError) as caught:
+        require_deadline_forecasts(
+            _forecasts([]),
+            model_id=alias.new_model_id,
+            season="2024-25",
+            gameweeks=[1],
+            horizon=1,
+            ledger=_forecast_ledger(["unrelated", alias.old_model_id]),
+        )
+    assert caught.value.other_model_ids == sorted(["unrelated", alias.old_model_id])
+    assert caught.value.old_model_ids == [alias.old_model_id]
+    assert (
+        f"({alias.old_model_id} is this model's id before its "
+        "model_id_aliases.yaml move; readers do not map old ids yet)"
+    ) in str(caught.value)
+
+
+def test_simulate_refuses_a_deadline_without_forecasts_before_solving() -> None:
+    """Kind guard: no caller of ``simulate_decisions`` can play zero forecasts."""
+    candidates = pl.DataFrame(
+        {
+            "gw": [1, 2],
+            "player_key": [1, 1],
+            "position": ["MID", "MID"],
+            "team_key": [1, 1],
+            "price": [50, 50],
+        }
+    )
+    actuals = pl.DataFrame(
+        {"gw": [1], "player_key": [1], "actual_pts": [1], "actual_minutes": [90]}
+    )
+    state = SquadState.model_validate(
+        {
+            "bank": 1000,
+            "free_transfers": 1,
+            "ft_bank_cap": 2,
+            "hit_cost": 4,
+            "decay": 1.0,
+            "bench_weight": 0.0,
+            "owned": [],
+        }
+    )
+    with (
+        patch("fplt.optimise.decisions.plan_squad") as solve,
+        pytest.raises(MissingForecastsError) as caught,
+    ):
+        simulate_decisions(
+            candidates,
+            _forecasts([(1, 1)]),
+            actuals,
+            state,
+            model_id="m::chip_optimised",
+            season="2024-25",
+            gameweeks=[1, 2],
+            horizon=1,
+        )
+    solve.assert_not_called()
+    assert caught.value.model_id == "m::chip_optimised"
+    assert caught.value.gameweeks == [2]
+
+
 def test_simulate_rejects_unknown_chip_arm_and_empty_gw_pool() -> None:
     candidates = pl.DataFrame(
         {
@@ -146,7 +356,12 @@ def test_simulate_rejects_unknown_chip_arm_and_empty_gw_pool() -> None:
         }
     )
     predictions = pl.DataFrame(
-        {"as_of_gw": [1], "target_gw": [1], "player_key": [1], "xpts": [1.0]}
+        {
+            "as_of_gw": [1, 2],
+            "target_gw": [1, 2],
+            "player_key": [1, 1],
+            "xpts": [1.0, 1.0],
+        }
     )
     actuals = pl.DataFrame(
         {

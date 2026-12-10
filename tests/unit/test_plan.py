@@ -11,13 +11,16 @@ from fplt.backtest.ledger import align_ledger_columns, ledger_path
 from fplt.cli import main
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.models.spec_identity import load_model_id_aliases
 from fplt.optimise.chip_windows import ChipUseWindows, rule_based_chip_windows
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
+    MissingForecastsError,
     _require_usable_points,
     actual_rows_from_ledger,
     points_from_ledger,
     prediction_rows_from_ledger,
+    run_chip_decision_board,
     run_decision_bakeoff,
     run_decisions,
     run_plan,
@@ -696,6 +699,7 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
         assert path2.exists()
         assert "runs" in path2.parts
         assert rid2
+        _score(tmp_path, target_gws=(1, 2), as_of_gws=(1, 2))
         path = run_decisions(tmp_path, "rolling_mean_v1", "2024-25", 1, 2, 1)
         decisions = pl.read_parquet(path)
         assert set(decisions["gw"].unique().to_list()) == {1, 2}
@@ -714,7 +718,7 @@ def test_run_decisions_passes_pit_fixture_cutoffs_when_chips_on(
     from fplt.optimise.decisions import _empty_decisions
 
     _stage(tmp_path)
-    _score(tmp_path, target_gws=(1, 2))
+    _score(tmp_path, target_gws=(1, 2), as_of_gws=(1, 2))
     seen: dict[str, object] = {}
 
     def fake_simulate(*_args: object, **kwargs: object) -> pl.DataFrame:
@@ -734,6 +738,85 @@ def test_run_decisions_passes_pit_fixture_cutoffs_when_chips_on(
     pit = PITData(DataStore(tmp_path))
     expected = {gw: pit.view(GWKey("2024-25", gw)).cutoff for gw in (1, 2)}
     assert seen["fixture_cutoffs"] == (None if chip_arm == "off" else expected)
+
+
+def _pre_f1_model_id(name: str) -> str:
+    """The id ``name`` had before its ``model_id_aliases.yaml`` move."""
+    (row,) = [alias for alias in load_model_id_aliases() if alias.name == name]
+    return row.old_model_id
+
+
+@pytest.mark.parametrize("chip_arm", ["off", "optimised"])
+def test_run_decisions_refuses_a_ledger_held_under_the_old_model_id(
+    tmp_path: Path, chip_arm: str
+) -> None:
+    """Regression (bug kind ``workflow``): forecasts stored under the spec's
+    pre-F1 ``model_id`` matched nothing, so every deadline was planned on zero
+    expected points and a season "finished" in seconds with points=0.0.
+    """
+    old_id = _pre_f1_model_id("rolling_mean_v1")
+    spec = load_model_specs()["rolling_mean_v1"]
+    _stage(tmp_path)
+    _score(tmp_path, target_gws=(1, 2), as_of_gws=(1, 2), model_id=old_id)
+    with pytest.raises(MissingForecastsError) as caught:
+        run_decisions(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            2,
+            1,
+            chip_arm=chip_arm,  # type: ignore[arg-type]
+        )
+    error = caught.value
+    assert (error.model_id, error.season) == (spec.model_id, "2024-25")
+    assert error.gameweeks == [1, 2]
+    assert error.other_model_ids == [old_id]
+    assert error.old_model_ids == [old_id]
+    message = str(error)
+    assert f"model_id={spec.model_id!r} season='2024-25'" in message
+    assert "2 of 2 simulated deadlines (GW1, GW2)" in message
+    assert f"under other model ids: {old_id}" in message
+    assert "model_id_aliases.yaml" in message
+    assert not (tmp_path / "ledger" / "decisions" / "part.parquet").exists()
+
+
+def test_chip_board_refuses_a_ledger_held_under_the_old_model_id(
+    tmp_path: Path,
+) -> None:
+    """``fplt decisions --chip-board`` stops at the first arm, with no board."""
+    _stage(tmp_path)
+    _score(
+        tmp_path,
+        target_gws=(1, 2),
+        as_of_gws=(1, 2),
+        model_id=_pre_f1_model_id("rolling_mean_v1"),
+    )
+    with pytest.raises(MissingForecastsError, match="GW1, GW2"):
+        run_chip_decision_board(
+            tmp_path,
+            ["rolling_mean_v1"],
+            "2024-25",
+            1,
+            2,
+            1,
+            arms=("off", "optimised"),
+        )
+    assert not (tmp_path / "ledger" / "decisions" / "part.parquet").exists()
+
+
+def test_run_decisions_names_the_deadline_that_lacks_forecasts(
+    tmp_path: Path,
+) -> None:
+    """One deadline without forecasts is refused, not played as zeros."""
+    _stage(tmp_path)
+    _score(tmp_path, target_gws=(1, 2))
+    with pytest.raises(MissingForecastsError) as caught:
+        run_decisions(tmp_path, "rolling_mean_v1", "2024-25", 1, 2, 1)
+    assert caught.value.gameweeks == [2]
+    assert caught.value.other_model_ids == []
+    assert "1 of 2 simulated deadlines (GW2)" in str(caught.value)
+    assert "no 2024-25 forecasts under any other model id" in str(caught.value)
 
 
 def test_decisions_cli_default_horizon_is_three(
@@ -1190,23 +1273,30 @@ def _score(
     *,
     scores: dict[int, float] | None = None,
     target_gws: tuple[int, ...] = (1,),
+    as_of_gws: tuple[int, ...] = (1,),
+    model_id: str | None = None,
 ) -> None:
     path = ledger_path(root)
     if path.exists():
         path.unlink()
     spec = load_model_specs()["rolling_mean_v1"]
+    ledger_model_id = spec.model_id if model_id is None else model_id
     pool = _pool()
     if scores is not None:
         pool = pool.filter(pl.col("player_key").is_in(list(scores)))
     records: list[dict[str, object]] = []
-    for row, target_gw in product(pool.iter_rows(named=True), target_gws):
+    for row, target_gw, as_of_gw in product(
+        pool.iter_rows(named=True), target_gws, as_of_gws
+    ):
+        if target_gw < as_of_gw:
+            continue
         key = int(row["player_key"])
         records.append(
             {
-                "model_id": spec.model_id,
+                "model_id": ledger_model_id,
                 "run_kind": "live",
                 "as_of_season": "2024-25",
-                "as_of_gw": 1,
+                "as_of_gw": as_of_gw,
                 "target_season": "2024-25",
                 "target_gw": target_gw,
                 "horizon": max(target_gws),

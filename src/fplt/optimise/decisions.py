@@ -35,6 +35,7 @@ from fplt.data.fpl_client import (
 from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.models.spec_identity import canonical_model_id, load_model_id_aliases
 from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.chip_windows import (
@@ -132,6 +133,7 @@ DEFAULT_LIVE_PRICE_FORECAST_METHOD: PriceForecastMethod = "mean_gw_delta"
 __all__ = [
     "DEFAULT_LIVE_CHIP_ARM",
     "DEFAULT_LIVE_PRICE_FORECAST_METHOD",
+    "MissingForecastsError",
     "PastGameweekSquadError",
     "advance_squad_from_plan",
     "assert_sane_mean_ppg",
@@ -144,6 +146,7 @@ __all__ = [
     "points_from_ledger",
     "read_chip_windows",
     "read_decisions",
+    "require_deadline_forecasts",
     "ResolvedSquad",
     "resolve_squad_state",
     "run_chip_decision_board",
@@ -184,6 +187,73 @@ class PastGameweekSquadError(ValueError):
         )
         self.as_of_gw = as_of_gw
         self.last_finished = last_finished
+
+
+class MissingForecastsError(ValueError):
+    """A simulated deadline has no forecasts for the model id being played.
+
+    With no forecasts the planner sees zero expected points for every
+    player, solves at once and picks an arbitrary squad, so a season
+    "finishes" in seconds with a meaningless total. The usual cause is a
+    ledger whose predict runs sit under another ``model_id``: a spec edit,
+    or the F1 ``data_sources`` move recorded in
+    ``configs/models/model_id_aliases.yaml``.
+    """
+
+    def __init__(
+        self,
+        model_id: str,
+        season: str,
+        gameweeks: Sequence[int],
+        *,
+        n_deadlines: int,
+        other_model_ids: Sequence[str] | None = None,
+        old_model_ids: Sequence[str] = (),
+    ) -> None:
+        """Record which model, season and deadlines lack forecasts.
+
+        Args:
+            model_id: Model id (or decision label) being simulated.
+            season: Season being simulated.
+            gameweeks: Deadlines with no forecast inside their horizon.
+            n_deadlines: How many deadlines the simulation plays.
+            other_model_ids: Other model ids with forecasts for ``season``
+                in the ledger; ``None`` when the caller had no ledger.
+            old_model_ids: Those of ``other_model_ids`` that the alias map
+                resolves to ``model_id`` (this model before it moved).
+        """
+        weeks = ", ".join(f"GW{gw}" for gw in gameweeks)
+        message = (
+            f"no forecasts for model_id={model_id!r} season={season!r} at "
+            f"{len(gameweeks)} of {n_deadlines} simulated deadlines ({weeks}): "
+            "each deadline needs predictions issued at it (as_of_gw) for a "
+            "gameweek inside its horizon"
+        )
+        if other_model_ids:
+            message += (
+                f"; the predictions ledger holds {season} forecasts under other "
+                f"model ids: {', '.join(other_model_ids)}"
+            )
+        elif other_model_ids is not None:
+            message += (
+                f"; the predictions ledger holds no {season} forecasts under "
+                "any other model id"
+            )
+        if old_model_ids:
+            message += (
+                f" ({', '.join(old_model_ids)} is this model's id before its "
+                "model_id_aliases.yaml move; readers do not map old ids yet)"
+            )
+        if other_model_ids is not None:
+            message += "; run fplt predict / backtest for this spec first"
+        super().__init__(message)
+        self.model_id = model_id
+        self.season = season
+        self.gameweeks = list(gameweeks)
+        self.other_model_ids = (
+            None if other_model_ids is None else list(other_model_ids)
+        )
+        self.old_model_ids = list(old_model_ids)
 
 
 def candidates_as_of(view: PITView) -> pl.DataFrame:
@@ -273,6 +343,72 @@ def points_from_ledger(
         .agg(aggs)
         .with_columns(pl.col("target_gw").replace_strict(step_of).alias("step"))
         .select(keep)
+    )
+
+
+def require_deadline_forecasts(
+    predictions: pl.DataFrame,
+    *,
+    model_id: str,
+    season: str,
+    gameweeks: Sequence[int],
+    horizon: int,
+    ledger: pl.DataFrame | None = None,
+) -> None:
+    """Raise unless every deadline has a forecast inside its horizon.
+
+    Preflight for the season simulation: a deadline with no forecast rows
+    would be planned on zero expected points (see ``MissingForecastsError``).
+    A deadline whose whole horizon is blank also has none and is refused;
+    ``gameweek_window`` already drops blank gameweeks with no staged row.
+
+    Args:
+        predictions: ``as_of_gw``, ``target_gw``, ``player_key``, ``xpts``
+            for one model and season (``prediction_rows_from_ledger``).
+        model_id: Model id (or decision label) named in the error.
+        season: Season named in the error.
+        gameweeks: Deadlines the simulation will play.
+        horizon: Planner look-ahead, capped at gameweek 38.
+        ledger: Prediction ledger the rows came from (``LedgerSchema``).
+            When given, the error also lists the other model ids that hold
+            forecasts for ``season``.
+
+    Raises:
+        MissingForecastsError: A deadline has no forecast for any gameweek
+            of its horizon.
+    """
+    issued: set[tuple[int, int]] = set()
+    if not predictions.is_empty():
+        issued = set(predictions.select("as_of_gw", "target_gw").unique().iter_rows())
+    missing = [
+        gw
+        for gw in gameweeks
+        if not any((gw, target) in issued for target in horizon_gameweeks(gw, horizon))
+    ]
+    if not missing:
+        return
+    others: list[str] | None = None
+    old_ids: list[str] = []
+    if ledger is not None:
+        others = []
+        if not ledger.is_empty():
+            held = ledger.filter(
+                (pl.col("as_of_season") == season)
+                & (pl.col("target_season") == season)
+                & (pl.col("model_id") != model_id)
+            )
+            others = sorted(held["model_id"].unique().to_list())
+        aliases = load_model_id_aliases() if others else []
+        old_ids = [
+            other for other in others if canonical_model_id(other, aliases) == model_id
+        ]
+    raise MissingForecastsError(
+        model_id,
+        season,
+        missing,
+        n_deadlines=len(gameweeks),
+        other_model_ids=others,
+        old_model_ids=old_ids,
     )
 
 
@@ -367,6 +503,8 @@ def simulate_decisions(
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
             ``gated`` without ``chip_hold_gate`` (or with precomputed
             ``chip_windows``) or another arm with it.
+        MissingForecastsError: A deadline has no forecast inside its horizon
+            (``require_deadline_forecasts``; checked before any solve).
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
     """
@@ -383,6 +521,13 @@ def simulate_decisions(
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
         raise ValueError("mean_gw_delta price forecasts require a DataStore")
+    require_deadline_forecasts(
+        predictions,
+        model_id=model_id,
+        season=season,
+        gameweeks=gameweeks,
+        horizon=horizon,
+    )
     rules_season = chip_rules_season if chip_rules_season is not None else season
     rules = ChipRules.for_season(rules_season) if chip_arm != "off" else None
     static_windows = _static_windows_for_arm(chip_arm, chip_windows=chip_windows)
@@ -1317,6 +1462,8 @@ def run_decisions(
 
     Raises:
         KeyError: The spec name or a gameweek deadline is unknown.
+        MissingForecastsError: The ledger has no forecast for the spec's
+            ``model_id`` at a deadline (names the model ids it does hold).
     """
     spec = load_model_specs()[model_name]
     squad_rules = load_squad_state()
@@ -1343,6 +1490,14 @@ def run_decisions(
     )
     ledger = read_predictions(data_dir)
     predictions = _prediction_rows(ledger, spec.model_id, season)
+    require_deadline_forecasts(
+        predictions,
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+        horizon=horizon,
+        ledger=ledger,
+    )
     actuals = _actual_rows(ledger, spec.model_id, season)
     fixtures = (
         store.read("fixtures").filter(pl.col("season") == season)
