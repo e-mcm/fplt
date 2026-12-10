@@ -11,6 +11,7 @@ bit-identical. A model either deduplicates (``PITView.latest`` /
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import polars as pl
@@ -29,6 +30,7 @@ from tests.builders import (
     with_shuffled_rows,
     write_staged_unvalidated,
 )
+from tests.contracts.fit_cache import readonly_fit_world
 from tests.contracts.test_predictors import _contract_specs
 
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
@@ -46,9 +48,7 @@ _TABLES = (
 # drop an entry once its spec is retired or its members are moved.
 _KNOWN_DUPLICATE_SENSITIVE = {
     "rolling_mean_v1": "#609: raw-row window counts snapshot copies",
-    "lgbm_direct_v1": "#609: rolled form over snapshot copies (raises TypeError)",
     "lgbm_probs_v1": "#609: rolled form over snapshot copies",
-    "forecast_combine_equal_v1": "member lgbm_direct_v1 is pre-#609",
     "forecast_combine_pos_v1": "member lgbm_direct_v1 is pre-#609",
     "forecast_combine_probs_v1": "member lgbm_direct_v1 is pre-#609",
 }
@@ -63,11 +63,42 @@ def _params() -> list[object]:
     return params
 
 
-def _predict(spec: ModelSpec, store: DataStore) -> pl.DataFrame:
+def _predict(spec: ModelSpec, store: DataStore, *, cache: bool = False) -> pl.DataFrame:
+    """Fit ``spec`` on ``store`` and predict the squad horizon.
+
+    Args:
+        spec: Predictor under test.
+        store: Staged league to fit on.
+        cache: When true, reuse components already fitted on the immutable
+            squad world. The duplicated-row store passes false so that fit
+            sees the copies.
+    """
     model = get_model(spec.kind)(spec)
     view = PITData(store).view(SQUAD_AS_OF)
-    model.fit(view)
+    if cache:
+        with readonly_fit_world("squad"):
+            model.fit(view)
+    else:
+        model.fit(view)
     return model.predict(view, SQUAD_HORIZON).sort(_KEYS)
+
+
+def _mutated_copy(
+    squad_store: DataStore,
+    squad_tables: dict[str, pl.DataFrame],
+    dest: Path,
+) -> DataStore:
+    """Copy ``squad_store`` and overwrite the contract tables with duplicates."""
+    shutil.copytree(squad_store.root, dest)
+    store = DataStore(dest)
+    for index, (name, frame) in enumerate(squad_tables.items()):
+        if name not in _TABLES:
+            continue
+        mutated = with_shuffled_rows(with_duplicated_rows(frame), seed=index)
+        path = store.path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        mutated.write_parquet(path)
+    return store
 
 
 @pytest.fixture(scope="module")
@@ -81,10 +112,29 @@ def squad_tables(tmp_path_factory: pytest.TempPathFactory) -> dict[str, pl.DataF
     }
 
 
+@pytest.fixture(scope="module")
+def squad_store(
+    tmp_path_factory: pytest.TempPathFactory, squad_tables: dict[str, pl.DataFrame]
+) -> DataStore:
+    """Canonical squad league. Duplicated-row tests copy this directory."""
+    root = tmp_path_factory.mktemp("squad_ref")
+    return write_staged_unvalidated(DataStore(root), squad_tables)
+
+
 def test_known_duplicate_sensitive_specs_are_registered() -> None:
     """The strict-xfail list only names specs the parametrised suite runs."""
     names = {spec.name for spec in _contract_specs()}
     assert set(_KNOWN_DUPLICATE_SENSITIVE) <= names
+
+
+def test_duplicated_rows_are_written_on_a_copy(
+    tmp_path: Path, squad_store: DataStore, squad_tables: dict[str, pl.DataFrame]
+) -> None:
+    """The reference store stays intact when the variant copy gains rows."""
+    before = squad_store.read("players").height
+    variant = _mutated_copy(squad_store, squad_tables, tmp_path / "var")
+    assert squad_store.read("players").height == before
+    assert variant.read("players").height > before
 
 
 @pytest.mark.slow
@@ -92,22 +142,19 @@ def test_known_duplicate_sensitive_specs_are_registered() -> None:
 @pytest.mark.timeout(240)
 @pytest.mark.parametrize("spec", _params())
 def test_duplicated_and_shuffled_rows_do_not_change_predictions(
-    spec: ModelSpec, tmp_path: Path, squad_tables: dict[str, pl.DataFrame]
+    spec: ModelSpec,
+    tmp_path: Path,
+    squad_store: DataStore,
+    squad_tables: dict[str, pl.DataFrame],
 ) -> None:
-    """Copies plus a seeded shuffle of every staged table: identical output."""
-    reference = _predict(
-        spec, write_staged_unvalidated(DataStore(tmp_path / "ref"), squad_tables)
-    )
-    # The side tables add_declared_sources stages (for F4 coverage) pass
-    # through unchanged; only the tables this contract has always varied are
-    # copied and shuffled.
-    variant = {
-        name: with_shuffled_rows(with_duplicated_rows(frame), seed=index)
-        if name in _TABLES
-        else frame
-        for index, (name, frame) in enumerate(squad_tables.items())
-    }
-    got = _predict(spec, write_staged_unvalidated(DataStore(tmp_path / "var"), variant))
+    """Copies plus a seeded shuffle of every staged table: identical output.
+
+    The reference fit may reuse components fitted on the canonical squad
+    store. The variant is a copy of that store with duplicated rows, fitted
+    from scratch.
+    """
+    reference = _predict(spec, squad_store, cache=True)
+    got = _predict(spec, _mutated_copy(squad_store, squad_tables, tmp_path / "var"))
     assert got.equals(reference), (
         f"{spec.name} predictions changed. Bisect one table and transform at a "
         "time with with_duplicated_rows / with_shuffled_rows, as the per-table "

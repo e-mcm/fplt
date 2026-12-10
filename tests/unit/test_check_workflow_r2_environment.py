@@ -4,19 +4,29 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.check_workflow_r2_environment import (
     iter_workflow_jobs,
     jobs_missing_r2_environment,
     main,
 )
+from tests.source_scan import memoize
 
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _REPO / ".github" / "workflows"
 
 
-def test_repo_workflows_r2_jobs_have_environment() -> None:
+def test_repo_workflows_r2_jobs_have_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Live ``.github/workflows`` must pass the R2 environment lint."""
-    assert jobs_missing_r2_environment(_WORKFLOWS) == []
+    cached = memoize(jobs_missing_r2_environment)
+    monkeypatch.setattr(
+        "scripts.check_workflow_r2_environment.jobs_missing_r2_environment",
+        cached,
+    )
+    assert cached(_WORKFLOWS) == []
     assert main([]) == 0
 
 

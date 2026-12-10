@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -31,6 +32,7 @@ from fplt.models.ensemble.anchored_tilt import (
 )
 from fplt.models.simulation_native import native_kernel_available
 from fplt.models.spec import ModelSpec, get_model, load_model_specs
+from fplt.models.spec_identity import spec_hash
 from fplt.schemas.predictions import PredictionSchema
 from fplt.schemas.scenarios import PredictionSampleSchema
 from fplt.store.fingerprint import required_tables
@@ -65,14 +67,32 @@ def _wide_spec(backend: str = "python", **params: float) -> ModelSpec:
     )
 
 
+# Layered components of the plain production stack, fitted once per module.
+_LAYERS: dict[str, Any] = {}
+
+
+def _plain_spec() -> ModelSpec:
+    """Production layered stack on the python backend, matching ``_spec``."""
+    plain = load_model_specs()["dc_layered_defcon_minutes_v1"]
+    return plain.model_copy(
+        update={"params": {**plain.params, "n_sims": 400, "mc_backend": "python"}}
+    )
+
+
 def _fitted(
     store: DataStore, spec: ModelSpec, anchor: _StubAnchor | None = None
 ) -> tuple[TiltedAnchoredPredictor, PITView]:
+    """Fit ``spec`` on ``store``, reusing the module's layered components.
+
+    The stub anchor is installed before ``fit`` so the real direct model is
+    not trained and then discarded. Save/load fits a fresh model itself.
+    """
     view = PITData(store).view(_AS_OF)
     model = TiltedAnchoredPredictor(spec)
-    model.fit(view)
     if anchor is not None:
         model._anchor = anchor
+    precomputed = _LAYERS.get("pre") if id(store) == _LAYERS.get("store_id") else None
+    model.fit(view, precomputed=precomputed)
     return model, view
 
 
@@ -83,9 +103,35 @@ def _pmf(points: np.ndarray, weights: np.ndarray) -> dict[float, float]:
     return dict(zip(values.tolist(), mass.tolist(), strict=True))
 
 
-@pytest.fixture
-def league(tmp_path: Path) -> DataStore:
-    return add_declared_sources(build_league(DataStore(tmp_path / "league")))
+@pytest.fixture(scope="module")
+def league(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """One builder league. These tests only read it."""
+    return add_declared_sources(
+        build_league(DataStore(tmp_path_factory.mktemp("league")))
+    )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fit_plain_layers(league: DataStore) -> Any:
+    """Fit the plain layered stack once and share its components."""
+    plain_spec = _plain_spec()
+    tilt = _spec()
+    for slot in ("score", "minutes", "involvement", "other"):
+        if spec_hash(plain_spec.components[slot]) != spec_hash(tilt.components[slot]):
+            raise AssertionError(f"{slot} spec drifted from the tilt model")
+    view = PITData(league).view(_AS_OF)
+    plain = CompositePredictor(plain_spec)
+    plain.fit(view)
+    _LAYERS["store_id"] = id(league)
+    _LAYERS["plain"] = plain
+    _LAYERS["pre"] = {
+        "score": plain.score_model,
+        "minutes": plain.minutes_model,
+        "involvement": plain.involvement_model,
+        "other": plain.other_model,
+    }
+    yield
+    _LAYERS.clear()
 
 
 # --- settings ----------------------------------------------------------------
@@ -382,13 +428,7 @@ def test_strength_zero_is_the_plain_layered_model(league: DataStore) -> None:
     model, view = _fitted(
         league, _spec(anchor_strength=0.0), _StubAnchor({100: 9.0, 200: 9.0})
     )
-    # Production stack on the python backend, like ``_spec``'s default.
-    plain_spec = load_model_specs()["dc_layered_defcon_minutes_v1"]
-    plain_spec = plain_spec.model_copy(
-        update={"params": {**plain_spec.params, "n_sims": 400, "mc_backend": "python"}}
-    )
-    plain = CompositePredictor(plain_spec)
-    plain.fit(view)
+    plain = _LAYERS["plain"]
     with paired_eval_seed(11):
         got = model.predict(view, [_AS_OF]).sort(_KEYS)
         want = plain.predict(view, [_AS_OF]).sort(_KEYS)

@@ -9,6 +9,9 @@ import yaml
 
 from fplt.models.spec import (
     ModelSpec,
+    _installed_package_version,  # pyright: ignore[reportPrivateUsage]
+    _package_version,  # pyright: ignore[reportPrivateUsage]
+    _parse_spec_yaml,  # pyright: ignore[reportPrivateUsage]
     artifact_dir,
     deep_merge,
     git_sha,
@@ -61,6 +64,64 @@ def test_load_rejects_a_file_that_is_not_a_mapping(tmp_path: Path) -> None:
     (tmp_path / "notes.yaml").write_text("- just\n- a\n- list\n", encoding="utf-8")
     with pytest.raises(ValueError, match="mapping"):
         load_model_specs(tmp_path)
+
+
+def test_package_version_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``load_model_specs`` / ``model_id`` must not stat package metadata per call."""
+    from fplt.models import spec as spec_module
+
+    calls = {"n": 0}
+    real = spec_module.version
+
+    def counting(name: str) -> str:
+        calls["n"] += 1
+        return real(name)
+
+    _installed_package_version.cache_clear()
+    monkeypatch.setattr("fplt.models.spec.version", counting)
+    assert _package_version() == _package_version() == real("fplt")
+    assert calls["n"] == 1
+    info = _installed_package_version.cache_info()
+    assert (info.misses, info.hits) == (1, 1)
+
+
+def test_repeated_loads_parse_each_file_once(tmp_path: Path) -> None:
+    # Re-parsing every YAML on each call made load_model_specs ~90% of
+    # experiment test time (pytest suite 664s -> 1718s nightly).
+    (tmp_path / "a.yaml").write_text("name: a\nkind: rolling_mean\n", encoding="utf-8")
+    (tmp_path / "b.yaml").write_text("name: b\nkind: rolling_mean\n", encoding="utf-8")
+    _parse_spec_yaml.cache_clear()
+    for _ in range(3):
+        assert set(load_model_specs(tmp_path)) == {"a", "b"}
+    info = _parse_spec_yaml.cache_info()
+    assert (info.misses, info.hits) == (2, 4)
+
+
+def test_cached_parse_is_not_shared_with_loaded_specs(tmp_path: Path) -> None:
+    body = "name: a\nkind: rolling_mean\nparams:\n  nested:\n    window: 5\n"
+    (tmp_path / "a.yaml").write_text(body, encoding="utf-8")
+    first = load_model_specs(tmp_path)["a"]
+    first.params["nested"]["window"] = 99
+    assert load_model_specs(tmp_path)["a"].params["nested"] == {"window": 5}
+
+
+def test_an_edited_file_is_parsed_again(tmp_path: Path) -> None:
+    path = tmp_path / "a.yaml"
+    path.write_text("name: a\nkind: rolling_mean\n", encoding="utf-8")
+    assert load_model_specs(tmp_path)["a"].params == {}
+    path.write_text(
+        "name: a\nkind: rolling_mean\nparams:\n  window: 3\n", encoding="utf-8"
+    )
+    assert load_model_specs(tmp_path)["a"].params == {"window": 3}
+
+
+def test_libyaml_parse_matches_safe_load_on_every_spec() -> None:
+    folder = Path(__file__).resolve().parents[2] / "configs" / "models"
+    paths = sorted(folder.glob("*.yaml"))
+    assert paths
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert _parse_spec_yaml(text) == yaml.safe_load(text), path.name
 
 
 def test_load_missing_directory(tmp_path: Path) -> None:

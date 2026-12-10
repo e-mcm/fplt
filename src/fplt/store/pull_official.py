@@ -16,12 +16,14 @@ from fplt.data.remote import (
     RemoteError,
     grouped_transfers,
     pull,
+    pull_files,
     r2_credentials_complete,
 )
-from fplt.schemas.manifests import OfficialPointer, PlanCheckpointMarker
+from fplt.schemas.manifests import BuildManifest, OfficialPointer, PlanCheckpointMarker
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
     build_manifest_path,
+    curated_root,
     load_build_manifest,
     table_sha_path,
 )
@@ -599,6 +601,11 @@ def pull_build(
 ) -> int:
     """Pull one curated build manifest and its table sha files.
 
+    The manifest and the selected sha files are one ``rclone copy``. When
+    the manifest is not already local and the remote is not a local
+    directory, the manifest is fetched first so the sha list is known; the
+    sha files still go in that one copy, not one copy per table.
+
     Args:
         data_dir: Local data root.
         remote: Data-bucket remote.
@@ -612,27 +619,107 @@ def pull_build(
 
     Raises:
         OfficialPullError: Manifest or a required table sha is missing remotely.
+        RemoteError: rclone failed for a reason other than a missing object
+            (including an immutable local/remote mismatch).
     """
-    builds_dest = build_manifest_path(data_dir, build_id).parent
-    builds_dest.mkdir(parents=True, exist_ok=True)
-    n = _safe_pull(remote, f"curated/builds/build={build_id}.json", builds_dest)
-    if not build_manifest_path(data_dir, build_id).is_file():
-        raise OfficialPullError(f"curated build {build_id} missing in the data bucket")
-    for table, entry in load_build_manifest(data_dir, build_id).tables.items():
-        if tables is not None and table not in tables:
-            continue
-        dest = table_sha_path(data_dir, table, entry.sha).parent
-        dest.mkdir(parents=True, exist_ok=True)
-        path = table_sha_path(data_dir, table, entry.sha)
-        before = path.is_file()
-        _safe_pull(remote, f"curated/tables/{table}/sha={entry.sha}.parquet", dest)
-        if not path.is_file():
+    curated = curated_root(data_dir)
+    manifest_path = build_manifest_path(data_dir, build_id)
+    manifest_rel = manifest_path.relative_to(curated).as_posix()
+    had_manifest = manifest_path.is_file()
+    manifest = _peek_build_manifest(data_dir, remote, build_id)
+    fetched_manifest = False
+    if manifest is None:
+        pull_files(remote, "curated", curated, [manifest_rel])
+        if not manifest_path.is_file():
             raise OfficialPullError(
-                f"curated table {table} sha={entry.sha} missing for build {build_id}"
+                f"curated build {build_id} missing in the data bucket"
             )
-        if not before:
-            n += 1
+        manifest = load_build_manifest(data_dir, build_id)
+        fetched_manifest = True
+    selected = [
+        (name, entry.sha)
+        for name, entry in manifest.tables.items()
+        if tables is None or name in tables
+    ]
+    if fetched_manifest and not selected:
+        return int(not had_manifest)
+    rels = [
+        manifest_rel,
+        *(
+            table_sha_path(data_dir, name, sha).relative_to(curated).as_posix()
+            for name, sha in selected
+        ),
+    ]
+    had_table = {
+        (name, sha): table_sha_path(data_dir, name, sha).is_file()
+        for name, sha in selected
+    }
+    try:
+        pull_files(remote, "curated", curated, rels)
+    except RemoteError as exc:
+        _raise_if_build_incomplete(data_dir, build_id, selected, exc)
+        raise
+    _raise_if_build_incomplete(data_dir, build_id, selected, None)
+    n = int(not had_manifest)
+    n += sum(1 for present in had_table.values() if not present)
     return n
+
+
+def _local_bucket_dir(remote: Remote) -> Path | None:
+    """Return the bucket root when ``remote.target`` is a local directory."""
+    target = remote.target
+    # rclone remote syntax is ``name:path``. A local path has no such prefix.
+    if not target.startswith("/") and ":" in target.split("/", 1)[0]:
+        return None
+    path = Path(target)
+    return path if path.is_dir() else None
+
+
+def _peek_build_manifest(
+    data_dir: Path, remote: Remote, build_id: str
+) -> BuildManifest | None:
+    """Read a build manifest already on disk, without starting rclone.
+
+    Prefers the local mirror. Otherwise reads it from a local-directory
+    bucket (the e2e stand-in for R2) so the sha list is known before the
+    single copy. An object remote (``fplt:bucket``) returns ``None``.
+    """
+    local = build_manifest_path(data_dir, build_id)
+    if local.is_file():
+        return BuildManifest.model_validate_json(local.read_text(encoding="utf-8"))
+    root = _local_bucket_dir(remote)
+    if root is None:
+        return None
+    remote_path = root / "curated" / "builds" / f"build={build_id}.json"
+    if not remote_path.is_file():
+        return None
+    return BuildManifest.model_validate_json(remote_path.read_text(encoding="utf-8"))
+
+
+def _raise_if_build_incomplete(
+    data_dir: Path,
+    build_id: str,
+    selected: list[tuple[str, str]],
+    exc: RemoteError | None,
+) -> None:
+    """Raise ``OfficialPullError`` when a required build object is absent.
+
+    A present file with ``exc`` set is left for the caller to re-raise
+    (immutable mismatch and other rclone failures).
+    """
+    if not build_manifest_path(data_dir, build_id).is_file():
+        err = OfficialPullError(f"curated build {build_id} missing in the data bucket")
+        if exc is not None:
+            raise err from exc
+        raise err
+    for name, sha in selected:
+        if not table_sha_path(data_dir, name, sha).is_file():
+            err = OfficialPullError(
+                f"curated table {name} sha={sha} missing for build {build_id}"
+            )
+            if exc is not None:
+                raise err from exc
+            raise err
 
 
 def _load_pointers(

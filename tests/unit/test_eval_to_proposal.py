@@ -38,7 +38,7 @@ from fplt.loop.proposal_run import validate_proposal_ref
 from fplt.loop.validate import intervention_stage, validate_proposal
 from fplt.models.pipeline_patch import UnknownPatchPathError
 from fplt.models.pipeline_spec import resolve_pipeline_model
-from fplt.models.spec import ModelSpec, load_model_specs
+from fplt.models.spec import ModelSpec
 from fplt.models.spec_identity import without_data_sources
 from fplt.schemas.loop_ideas import (
     ExpectedEffect,
@@ -48,7 +48,20 @@ from fplt.schemas.loop_ideas import (
     ProposalSpec,
     ProposalWindows,
 )
+from tests.proposal_inputs import (
+    cached_load_proposal_spec,
+    cached_model_specs,
+    install_shared_parses,
+    shared_validator_inputs,
+)
 from tests.unit.eval_fixtures import FIXTURE_EVALS_DIR, load_fixture_eval
+
+
+@pytest.fixture(autouse=True)
+def _shared_proposal_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reuse parsed proposal YAML and the model registry across cases."""
+    install_shared_parses(monkeypatch)
+
 
 # Layered A/Bs migrated off configs/evals (no holdout-season screen, single slot).
 _MIGRATED: tuple[str, ...] = (
@@ -79,7 +92,7 @@ _MIGRATED: tuple[str, ...] = (
 
 def test_intervention_prefers_component_swap_for_xg_blend() -> None:
     spec = load_fixture_eval("xg_blend_ab")
-    intervention = intervention_from_eval(spec, specs=load_model_specs())
+    intervention = intervention_from_eval(spec, specs=cached_model_specs())
     assert intervention.component_swap is not None
     assert intervention.component_swap.slot == "involvement"
     assert intervention.component_swap.to == "involvement_xg_blend_1_v1"
@@ -88,7 +101,7 @@ def test_intervention_prefers_component_swap_for_xg_blend() -> None:
 
 def test_swap_matches_a_registered_node_whatever_its_data_sources() -> None:
     """A treatment node equal to a registered spec but its declarations swaps."""
-    loaded = load_model_specs()
+    loaded = cached_model_specs()
     v4 = loaded["dc_layered_v4"]
     bare = without_data_sources(loaded["isotonic_minutes_v1"])
     specs = {
@@ -109,7 +122,7 @@ def test_swap_matches_a_registered_node_whatever_its_data_sources() -> None:
 
 def test_penalty_bonus_leaf_patch_is_component_stage() -> None:
     spec = load_fixture_eval("penalty_bonus_0_ab")
-    intervention = intervention_from_eval(spec, specs=load_model_specs())
+    intervention = intervention_from_eval(spec, specs=cached_model_specs())
     assert intervention.patch is not None
     assert list(intervention.patch) == [
         "model.components.involvement.params.penalty_bonus"
@@ -142,15 +155,28 @@ def test_equivalence_and_holdout_screen_refuse() -> None:
 def test_migrated_proposal_yamls_validate(name: str) -> None:
     path = Path("configs/experiments/proposals") / f"{name}.yaml"
     assert path.is_file(), f"missing migrated proposal {path}"
-    proposal = load_proposal_spec(path)
+    proposal = cached_load_proposal_spec(path)
     assert proposal.gap_ids == [f"migrated.eval.{name}"]
     assert proposal.rerun_reason is not None
     assert "#463" in proposal.rerun_reason
     stage = intervention_stage(proposal.intervention)
     assert stage.startswith("component:")
-    result = validate_proposal(proposal, require_brief=False, spec_name=name)
+    shared = shared_validator_inputs()
+    result = validate_proposal(
+        proposal,
+        require_brief=False,
+        spec_name=name,
+        **shared,
+    )
     assert result.ok, [f"{i.rule}: {i.message}" for i in result.issues]
-    assert validate_proposal_ref(str(path)) == stage.split(":", 1)[1]
+    assert (
+        validate_proposal_ref(
+            str(path),
+            specs=shared["specs"],
+            base_loader=shared["base_loader"],
+        )
+        == stage.split(":", 1)[1]
+    )
 
 
 def test_convert_round_trip_write(tmp_path: Path) -> None:
@@ -308,7 +334,7 @@ def test_intervention_refuses_identical_unknown_and_multi_slot() -> None:
         intervention_from_eval(multi, specs=specs)
     fork = load_eval_spec("example_model_lgbm_vs_rolling")
     with pytest.raises(EvalToProposalError, match="single-slot"):
-        intervention_from_eval(fork, specs=load_model_specs())
+        intervention_from_eval(fork, specs=cached_model_specs())
 
 
 def test_intervention_refuses_slot_missing_on_an_arm() -> None:
@@ -351,7 +377,7 @@ def test_intervention_swap_exception_falls_through_to_leaf(exc: Exception) -> No
         "fplt.loop.eval_to_proposal._identity_matches",
         side_effect=_side_effect,
     ):
-        intervention = intervention_from_eval(spec, specs=load_model_specs())
+        intervention = intervention_from_eval(spec, specs=cached_model_specs())
     assert intervention.patch is not None or intervention.component_swap is not None
 
 

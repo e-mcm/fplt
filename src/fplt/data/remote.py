@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -300,13 +301,7 @@ def push(remote: Remote, src: Path, prefix: str) -> None:
         ValueError: The prefix root is not in ``PUSHABLE`` for ``remote.kind``.
         RemoteError: rclone failed, including an immutable overwrite attempt.
     """
-    root = prefix.strip("/").split("/", 1)[0]
-    allowed = PUSHABLE[remote.kind]
-    if root not in allowed:
-        raise ValueError(
-            f"prefix {prefix!r} is not pushable to the {remote.kind} bucket; "
-            f"allowed roots: {sorted(allowed)}"
-        )
+    _require_pushable(remote, prefix)
     dest = f"{remote.target.rstrip('/')}/{prefix.strip('/')}"
     files = sorted(_file_set(src))
     nbytes = _total_size(files)
@@ -325,6 +320,151 @@ def push(remote: Remote, src: Path, prefix: str) -> None:
         n_objects=len(files),
         nbytes=nbytes,
     )
+
+
+def pull_files(
+    remote: Remote,
+    prefix: str,
+    dest: Path,
+    rel_paths: Sequence[str],
+) -> list[Path]:
+    """Copy named objects under ``prefix`` into ``dest`` in one rclone process.
+
+    ``rel_paths`` are relative to ``prefix`` (``builds/build=<id>.json``).
+    rclone skips a listed name that is not on the source and still exits 0;
+    callers check the paths they required. ``--immutable`` rejects a local
+    file whose bytes differ. ``--no-traverse`` does not list the rest of
+    ``dest`` or the source.
+
+    Args:
+        remote: rclone target (R2 or a local directory in tests).
+        prefix: Object prefix under the bucket (e.g. ``curated``).
+        dest: Local directory that receives the prefix contents.
+        rel_paths: Source paths relative to ``prefix``. Empty copies nothing.
+
+    Returns:
+        Newly written local paths (diff of the file set before and after).
+
+    Raises:
+        RemoteError: rclone failed, including a local/remote content mismatch.
+    """
+    if not rel_paths:
+        return []
+    dest.mkdir(parents=True, exist_ok=True)
+    before = _file_set(dest)
+    source = f"{remote.target.rstrip('/')}/{prefix.strip('/')}"
+    start = time.perf_counter()
+    with timed_phase("remote/pull"):
+        _rclone_copy_named(
+            source,
+            str(dest),
+            rel_paths,
+            env=remote.env,
+            extra=("--transfers", "16"),
+        )
+    elapsed = time.perf_counter() - start
+    written = sorted(_file_set(dest) - before)
+    _emit_remote_timing(
+        "pull",
+        remote=remote,
+        prefix=prefix,
+        elapsed=elapsed,
+        n_objects=len(written),
+        nbytes=_total_size(written),
+    )
+    return written
+
+
+def push_files(
+    remote: Remote,
+    src: Path,
+    prefix: str,
+    rel_paths: Sequence[str],
+) -> None:
+    """Upload named files under ``src`` to ``prefix`` in one rclone process.
+
+    Same write-once rule as ``push``. ``--no-traverse`` stats each named
+    object instead of listing the rest of ``prefix``.
+
+    Args:
+        remote: rclone target (R2 or a local directory in tests).
+        src: Local directory that contains ``rel_paths``.
+        prefix: Destination prefix under the bucket (e.g. ``curated``).
+        rel_paths: Paths relative to ``src``.
+
+    Raises:
+        ValueError: ``rel_paths`` is empty, or the prefix root is not in
+            ``PUSHABLE`` for ``remote.kind``.
+        RemoteError: rclone failed, including an immutable overwrite attempt.
+    """
+    _require_pushable(remote, prefix)
+    if not rel_paths:
+        raise ValueError("push_files requires at least one relative path")
+    dest = f"{remote.target.rstrip('/')}/{prefix.strip('/')}"
+    files = [src / rel for rel in rel_paths]
+    nbytes = _total_size(files)
+    start = time.perf_counter()
+    with timed_phase("remote/push"):
+        _rclone_copy_named(str(src), dest, rel_paths, env=remote.env)
+    elapsed = time.perf_counter() - start
+    _emit_remote_timing(
+        "push",
+        remote=remote,
+        prefix=prefix,
+        elapsed=elapsed,
+        n_objects=len(rel_paths),
+        nbytes=nbytes,
+    )
+
+
+def _require_pushable(remote: Remote, prefix: str) -> None:
+    """Raise when ``prefix`` is outside ``PUSHABLE`` for ``remote.kind``."""
+    root = prefix.strip("/").split("/", 1)[0]
+    allowed = PUSHABLE[remote.kind]
+    if root not in allowed:
+        raise ValueError(
+            f"prefix {prefix!r} is not pushable to the {remote.kind} bucket; "
+            f"allowed roots: {sorted(allowed)}"
+        )
+
+
+def _rclone_copy_named(
+    src: str,
+    dest: str,
+    rel_paths: Sequence[str],
+    *,
+    env: dict[str, str],
+    extra: Sequence[str] = (),
+) -> None:
+    """One ``rclone copy --files-from`` of ``rel_paths`` from ``src`` to ``dest``."""
+    handle = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        prefix="fplt-rclone-",
+        suffix=".txt",
+        delete=False,
+    )
+    list_path = Path(handle.name)
+    try:
+        handle.write("\n".join(rel_paths))
+        handle.write("\n")
+        handle.close()
+        _rclone(
+            [
+                "copy",
+                src,
+                dest,
+                "--immutable",
+                "--fast-list",
+                "--files-from",
+                str(list_path),
+                "--no-traverse",
+                *extra,
+            ],
+            env=env,
+        )
+    finally:
+        list_path.unlink(missing_ok=True)
 
 
 def copy_mutable(remote: Remote, source: str, dest: str) -> None:

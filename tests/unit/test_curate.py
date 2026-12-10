@@ -274,6 +274,32 @@ def test_split_point_parity_example_budget() -> None:
     assert any(s <= 2 for s in _SPLIT_POINT_PARITY_SPLITS)
 
 
+_SPLIT_PARITY_FULL_SHAS: dict[str, str] | None = None
+
+
+def _split_parity_full_shas() -> dict[str, str]:
+    """Table shas of one full ingest of the split-parity capture set.
+
+    The full raw set does not depend on the split, so both hypothesis
+    examples compare against this build instead of ingesting it twice.
+    """
+    global _SPLIT_PARITY_FULL_SHAS
+    if _SPLIT_PARITY_FULL_SHAS is not None:
+        return _SPLIT_PARITY_FULL_SHAS
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        raw = root / "raw"
+        for i in range(5):
+            _write_bootstrap(raw, index=i)
+        _write_event_live(raw, index=2)
+        ingest_raw(DataStore(root), raw)
+        full = build_from_staged(root, code_sha="full")
+        _SPLIT_PARITY_FULL_SHAS = _table_shas(root, full.build_id)
+    return _SPLIT_PARITY_FULL_SHAS
+
+
 @given(st.sampled_from(_SPLIT_POINT_PARITY_SPLITS))
 @settings(max_examples=_SPLIT_POINT_PARITY_EXAMPLES, deadline=None)
 def test_hypothesis_split_point_parity(split: int) -> None:
@@ -285,6 +311,7 @@ def test_hypothesis_split_point_parity(split: int) -> None:
     import tempfile
 
     assert split in _SPLIT_POINT_PARITY_SPLITS
+    full_shas = _split_parity_full_shas()
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -292,11 +319,6 @@ def test_hypothesis_split_point_parity(split: int) -> None:
         for i in range(5):
             _write_bootstrap(raw, index=i)
         _write_event_live(raw, index=2)
-
-        full_root = root / "full"
-        shutil.copytree(raw, full_root / "raw")
-        ingest_raw(DataStore(full_root), full_root / "raw")
-        full = build_from_staged(full_root, code_sha="full")
 
         cutoff = datetime(2024, 8, 10 + split - 1, 12, 0, tzinfo=UTC)
         inc_root = root / "inc"
@@ -318,9 +340,7 @@ def test_hypothesis_split_point_parity(split: int) -> None:
             event_live_after=cutoff,
         )
         second = build_from_staged(inc_root, code_sha="p2")
-        assert _table_shas(inc_root, second.build_id) == _table_shas(
-            full_root, full.build_id
-        )
+        assert _table_shas(inc_root, second.build_id) == full_shas
 
 
 def test_no_new_raw_leaves_pointer_untouched(
@@ -1066,7 +1086,6 @@ def test_pull_build_tables_none_and_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``tables=None`` pulls every sha; an allow-list skips the rest."""
-    from fplt.store import pull_official as po
     from fplt.store.builds import table_sha_path
     from fplt.store.pull_official import pull_build
 
@@ -1078,23 +1097,24 @@ def test_pull_build_tables_none_and_filter(
     shutil.copytree(tmp_path / "curated", bucket / "curated")
     remote = Remote(target=str(bucket), kind="data", env={})
 
-    def fake_safe_pull(_remote: Remote, prefix: str, dest: Path) -> int:
-        src = bucket / prefix
-        if not src.exists():
-            return 0
-        dest.mkdir(parents=True, exist_ok=True)
-        if src.is_file():
-            target = dest / src.name
-            if target.is_file():
-                return 0
-            shutil.copy2(src, target)
-            return 1
-        before = {p for p in dest.rglob("*") if p.is_file()}
-        shutil.copytree(src, dest, dirs_exist_ok=True)
-        after = {p for p in dest.rglob("*") if p.is_file()}
-        return len(after - before)
+    def fake_rclone(args: list[str], *, env: dict[str, str]) -> None:
+        del env
+        assert args[0] == "copy"
+        src, dest = Path(args[1]), Path(args[2])
+        list_path = Path(args[args.index("--files-from") + 1])
+        rels = [
+            line for line in list_path.read_text(encoding="utf-8").splitlines() if line
+        ]
+        for rel in rels:
+            path = src / rel
+            if not path.is_file():
+                continue
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file():
+                shutil.copy2(path, target)
 
-    monkeypatch.setattr(po, "_safe_pull", fake_safe_pull)
+    monkeypatch.setattr("fplt.data.remote._rclone", fake_rclone)
 
     dest_all = tmp_path / "local_all"
     dest_all.mkdir()

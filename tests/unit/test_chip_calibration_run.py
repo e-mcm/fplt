@@ -15,7 +15,7 @@ from fplt.optimise.chip_calibration import (
 from fplt.optimise.chip_gate import load_chip_hold_gate
 from fplt.optimise.decisions import read_decisions, run_decisions
 from fplt.scoring.chips import ChipRules
-from tests.builders import stage_chip_world, write_chip_world_predictions
+from tests.squad_builder import copy_chip_world, install_decision_plan_memo
 
 _SEASON = "2024-25"
 _MODEL = "rolling_mean_v1"
@@ -37,10 +37,15 @@ _RULES = ChipRules.model_validate(
 )
 
 
+@pytest.fixture(autouse=True)
+def _reuse_identical_decision_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calibration and ``run_decisions`` share a chips-off plan per gameweek."""
+    install_decision_plan_memo(monkeypatch)
+
+
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     monkeypatch.setattr(
         "fplt.optimise.chip_calibration.ChipRules.for_season",
         lambda season: _RULES,

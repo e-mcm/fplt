@@ -31,7 +31,6 @@ from fplt.loop.validate import (
     validate_proposal_path,
 )
 from fplt.models.pipeline_spec import live_pipeline_defaults
-from fplt.models.spec import load_model_specs
 from fplt.schemas.loop_brief import (
     BriefGap,
     GapEvidence,
@@ -43,6 +42,18 @@ from fplt.schemas.loop_ideas import (
     InterventionSpec,
     ProposalSpec,
 )
+from tests.proposal_inputs import (
+    cached_load_experiment_register,
+    cached_load_proposal_spec,
+    cached_model_specs,
+    install_shared_parses,
+)
+
+
+@pytest.fixture(autouse=True)
+def _shared_proposal_parses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reuse parsed proposal YAML and the model registry across cases."""
+    install_shared_parses(monkeypatch)
 
 
 def _base_pipeline():
@@ -137,6 +148,7 @@ def _validate(payload: dict[str, Any], **kwargs: Any):
         register_path=kwargs.pop("register_path"),
         loop_config=kwargs.pop("loop_config", LoopConfig()),
         base_loader=kwargs.pop("base_loader", lambda _: _base_pipeline()),
+        specs=kwargs.pop("specs", cached_model_specs()),
         holdout_season=kwargs.pop("holdout_season", "2025-26"),
         require_brief=kwargs.pop("require_brief", True),
         **kwargs,
@@ -309,6 +321,7 @@ def test_gates_rule_via_model_construct(tmp_path: Path) -> None:
         register_path=_empty_register(tmp_path),
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
+        specs=cached_model_specs(),
         holdout_season="2025-26",
     )
     assert not result.ok
@@ -352,6 +365,7 @@ def test_validate_proposal_path_with_brief_file(tmp_path: Path) -> None:
         register_path=_empty_register(tmp_path),
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
+        specs=cached_model_specs(),
         holdout_season="2025-26",
     )
     assert result.ok
@@ -441,6 +455,7 @@ def test_edge_paths_for_diff_cover(tmp_path: Path) -> None:
         register_path=_empty_register(tmp_path),
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
+        specs=cached_model_specs(),
         holdout_season="2025-26",
     )
     assert any(i.rule == "measure_stage" for i in result.issues)
@@ -452,6 +467,7 @@ def test_edge_paths_for_diff_cover(tmp_path: Path) -> None:
         register_path=_empty_register(tmp_path),
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
+        specs=cached_model_specs(),
         holdout_season="2025-26",
         require_brief=True,
     )
@@ -481,6 +497,7 @@ def test_edge_paths_for_diff_cover(tmp_path: Path) -> None:
         register_path=_empty_register(tmp_path),
         loop_config=LoopConfig(),
         base_loader=lambda _: _base_pipeline(),
+        specs=cached_model_specs(),
         holdout_season="2025-26",
     )
     assert result.ok
@@ -608,7 +625,7 @@ _BLEND = "model.components.minutes.params.logistic_blend"
 
 
 def _current_blend() -> float:
-    spec = load_model_specs()["dc_layered_v4"]
+    spec = cached_model_specs()["dc_layered_v4"]
     return float(spec.components["minutes"].params["logistic_blend"])
 
 
@@ -645,7 +662,14 @@ def test_inert_rule_leaves_unresolvable_patches_to_patch_resolves() -> None:
     proposal = ProposalSpec.model_validate(
         _payload(intervention={"patch": {"model.components.nope.params.x": 1}})
     )
-    assert inert_arm_issues(proposal, base_loader=lambda _: _base_pipeline()) == []
+    assert (
+        inert_arm_issues(
+            proposal,
+            base_loader=lambda _: _base_pipeline(),
+            specs=cached_model_specs(),
+        )
+        == []
+    )
 
 
 def _rmse_payload(rough_size: float = 0.02) -> dict[str, Any]:
@@ -995,7 +1019,7 @@ def test_same_lever_with_a_different_value_is_allowed(tmp_path: Path) -> None:
 
 def test_arm_differing_only_in_data_sources_is_a_duplicate(tmp_path: Path) -> None:
     """The same inline node without its declarations is the same arm."""
-    specs = load_model_specs()
+    specs = cached_model_specs()
     node = specs["dc_layered_v4"].model_dump(mode="json")["components"]["minutes"]
     node["params"]["logistic_blend"] = 0.8
     node["data_sources"] = {}
@@ -1059,7 +1083,7 @@ def test_declared_proposal_sources_keep_the_arm_for_dedup(
     from fplt.models.spec import ModelSpec
     from fplt.models.spec_identity import behaviour_hash, spec_hash
 
-    specs = load_model_specs()
+    specs = cached_model_specs()
     path = default_proposals_dir() / f"{name}.yaml"
     declared = load_proposal_spec(path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -1094,7 +1118,7 @@ def test_declared_proposal_sources_keep_the_arm_for_dedup(
 
 def test_same_arm_written_another_way_matches_on_spec_hash(tmp_path: Path) -> None:
     """An inline minutes node equal to the patched one shares the spec_hash."""
-    specs = load_model_specs()
+    specs = cached_model_specs()
     node = specs["dc_layered_v4"].model_dump(mode="json")["components"]["minutes"]
     node["params"]["logistic_blend"] = 0.8
     inline = _write(
@@ -1140,9 +1164,10 @@ def test_content_keys_normalise_values_and_survive_unresolvable_arms() -> None:
         )
     )
     loader = lambda _: _base_pipeline()  # noqa: E731
-    keys = proposal_content_keys(one, base_loader=loader)
+    specs = cached_model_specs()
+    keys = proposal_content_keys(one, base_loader=loader, specs=specs)
     assert {key[0] for key in keys} == {"lever"}
-    assert keys == proposal_content_keys(two, base_loader=loader)
+    assert keys == proposal_content_keys(two, base_loader=loader, specs=specs)
 
 
 def test_cli_open_proposals_folder_rejects_a_repeat(
@@ -1174,3 +1199,52 @@ def test_cli_open_proposals_folder_rejects_a_repeat(
 def test_unreadable_register_skips_the_content_rule(tmp_path: Path) -> None:
     result = _validate(_payload(), register_path=tmp_path / "missing.yaml")
     assert [i.rule for i in result.issues] == ["duplicate"]
+
+
+def test_proposal_parse_cache_reloads_when_the_file_changes(tmp_path: Path) -> None:
+    """Same bytes are reused; a rewrite is parsed again and still validated."""
+    path = _write(tmp_path / "2025-26-gw13-blend.yaml", _payload())
+    first = cached_load_proposal_spec(path)
+    assert cached_load_proposal_spec(path) is first
+    rewritten = _payload(hypothesis="A different claim about minutes.")
+    _write(path, rewritten)
+    second = cached_load_proposal_spec(path)
+    assert second is not first
+    assert second.hypothesis == rewritten["hypothesis"]
+    result = _validate(rewritten, register_path=_empty_register(tmp_path))
+    assert result.ok
+
+
+def test_register_parse_cache_follows_file_bytes(tmp_path: Path) -> None:
+    """A register edit is not served from the previous parse."""
+    path = _empty_register(tmp_path)
+    first = cached_load_experiment_register(path)
+    assert cached_load_experiment_register(path) is first
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 2,
+                "entries": [
+                    {
+                        "id": "only",
+                        "hypothesis": "h",
+                        "spec": "only.yaml",
+                        "status": "revert",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    second = cached_load_experiment_register(path)
+    assert second is not first
+    assert [entry.id for entry in second.entries] == ["only"]
+    missing = tmp_path / "missing.yaml"
+    with pytest.raises(FileNotFoundError, match="experiment register not found"):
+        cached_load_experiment_register(missing)
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("entries: [\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid YAML"):
+        cached_load_experiment_register(bad)
+    bad.write_text("schema_version: 2\nentries: []\n", encoding="utf-8")
+    assert cached_load_experiment_register(bad).entries == []

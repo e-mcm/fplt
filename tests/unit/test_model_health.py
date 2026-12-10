@@ -29,6 +29,15 @@ from fplt.schemas.model_health import (
     ModelHealthGapSchema,
     ModelHealthSummarySchema,
 )
+from tests.post_gw_slate import scored_slate
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _SEASON = "2025-26"
 _PROD = "prod"
@@ -461,7 +470,9 @@ def test_gap_is_difference_of_mses_and_antisymmetric(
         gw = 1 + i % 3
         rows.append(_row(model_id=_PROD, gw=gw, player=i, xpts=xp, pts=pts))
         rows.append(_row(model_id=_CHAL, gw=gw, player=i, xpts=xc, pts=pts))
-    ledger = _ledger(rows)
+    # ``_ledger`` validates ``LedgerSchema``. This property is the gap
+    # algebra, and that check on every example dominated the test.
+    ledger = pl.DataFrame(rows, schema=LEDGER_COLUMNS)
     sel = {
         m: select_scored_rows(
             ledger, model_id=m, season=_SEASON, horizon=1, run_kinds=["live"]

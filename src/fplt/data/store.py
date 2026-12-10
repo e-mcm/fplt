@@ -22,12 +22,26 @@ from fplt.utils.frames import require_dataframe
 from fplt.utils.locked_io import update_parquet
 
 
+def _naive_datetime_exprs(schema: pl.Schema) -> list[pl.Expr]:
+    """Columns whose clock time should be read as UTC."""
+    return [
+        pl.col(name).dt.replace_time_zone("UTC")
+        for name, dtype in schema.items()
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone is None
+    ]
+
+
 def _ensure_utc(frame: pl.LazyFrame) -> pl.LazyFrame:
     """Parquet round-trips drop the UTC zone. Put it back before comparisons."""
-    exprs: list[pl.Expr] = []
-    for name, dtype in frame.collect_schema().items():
-        if isinstance(dtype, pl.Datetime) and dtype.time_zone is None:
-            exprs.append(pl.col(name).dt.replace_time_zone("UTC"))
+    exprs = _naive_datetime_exprs(frame.collect_schema())
+    if not exprs:
+        return frame
+    return frame.with_columns(exprs)
+
+
+def _ensure_utc_eager(frame: pl.DataFrame) -> pl.DataFrame:
+    """Same as ``_ensure_utc`` on a frame that is already collected."""
+    exprs = _naive_datetime_exprs(frame.schema)
     if not exprs:
         return frame
     return frame.with_columns(exprs)
@@ -161,12 +175,14 @@ class DataStore:
                 including two rows with one grain key.
         """
         schema = STAGED_SCHEMAS[name]
-        frame = _ensure_utc(_with_schema_columns(frame, name).lazy()).collect()
-        checked = schema.validate(frame)
+        # The batch is already eager, so the UTC repair is a column cast.
+        # Pandera coerce can drop that zone; put it back on the eager frame
+        # before the append. Stored parquet is repaired the same way.
+        checked = _ensure_utc_eager(_with_schema_columns(frame, name))
+        checked = schema.validate(checked)
         checked = require_dataframe(checked)
-        checked = _ensure_utc(checked.lazy()).collect()
         order = list(POLARS_SCHEMAS[name])
-        checked = checked.select(order)
+        checked = _ensure_utc_eager(checked).select(order)
         keys = TABLE_KEYS[name]
         sources = SOURCE_PRECEDENCE.get(name)
         entity = COLLAPSE_UNCHANGED_KEYS.get(name)
@@ -175,7 +191,7 @@ class DataStore:
         def merge(stored: pl.DataFrame | None) -> pl.DataFrame:
             rows = incoming
             if stored is not None:
-                existing = _ensure_utc(stored.lazy()).collect()
+                existing = _ensure_utc_eager(stored)
                 existing = _with_schema_columns(existing, name).select(order)
                 rows = pl.concat([existing, rows], how="vertical_relaxed")
             rows = rows.unique(subset=keys, keep="last").sort(keys)

@@ -29,7 +29,16 @@ from fplt.settings import Settings
 from fplt.store.fingerprint import fp_index_exists, write_fp_index
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
+from tests.post_gw_slate import scored_slate
 from tests.unit.test_decision_scoring import _decision_gw
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_scored_slate():
+    """Share one module-scoped scored squad across tests that only read tables."""
+    with scored_slate():
+        yield
+
 
 _TS = datetime(2024, 9, 1, 12, 0, tzinfo=UTC)
 _DEADLINE = datetime(2024, 8, 16, 11, 0, tzinfo=UTC)
@@ -152,6 +161,28 @@ def _decisions_for(
     if chip is not None:
         frame = frame.with_columns(pl.lit(chip).alias("chip"))
     return frame
+
+
+def test_scored_slate_reuses_an_unchanged_squad() -> None:
+    """The module cache returns the same points without scoring the squad twice."""
+    from fplt.optimise.attainable import component_regret
+    from fplt.optimise.realised import score_gameweek
+    from tests.post_gw_slate import cache_misses
+
+    picks = _decisions_for(gw=1)
+    scored = score_gameweek(picks)
+    before = cache_misses()
+    assert score_gameweek(picks) == scored
+    assert cache_misses() == before
+    marked = picks.with_columns(pl.lit("probe").alias("_probe"))
+    probed = score_gameweek(marked)
+    assert cache_misses() == before + 1
+    assert score_gameweek(marked) == probed
+    assert cache_misses() == before + 1
+    regret = component_regret(picks)
+    again = component_regret(picks)
+    assert regret.equals(again)
+    assert regret is not again
 
 
 def test_fingerprint_stable_then_changes_with_outcomes_sha(tmp_path: Path) -> None:

@@ -21,9 +21,16 @@ from fplt.store.api import Store
 from fplt.store.runs import run_dir, write_predict_run
 from fplt.types import GWKey
 from tests.builders import build_league
+from tests.reference_fit import copy_store
 
 _TS = datetime(2024, 8, 23, 17, tzinfo=UTC)
 _SEASON = "2024-25"
+
+
+@pytest.fixture(scope="module")
+def reference_league(tmp_path_factory: pytest.TempPathFactory) -> DataStore:
+    """Builder league copied into each test that only changes one table."""
+    return build_league(DataStore(tmp_path_factory.mktemp("ct-league")))
 
 
 class _Score:
@@ -119,8 +126,8 @@ def test_minutes_summary_probabilities_stay_in_unit_interval(
     assert np.all(summary["p_60"].to_numpy() <= summary["p_played"].to_numpy())
 
 
-def test_build_tables_double_and_blank_gameweek(tmp_path) -> None:
-    store = _league_with_double_and_blank(DataStore(tmp_path))
+def test_build_tables_double_and_blank_gameweek(tmp_path, reference_league) -> None:
+    store = _league_with_double_and_blank(DataStore(tmp_path), reference_league)
     view = PITData(store).view(GWKey(_SEASON, 2))
     tables = build_run_component_tables(
         view,
@@ -149,8 +156,8 @@ def test_build_tables_double_and_blank_gameweek(tmp_path) -> None:
     )
 
 
-def test_p_cs_matches_score_component(tmp_path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_p_cs_matches_score_component(tmp_path, reference_league) -> None:
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     # Deterministic 2-0 → home CS = 1.0, away CS = 0.0
     tables = build_run_component_tables(
@@ -169,8 +176,8 @@ def test_p_cs_matches_score_component(tmp_path) -> None:
     assert float(home["opp_eg"][0]) == pytest.approx(0.0)
 
 
-def test_opaque_predict_writes_no_component_tables(tmp_path) -> None:
-    build_league(DataStore(tmp_path))
+def test_opaque_predict_writes_no_component_tables(tmp_path, reference_league) -> None:
+    copy_store(reference_league, tmp_path)
     run_predict(tmp_path, "rolling_mean_v1", 1, season=_SEASON, gw=2)
     runs = list((tmp_path / "runs").glob("run=*/_SUCCESS"))
     assert len(runs) == 1
@@ -180,8 +187,10 @@ def test_opaque_predict_writes_no_component_tables(tmp_path) -> None:
     assert not (root / "predictions" / "components" / "involvement.parquet").exists()
 
 
-def test_write_predict_run_persists_component_tables(tmp_path) -> None:
-    store = build_league(DataStore(tmp_path))
+def test_write_predict_run_persists_component_tables(
+    tmp_path, reference_league
+) -> None:
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     from fplt.models.predictions import empty_predictions
     from fplt.models.spec import load_model_specs
@@ -222,7 +231,7 @@ def test_write_predict_run_persists_component_tables(tmp_path) -> None:
     assert (run_dir(tmp_path, manifest.run_id) / "_SUCCESS").exists()
 
 
-def test_stored_component_depth_matches_live_parts(tmp_path) -> None:
+def test_stored_component_depth_matches_live_parts(tmp_path, reference_league) -> None:
     """Depth from stored tables matches ``build_player_depth`` with the same parts."""
     from fplt.models.predictions import empty_predictions
     from fplt.models.spec import load_model_specs
@@ -230,7 +239,7 @@ def test_stored_component_depth_matches_live_parts(tmp_path) -> None:
     from fplt.optimise.explain import build_player_depth
     from fplt.scoring.rules import Rules
 
-    store = build_league(DataStore(tmp_path))
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     parts = _parts(home=2, away=1)
     as_of = GWKey(_SEASON, 2)
@@ -333,9 +342,9 @@ def test_goal_weight_sums_to_one_per_team_fixture(weights: list[float]) -> None:
     assert float(summed["goal_weight"][0]) == pytest.approx(1.0)
 
 
-def _league_with_double_and_blank(root: DataStore) -> DataStore:
+def _league_with_double_and_blank(root: DataStore, reference: DataStore) -> DataStore:
     """GW2 double for both clubs; GW3 only team 7 has a fixture (team 3 blank)."""
-    build_league(root)
+    copy_store(reference, root.root)
     season = _SEASON
     kick2 = datetime(2024, 8, 24, 14, tzinfo=UTC)
     kick3 = datetime(2024, 8, 31, 14, tzinfo=UTC)
@@ -408,7 +417,9 @@ def _league_with_double_and_blank(root: DataStore) -> DataStore:
     return root
 
 
-def test_stored_depth_projects_xmins_like_live_parts(tmp_path) -> None:
+def test_stored_depth_projects_xmins_like_live_parts(
+    tmp_path, reference_league
+) -> None:
     """Regression: report xMins ignored the simulated P(play) / P(60).
 
     With the stored minutes PMF and the run's predictions, the stored and
@@ -423,7 +434,7 @@ def test_stored_depth_projects_xmins_like_live_parts(tmp_path) -> None:
     from fplt.optimise.explain import build_player_depth
     from fplt.scoring.rules import Rules
 
-    store = build_league(DataStore(tmp_path))
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     parts = _parts(home=2, away=1)
     as_of = GWKey(_SEASON, 2)
@@ -564,7 +575,9 @@ def test_stored_xmins_fallbacks_and_coalesce() -> None:
     assert out["xmins"].to_list() == pytest.approx([75.0, 40.0])
 
 
-def test_live_depth_share_failure_degrades_to_fixture_labels(tmp_path, caplog) -> None:
+def test_live_depth_share_failure_degrades_to_fixture_labels(
+    tmp_path, caplog, reference_league
+) -> None:
     """A malformed involvement frame must not fail the plan report.
 
     Plan explain only catches ``ValueError`` / ``KeyError``; a polars column
@@ -577,7 +590,7 @@ def test_live_depth_share_failure_degrades_to_fixture_labels(tmp_path, caplog) -
         def predict(self, _view, asked):
             return asked.select("player_key", "fixture_id")  # no weights
 
-    store = build_league(DataStore(tmp_path))
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     parts = LayeredExplainParts(
         score=_Score(), minutes=_Minutes(), involvement=_BadInvolvement()
@@ -601,7 +614,9 @@ def test_live_depth_share_failure_degrades_to_fixture_labels(tmp_path, caplog) -
     assert "player depth components failed" in caplog.text
 
 
-def _depth_with_raising_minutes(tmp_path, exc: Exception) -> pl.DataFrame:
+def _depth_with_raising_minutes(
+    tmp_path, exc: Exception, reference_league: DataStore
+) -> pl.DataFrame:
     from fplt.optimise.explain import build_player_depth
     from fplt.scoring.rules import Rules
 
@@ -609,7 +624,7 @@ def _depth_with_raising_minutes(tmp_path, exc: Exception) -> pl.DataFrame:
         def predict(self, _view, _asked):
             raise exc
 
-    store = build_league(DataStore(tmp_path))
+    store = copy_store(reference_league, tmp_path)
     view = PITData(store).view(GWKey(_SEASON, 2))
     parts = LayeredExplainParts(
         score=_Score(), minutes=_RaisingMinutes(), involvement=_Involvement()
@@ -652,10 +667,12 @@ def _schema_error() -> Exception:
     ],
     ids=["value", "key", "os", "polars", "schema"],
 )
-def test_live_depth_data_errors_degrade_with_warning(tmp_path, caplog, exc) -> None:
+def test_live_depth_data_errors_degrade_with_warning(
+    tmp_path, caplog, exc, reference_league
+) -> None:
     """Data / shape errors from a component degrade to fixture labels, logged."""
     with caplog.at_level("WARNING"):
-        depth = _depth_with_raising_minutes(tmp_path, exc)
+        depth = _depth_with_raising_minutes(tmp_path, exc, reference_league)
     row = depth.row(0, named=True)
     assert row["fixture_id"] is not None
     assert row["xmins"] is None
@@ -663,7 +680,9 @@ def test_live_depth_data_errors_degrade_with_warning(tmp_path, caplog, exc) -> N
     assert type(exc).__name__ in caplog.text
 
 
-def test_live_depth_code_bug_propagates(tmp_path) -> None:
+def test_live_depth_code_bug_propagates(tmp_path, reference_league) -> None:
     """A ``TypeError`` is a bug, not missing data: it must fail loudly."""
     with pytest.raises(TypeError, match="unexpected keyword"):
-        _depth_with_raising_minutes(tmp_path, TypeError("unexpected keyword"))
+        _depth_with_raising_minutes(
+            tmp_path, TypeError("unexpected keyword"), reference_league
+        )

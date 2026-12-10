@@ -89,7 +89,12 @@ def train_seasons(as_of: GWKey, seasons_back: int) -> list[str]:
     return [f"{year}-{(year + 1) % 100:02d}" for year in range(first, start + 1)]
 
 
-def fit_scopes(view: PITView, seasons: Sequence[str]) -> list[CoverageScope]:
+def fit_scopes(
+    view: PITView,
+    seasons: Sequence[str],
+    *,
+    gameweeks: pl.DataFrame | None = None,
+) -> list[CoverageScope]:
     """Each season's finished GWs visible at the cutoff.
 
     "Finished" means ``data_checked``: results are final only then (AGENTS.md
@@ -97,8 +102,14 @@ def fit_scopes(view: PITView, seasons: Sequence[str]) -> list[CoverageScope]:
     with no finished GW is skipped (design §5.2), whether it has not started
     yet or is absent from the build. A season that has a schedule but lacks a
     declared source still measures 0 and raises (decision 4).
+
+    ``gameweeks`` is the latest ``gameweeks`` rows at the cutoff (``season``,
+    ``gw``, ``data_checked``) when the caller has read them already; it is
+    read from ``view`` otherwise.
     """
-    finished = _gameweeks(view).filter(pl.col("data_checked"))
+    if gameweeks is None:
+        gameweeks = _gameweeks(view)
+    finished = gameweeks.filter(pl.col("data_checked"))
     scopes: list[CoverageScope] = []
     for season in seasons:
         gws = finished.filter(pl.col("season") == season)["gw"].sort().to_list()
@@ -108,21 +119,28 @@ def fit_scopes(view: PITView, seasons: Sequence[str]) -> list[CoverageScope]:
 
 
 def predict_scopes(
-    view: PITView, horizon: Sequence[GWKey], universe: CoverageUniverse
+    view: PITView,
+    horizon: Sequence[GWKey],
+    universe: CoverageUniverse,
+    *,
+    gameweeks: pl.DataFrame | None = None,
 ) -> list[CoverageScope]:
     """Scopes of one table at predict (``CoverageUniverse`` timing rules).
 
     A ``result`` table is measured over the as-of season's finished GWs. A
     ``snapshot`` table is measured per target GW (only the first one when
     ``first_target_only``); a blank target (no ``gameweeks`` row) is skipped.
+    ``gameweeks`` is as in ``fit_scopes``.
     """
+    if gameweeks is None:
+        gameweeks = _gameweeks(view)
     if universe.timing == "result":
         return [
             CoverageScope(scope.season, scope.gws, view.as_of.gw)
-            for scope in fit_scopes(view, [view.as_of.season])
+            for scope in fit_scopes(view, [view.as_of.season], gameweeks=gameweeks)
         ]
     targets = sorted(horizon)[:1] if universe.first_target_only else sorted(horizon)
-    known = set(_gameweeks(view).select("season", "gw").iter_rows())
+    known = set(gameweeks.select("season", "gw").iter_rows())
     return [
         CoverageScope(key.season, (key.gw,), key.gw)
         for key in targets
@@ -197,23 +215,28 @@ def measure_coverage(
         For a ``season`` universe, ``ROWS`` is 1 or 0 and a column's value is
         its non-null share of the season's rows.
     """
+    return _measure(_Reads(view), table, columns, scope)
+
+
+def _measure(
+    reads: _Reads, table: str, columns: Collection[str], scope: CoverageScope
+) -> dict[str, float]:
+    """``measure_coverage`` over one check's shared reads."""
     universe = coverage_universe(table)
     counted = sorted(
         set(columns)
         - NULL_IS_VALUE.get(table, frozenset())
         - {*universe.key, *universe.fallback_key}
     )
-    rows = (
-        view.latest(table, by=entity_key(table))
-        .filter(pl.col("season") == scope.season)
-        .collect()
+    rows = reads.season(
+        table, scope.season, [*universe.key, *universe.fallback_key, *counted]
     )
     if universe.entity == "season":
         if rows.is_empty():
             return dict.fromkeys([ROWS, *counted], 0.0)
         shares = {c: int(rows[c].is_not_null().sum()) / rows.height for c in counted}
         return {ROWS: 1.0, **shares}
-    expected = _expected(view, universe.entity, scope)
+    expected = _expected(reads, universe.entity, scope)
     if expected.is_empty():
         return dict.fromkeys([ROWS, *counted], 0.0)
     matched = _match(expected, rows, list(universe.key), counted)
@@ -262,21 +285,33 @@ def check_coverage(
         MissingDataError: A source is below its floor; the first failing
             measure (rows before columns) is named.
         ValueError: ``phase`` is not ``fit`` or ``predict``.
+
+    Each table is read once per check (one ``latest()``). A season is
+    collected once for the columns asked so far; a later request whose
+    columns are a subset of that frame does not collect again. Reads do
+    not grow with the horizon.
     """
     from fplt.models.data_sources import resolved_data_sources
 
     if phase not in ("fit", "predict"):
         raise ValueError(f"phase must be 'fit' or 'predict', got {phase!r}")
+    reads = _Reads(view)
     seasons = train_seasons(view.as_of, spec.train_window.seasons_back)
-    fit = fit_scopes(view, seasons) if phase == "fit" else []
+    fit = (
+        fit_scopes(view, seasons, gameweeks=reads.gameweeks()) if phase == "fit" else []
+    )
     for table, source in resolved_data_sources(spec).items():
         floor = source.train_coverage if phase == "fit" else source.predict_coverage
         if floor is None:
             continue
         universe = coverage_universe(table)
-        scopes = fit if phase == "fit" else predict_scopes(view, gws, universe)
+        scopes = (
+            fit
+            if phase == "fit"
+            else predict_scopes(view, gws, universe, gameweeks=reads.gameweeks())
+        )
         for scope in scopes:
-            measured = measure_coverage(view, table, source.columns, scope)
+            measured = _measure(reads, table, source.columns, scope)
             for column, value in measured.items():
                 if value < floor:
                     raise MissingDataError(
@@ -285,22 +320,66 @@ def check_coverage(
 
 
 def _gameweeks(view: PITView) -> pl.DataFrame:
-    return (
-        view.latest("gameweeks", by=["season", "gw"])
-        .select("season", "gw", "data_checked")
-        .collect()
-    )
+    return _Reads(view).gameweeks()
 
 
-def _expected(view: PITView, entity: str, scope: CoverageScope) -> pl.DataFrame:
+class _Reads:
+    """One coverage check's reads, each made once.
+
+    A check measures many scopes (each training season, each target GW)
+    against the same few tables, and each scope asks for its own columns.
+    Each table gets one ``latest()``. Each ``(table, season)`` is collected
+    for the union of columns requested so far. A later request whose columns
+    are a subset of that frame selects from it and does not collect again.
+    """
+
+    def __init__(self, view: PITView) -> None:
+        self._view = view
+        self._latest: dict[str, pl.LazyFrame] = {}
+        self._frames: dict[tuple[str, str | None], pl.DataFrame] = {}
+
+    def season(self, table: str, season: str, columns: Sequence[str]) -> pl.DataFrame:
+        """Latest rows of ``table`` in ``season``, only ``columns``."""
+        return self._collect(table, season, columns)
+
+    def gameweeks(self) -> pl.DataFrame:
+        """Latest ``gameweeks`` rows of every season: season, gw, data_checked."""
+        return self._collect("gameweeks", None, ["season", "gw", "data_checked"])
+
+    def _collect(
+        self, table: str, season: str | None, columns: Sequence[str]
+    ) -> pl.DataFrame:
+        kept = tuple(dict.fromkeys(columns))
+        key = (table, season)
+        cached = self._frames.get(key)
+        if cached is not None and set(kept) <= set(cached.columns):
+            return cached.select(kept)
+        if table not in self._latest:
+            self._latest[table] = self._view.latest(table, by=entity_key(table))
+        frame = self._latest[table]
+        if season is not None:
+            frame = frame.filter(pl.col("season") == season)
+        if cached is None:
+            want = kept
+        else:
+            want = tuple(dict.fromkeys((*cached.columns, *kept)))
+        collected = frame.select(want).collect()
+        self._frames[key] = collected
+        return collected.select(kept)
+
+
+# Schedule columns an expected fixture carries.
+_FIXTURE_COLUMNS = ("fixture_id", "team_h_key", "team_a_key", "kickoff_time")
+
+
+def _expected(reads: _Reads, entity: str, scope: CoverageScope) -> pl.DataFrame:
     """Expected entities of a scope, from the schedule at the cutoff."""
     if entity == "gameweek":
         return pl.DataFrame({"gw": list(scope.gws)}, schema={"gw": pl.Int64})
     fixtures = (
-        view.latest("fixtures", by=["season", "fixture_id"])
-        .filter((pl.col("season") == scope.season) & pl.col("gw").is_in(scope.gws))
-        .select("fixture_id", "team_h_key", "team_a_key", "kickoff_time")
-        .collect()
+        reads.season("fixtures", scope.season, ["gw", *_FIXTURE_COLUMNS])
+        .filter(pl.col("gw").is_in(scope.gws))
+        .select(_FIXTURE_COLUMNS)
     )
     if entity == "fixture":
         return fixtures
@@ -311,11 +390,7 @@ def _expected(view: PITView, entity: str, scope: CoverageScope) -> pl.DataFrame:
     )
     if entity == "team":
         return teams.to_frame()
-    players = (
-        view.latest("players", by=["season", "player_key"])
-        .filter(pl.col("season") == scope.season)
-        .collect()
-    )
+    players = reads.season("players", scope.season, ["player_key", "team_key"])
     return players.filter(pl.col("team_key").is_in(teams.implode())).select(
         "player_key"
     )

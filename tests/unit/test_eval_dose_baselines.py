@@ -47,7 +47,8 @@ from fplt.store.experiments import (
     load_experiment_manifest,
     write_experiment_manifest,
 )
-from tests.unit.test_exp_run import _by_gw_frame, _league, _metrics_frame, _write_eval
+from tests.experiment_support import stage1_data_copy
+from tests.unit.test_exp_run import _by_gw_frame, _metrics_frame, _write_eval
 
 _TS = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 _EXP = "exp_20261205T120000Z_dosebl"
@@ -430,7 +431,7 @@ def test_only_baselines_surviving_reverts_at_stage1(tmp_path: Path) -> None:
 @pytest.mark.timeout(120)
 def test_exp_run_screens_baselines_as_readout(tmp_path: Path) -> None:
     """Submit + stage 1: a dose arm is a ``dose`` candidate, a baseline readout."""
-    data_dir = _league(tmp_path)
+    data_dir = stage1_data_copy(tmp_path / "data", "minutes_stage1")
     folder = tmp_path / "evals"
     folder.mkdir()
     path = _write_eval(folder, name="dose_baseline_stage1")
