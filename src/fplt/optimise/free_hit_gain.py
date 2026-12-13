@@ -46,6 +46,21 @@ _SQUAD_SIZE = sum(_SQUAD.values())
 _FULL_CLUBS = (_SQUAD_SIZE - 1) // _MAX_PER_CLUB
 
 
+@dataclass(frozen=True)
+class FreeHitSquad:
+    """The best legal Free Hit fifteen chosen by ``feasible_free_hit_squad``.
+
+    Attributes:
+        points: Summed xPts of the chosen XI (bench and armband not counted).
+        xi: Player keys of the solver's XI, sorted.
+        squad: Player keys of the fifteen (XI plus bench), sorted.
+    """
+
+    points: float
+    xi: tuple[int, ...]
+    squad: tuple[int, ...]
+
+
 class FreeHitMarketError(ValueError):
     """The feasible Free Hit gain lacks a price, selling price, club or bank."""
 
@@ -117,6 +132,8 @@ def feasible_free_hit_points(
 ) -> float:
     """Return the best XI xPts of the best legal Free Hit fifteen this week.
 
+    ``feasible_free_hit_squad(...).points``.
+
     Args:
         xpts: Player key to xPts this week (missing key = 0).
         positions: Player key to ``GK`` / ``DEF`` / ``MID`` / ``FWD``.
@@ -126,6 +143,39 @@ def feasible_free_hit_points(
 
     Returns:
         Summed xPts of the chosen XI (bench and armband not counted).
+
+    Raises:
+        FreeHitMarketError: As ``feasible_free_hit_squad``.
+        ValueError: As ``feasible_free_hit_squad``.
+    """
+    return feasible_free_hit_squad(
+        xpts, positions, owned=owned, pool=pool, market=market
+    ).points
+
+
+def feasible_free_hit_squad(
+    xpts: Mapping[int, float],
+    positions: Mapping[int, str],
+    *,
+    owned: Iterable[int],
+    pool: Iterable[int],
+    market: FreeHitMarket,
+) -> FreeHitSquad:
+    """Return the best legal Free Hit fifteen this week and its XI xPts.
+
+    The same exact solve as ``feasible_free_hit_points``. The bench is any
+    legal fill that keeps the squad within budget (bench xPts do not count),
+    so callers that need a bench order choose it themselves.
+
+    Args:
+        xpts: Player key to xPts this week (missing key = 0).
+        positions: Player key to ``GK`` / ``DEF`` / ``MID`` / ``FWD``.
+        owned: Squad owned at the deadline (kept at selling price).
+        pool: Purchasable player keys (bought at list price).
+        market: Prices, clubs, selling prices and bank.
+
+    Returns:
+        The chosen fifteen, its XI and the XI's summed xPts.
 
     Raises:
         FreeHitMarketError: No bank or selling prices, an owned player
@@ -218,8 +268,8 @@ def _needed(players: pl.DataFrame, *, bench: bool) -> np.ndarray:
     return needed
 
 
-def _solve(players: pl.DataFrame, budget: int) -> float:
-    """Return the best XI xPts of a legal fifteen within ``budget``.
+def _solve(players: pl.DataFrame, budget: int) -> FreeHitSquad:
+    """Return the best XI xPts of a legal fifteen within ``budget``, with it.
 
     One binary per needed (player, XI) and (player, bench) pair (``_needed``).
     """
@@ -256,4 +306,10 @@ def _solve(players: pl.DataFrame, budget: int) -> float:
     solver.run()
     if solver.getModelStatus() != highspy.HighsModelStatus.kOptimal:
         raise ValueError("no legal Free Hit fifteen within the budget and club cap")
-    return float(solver.getInfo().objective_function_value)
+    chosen = np.asarray(solver.getSolution().col_value) > 0.5
+    keys = players["player_key"].to_numpy()[rows]
+    return FreeHitSquad(
+        points=float(solver.getInfo().objective_function_value),
+        xi=tuple(sorted(int(key) for key in keys[chosen & xi])),
+        squad=tuple(sorted(int(key) for key in keys[chosen])),
+    )

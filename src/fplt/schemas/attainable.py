@@ -143,3 +143,44 @@ class ChipCaptureSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
+
+
+class FreeHitCaptureSchema(pa.DataFrameModel):
+    """Free Hit capture ratio: one row per model × season × Free Hit window.
+
+    Built by ``fplt.optimise.free_hit_capture.free_hit_capture``. The week
+    gain is the realised score of the best legal fifteen by the deadline
+    forecasts (budget = list-price value of the permanent fifteen) minus the
+    permanent fifteen's realised score, so played and best weeks compare like
+    with like. Columns match ``ChipCaptureSchema`` plus
+    ``actual_gain_at_played``.
+    """
+
+    model_id: str
+    season: str
+    chip: str = pa.Field(isin=["freehit"])
+    window: str = pa.Field(description="ChipRules window id.")
+    held: bool = pa.Field(
+        description="Ledger spans the window, so the grant was held for all of it."
+    )
+    played_gw: int = pa.Field(nullable=True, ge=1, le=38)
+    gain_at_played: int = pa.Field(
+        nullable=True, description="Counterfactual Free Hit gain in the played week."
+    )
+    best_gw: int = pa.Field(ge=1, le=38, description="Earliest best week on ties.")
+    best_gain: int = pa.Field(description="Best counterfactual gain in the window.")
+    capture: float = pa.Field(
+        nullable=True,
+        description="gain_at_played / best_gain; 0 if it expired unplayed; null "
+        "when not held or best_gain <= 0.",
+    )
+    actual_gain_at_played: int = pa.Field(
+        nullable=True,
+        description="Realised score of the Free Hit squad the policy fielded "
+        "minus the permanent fifteen's score that week; null when not played.",
+    )
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
