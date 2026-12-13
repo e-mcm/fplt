@@ -145,8 +145,14 @@ def test_simulate_rejects_unknown_chip_arm_and_empty_gw_pool() -> None:
             "price": [50],
         }
     )
+    # GW2 has forecasts but no candidates, so the pool check is what fails.
     predictions = pl.DataFrame(
-        {"as_of_gw": [1], "target_gw": [1], "player_key": [1], "xpts": [1.0]}
+        {
+            "as_of_gw": [1, 2],
+            "target_gw": [1, 2],
+            "player_key": [1, 1],
+            "xpts": [1.0, 1.0],
+        }
     )
     actuals = pl.DataFrame(
         {

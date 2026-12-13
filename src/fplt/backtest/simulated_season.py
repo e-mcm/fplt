@@ -57,6 +57,7 @@ from fplt.optimise.decisions import (
     fixture_cutoffs_for,
     gated_arm_gate,
     prediction_rows_from_ledger,
+    require_forecasts,
     simulate_decisions,
 )
 from fplt.optimise.realised import summarise_decisions
@@ -704,6 +705,8 @@ def run_chip_arm_sim_season(
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
         FileNotFoundError: ``gated`` requested and the calibration is missing.
         ChipGateConfigError: The calibration lacks a chip-rules window.
+        MissingForecastsError: The ledger has no forecasts for the spec's
+            ``model_id`` at a non-blank deadline (before any solve).
     """
     if not arms:
         raise ValueError("arms must be non-empty")
@@ -733,6 +736,18 @@ def run_chip_arm_sim_season(
     ]
     ledger = read_predictions(data_dir)
     predictions = prediction_rows_from_ledger(ledger, spec.model_id, season)
+    fixtures = store.read("fixtures").filter(pl.col("season") == season)
+    cutoffs = fixture_cutoffs_for(store, season, gameweeks)
+    # Before the actuals checks: the same id keys both, and this error names
+    # the season, deadline and any alias the forecasts may sit under.
+    require_forecasts(
+        predictions,
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+        fixtures=fixtures,
+        fixture_cutoffs=cutoffs,
+    )
     actuals = actual_rows_from_ledger(ledger, spec.model_id, season)
     if actuals.is_empty():
         raise ValueError(
@@ -743,7 +758,6 @@ def run_chip_arm_sim_season(
         raise ValueError(
             f"no ledger actuals in GW{from_gw}–{to_gw} for {spec.model_id!r}"
         )
-    fixtures = store.read("fixtures").filter(pl.col("season") == season)
     policies = chip_arm_policies(
         predictions,
         base_model_id=base_id,
@@ -777,7 +791,7 @@ def run_chip_arm_sim_season(
         truth_rates=truth_rates_from_actuals(week_actuals),
         with_attainable=with_attainable,
         fixtures=fixtures,
-        fixture_cutoffs=fixture_cutoffs_for(store, season, gameweeks),
+        fixture_cutoffs=cutoffs,
     )
 
 
