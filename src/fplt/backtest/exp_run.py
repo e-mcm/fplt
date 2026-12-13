@@ -24,6 +24,7 @@ from fplt.backtest.component_experiment import (
     CONTROL_ARM,
     CacheStats,
     FitCacheAddress,
+    measure_to_arm_metrics,
     parse_component_window,
     resolve_arm_models,
     resolve_arm_pipelines,
@@ -33,7 +34,7 @@ from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
 )
-from fplt.backtest.decision_series import decision_chip_policies
+from fplt.backtest.decision_series import DECISION_STAGE, decision_chip_policies
 from fplt.backtest.equivalence import is_equivalence_kind
 from fplt.backtest.eval_gate import EvalGateSpec, guardrail_outcome
 from fplt.backtest.eval_spec import (
@@ -71,6 +72,7 @@ from fplt.backtest.two_stage_screening import (
     ScreeningConfig,
     run_two_stage_screen,
     scores_from_paired_series,
+    skipped_stage1_screen,
 )
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
@@ -228,6 +230,11 @@ class ExpRunResult:
     """Why stage 1 cannot judge the lever (tied or untouched screen metric).
 
     Set: the verdict is ``inconclusive`` at stage 1, never ``revert``.
+    """
+    stage1_skip_reason: str | None = None
+    """Why stage 1 was not run (decision-only proposal, ``skip_stage1``).
+
+    Set: every arm went to stage 2 unscreened; the verdict records the skip.
     """
 
 
@@ -1286,6 +1293,80 @@ def execute_stage1(
     )
 
 
+def skip_stage1(
+    data_dir: Path,
+    exp_id: str,
+    *,
+    base: PipelineSpec,
+    patches: Sequence[Mapping[str, Any]],
+    labels: Sequence[str],
+    batch_id: str,
+    production_n_sims: int | None,
+    reason: str,
+    n_sims_override: int | None = None,
+) -> ExpRunResult:
+    """Send every arm of a decision-only experiment straight to stage 2.
+
+    Stage 1 scores model / forecast metrics, which an arm that changes only
+    decision-stage fields cannot move, so it is not run. The screen
+    (``skipped_stage1_screen``) selects every treatment arm with
+    ``stop_reason=stage1_skipped`` and is written write-once (reused on
+    resume). Stage 2 then judges the arms under the unchanged decision rule.
+
+    Args:
+        data_dir: Local data root.
+        exp_id: Submitted experiment id.
+        base: Control pipeline.
+        patches: Treatment arm patches.
+        labels: Treatment arm labels, one per patch.
+        batch_id: Batch id recorded on the result.
+        production_n_sims: Frozen stage-2 fidelity.
+        reason: Why stage 1 is skipped (recorded on the result and verdict).
+        n_sims_override: Absolute sim count (tests).
+
+    Returns:
+        Result with an empty ``arm_metrics``, the skip screen, ``arm_models``,
+        ``arm_chips`` and ``stage1_skip_reason``.
+    """
+    arm_models = resolve_arm_models(
+        base,
+        component=DECISION_STAGE,
+        arms=patches,
+        n_sims_override=n_sims_override,
+        arm_labels=labels,
+    )
+    arm_chips = decision_chip_policies(
+        resolve_arm_pipelines(
+            base, component=DECISION_STAGE, arms=patches, arm_labels=labels
+        ),
+        control=CONTROL_ARM,
+    )
+    stored = experiment_dir(data_dir, exp_id) / "results" / "screen.parquet"
+    resumed = stored.is_file()
+    if resumed:
+        screen = require_dataframe(
+            TwoStageScreenSchema.validate(pl.read_parquet(stored))
+        )
+    else:
+        screen = skipped_stage1_screen(labels, control_arm=CONTROL_ARM)
+        write_experiment_results(data_dir, exp_id, screen=screen)
+    logger.info("exp run %s: stage 1 skipped: %s", exp_id, reason)
+    return ExpRunResult(
+        batch_id=batch_id,
+        experiment_id=exp_id,
+        arm_metrics=measure_to_arm_metrics(pl.DataFrame()),
+        screen=screen,
+        skipped_arms=(),
+        cache=CacheStats(),
+        stage1_n_sims=None,
+        production_n_sims=production_n_sims,
+        resumed=resumed,
+        arm_models=arm_models,
+        arm_chips=arm_chips,
+        stage1_skip_reason=reason,
+    )
+
+
 def execute_compare_stage1(
     data_dir: Path,
     exp_id: str,
@@ -1463,6 +1544,7 @@ def decide_and_summarise(
         loop=loop,
         stage1_stop_reason=result.screen_stop_reason,
         gate_scorer=producer,
+        stage1_skip_reason=result.stage1_skip_reason,
     )
     if producer is not None:
         hits = sum(producer.cache_stats.hits.values())
@@ -1478,7 +1560,11 @@ def decide_and_summarise(
         if not rows.is_empty() and not (results / "per_unit.parquet").is_file():
             write_experiment_results(data_dir, exp_id, per_unit=rows)
     summary = render_summary(
-        manifest, result.screen, outcome, screen_metric=result.screen_metric
+        manifest,
+        result.screen,
+        outcome,
+        screen_metric=result.screen_metric,
+        stage1_skip_reason=result.stage1_skip_reason,
     )
     write_experiment_results(data_dir, exp_id, summary_md=summary)
     return outcome
@@ -1670,6 +1756,7 @@ __all__ = [
     "screen_guardrails_for",
     "screen_metric_from_gates",
     "screen_stop_reason",
+    "skip_stage1",
     "stage1_component_slot",
     "stage1_inert_check",
     "stage1_metric_key",

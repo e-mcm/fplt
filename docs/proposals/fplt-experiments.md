@@ -146,6 +146,8 @@ Arms that are not layered (`stacked_gbm`, `forecast_combine`, `lgbm_direct`, bas
 
 An EvalSpec with a pre-registered `gate:` (eval-protocol §2.7) is decided at stage 2 by that gate, not by the default holdout season-points superiority. The gate runs on each survivor's paired per-GW prediction series, and the selected arm is re-tested with the same gate on the holdout. A minutes lever's default screen also guards `components/log_60`: a clear worsening stops the arm at stage 1 (`stage1_guardrail`), so a Brier-only win like `minutes_isotonic_ab` (row 9) cannot reach stage 2 (model review B2b; design §7.4).
 
+A proposal whose arms change only decision-stage fields (today `policy.chips.arm` / `force_play` / `hold_gate`) has nothing for stage 1 to screen, so it skips stage 1: every arm goes to stage 2 and is judged by the existing stage-2 rule alone, and the skip is recorded (`stop_reason=stage1_skipped`, a `stage1` / `skipped` verdict gate). A proposal that also changes a model field keeps the two-stage flow. See `docs/design.md` §5.2.
+
 Other kinds are the same shape. A snapshot comparison is `mode: snapshot`, one deadline, `measures: [{stage: prediction}]`, `decision: {type: none}`. A refactor is an `env` patch with `decision: {type: equivalence, margin: …}`. A horizon study is a `planner.horizon` grid measured at `season`.
 
 ## 7. What changes in the data model

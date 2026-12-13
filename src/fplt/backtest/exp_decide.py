@@ -229,6 +229,7 @@ def decide_experiment(
     computed_at: datetime | None = None,
     stage1_stop_reason: str | None = None,
     gate_scorer: GateScorer | None = None,
+    stage1_skip_reason: str | None = None,
 ) -> ExpDecision:
     """Run stage 2 + holdout for survivors and write the verdict artefacts.
 
@@ -250,6 +251,10 @@ def decide_experiment(
         gate_scorer: Prediction-metric series for a frozen EvalSpec ``gate:``;
             with a frozen gate but no scorer the verdict is ``inconclusive``
             (never ``DEFAULT_DECISION``).
+        stage1_skip_reason: Stage 1 was not run (decision-only proposal);
+            the screen sends every arm to stage 2, which decides under the
+            unchanged rule. The verdict ``reason`` and a ``gates`` entry
+            (``stage1`` / ``skipped``) record why.
 
     Returns:
         ``ExpDecision``; ``verdict.json`` and (when arms were scored)
@@ -274,6 +279,7 @@ def decide_experiment(
         computed_at,
         cfg,
         underpowered,
+        stage1_skip_reason,
     )
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
@@ -438,6 +444,7 @@ class _Ctx:
     computed_at: datetime | None
     loop: LoopConfig
     underpowered: str | None = None
+    stage1_skip: str | None = None
 
 
 def _finish(
@@ -460,6 +467,11 @@ def _finish(
         # E4: a knowingly underpowered experiment can never promote.
         label = "inconclusive"
         reason += f"; capped at inconclusive (allow_underpowered: {ctx.underpowered})"
+    if ctx.stage1_skip is not None:
+        # Recorded so a decision-only verdict never reads as a stage-1 pass.
+        reason += f"; stage 1 skipped: {ctx.stage1_skip}"
+        skip = {"stage": "stage1", "status": "skipped", "reason": ctx.stage1_skip}
+        gates = [skip, *gates]
     selection = selection or {}
     count = holdout_touch_count(ctx.data_dir, ctx.season)
     if touches is not None and count > ctx.loop.max_holdout_touches:

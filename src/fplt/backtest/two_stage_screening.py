@@ -36,6 +36,7 @@ StopReason = Literal[
     "stage1_insufficient_gws",
     "stage2_cap",
     "stage2_complete",
+    "stage1_skipped",
 ]
 
 STAGE1_MEASURE_STAGES: tuple[str, ...] = ("components", "prediction")
@@ -402,6 +403,55 @@ def _finite_or_none(value: float) -> float | None:
     return float(value)
 
 
+def skipped_stage1_screen(
+    arms: Sequence[str], *, control_arm: str = "control"
+) -> pl.DataFrame:
+    """Return the screen of a run that skipped stage 1 (decision-only lever).
+
+    Every treatment arm goes to stage 2 with ``stop_reason`` ``stage1_skipped``,
+    ``stage1_pass`` false and no stage-1 effect / p / q, so the record never
+    reads as a stage-1 pass. No ``stage2_cap`` applies: the arms were not
+    ranked.
+
+    Args:
+        arms: Treatment arm labels.
+        control_arm: Control label (a ``control`` row is written first).
+
+    Returns:
+        ``TwoStageScreenSchema`` rows.
+    """
+    empty: dict[str, object] = {
+        "stage1_effect": None,
+        "stage1_p": None,
+        "stage1_q": None,
+        "stage1_pass": False,
+        "stage2_effect": None,
+        "stage2_p": None,
+        "schema_version": SCHEMA_VERSION,
+    }
+    rows: list[dict[str, object]] = [
+        {
+            "arm": control_arm,
+            "stop_stage": "control",
+            "stop_reason": "control",
+            "stage2_selected": False,
+            **empty,
+        }
+    ]
+    rows += [
+        {
+            "arm": arm,
+            "stop_stage": "stage2",
+            "stop_reason": "stage1_skipped",
+            "stage2_selected": True,
+            **empty,
+        }
+        for arm in arms
+    ]
+    frame = pl.DataFrame(rows, schema=TWO_STAGE_SCREEN_COLUMNS)
+    return require_dataframe(TwoStageScreenSchema.validate(frame))
+
+
 __all__ = [
     "STAGE1_MEASURE_STAGES",
     "STAGE2_MEASURE_STAGES",
@@ -415,4 +465,5 @@ __all__ = [
     "run_two_stage_screen",
     "scores_from_paired_series",
     "select_stage2_arms",
+    "skipped_stage1_screen",
 ]

@@ -165,6 +165,8 @@ def run_exp_run_cli(args: argparse.Namespace) -> None:
         print(f"stage1_n_sims={result.stage1_n_sims}")
     if result.screen_metric is not None:
         print(f"screen_metric={result.screen_metric}")
+    if result.stage1_skip_reason is not None:
+        print(f"stage1_skipped={result.stage1_skip_reason}")
     if (
         result.stage2_skip_reason is not None
         and result.inert is None
