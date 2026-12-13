@@ -26,12 +26,14 @@ from fplt.backtest.component_experiment import (
     FitCacheAddress,
     parse_component_window,
     resolve_arm_models,
+    resolve_arm_pipelines,
     run_component_experiment,
 )
 from fplt.backtest.decision_scorer import (
     DecisionSeriesProducer,
     windows_from_manifest,
 )
+from fplt.backtest.decision_series import decision_chip_policies
 from fplt.backtest.equivalence import is_equivalence_kind
 from fplt.backtest.eval_gate import EvalGateSpec, guardrail_outcome
 from fplt.backtest.eval_spec import (
@@ -72,7 +74,7 @@ from fplt.backtest.two_stage_screening import (
 )
 from fplt.loop.config import LoopConfig, load_loop_config
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
-from fplt.models.pipeline_spec import PipelineSpec
+from fplt.models.pipeline_spec import PipelineSpec, PolicyChips
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
 from fplt.schemas.manifests import ExperimentVerdict
@@ -211,6 +213,11 @@ class ExpRunResult:
         default_factory=dict[str, ModelSpec], repr=False
     )
     """Arm label (``control`` included) to the ``ModelSpec`` stage 2 simulates."""
+    arm_chips: Mapping[str, PolicyChips] | None = None
+    """Arm label to the chip policy stage 2 plays (``decision_chip_policies``).
+
+    ``None``: every arm shares one chip policy, so stage 2 plays chips off.
+    """
     screen_metric: str | None = None
     """``stage/metric`` stage 1 screened on (``None`` when nothing was scored)."""
     stage2_skip_reason: str | None = None
@@ -1124,10 +1131,13 @@ def execute_stage1(
 
     Returns:
         Measure tables, skipped arms, cache stats, the screened metric and
-        ``screen_stop_reason`` (``screen_stop_reason``).
+        ``screen_stop_reason`` (``screen_stop_reason``), and ``arm_chips``,
+        the chip policy each arm plays at stage 2.
 
     Raises:
         ValueError: The declared ``screen_metric`` has no values.
+        UnhonouredPipelineFieldError: An arm sets a pipeline field stage 2
+            cannot play (``decision_chip_policies``); raised before any fit.
     """
     arm_names = (CONTROL_ARM, *labels)
     arm_models = resolve_arm_models(
@@ -1136,6 +1146,13 @@ def execute_stage1(
         arms=patches,
         n_sims_override=n_sims_override,
         arm_labels=labels,
+    )
+    # Before any compute: an arm stage 2 cannot play as declared fails here.
+    arm_chips = decision_chip_policies(
+        resolve_arm_pipelines(
+            base, component=component, arms=patches, arm_labels=labels
+        ),
+        control=CONTROL_ARM,
     )
 
     def _stop(metrics: pl.DataFrame, gw_rows: pl.DataFrame | None) -> str | None:
@@ -1180,6 +1197,7 @@ def execute_stage1(
             production_n_sims=production_n_sims,
             resumed=True,
             arm_models=arm_models,
+            arm_chips=arm_chips,
             screen_metric=_label(arm_metrics),
             screen_stop_reason=_stop(arm_metrics, by_gw),
         )
@@ -1203,6 +1221,7 @@ def execute_stage1(
             production_n_sims=production_n_sims,
             resumed=True,
             arm_models=arm_models,
+            arm_chips=arm_chips,
             screen_metric=_label(arm_metrics),
             screen_stop_reason=_stop(arm_metrics, by_gw),
         )
@@ -1261,6 +1280,7 @@ def execute_stage1(
         resumed=False,
         phases=dict(scored.phases),
         arm_models=arm_models,
+        arm_chips=arm_chips,
         screen_metric=_label(arm_metrics),
         screen_stop_reason=_stop(arm_metrics, by_gw),
     )
@@ -1430,6 +1450,7 @@ def decide_and_summarise(
             holdout=holdout,
             horizon=manifest.horizon,
             fit_cache=FitCacheAddress.from_manifest(manifest),
+            chips=result.arm_chips,
         )
         chosen = producer
     if chosen is None:

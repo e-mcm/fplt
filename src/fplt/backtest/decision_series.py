@@ -10,7 +10,9 @@ hardcoded here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any, get_args
 
 import polars as pl
 
@@ -18,10 +20,15 @@ from fplt.backtest.produce_ledger import produce_ledger
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
+from fplt.models.pipeline_patch import flat_diff
+from fplt.models.pipeline_spec import PipelineSpec, PolicyChips
 from fplt.models.spec import ModelSpec
+from fplt.optimise.chip_gate import chip_hold_gate_config_path, load_chip_hold_gate
+from fplt.optimise.chip_windows import ChipArm
 from fplt.optimise.decisions import (
     actual_rows_from_ledger,
     candidates_as_of,
+    fixture_cutoffs_for,
     prediction_rows_from_ledger,
     simulate_decisions,
 )
@@ -33,6 +40,108 @@ from fplt.types import GWKey
 
 DECISION_STAGE = "decision"
 DECISION_METRIC = "season_points"
+
+# PipelineSpec leaves the decision simulation reads (besides ``model``, which
+# ``model_for_pipeline`` resolves together with ``env.mc_backend``). Arms that
+# differ anywhere else would run as if they were the same pipeline.
+HONOURED_CHIP_PATHS = (
+    "policy.chips.arm",
+    "policy.chips.force_play",
+    "policy.chips.hold_gate",
+)
+_HONOURED_PATHS = frozenset({"env.mc_backend", *HONOURED_CHIP_PATHS})
+
+
+class UnhonouredPipelineFieldError(ValueError):
+    """An experiment arm sets a pipeline field the decision simulation ignores.
+
+    Named so the harness never plays such an arm as if it were the control.
+    """
+
+
+def decision_chip_policies(
+    pipelines: Mapping[str, PipelineSpec],
+    *,
+    control: str,
+) -> dict[str, PolicyChips] | None:
+    """Return the chip policy each arm plays at stage 2, or ``None`` (chips off).
+
+    The chip policy is honoured when it is the experiment's lever: when the
+    arms' resolved ``policy.chips`` are not all equal, every arm (control
+    included) plays its own ``arm`` / ``force_play`` / ``hold_gate``, with the
+    same meaning as automation (``official_slate._slate_plan``). When every arm
+    shares one chip policy it is not under test, and stage 2 keeps playing
+    every arm chips off, as it always has, so model experiments and their
+    recorded results are unchanged.
+
+    Args:
+        pipelines: Arm label to resolved ``PipelineSpec`` (control included).
+        control: Control arm label.
+
+    Returns:
+        Arm label to ``PolicyChips`` when the chip policy varies across arms,
+        else ``None``.
+
+    Raises:
+        UnhonouredPipelineFieldError: An arm differs from the control at a
+            path stage 2 does not read (anything but ``model``,
+            ``env.mc_backend`` and ``HONOURED_CHIP_PATHS``), or plays a chip
+            arm ``simulate_decisions`` does not implement. The message names
+            the arm and the dotted paths.
+        KeyError: ``control`` is not in ``pipelines``.
+    """
+    base = _policy_payload(pipelines[control])
+    for label, pipeline in pipelines.items():
+        ignored = sorted(
+            path
+            for path in flat_diff(base, _policy_payload(pipeline))
+            if path not in _HONOURED_PATHS
+        )
+        if ignored:
+            raise UnhonouredPipelineFieldError(
+                f"experiment arm {label!r} sets {', '.join(ignored)}, which the "
+                "stage-2 decision simulation does not read; it would play as "
+                "the control"
+            )
+    chips = {label: pipeline.policy.chips for label, pipeline in pipelines.items()}
+    if len(set(chips.values())) <= 1:
+        return None
+    supported = get_args(ChipArm)
+    for label, policy in chips.items():
+        if policy.arm not in supported:
+            raise UnhonouredPipelineFieldError(
+                f"experiment arm {label!r} sets policy.chips.arm={policy.arm!r}, "
+                f"which the stage-2 decision simulation does not implement "
+                f"(supports {list(supported)})"
+            )
+    return chips
+
+
+def _policy_payload(pipeline: PipelineSpec) -> dict[str, Any]:
+    """Every pipeline section but ``model`` (and the label), as JSON."""
+    return pipeline.model_dump(mode="json", exclude={"name", "model"})
+
+
+def _chip_kwargs(
+    store: DataStore,
+    chips: PolicyChips | None,
+    season: str,
+    gameweeks: list[int],
+) -> dict[str, Any]:
+    """``simulate_decisions`` chip arguments for ``chips`` (empty: chips off)."""
+    if chips is None or chips.arm == "off":
+        return {}
+    return {
+        "chip_arm": chips.arm,
+        "fixtures": store.read("fixtures").filter(pl.col("season") == season),
+        "fixture_cutoffs": fixture_cutoffs_for(store, season, gameweeks),
+        "force_play": chips.force_play,
+        "chip_hold_gate": (
+            load_chip_hold_gate(chip_hold_gate_config_path(chips.hold_gate))
+            if chips.arm == "gated"
+            else None
+        ),
+    }
 
 
 def gw_net_points(decisions: pl.DataFrame) -> pl.DataFrame:
@@ -123,15 +232,18 @@ def simulate_arm_gw_nets(
     *,
     eval_seed: int | None = None,
     model: PointsPredictor | None = None,
+    chips: PolicyChips | None = None,
 ) -> pl.DataFrame:
     """Play one arm through ``from_gw..to_gw`` and return per-GW net points.
 
     Predictions come from ``produce_ledger`` (walk-forward, PIT via ``PITData``,
     content-addressed cache; ``eval_seed`` shares fixture noise across arms),
     candidates from ``candidates_as_of(PITView)``, and the season is played with
-    ``simulate_decisions`` chips off from an empty 1000-bank draft, as
-    ``run_decisions`` does. Scoring uses the season's rules via
-    ``summarise_decisions``.
+    ``simulate_decisions`` from an empty 1000-bank draft, as ``run_decisions``
+    does: chips off unless ``chips`` (``decision_chip_policies``) turns them
+    on, in which case the season's staged fixtures, their PIT cutoffs, the
+    arm's ``force_play`` and (``gated``) its hold-gate file are passed. Scoring
+    uses the season's rules via ``summarise_decisions``.
 
     Args:
         data_dir: Local data root with ``staged/``.
@@ -144,6 +256,8 @@ def simulate_arm_gw_nets(
             the production ``seed_for`` streams.
         model: Optional pre-built predictor (tests, or stage 2's
             ``CachedFitPredictor`` that reuses stage-1 component fits).
+        chips: The arm's chip policy; ``None`` (or arm ``off``) plays chips
+            off with exactly the pre-chip-policy arguments.
 
     Returns:
         ``gw``, ``net_points`` (see ``gw_net_points``); empty when the arm has
@@ -186,6 +300,7 @@ def simulate_arm_gw_nets(
         season=season,
         gameweeks=gameweeks,
         horizon=horizon,
+        **_chip_kwargs(store, chips, season, gameweeks),
     )
     return gw_net_points(decisions)
 
@@ -243,7 +358,10 @@ def per_unit_decision_rows(
 __all__ = [
     "DECISION_METRIC",
     "DECISION_STAGE",
+    "HONOURED_CHIP_PATHS",
+    "UnhonouredPipelineFieldError",
     "attach_outcomes",
+    "decision_chip_policies",
     "gw_net_points",
     "per_unit_decision_rows",
     "simulate_arm_gw_nets",

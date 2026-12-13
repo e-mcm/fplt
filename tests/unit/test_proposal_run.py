@@ -12,6 +12,7 @@ import yaml
 
 import fplt.models.composite  # noqa: F401 — registers dc_layered
 from fplt.backtest.component_experiment import CacheStats
+from fplt.backtest.decision_series import UnhonouredPipelineFieldError
 from fplt.backtest.exp_run import ExpRunResult, execute_stage1
 from fplt.cli import main
 from fplt.data.remote import Remote
@@ -192,6 +193,26 @@ def test_run_proposal_rejects_planner_intervention_before_submit(
     with pytest.raises(ValueError, match="#494"):
         _run(data_dir, str(path))
     assert list_experiment_ids(data_dir) == []
+
+
+def test_run_proposal_rejects_unread_policy_field_before_submit(
+    tmp_path: Path,
+) -> None:
+    """A component lever that also sets ``policy.max_hits`` fails, naming it.
+
+    Before, stage 2 played such an arm with the control's policy.
+    """
+    data_dir = _league(tmp_path)
+    path = _write(
+        tmp_path / "props",
+        _payload(intervention={"patch": {_BLEND: 0.8, "policy.max_hits": 3}}),
+        "mixed",
+    )
+    with pytest.raises(UnhonouredPipelineFieldError, match="policy.max_hits"):
+        _run(data_dir, str(path))
+    assert list_experiment_ids(data_dir) == []
+    with pytest.raises(UnhonouredPipelineFieldError, match="policy.max_hits"):
+        validate_proposal_ref(str(path))
 
 
 @pytest.mark.slow
