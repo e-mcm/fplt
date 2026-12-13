@@ -15,7 +15,15 @@ class ComponentRegretSchema(pa.DataFrameModel):
     captaincy_regret: int = pa.Field(ge=0)
     xi_bench_regret: int = pa.Field(ge=0)
     transfer_regret: int = pa.Field(ge=0)
-    chip_timing_regret: int = pa.Field(nullable=True, ge=0)
+    chip_timing_regret: int = pa.Field(
+        nullable=True,
+        ge=0,
+        description="Bench Boost / Triple Captain grant regret charged on the "
+        "week the chip was played, or the window's last ledger week if it "
+        "expired unplayed; 0 on every other week. Null when the policy played "
+        "no chip that season, or on a chip week whose window the frame does "
+        "not span (see chip_grant_regret).",
+    )
 
     class Config(pa.DataFrameModel.Config):
         strict = True
@@ -63,6 +71,41 @@ class ChipTimingSchema(pa.DataFrameModel):
     n_weeks: int = pa.Field(ge=1, description="Eligible weeks in the window.")
     regret_vs_best: int = pa.Field(nullable=True, ge=0)
     vs_median: float = pa.Field(nullable=True)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
+
+
+class ChipGrantRegretSchema(pa.DataFrameModel):
+    """Chip-timing regret per grant: one row per model × season × chip × window.
+
+    Only Bench Boost / Triple Captain grants whose ``ChipRules`` window the
+    ledger spans (first ledger week ≤ window start, last ≥ window stop) get a
+    row: only then is the grant known to be held for the whole window. Gains
+    and ``best_*`` come from ``chip_timing``. Built by
+    ``fplt.optimise.chip_timing.chip_grant_regret``.
+    """
+
+    model_id: str
+    season: str
+    chip: str = pa.Field(isin=["bboost", "3xc"])
+    window: str = pa.Field(description="ChipRules window id.")
+    played_gw: int = pa.Field(nullable=True, ge=1, le=38)
+    gain_at_played: int = pa.Field(nullable=True)
+    best_gw: int = pa.Field(ge=1, le=38, description="Earliest best week on ties.")
+    best_gain: int
+    charged_gw: int = pa.Field(
+        ge=1,
+        le=38,
+        description="Week the regret is charged to: the played week, or the "
+        "window's last ledger week when the chip expired unplayed.",
+    )
+    regret: int = pa.Field(
+        ge=0,
+        description="max(0, best_gain - gain_at_played), with gain 0 if unplayed.",
+    )
 
     class Config(pa.DataFrameModel.Config):
         strict = True

@@ -72,20 +72,16 @@ def test_oracle_ledger_model_id_encodes_chip_arm() -> None:
     assert not is_oracle_model_id("dc_layered_v2::chip_optimised")
 
 
-def test_chip_timing_regret_when_tc_beats_chosen_captain_chip() -> None:
-    """Bench Boost on a haul-heavy bench beats no scoring chip."""
+def test_chip_timing_regret_is_null_when_one_week_cannot_show_the_grant() -> None:
+    """A one-week frame does not span any chip window, so holding is unknown."""
     picks = _decision_gw(
         xi_pts=[2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 2],
         captain_index=1,
         bench_mid_pts=9,
-    ).with_columns(pl.lit(None).cast(pl.Utf8).alias("chip"))
-    # Mark season as chips-on by playing TC on a weak captain week elsewhere —
-    # use BB here so the local opt prefers Bench Boost.
-    picks = picks.with_columns(pl.lit("3xc").alias("chip"))
-    # Captain has only 3 pts; BB adds the 9-pt bench mid → better than TC (+6).
+    ).with_columns(pl.lit("3xc").alias("chip"))
     regret = component_regret(picks)
-    assert regret["chip_timing_regret"][0] is not None
-    assert int(regret["chip_timing_regret"][0]) >= 3
+    # Used to charge BB-vs-TC inside the week (+6); one week shows no window.
+    assert regret["chip_timing_regret"][0] is None
 
 
 def test_summarise_attainable_accepts_chips_on_oracle_id() -> None:
@@ -661,19 +657,6 @@ def test_transfer_regret_without_price_returns_zero() -> None:
     picks = _decision_gw(xi_pts=[2] * 11, captain_index=0).drop("price", "team_key")
     regret = component_regret(picks)
     assert int(regret["transfer_regret"][0]) == 0
-
-
-def test_chip_timing_empty_xi_and_wildcard_as_none() -> None:
-    from fplt.optimise import attainable as mod
-
-    picks = _decision_gw(xi_pts=[2] * 11, captain_index=0).with_columns(
-        pl.lit(False).alias("in_xi"),
-        pl.lit("wildcard").alias("chip"),
-    )
-    # Season has a chip played → chips_on True, but no XI → regret 0.
-    assert mod._frame_played_chips(picks) is True
-    hook = mod._chip_timing_regret_gw(picks)
-    assert hook.regret == 0
 
 
 def test_market_for_gw_helpers_and_attach() -> None:

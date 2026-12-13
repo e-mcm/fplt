@@ -1,7 +1,6 @@
 """Season-level Bench Boost / Triple Captain timing on the policy's own squads.
 
-``component_regret`` only asks which scoring chip was best in the week a chip
-was played. This module asks the season question: inside each ``ChipRules``
+This module asks the season question: inside each ``ChipRules``
 window, which week would Bench Boost or Triple Captain have added the most
 realised points on the fifteen the policy actually owned, and how far was the
 week it chose from that best week and from a typical week.
@@ -11,7 +10,8 @@ ignores that the squad would have differed if the chip had been planned for
 another week (for example a bench built for Bench Boost, or a captain bought
 for a double gameweek). It measures timing *given the squad*, not the full
 value of a different chip plan. Free Hit and Wildcard need re-solves and are
-out of scope.
+out of scope. ``chip_grant_regret`` turns the per-window table into one regret
+per chip grant, which ``component_regret`` charges to a single week.
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ from __future__ import annotations
 import polars as pl
 
 from fplt.optimise.realised import resolve_chip, score_gameweek
-from fplt.schemas.attainable import ChipTimingSchema
+from fplt.schemas.attainable import ChipGrantRegretSchema, ChipTimingSchema
 from fplt.scoring.chips import ChipRules
 from fplt.utils.frames import require_dataframe
 
-__all__ = ["chip_timing"]
+__all__ = ["chip_grant_regret", "chip_timing", "spanned_windows"]
 
 _TIMED_CHIPS: tuple[str, ...] = ("bboost", "3xc")
 _REQUIRED = frozenset(
@@ -56,6 +56,17 @@ _OUTPUT_SCHEMA: dict[str, pl.DataType] = {
     "regret_vs_best": pl.Int64(),
     "vs_median": pl.Float64(),
 }
+
+_GRANT_KEYS: tuple[str, ...] = (
+    "model_id",
+    "season",
+    "chip",
+    "window",
+    "played_gw",
+    "gain_at_played",
+    "best_gw",
+    "best_gain",
+)
 
 
 def chip_timing(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame:
@@ -127,6 +138,90 @@ def chip_timing(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame:
                 )
                 rows.append(row)
     return _validated(pl.DataFrame(rows, schema=_OUTPUT_SCHEMA))
+
+
+def spanned_windows(gameweeks: list[int], rules: ChipRules) -> set[str]:
+    """Return ids of the chip windows a policy's ledger weeks span.
+
+    A window is spanned when the first ledger week is at or before its
+    ``start_event`` and the last is at or after its ``stop_event``. The ledger
+    carries no chip inventory, so this is how a grant is known to have been
+    held for its whole window: a season run starts with every grant, and a
+    run that starts mid-window may already have spent it. Spanning (rather
+    than listing every week) keeps a league-wide blank week inside the window
+    from hiding it.
+
+    Args:
+        gameweeks: The policy's ledger gameweeks (any order, may repeat).
+        rules: The season's ``ChipRules``.
+
+    Returns:
+        Window ids; empty when ``gameweeks`` is empty.
+    """
+    if not gameweeks:
+        return set()
+    first, last = min(gameweeks), max(gameweeks)
+    return {
+        window.id
+        for window in rules.windows
+        if first <= window.start_event and last >= window.stop_event
+    }
+
+
+def chip_grant_regret(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame:
+    """Charge Bench Boost / Triple Captain timing regret once per chip grant.
+
+    For each grant (chip × ``ChipRules`` window) whose window the policy's
+    ledger spans (see ``spanned_windows``), regret is the best realised
+    single-week gain in the window's eligible weeks minus the gain in the
+    week the chip was played (0 if it expired unplayed), floored at 0. Gains
+    and eligible weeks are exactly those of ``chip_timing``. The regret is
+    charged to the played week, or to the window's last ledger week when the
+    chip expired unplayed. Grants in windows the ledger does not span get no
+    row: the ledger cannot show they were held.
+
+    Args:
+        decisions: ``DecisionSchema`` rows with realised outcomes for one
+            season (one or more ``model_id``).
+        rules: The season's ``ChipRules``.
+
+    Returns:
+        A frame matching ``ChipGrantRegretSchema``.
+
+    Raises:
+        ValueError: As ``chip_timing``.
+    """
+    timing = chip_timing(decisions, rules)
+    weeks = {
+        str(model_id): sorted(gws)
+        for model_id, gws in decisions.group_by("model_id")
+        .agg(pl.col("gw").unique())
+        .iter_rows()
+    }
+    windows = {window.id: window for window in rules.windows}
+    rows: list[dict[str, object]] = []
+    for row in timing.iter_rows(named=True):
+        policy_weeks = weeks[row["model_id"]]
+        if row["window"] not in spanned_windows(policy_weeks, rules):
+            continue
+        window = windows[row["window"]]
+        played = row["played_gw"]
+        charged = (
+            played
+            if played is not None
+            else max(gw for gw in policy_weeks if gw <= window.stop_event)
+        )
+        gain = row["gain_at_played"] if played is not None else 0
+        rows.append(
+            {key: row[key] for key in _GRANT_KEYS}
+            | {"charged_gw": charged, "regret": max(0, row["best_gain"] - gain)}
+        )
+    schema = {key: _OUTPUT_SCHEMA[key] for key in _GRANT_KEYS} | {
+        "charged_gw": pl.Int64(),
+        "regret": pl.Int64(),
+    }
+    frame = pl.DataFrame(rows, schema=schema)
+    return require_dataframe(ChipGrantRegretSchema.validate(frame))
 
 
 def _weekly_gains(decisions: pl.DataFrame) -> pl.DataFrame:
