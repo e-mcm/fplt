@@ -16,6 +16,7 @@ from fplt.optimise.free_hit_gain import (
     FreeHitMarket,
     FreeHitMarketError,
     feasible_free_hit_points,
+    feasible_free_hit_squad,
     free_hit_market,
 )
 
@@ -339,3 +340,64 @@ def test_feasible_gain_is_exact_and_below_the_bound(
     assert feasible + current == pytest.approx(
         _reference(xpts, positions, _OWNED, market), abs=1e-6
     )
+
+
+def test_squad_returns_the_fifteen_behind_the_points() -> None:
+    """The squad solve's points are exactly ``feasible_free_hit_points``."""
+    xpts, positions, market = _world({100: ("MID", 20, 45, 10.0)}, bank=5)
+    pool = [key for key in xpts if key not in _OWNED]
+    points = feasible_free_hit_points(
+        xpts, positions, owned=_OWNED, pool=pool, market=market
+    )
+    squad = feasible_free_hit_squad(
+        xpts, positions, owned=_OWNED, pool=pool, market=market
+    )
+    assert points == squad.points == pytest.approx(20.0)
+    assert 100 in squad.xi
+    assert len(squad.squad) == 15
+    assert set(squad.xi) <= set(squad.squad)
+    assert squad.points == pytest.approx(sum(xpts[key] for key in squad.xi))
+
+
+@pytest.mark.slow
+@given(
+    extras=st.lists(_extra_player, max_size=30),
+    owned_xpts=st.lists(
+        st.sampled_from([0.0, 1.0, 2.0, 4.0]), min_size=15, max_size=15
+    ),
+    bank=st.integers(min_value=0, max_value=120),
+)
+def test_free_hit_squad_is_legal_and_within_budget(
+    extras: list[tuple[str, int, int, float]], owned_xpts: list[float], bank: int
+) -> None:
+    """Quotas, club cap, formation and budget hold; XI xPts sum to points."""
+    xpts = dict(zip(_OWNED, owned_xpts, strict=True))
+    positions = dict(zip(_OWNED, _OWNED_POS, strict=True))
+    clubs = {key: 1 + (key - 1) % 5 for key in _OWNED}
+    prices = {key: 50 for key in _OWNED}
+    for index, (position, club, price, points) in enumerate(extras):
+        key = 100 + index
+        xpts[key], positions[key], clubs[key], prices[key] = (
+            points,
+            position,
+            club,
+            price,
+        )
+    selling = {key: 45 for key in _OWNED}
+    market = FreeHitMarket(prices=prices, clubs=clubs, selling=selling, bank=bank)
+    pool = [key for key in xpts if key not in _OWNED]
+    squad = feasible_free_hit_squad(
+        xpts, positions, owned=_OWNED, pool=pool, market=market
+    )
+    cost = {**prices, **selling}
+    assert sum(cost[key] for key in squad.squad) <= bank + sum(selling.values())
+    assert len(set(squad.squad)) == 15
+    for position, quota in _QUOTA.items():
+        assert sum(positions[key] == position for key in squad.squad) == quota
+        in_xi = sum(positions[key] == position for key in squad.xi)
+        assert _XI_MIN[position] <= in_xi <= _XI_MAX[position]
+    assert len(squad.xi) == 11
+    assert set(squad.xi) <= set(squad.squad)
+    for club in set(clubs.values()):
+        assert sum(clubs[key] == club for key in squad.squad) <= 3
+    assert squad.points == pytest.approx(sum(xpts[key] for key in squad.xi))

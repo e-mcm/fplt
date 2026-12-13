@@ -9,9 +9,11 @@ Main caveat: this is a counterfactual on the policy's own squad path. It
 ignores that the squad would have differed if the chip had been planned for
 another week (for example a bench built for Bench Boost, or a captain bought
 for a double gameweek). It measures timing *given the squad*, not the full
-value of a different chip plan. Free Hit and Wildcard need re-solves and are
-out of scope. ``chip_grant_regret`` turns the per-window table into one regret
-per chip grant, which ``component_regret`` charges to a single week.
+value of a different chip plan. Wildcard needs a re-solve and is out of
+scope; Free Hit capture re-solves each week in
+``fplt.optimise.free_hit_capture``. ``chip_grant_regret`` turns the
+per-window table into one regret per chip grant, which ``component_regret``
+charges to a single week.
 """
 
 from __future__ import annotations
