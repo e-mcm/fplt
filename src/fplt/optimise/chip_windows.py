@@ -18,8 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipName, ChipRules, ChipWindow
 
-ChipArm = Literal["off", "rule_based", "optimised", "gated"]
-"""``gated`` is the optimised arm with the points hold gate (backtests only)."""
+ChipArm = Literal["off", "rule_based", "optimised", "gated", "valued"]
+"""``gated`` is the optimised arm with the points hold gate as its scheduler's
+threshold; ``valued`` is the optimised arm with the gate's hold values as the
+MILP's chip terminal values (``fplt.optimise.chip_terminal``). Both opt-in."""
+HOLD_GATE_ARMS: tuple[ChipArm, ...] = ("gated", "valued")
+"""Chip arms that need a points hold gate (``load_chip_hold_gate``)."""
 _CHIP_ORDER: tuple[ChipName, ...] = ("wildcard", "freehit", "bboost", "3xc")
 
 

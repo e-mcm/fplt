@@ -847,6 +847,13 @@ def test_chip_policy_identity_hashes_gate_file_only_when_gated(
         "hold_gate": hashlib.sha256(b"abc").hexdigest(),
     }
     assert names == ["g.yaml"]
+    # The ``valued`` arm reads the gate too: a refit re-plans it.
+    assert chip_policy_identity(PolicyChips(arm="valued")) == {
+        "arm": "valued",
+        "force_play": True,
+        "hold_gate": hashlib.sha256(b"abc").hexdigest(),
+    }
+    assert names == ["g.yaml", None]
     gate.unlink()
     with pytest.raises(FileNotFoundError):
         chip_policy_identity(PolicyChips(arm="gated"))
