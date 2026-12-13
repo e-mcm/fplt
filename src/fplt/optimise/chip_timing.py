@@ -11,8 +11,9 @@ another week (for example a bench built for Bench Boost, or a captain bought
 for a double gameweek). It measures timing *given the squad*, not the full
 value of a different chip plan. Wildcard needs a re-solve and is out of
 scope; Free Hit capture re-solves each week in
-``fplt.optimise.free_hit_capture``. ``chip_grant_regret`` turns the per-window table into one regret
-per chip grant, which ``component_regret`` charges to a single week.
+``fplt.optimise.free_hit_capture``. ``chip_grant_regret`` turns the
+per-window table into one regret per chip grant, which ``component_regret``
+charges to a single week.
 """
 
 from __future__ import annotations
