@@ -33,6 +33,7 @@ def render_summary(
     *,
     screen_metric: str | None = None,
     stage2_skip_reason: str | None = None,
+    stage1_skip_reason: str | None = None,
 ) -> str:
     """Render ``summary.md`` from the manifest, stage-1 screen and verdict.
 
@@ -43,6 +44,8 @@ def render_summary(
             skipped (stage-1-only summary, no verdict).
         screen_metric: ``stage/metric`` stage 1 screened on, when known.
         stage2_skip_reason: Why stage 2 was skipped (with ``outcome=None``).
+        stage1_skip_reason: Why stage 1 was not run (decision-only proposal);
+            the evidence section then says so instead of a screen table.
 
     Returns:
         Markdown: hypothesis, evidence (stage-1 screen), arms, stage results
@@ -55,7 +58,13 @@ def render_summary(
     if screen_metric is not None:
         lines += [f"Screen metric: `{screen_metric}`.", ""]
     arms = screen.filter(pl.col("stop_stage") != "control")
-    if arms.is_empty():
+    if stage1_skip_reason is not None:
+        lines.append(
+            f"Stage 1 skipped: {stage1_skip_reason}. No arm passed a stage-1 "
+            "screen; the verdict rests on stage 2 alone, under the existing "
+            "stage-2 rule."
+        )
+    elif arms.is_empty():
         lines.append("No treatment arms were screened.")
     else:
         lines += ["| arm | effect | q | pass |", "|---|---|---|---|"]

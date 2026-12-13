@@ -30,7 +30,9 @@ class TwoStageScreenSchema(pa.DataFrameModel):
     records why the arm left the funnel (``control``, ``baseline`` (a
     comparison-only arm: raw stage-1 effect / p kept, no q, never selected),
     ``stage1_fail``, ``stage1_guardrail``, ``stage1_insufficient_gws`` (too few
-    paired GWs to test), ``stage2_cap``, or ``stage2_complete``). Stage-1
+    paired GWs to test), ``stage2_cap``, ``stage2_complete``, or
+    ``stage1_skipped`` (a decision-only proposal: stage 1 not run, every arm
+    sent to stage 2, ``stage1_pass`` false)). Stage-1
     fields are the component/forecast margin test before BH-FDR; stage-2
     fields are filled only for arms that ran decision-level measures
     (``docs/proposals/model-improvement-toolkit.md`` §2.6).
