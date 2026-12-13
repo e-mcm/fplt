@@ -24,7 +24,7 @@ from fplt.models.pipeline_patch import flat_diff
 from fplt.models.pipeline_spec import PipelineSpec, PolicyChips
 from fplt.models.spec import ModelSpec
 from fplt.optimise.chip_gate import chip_hold_gate_config_path, load_chip_hold_gate
-from fplt.optimise.chip_windows import ChipArm
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS, ChipArm
 from fplt.optimise.decisions import (
     actual_rows_from_ledger,
     candidates_as_of,
@@ -138,7 +138,7 @@ def _chip_kwargs(
         "force_play": chips.force_play,
         "chip_hold_gate": (
             load_chip_hold_gate(chip_hold_gate_config_path(chips.hold_gate))
-            if chips.arm == "gated"
+            if chips.arm in HOLD_GATE_ARMS
             else None
         ),
     }
@@ -242,7 +242,7 @@ def simulate_arm_gw_nets(
     ``simulate_decisions`` from an empty 1000-bank draft, as ``run_decisions``
     does: chips off unless ``chips`` (``decision_chip_policies``) turns them
     on, in which case the season's staged fixtures, their PIT cutoffs, the
-    arm's ``force_play`` and (``gated``) its hold-gate file are passed. Scoring
+    arm's ``force_play`` and (``HOLD_GATE_ARMS``) its hold-gate file are passed. Scoring
     uses the season's rules via ``summarise_decisions``.
 
     Args:

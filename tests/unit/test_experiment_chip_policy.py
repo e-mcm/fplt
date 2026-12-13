@@ -242,7 +242,11 @@ def test_gated_policy_loads_its_hold_gate_file(
 
     monkeypatch.setattr(decision_series, "simulate_decisions", fake_sim)
     spec = load_model_specs()[_MODEL]
-    for hold_gate in ("chip_hold_gate_squad.yaml", None):
+    for arm, hold_gate in (
+        ("gated", "chip_hold_gate_squad.yaml"),
+        ("gated", None),
+        ("valued", "chip_hold_gate_squad.yaml"),
+    ):
         simulate_arm_gw_nets(
             chip_world,
             spec,
@@ -250,12 +254,17 @@ def test_gated_policy_loads_its_hold_gate_file(
             1,
             2,
             1,
-            chips=PolicyChips(arm="gated", hold_gate=hold_gate, force_play=False),
+            chips=PolicyChips.model_validate(
+                {"arm": arm, "hold_gate": hold_gate, "force_play": False}
+            ),
         )
     assert seen == [
         chip_hold_gate_config_path("chip_hold_gate_squad.yaml"),
         chip_hold_gate_config_path(None),
+        chip_hold_gate_config_path("chip_hold_gate_squad.yaml"),
     ]
+    assert calls[2]["chip_arm"] == "valued"
+    assert calls[2]["chip_hold_gate"] is gate
     first = calls[0]
     assert first["chip_arm"] == "gated"
     assert first["chip_hold_gate"] is gate
