@@ -290,7 +290,7 @@ def chip_policy_identity(chips: PolicyChips) -> dict[str, object]:
         sha256 of the hold-gate file, so a refit calibration re-plans.
 
     Raises:
-        FileNotFoundError: The ``gated`` / ``valued`` arm's hold-gate file is
+        FileNotFoundError: A ``HOLD_GATE_ARMS`` arm's hold-gate file is
             missing.
     """
     gate_sha: str | None = None

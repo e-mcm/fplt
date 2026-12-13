@@ -87,6 +87,7 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
     "gated",
     "valued",
     "forecast",
+    "forecast_valued",
 )
 logger = logging.getLogger(__name__)
 
@@ -432,7 +433,7 @@ def chip_arm_policies(
 
     Raises:
         ValueError: ``arms`` is empty or contains an unknown arm, or
-            ``gated`` / ``valued`` is requested without ``chip_hold_gate``.
+            a ``HOLD_GATE_ARMS`` arm is requested without ``chip_hold_gate``.
     """
     if not arms:
         raise ValueError("arms must be non-empty")
