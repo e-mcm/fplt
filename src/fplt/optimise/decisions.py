@@ -70,6 +70,7 @@ from fplt.optimise.draft_noise import (
     resolve_draft_noise,
     restore_draft_forecasts,
 )
+from fplt.optimise.free_hit_gain import FreeHitMarket, free_hit_market
 from fplt.optimise.highs_options import HighsSolveOptions
 from fplt.optimise.objective_levers import PlannerObjectiveName
 from fplt.optimise.plan import (
@@ -1369,6 +1370,7 @@ def run_plan(
                     plan_chips=list(solved.chips),
                     hold_gate=scheduler_gate,
                     wildcard=measured,
+                    value_gate=hold_gate if chip_arm in TERMINAL_VALUE_ARMS else None,
                 )
             report = _with_explain_sections(
                 report,
@@ -2744,7 +2746,22 @@ def _scheduled_windows(
         force_play=force_play,
         hold_gate=hold_gate,
         forecast_scores=forecast_scores,
+        free_hit_market=_free_hit_market_for(hold_gate, pool, state),
     )
+
+
+def _free_hit_market_for(
+    gate: ChipHoldGate | None, pool: pl.DataFrame, state: SquadState
+) -> FreeHitMarket | None:
+    """Return the deadline's Free Hit market when ``gate`` uses ``feasible`` gains.
+
+    Prices and clubs from the deadline's candidates, selling prices and bank
+    from the squad entering it; ``None`` for no gate or ``unconstrained``.
+    """
+    if gate is None or gate.free_hit_gain != "feasible":
+        return None
+    selling = {player.player_key: player.selling_price for player in state.owned}
+    return free_hit_market(pool, selling=selling, bank=state.bank)
 
 
 def _valued_terminal_values(
@@ -2778,6 +2795,7 @@ def _valued_terminal_values(
         forecasts=pred.select("player_key", "gw", "xpts"),
         candidates=pool,
         owned_player_keys=[player.player_key for player in state.owned],
+        free_hit_market=_free_hit_market_for(hold_gate, pool, state),
     )
 
 
@@ -2794,12 +2812,16 @@ def _chip_outlook_section(
     plan_chips: list[str | None],
     hold_gate: ChipHoldGate | None,
     wildcard: WildcardValue | None = None,
+    value_gate: ChipHoldGate | None = None,
 ) -> str:
     """Build and log the deadline's chip outlook; return its report section.
 
     Reads the same deadline-visible fixtures and ``as_of_gw == gw`` forecasts
     as the scheduler (``_scheduled_windows``), so gains match what it saw.
+    ``value_gate`` is a terminal-value arm's gate: not shown as thresholds,
+    but its Free Hit measure is the one the outlook's gains use.
     """
+    measure_gate = hold_gate if hold_gate is not None else value_gate
     season, gameweek = view.as_of.season, view.as_of.gw
     fixtures = view.table("fixtures").filter(pl.col("season") == season).collect()
     forecasts = (
@@ -2821,6 +2843,8 @@ def _chip_outlook_section(
         plan_chips=plan_chips,
         hold_gate=hold_gate,
         wildcard=wildcard,
+        free_hit_gain=None if measure_gate is None else measure_gate.free_hit_gain,
+        free_hit_market=_free_hit_market_for(measure_gate, candidates, state),
     )
     log_chip_outlook(outlook)
     return f"\n## Chip outlook\n\n{format_chip_outlook(outlook)}\n"

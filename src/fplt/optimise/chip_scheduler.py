@@ -89,6 +89,7 @@ from fplt.optimise.chip_windows import (
     gameweek_landmarks,
     team_fixture_counts,
 )
+from fplt.optimise.free_hit_gain import FreeHitMarket
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, ChipWindow
@@ -143,6 +144,7 @@ def schedule_chip_windows(
     force_play: bool = True,
     hold_gate: ChipHoldGate | None = None,
     forecast_scores: bool = False,
+    free_hit_market: FreeHitMarket | None = None,
 ) -> ChipUseWindows:
     """Build allowed / forced / no-chip windows for the rest of the half.
 
@@ -180,6 +182,8 @@ def schedule_chip_windows(
             weeks with ``deadline_chip_gain`` and rank unforecast weeks by
             their visible landmarks (see module docstring). Needs
             ``position`` on ``player_teams``; not with ``hold_gate``.
+        free_hit_market: Prices, clubs, selling prices and bank for a hold
+            gate whose ``free_hit_gain`` is ``feasible``; unused otherwise.
 
     Returns:
         ``ChipUseWindows`` ready for ``plan_squad(..., chip_windows=...)``.
@@ -189,7 +193,9 @@ def schedule_chip_windows(
             ``predictions`` mixes forecast deadlines / repeats a player × GW.
             With ``hold_gate``: no ``position`` column, no
             forecasts for a near-horizon gameweek, or no calibration for a
-            grant's window (``ChipGateConfigError``).
+            grant's window (``ChipGateConfigError``); a ``feasible`` Free
+            Hit gate without a complete ``free_hit_market``
+            (``FreeHitMarketError``).
             With ``forecast_scores``: also set ``hold_gate``, no
             ``position`` column, or no forecasts for a near-horizon
             gameweek.
@@ -240,6 +246,7 @@ def schedule_chip_windows(
             predictions=predictions,
             player_teams=player_teams,
             owned_player_keys=owned_player_keys,
+            free_hit_market=free_hit_market,
         )
     return windows_from_opportunities(
         opportunities,
@@ -337,6 +344,7 @@ def _points_gated(
     predictions: pl.DataFrame | None,
     player_teams: pl.DataFrame | None,
     owned_player_keys: Sequence[int] | None,
+    free_hit_market: FreeHitMarket | None,
 ) -> tuple[tuple[ChipOpportunity, ...], dict[ChipGrant, dict[int, float]]]:
     """Rescore BB / TC / FH in points and build per-grant near-week thresholds.
 
@@ -381,7 +389,12 @@ def _points_gated(
             )
         if week:
             gains[row] = deadline_chip_gain(
-                chip, week=week, positions=positions, owned=owned
+                chip,
+                week=week,
+                positions=positions,
+                owned=owned,
+                free_hit_gain=hold_gate.free_hit_gain,
+                market=free_hit_market,
             )
             forecast_gains.setdefault(row.grant, []).append(gains[row])
     shifts: dict[ChipGrant, float] = {}

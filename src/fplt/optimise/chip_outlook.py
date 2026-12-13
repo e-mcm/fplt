@@ -27,6 +27,7 @@ from fplt.optimise.chip_gate import (
 )
 from fplt.optimise.chip_scheduler import score_chip_opportunities
 from fplt.optimise.chip_windows import ChipUseWindows
+from fplt.optimise.free_hit_gain import FreeHitGainMeasure, FreeHitMarket
 from fplt.optimise.state import ChipInventory
 from fplt.optimise.wildcard_value import WildcardValue
 from fplt.schemas.chip_outlook import ChipOutlookSchema
@@ -101,6 +102,8 @@ def build_chip_outlook(
     plan_chips: Sequence[str | None],
     hold_gate: ChipHoldGate | None = None,
     wildcard: WildcardValue | None = None,
+    free_hit_gain: FreeHitGainMeasure | None = None,
+    free_hit_market: FreeHitMarket | None = None,
 ) -> pl.DataFrame:
     """Build the chip outlook for one deadline.
 
@@ -124,6 +127,11 @@ def build_chip_outlook(
         wildcard: Optional ``measure_wildcard_value`` result for this
             deadline. It fills ``gain`` / ``gain_horizon`` of the Wildcard row
             for ``as_of_gw`` only; every other Wildcard gain stays null.
+        free_hit_gain: Free Hit gain measure. ``None``: ``hold_gate``'s
+            (``unconstrained`` without a gate). Pass the plan's gate measure
+            when the gate is not passed (the ``valued`` arm), so the gains
+            are the ones its hold values were fitted on.
+        free_hit_market: Needed for a ``feasible`` Free Hit gain.
 
     Returns:
         ``ChipOutlookSchema`` rows sorted by chip, window and gameweek.
@@ -131,7 +139,9 @@ def build_chip_outlook(
     Raises:
         ValueError: ``plan_chips`` and ``horizon`` differ in length, an
             owned player lacks a position (``deadline_chip_gain``), or
-            ``wildcard`` was measured at another deadline.
+            ``wildcard`` was measured at another deadline, or
+            ``free_hit_gain`` differs from ``hold_gate``'s.
+        FreeHitMarketError: ``feasible`` without a complete market.
         pandera.errors.SchemaError: ``forecasts`` repeats a player × week.
     """
     if len(plan_chips) != len(horizon):
@@ -144,6 +154,7 @@ def build_chip_outlook(
             f"chip outlook GW{as_of_gw}: Wildcard value measured at "
             f"GW{wildcard.gameweek}"
         )
+    measure = _measure(as_of_gw, hold_gate, free_hit_gain)
     weekly = require_dataframe(ExpectedPointsSchema.validate(forecasts))
     xpts_by_gw: dict[int, dict[int, float]] = {}
     for key, gw, xpts in weekly.select("player_key", "gw", "xpts").iter_rows():
@@ -166,7 +177,12 @@ def build_chip_outlook(
         week = xpts_by_gw.get(cell.gameweek)
         if gated is not None and owned and week:
             gain = deadline_chip_gain(
-                gated, week=week, positions=positions, owned=owned
+                gated,
+                week=week,
+                positions=positions,
+                owned=owned,
+                free_hit_gain=measure,
+                market=free_hit_market,
             )
             gains[cell.chip, cell.gameweek] = gain
             window_gains.setdefault((cell.chip, cell.window), []).append(gain)
@@ -221,6 +237,22 @@ def build_chip_outlook(
         )
     frame = pl.DataFrame(rows, schema=_COLUMNS)
     return require_dataframe(ChipOutlookSchema.validate(frame))
+
+
+def _measure(
+    as_of_gw: int,
+    hold_gate: ChipHoldGate | None,
+    free_hit_gain: FreeHitGainMeasure | None,
+) -> FreeHitGainMeasure:
+    """Return the outlook's Free Hit measure; refuse one the gate was not fit on."""
+    if hold_gate is None:
+        return "unconstrained" if free_hit_gain is None else free_hit_gain
+    if free_hit_gain is not None and free_hit_gain != hold_gate.free_hit_gain:
+        raise ValueError(
+            f"chip outlook GW{as_of_gw}: Free Hit gain {free_hit_gain!r} but the "
+            f"hold gate was fitted on {hold_gate.free_hit_gain!r}"
+        )
+    return hold_gate.free_hit_gain
 
 
 def _gws(weeks: Sequence[int]) -> str:
