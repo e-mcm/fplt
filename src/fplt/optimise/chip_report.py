@@ -8,7 +8,8 @@ chip arm of a model: the bare model id (chips off) and
 * per-GW decomposition: each arm's net points, diff vs control and the
   cumulative diff, hit and chip, so a season gap can be traced to the weeks
   that made it (for example a Wildcard followed by a weaker squad);
-* chip timing: ``chip_timing`` per arm.
+* chip timing: ``chip_timing`` per arm;
+* chip capture: ``chip_capture`` per arm (share of each grant's best week).
 
 Points come from ``gw_net_points`` (the realised scorer with each week's
 chip), never re-scored here.
@@ -24,9 +25,10 @@ import polars as pl
 
 from fplt.backtest.decision_series import gw_net_points
 from fplt.models.spec import load_model_specs
-from fplt.optimise.chip_timing import chip_timing
+from fplt.optimise.chip_timing import chip_capture, chip_timing
 from fplt.optimise.chip_windows import parse_chip_arm_model_id
 from fplt.optimise.decisions import read_decisions
+from fplt.schemas.attainable import ChipCaptureSchema
 from fplt.schemas.chip_report import (
     ChipArmGwSchema,
     ChipArmSummarySchema,
@@ -51,11 +53,12 @@ class ChipReportError(ValueError):
 
 @dataclass(frozen=True)
 class ChipReport:
-    """The three chip-report tables (concatenated over base models)."""
+    """The chip-report tables (concatenated over base models)."""
 
     summary: pl.DataFrame
     per_gw: pl.DataFrame
     timing: pl.DataFrame
+    capture: pl.DataFrame
     control: str
 
 
@@ -160,7 +163,8 @@ def build_chip_report(
 
     Returns:
         A ``ChipReport`` whose frames match ``ChipArmSummarySchema``,
-        ``ChipArmGwSchema`` and ``ChipArmTimingSchema``.
+        ``ChipArmGwSchema`` and ``ChipArmTimingSchema``, plus ``capture``
+        (``ChipCaptureSchema``; the ledger model id names the arm).
 
     Raises:
         ChipReportError: A model has no rows, mixes seasons, has two ledger
@@ -172,6 +176,7 @@ def build_chip_report(
         raise ChipReportError("base_model_ids must be non-empty")
     per_gw: list[pl.DataFrame] = []
     timing: list[pl.DataFrame] = []
+    capture: list[pl.DataFrame] = []
     for base in base_model_ids:
         rows = _arm_rows(decisions, base)
         per_gw.append(_per_gw(rows, base, control))
@@ -179,11 +184,13 @@ def build_chip_report(
         timed = chip_timing(rows.drop("arm"), rules)
         timed = timed.join(arms, on="model_id", how="left", validate="m:1")
         timing.append(timed.select("model_id", "arm", pl.exclude("model_id", "arm")))
+        capture.append(chip_capture(rows.drop("arm"), rules))
     gw_frame = require_dataframe(ChipArmGwSchema.validate(pl.concat(per_gw)))
     return ChipReport(
         summary=require_dataframe(ChipArmSummarySchema.validate(_summary(gw_frame))),
         per_gw=gw_frame,
         timing=require_dataframe(ChipArmTimingSchema.validate(pl.concat(timing))),
+        capture=require_dataframe(ChipCaptureSchema.validate(pl.concat(capture))),
         control=control,
     )
 
@@ -197,7 +204,7 @@ def _table(header: list[str], rows: Sequence[Sequence[object]]) -> list[str]:
 
 
 def format_chip_report(report: ChipReport) -> str:
-    """Render a ``ChipReport`` as markdown (summary, chip weeks, per GW, timing)."""
+    """Render a ``ChipReport`` as markdown (summary, chips, per GW, timing, capture)."""
     ctrl = report.control
     lines = [f"## Arm summary (control: {ctrl})", ""]
     lines += _table(
@@ -251,6 +258,27 @@ def format_chip_report(report: ChipReport) -> str:
         )
         .rows(),
     )
+    lines += ["", "## Chip capture (gain when played / best gain in window)", ""]
+    lines += _table(
+        ["Model id", "Chip", "Window", "Held", "Played", "Gain", "Best GW"]
+        + ["Best gain", "Capture"],
+        [
+            [*row[:-1], None if row[-1] is None else f"{row[-1]:.2f}"]
+            for row in report.capture.sort("model_id", "chip", "window")
+            .select(
+                "model_id",
+                "chip",
+                "window",
+                "held",
+                "played_gw",
+                "gain_at_played",
+                "best_gw",
+                "best_gain",
+                "capture",
+            )
+            .rows()
+        ],
+    )
     return "\n".join(lines)
 
 
@@ -289,11 +317,12 @@ def run_chip_report(
 
 
 def write_chip_report(report: ChipReport, out_dir: Path) -> Path:
-    """Write the three tables as parquet plus ``chip_report.md``; return the md."""
+    """Write the four tables as parquet plus ``chip_report.md``; return the md."""
     out_dir.mkdir(parents=True, exist_ok=True)
     report.summary.write_parquet(out_dir / "chip_summary.parquet")
     report.per_gw.write_parquet(out_dir / "chip_per_gw.parquet")
     report.timing.write_parquet(out_dir / "chip_timing.parquet")
+    report.capture.write_parquet(out_dir / "chip_capture.parquet")
     path = out_dir / "chip_report.md"
     path.write_text(format_chip_report(report) + "\n", encoding="utf-8")
     return path

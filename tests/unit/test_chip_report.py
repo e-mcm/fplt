@@ -15,6 +15,7 @@ from fplt.optimise.chip_report import (
     run_chip_report,
     write_chip_report,
 )
+from fplt.schemas.attainable import ChipCaptureSchema
 from fplt.schemas.chip_report import (
     ChipArmGwSchema,
     ChipArmSummarySchema,
@@ -216,6 +217,8 @@ def test_run_resolves_spec_names_and_writes(
     assert summary.equals(report.summary)
     assert pl.read_parquet(tmp_path / "out" / "chip_per_gw.parquet").height == 6
     assert pl.read_parquet(tmp_path / "out" / "chip_timing.parquet").height == 4
+    capture = pl.read_parquet(tmp_path / "out" / "chip_capture.parquet")
+    assert capture.equals(report.capture)
 
 
 def test_run_without_season_rows_raises(tmp_path: Path) -> None:
@@ -243,7 +246,7 @@ def test_cli_chip_report_prints_and_writes(
     printed = capsys.readouterr().out
     assert "## Arm summary (control: off)" in printed
     assert str(out / "chip_report.md") in printed
-    for name in ("chip_summary", "chip_per_gw", "chip_timing"):
+    for name in ("chip_summary", "chip_per_gw", "chip_timing", "chip_capture"):
         assert (out / f"{name}.parquet").exists()
 
 
@@ -262,3 +265,32 @@ def test_cli_chip_report_error_exits_2(
         main(["chip-report", "--season", _SEASON, "--models", "m", "--control", "x"])
     assert exc.value.code == 2
     assert "control arm 'x' missing" in capsys.readouterr().err
+
+
+def test_capture_table_is_built_and_rendered() -> None:
+    """GW2-4 do not span the 2025-26 first window, so nothing is held."""
+    report = build_chip_report(_ledger(), ["m"], _rules())
+    ChipCaptureSchema.validate(report.capture)
+    assert report.capture.height == 4
+    assert not report.capture["held"].any()
+    assert report.capture["capture"].null_count() == 4
+    rb = report.capture.filter(
+        (pl.col("model_id") == _RB) & (pl.col("chip") == "3xc")
+    ).row(0, named=True)
+    assert (rb["played_gw"], rb["gain_at_played"], rb["best_gain"]) == (4, 5, 5)
+    md = format_chip_report(report)
+    assert "## Chip capture (gain when played / best gain in window)" in md
+    assert f"| {_RB} | 3xc | first | False | 4 | 5 | 4 | 5 |  |" in md
+
+
+def test_capture_cells_are_formatted_to_two_decimals() -> None:
+    weeks = [_week("m", gw) for gw in range(1, 20)]
+    arm = [
+        _week("m::chip_rule_based", gw, captain_pts=6 if gw == 3 else 2)
+        for gw in range(1, 20)
+    ]
+    arm[1] = _week("m::chip_rule_based", 2, chip="3xc")
+    report = build_chip_report(pl.concat(weeks + arm), ["m"], _rules())
+    md = format_chip_report(report)
+    assert f"| {_RB} | 3xc | first | True | 2 | 2 | 3 | 6 | 0.33 |" in md
+    assert "| m | bboost | first | True |  |  | 2 | 0 |  |" in md
