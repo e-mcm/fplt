@@ -56,6 +56,8 @@ def test_cli_wires_calibration(
             "1.5",
             "--report",
             str(tmp_path / "r.md"),
+            "--free-hit-gain",
+            "feasible",
         ]
     )
     assert seen == {
@@ -67,6 +69,7 @@ def test_cli_wires_calibration(
         "decisions_path": tmp_path / "d.parquet",
         "margin": 1.5,
         "report_path": tmp_path / "r.md",
+        "free_hit_gain": "feasible",
     }
     printed = capsys.readouterr().out
     assert "# report" in printed

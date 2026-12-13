@@ -126,3 +126,45 @@ def test_run_calibration_errors(world: Path) -> None:
             world, "missing", [_SEASON], out, chip_rules_season="x"
         )
     assert not out.exists()
+
+
+@pytest.mark.slow
+def test_run_calibration_feasible_free_hit(world: Path) -> None:
+    """Fit on the feasible Free Hit gain: same BB / TC, FH never above the bound."""
+    loose = run_chip_gate_calibration(
+        world, _MODEL, [_SEASON], world / "loose.yaml", chip_rules_season="2025-26"
+    )
+    feasible = run_chip_gate_calibration(
+        world,
+        _MODEL,
+        [_SEASON],
+        world / "feasible.yaml",
+        chip_rules_season="2025-26",
+        free_hit_gain="feasible",
+    )
+    assert loose.gate.free_hit_gain == "unconstrained"
+    assert load_chip_hold_gate(world / "feasible.yaml").free_hit_gain == "feasible"
+    assert "- Free Hit gain: feasible" in feasible.report
+    key = ["gw", "chip"]
+    both = loose.gains.join(
+        feasible.gains, on=key, how="inner", suffix="_feasible", validate="1:1"
+    )
+    assert both.height == loose.gains.height
+    other = both.filter(pl.col("chip") != "freehit")
+    assert other["gain"].to_list() == other["gain_feasible"].to_list()
+    fh = both.filter(pl.col("chip") == "freehit")
+    assert (fh["gain_feasible"] <= fh["gain"] + 1e-9).all()
+    assert (fh["gain_feasible"] < fh["gain"] - 1e-9).any()
+
+
+def test_feasible_calibration_refuses_a_decision_ledger(world: Path) -> None:
+    with pytest.raises(ChipGateCalibrationError, match="omit decisions_path"):
+        run_chip_gate_calibration(
+            world,
+            _MODEL,
+            [_SEASON],
+            world / "gate.yaml",
+            chip_rules_season="2025-26",
+            decisions_path=world / "decisions.parquet",
+            free_hit_gain="feasible",
+        )

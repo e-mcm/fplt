@@ -123,6 +123,7 @@ from fplt.optimise.decisions import (
     run_plan,
 )
 from fplt.optimise.explain import run_explain
+from fplt.optimise.free_hit_gain import FREE_HIT_GAIN_MEASURES
 from fplt.optimise.horizon_decay import HorizonDecayMethod, resolve_step_weights
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.realised import DEFAULT_MAX_MEAN_PPG
@@ -1135,6 +1136,16 @@ def main(argv: list[str] | None = None) -> None:
     )
     calibrate_gate.add_argument(
         "--report", type=Path, help="Also write the markdown report here"
+    )
+    calibrate_gate.add_argument(
+        "--free-hit-gain",
+        choices=FREE_HIT_GAIN_MEASURES,
+        default="unconstrained",
+        help=(
+            "Free Hit gain to fit on: unconstrained (budget and club cap "
+            "ignored; default) or feasible (best legal squad within bank + "
+            "selling value; simulates the squad path, not with --decisions)"
+        ),
     )
     calibrate_gate.add_argument(
         "--data-dir",
@@ -4359,6 +4370,7 @@ def _calibrate_chip_gate(args: argparse.Namespace) -> None:
             decisions_path=args.decisions,
             margin=float(args.margin),
             report_path=args.report,
+            free_hit_gain=args.free_hit_gain,
         )
     except (ChipGateCalibrationError, KeyError, FileNotFoundError) as exc:
         logger.error("calibrate-chip-gate failed: %s", exc)

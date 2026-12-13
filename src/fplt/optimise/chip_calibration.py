@@ -65,7 +65,13 @@ from fplt.optimise.decisions import (
     prediction_rows_from_ledger,
     simulate_decisions,
 )
-from fplt.optimise.state import load_squad_state
+from fplt.optimise.free_hit_gain import (
+    FreeHitGainMeasure,
+    FreeHitMarket,
+    FreeHitMarketError,
+    free_hit_market,
+)
+from fplt.optimise.state import SquadState, load_squad_state
 from fplt.schemas.chip_calibration import ChipGainSchema
 from fplt.schemas.plan import DecisionSchema
 from fplt.scoring.chips import ChipRules, ChipWindow
@@ -107,6 +113,8 @@ def chip_gain_series(
     *,
     season: str,
     fixture_cutoffs: Mapping[int, datetime] | None = None,
+    free_hit_gain: FreeHitGainMeasure = "unconstrained",
+    markets: Mapping[int, FreeHitMarket] | None = None,
 ) -> pl.DataFrame:
     """Return the gate's gain per deadline and gated chip on a squad path.
 
@@ -126,6 +134,10 @@ def chip_gain_series(
         fixture_cutoffs: Deadline per gameweek; each deadline sees only
             fixture rows with ``available_at`` at or before it. ``None``
             uses every row.
+        free_hit_gain: Free Hit gain measure to record (``deadline_chip_gain``).
+        markets: Deadline -> ``FreeHitMarket`` of the squad entering it;
+            needed for every scored deadline when ``free_hit_gain`` is
+            ``feasible``.
 
     Returns:
         ``ChipGainSchema`` rows; deadlines outside a chip's windows are
@@ -135,6 +147,8 @@ def chip_gain_series(
         ChipGateCalibrationError: No decisions for ``season``, several
             model ids, a chip played, a squad that is not fifteen, duplicate
             forecasts, or no forecast or cutoff for a deadline.
+        FreeHitMarketError: ``feasible`` and a deadline has no market, or
+            its market lacks a price, selling price, club or bank.
         ValueError: An owned player has no position that deadline.
     """
     part = decisions.filter(pl.col("season") == season)
@@ -191,9 +205,22 @@ def chip_gain_series(
                 raise ChipGateCalibrationError(f"no fixture cutoff for {season} GW{gw}")
             visible = fixtures.filter(pl.col("available_at") <= fixture_cutoffs[gw])
         marks = landmark_gameweeks(visible, season=season)
+        market = None
+        if free_hit_gain == "feasible":
+            if markets is None or gw not in markets:
+                raise FreeHitMarketError(
+                    f"feasible Free Hit gain needs the {season} GW{gw} squad's "
+                    "bank and selling prices"
+                )
+            market = markets[gw]
         for chip, window in here:
             gain = deadline_chip_gain(
-                chip, week=week, positions=positions_by_gw.get(gw, {}), owned=keys
+                chip,
+                week=week,
+                positions=positions_by_gw.get(gw, {}),
+                owned=keys,
+                free_hit_gain=free_hit_gain,
+                market=market,
             )
             rows.append(
                 {
@@ -272,6 +299,7 @@ def fit_chip_hold_gate(
     margin: float = 1.0,
     n_quantiles: int = N_QUANTILES,
     created_at: datetime | None = None,
+    free_hit_gain: FreeHitGainMeasure = "unconstrained",
 ) -> ChipHoldGate:
     """Fit a ``ChipHoldGate`` from gain series and final fixture lists.
 
@@ -284,6 +312,9 @@ def fit_chip_hold_gate(
         margin: Hold-value multiplier written to the calibration.
         n_quantiles: Quantile knots per distribution (levels ``0 .. 1``).
         created_at: Provenance timestamp; defaults to now (UTC).
+        free_hit_gain: Free Hit measure ``gains`` were computed with;
+            written to ``provenance.free_hit_gain`` so the gate compares
+            like with like.
 
     Returns:
         A calibration with ``provenance.placeholder`` false.
@@ -337,6 +368,7 @@ def fit_chip_hold_gate(
                 "chip_rules_season": chip_rules_season,
                 "created_at": created_at or datetime.now(UTC),
                 "pooled_landmark": pooled,
+                "free_hit_gain": free_hit_gain,
             },
             "quantiles": quantiles,
             "p_landmark": p_landmark,
@@ -408,6 +440,7 @@ def format_calibration_report(
         f"- model_id: {prov.model_id}; seasons: {', '.join(prov.seasons) or '-'}",
         f"- chip rules: {prov.chip_rules_season}; margin: {gate.margin:g}",
         f"- pooled landmark gains: {', '.join(prov.pooled_landmark) or 'none'}",
+        f"- Free Hit gain: {prov.free_hit_gain}",
         "",
         "## Gain distributions (xPts)",
         "",
@@ -493,6 +526,7 @@ def run_chip_gate_calibration(
     decisions_path: Path | None = None,
     margin: float = 1.0,
     report_path: Path | None = None,
+    free_hit_gain: FreeHitGainMeasure = "unconstrained",
 ) -> ChipGateCalibration:
     """Fit the chip hold gate end to end from a data dir and write the YAML.
 
@@ -514,6 +548,9 @@ def run_chip_gate_calibration(
         decisions_path: Optional decision parquet to reuse.
         margin: Hold-value multiplier written to the calibration.
         report_path: Optional markdown report destination.
+        free_hit_gain: Free Hit gain measure to fit on. ``feasible`` needs
+            each deadline's bank and selling prices, so it simulates the
+            squad path (``decisions_path`` is refused).
 
     Returns:
         The calibration, gain series, YAML path and report text.
@@ -525,6 +562,11 @@ def run_chip_gate_calibration(
     """
     if not seasons:
         raise ChipGateCalibrationError("pass at least one calibration season")
+    if free_hit_gain == "feasible" and decisions_path is not None:
+        raise ChipGateCalibrationError(
+            "feasible Free Hit gains need each deadline's bank and selling "
+            "prices, which a decision ledger lacks; omit decisions_path"
+        )
     spec = load_model_specs()[model_name]
     rules = ChipRules.for_season(chip_rules_season)
     store = DataStore(data_dir)
@@ -548,6 +590,7 @@ def run_chip_gate_calibration(
                 for gw in gameweeks
             ]
         )
+        states: dict[int, SquadState] = {}
         if decisions_path is not None:
             decisions = _decisions_for(decisions_path, spec.model_id, season)
         else:
@@ -563,6 +606,7 @@ def run_chip_gate_calibration(
                 season=season,
                 gameweeks=gameweeks,
                 horizon=1,
+                squad_states_log=states,
             )
         series.append(
             chip_gain_series(
@@ -573,6 +617,8 @@ def run_chip_gate_calibration(
                 rules,
                 season=season,
                 fixture_cutoffs=fixture_cutoffs_for(store, season, gameweeks),
+                free_hit_gain=free_hit_gain,
+                markets=_markets(candidates, states),
             )
         )
     gains = pl.concat(series)
@@ -582,6 +628,7 @@ def run_chip_gate_calibration(
         rules=rules,
         chip_rules_season=chip_rules_season,
         margin=margin,
+        free_hit_gain=free_hit_gain,
     )
     path = write_chip_hold_gate(gate, out)
     report = format_calibration_report(gate, rules, gains)
@@ -589,3 +636,17 @@ def run_chip_gate_calibration(
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(report, encoding="utf-8")
     return ChipGateCalibration(gate=gate, gains=gains, path=path, report=report)
+
+
+def _markets(
+    candidates: pl.DataFrame, states: Mapping[int, SquadState]
+) -> dict[int, FreeHitMarket]:
+    """Return each deadline's Free Hit market from its candidates and squad."""
+    return {
+        gw: free_hit_market(
+            candidates.filter(pl.col("gw") == gw),
+            selling={p.player_key: p.selling_price for p in state.owned},
+            bank=state.bank,
+        )
+        for gw, state in states.items()
+    }

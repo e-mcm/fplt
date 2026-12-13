@@ -16,6 +16,7 @@ from fplt.optimise.chip_calibration import (
 )
 from fplt.optimise.chip_gate import ChipGateConfigError, ChipHoldGate
 from fplt.optimise.chip_scheduler import schedule_chip_windows
+from fplt.optimise.free_hit_gain import FreeHitMarket, FreeHitMarketError
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipRules
 from tests.builders import staged_fixtures
@@ -430,3 +431,54 @@ def test_report_needs_calibration_for_every_window() -> None:
     """Rules whose windows the gate was not fitted on fail loudly."""
     with pytest.raises(ChipGateConfigError, match="window 'season'"):
         format_calibration_report(_fitted(), ChipRules.for_season("2024-25"))
+
+
+# --- Free Hit gain measure -------------------------------------------------------
+
+
+def _markets(pool_price: int) -> dict[int, FreeHitMarket]:
+    """Owned on clubs 1-5 (three each) at 50; the two pool stars on club 6."""
+    clubs = {key: 1 + (key - 1) % 5 for key in _OWNED} | dict.fromkeys(_POOL, 6)
+    prices = {key: 50 for key in _OWNED} | dict.fromkeys(_POOL, pool_price)
+    market = FreeHitMarket(
+        prices=prices,
+        clubs=clubs,
+        selling=dict.fromkeys(_OWNED, 50),
+        bank=0,
+    )
+    return dict.fromkeys(range(1, 6), market)
+
+
+def test_gain_series_feasible_measure() -> None:
+    def free_hit(**kwargs: object) -> list[float]:
+        gains = _series(**kwargs).filter(pl.col("chip") == "freehit")
+        return gains.sort("gw")["gain"].to_list()
+
+    assert free_hit() == [13.0] * 4
+    # Stars at the selling price: both fit, the bound is attained.
+    assert free_hit(free_hit_gain="feasible", markets=_markets(50)) == [13.0] * 4
+    # Ten more than the bank plus a sale: neither fits.
+    assert free_hit(free_hit_gain="feasible", markets=_markets(60)) == [0.0] * 4
+    # Bench Boost and Triple Captain do not depend on the measure.
+    other = _series(free_hit_gain="feasible", markets=_markets(60))
+    assert other.filter(pl.col("chip") != "freehit").equals(
+        _series().filter(pl.col("chip") != "freehit")
+    )
+    with pytest.raises(FreeHitMarketError, match="2024-25 GW2 squad"):
+        _series(free_hit_gain="feasible")
+    with pytest.raises(FreeHitMarketError, match="GW3 squad"):
+        markets = _markets(50)
+        del markets[3]
+        _series(free_hit_gain="feasible", markets=markets)
+
+
+def test_fit_records_the_free_hit_measure() -> None:
+    gains, fixtures = _two_season_gains(), _final_fixtures()
+    default = fit_chip_hold_gate(gains, fixtures, rules=_RULES, chip_rules_season="x")
+    assert default.free_hit_gain == "unconstrained"
+    gate = fit_chip_hold_gate(
+        gains, fixtures, rules=_RULES, chip_rules_season="x", free_hit_gain="feasible"
+    )
+    assert gate.free_hit_gain == "feasible"
+    assert gate.quantiles == default.quantiles
+    assert "- Free Hit gain: feasible" in format_calibration_report(gate, _RULES)
