@@ -5,7 +5,8 @@ swap or sweep grid), not an ``EvalSpec`` (control / treatment ModelSpec names).
 Submitting freezes, in the manifest: the resolved treatment arms (control +
 patched pipelines, identified by ``pipeline_hash``), the screening windows plus
 the standing holdout, the proposal hash, and the pre-registered ``DecisionSpec``
-converted from the proposal's gates (under ``gates["decision"]``).
+converted from the proposal's gates (under ``gates["decision"]``), and the
+stage-2 planning horizon (``stage2_horizon``, default 1) as ``horizon``.
 """
 
 from __future__ import annotations
@@ -69,6 +70,15 @@ def decision_from_gates(gates: ProposalGates) -> DecisionSpec:
         margin=gates.margin,
         allow_underpowered=gates.allow_underpowered,
     )
+
+
+def stage2_horizon(proposal: ProposalSpec) -> int:
+    """Return the planning horizon stage 2 plays (``stage2_horizon``, else 1).
+
+    Frozen as the manifest ``horizon``, which ``DecisionSeriesProducer`` uses
+    for both the forecast steps and the planner look-ahead.
+    """
+    return 1 if proposal.stage2_horizon is None else proposal.stage2_horizon
 
 
 def resolve_proposal_arms(
@@ -173,11 +183,12 @@ def submit_proposal(
         loaded, base_loader=base_loader, specs=specs
     )
     windows = _windows(loaded, holdout_season or standing_holdout_season())
+    horizon = stage2_horizon(loaded)
     require_window_coverage(  # F4 preflight, before anything is written
         data_dir,
         {arm.label: model_for_pipeline(arm.pipeline) for arm in (control, *treatments)},
         preflight_windows(windows),
-        horizon=1,
+        horizon=horizon,
     )
     arms = [
         ExperimentArm(
@@ -197,7 +208,7 @@ def submit_proposal(
         question=loaded.hypothesis,
         arms=arms,
         windows=windows,
-        horizon=1,
+        horizon=horizon,
         code_sha=code_sha if code_sha is not None else git_sha(),
         lockfile_hash=lockfile_hash if lockfile_hash is not None else _lock_hash(),
         gates={"decision": decision.model_dump(mode="json")},
@@ -245,5 +256,6 @@ __all__ = [
     "decision_from_gates",
     "proposal_hash",
     "resolve_proposal_arms",
+    "stage2_horizon",
     "submit_proposal",
 ]

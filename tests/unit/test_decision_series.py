@@ -182,7 +182,9 @@ def _patch_pipeline(
     class _Store:
         def __init__(self, _root: Path) -> None: ...
 
-        def read(self, _name: str) -> pl.DataFrame:
+        def read(self, name: str) -> pl.DataFrame:
+            if name == "fixtures":  # no fixtures: every horizon target is blank
+                return pl.DataFrame(schema={"season": pl.Utf8, "gw": pl.Int64})
             return _outcomes([(1, 10, 1, 2, 90, 20), (2, 11, 1, 3, 90, 20)])
 
     monkeypatch.setattr(decision_series, "produce_ledger", fake_produce)
