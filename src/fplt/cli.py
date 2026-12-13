@@ -360,13 +360,14 @@ def main(argv: list[str] | None = None) -> None:
         ],
         default=DEFAULT_LIVE_CHIP_ARM,
         help=(
-            "Chip policy for live planning: optimised runs the season chip "
-            "scheduler then MILP (default); off disables chips; rule_based "
-            "forces landmark windows; gated (opt-in) adds the points hold "
-            "gate on BB / TC / FH; valued (opt-in) gives the MILP the gate's "
-            "hold values as chip terminal values; forecast (opt-in) scores "
-            "BB / FH weeks from the deadline's forecasts; forecast_valued "
-            "(opt-in) does both. Ignored with "
+            "Chip policy for live planning: valued (default) runs the season "
+            "chip scheduler then MILP with the hold gate's values as chip "
+            "terminal values; optimised is the same without terminal values; "
+            "off disables chips; rule_based forces landmark windows; gated "
+            "(opt-in) adds the points hold gate on BB / TC / FH; forecast "
+            "(opt-in) scores BB / FH weeks from the deadline's forecasts; "
+            "forecast_valued (opt-in) does forecast's scoring plus valued's "
+            "terminal values. Ignored with "
             "--decisions "
             "(stays chips-off)"
         ),
@@ -375,9 +376,10 @@ def main(argv: list[str] | None = None) -> None:
         "--chip-hold-gate",
         type=Path,
         help=(
-            "Hold-gate calibration YAML for --chip-arm gated / valued / "
-            "forecast_valued "
-            "(default: configs/optimise/chip_hold_gate.yaml)"
+            "Hold-gate calibration YAML for --chip-arm gated / valued "
+            "/ forecast_valued (default: configs/optimise/chip_hold_gate.yaml "
+            "for gated and forecast_valued, chip_hold_gate_squad.yaml for "
+            "valued)"
         ),
     )
     plan.add_argument(
@@ -679,8 +681,8 @@ def main(argv: list[str] | None = None) -> None:
     regret_board.add_argument(
         "--chip-arm",
         choices=["off", "rule_based", "optimised"],
-        default=DEFAULT_LIVE_CHIP_ARM,
-        help=f"Policy chip arm (default: {DEFAULT_LIVE_CHIP_ARM})",
+        default="optimised",
+        help="Policy chip arm (default: optimised)",
     )
     regret_board.add_argument(
         "--chip-rules-season",

@@ -10,6 +10,7 @@ import yaml
 from fplt.automation.production import load_production_ops
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
+    DEFAULT_LIVE_CHIP_HOLD_GATE,
     DEFAULT_LIVE_PRICE_FORECAST_METHOD,
 )
 from fplt.optimise.highs_options import HighsSolveOptions
@@ -29,6 +30,7 @@ def test_committed_reference_board_matches_live_defaults() -> None:
     assert board.version == 1
     assert board.horizon == DEFAULT_PLAN_HORIZON
     assert board.chip_arm == DEFAULT_LIVE_CHIP_ARM
+    assert board.hold_gate == DEFAULT_LIVE_CHIP_HOLD_GATE
     assert board.force_play is True
     assert board.lineup_reopt is True
     assert board.price_forecast == DEFAULT_LIVE_PRICE_FORECAST_METHOD

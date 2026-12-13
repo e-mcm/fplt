@@ -22,6 +22,7 @@ from fplt.models.pipeline_spec import (
     PolicySpec,
     behaviour_pipeline_hash,
     live_pipeline_defaults,
+    live_policy_chips,
     pipeline_hash,
     resolve_pipeline_model,
     resolved_pipeline_payload,
@@ -31,6 +32,7 @@ from fplt.models.spec_identity import spec_hash, without_data_sources
 from fplt.optimise.candidate_prune import DEFAULT_TARGET_POOL
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
+    DEFAULT_LIVE_CHIP_HOLD_GATE,
     DEFAULT_LIVE_PRICE_FORECAST_METHOD,
 )
 from fplt.optimise.highs_options import DEFAULT_HIGHS_OPTIONS
@@ -117,7 +119,9 @@ def test_committed_production_pipeline_matches_live_ops() -> None:
     assert pipeline.planner.objective == "mean"
     assert pipeline.planner.shrinkage == pytest.approx(0.0)
     assert pipeline.planner.risk_lambda == pytest.approx(0.0)
-    assert pipeline.policy.chips.arm == DEFAULT_LIVE_CHIP_ARM
+    assert pipeline.policy.chips == live_policy_chips()
+    assert pipeline.policy.chips.arm == DEFAULT_LIVE_CHIP_ARM == "valued"
+    assert pipeline.policy.chips.hold_gate == DEFAULT_LIVE_CHIP_HOLD_GATE
     assert pipeline.policy.chips.force_play is True
     assert pipeline.policy.lineup_reopt is True
     assert pipeline.policy.price_forecast == DEFAULT_LIVE_PRICE_FORECAST_METHOD
@@ -135,6 +139,7 @@ def test_committed_production_pipeline_matches_live_ops() -> None:
     assert board.model == pipeline.model_name
     assert board.horizon == pipeline.planner.horizon
     assert board.chip_arm == pipeline.policy.chips.arm
+    assert board.hold_gate == pipeline.policy.chips.hold_gate
     assert board.force_play == pipeline.policy.chips.force_play
     assert board.lineup_reopt == pipeline.policy.lineup_reopt
     assert board.price_forecast == pipeline.policy.price_forecast
@@ -170,7 +175,7 @@ def test_legacy_yaml_without_pipeline_synthesises_live_defaults(
     assert ops.plan_horizon == 5
     assert ops.pipeline.model_name == "dc_layered_v4"
     assert ops.pipeline.planner.horizon == 5
-    assert ops.pipeline.policy.chips.arm == DEFAULT_LIVE_CHIP_ARM
+    assert ops.pipeline.policy.chips == live_policy_chips()
 
 
 def test_pipeline_mismatch_with_models_raises(tmp_path: Path) -> None:
@@ -285,8 +290,20 @@ def test_policy_chips_hold_gate_needs_gated_arm_and_a_file_name() -> None:
 
 def test_unset_hold_gate_is_left_out_of_the_pipeline_hash() -> None:
     """A pipeline written before ``hold_gate`` existed keeps its hash."""
-    base = live_pipeline_defaults(model="rolling_mean_v1", horizon=3)
+    live = live_pipeline_defaults(model="rolling_mean_v1", horizon=3)
+    # The live default names its hold-gate file, so the file is in the hash.
+    assert resolved_pipeline_payload(live)["policy"]["chips"]["hold_gate"] == (
+        DEFAULT_LIVE_CHIP_HOLD_GATE
+    )
+    base = live.model_copy(
+        update={
+            "policy": live.policy.model_copy(
+                update={"chips": PolicyChips(arm="optimised")}
+            )
+        }
+    )
     assert "hold_gate" not in resolved_pipeline_payload(base)["policy"]["chips"]
+    assert pipeline_hash(base) != pipeline_hash(live)
 
     def with_chips(chips: PolicyChips) -> PipelineSpec:
         policy = base.policy.model_copy(update={"chips": chips})

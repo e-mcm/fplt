@@ -28,6 +28,7 @@ from fplt.optimise.chip_windows import (
 from fplt.optimise.decisions import (
     DEFAULT_CHIP_ARMS,
     gated_arm_gate,
+    live_chip_hold_gate_path,
     read_chip_windows,
     run_chip_decision_board,
     run_decisions,
@@ -162,6 +163,15 @@ def test_gate_is_required_before_planning(tmp_path: Path) -> None:
             chip_hold_gate=_gate(5.0),
             chip_windows=ChipUseWindows(),
         )
+
+
+def test_plan_reads_the_loader_default_gate_for_forecast_valued(
+    tmp_path: Path,
+) -> None:
+    """Only the live arm defaults to the live gate file; this arm is opt-in."""
+    assert live_chip_hold_gate_path("forecast_valued", None) is None
+    path = tmp_path / "gate.yaml"
+    assert live_chip_hold_gate_path("forecast_valued", path) == path
 
 
 def test_sim_season_policies_give_the_gate_to_forecast_valued(tmp_path: Path) -> None:

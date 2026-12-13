@@ -34,7 +34,6 @@ from fplt.optimise.chip_windows import (
     parse_chip_arm_model_id,
 )
 from fplt.optimise.decisions import (
-    DEFAULT_LIVE_CHIP_ARM,
     DEFAULT_LIVE_PRICE_FORECAST_METHOD,
     candidates_as_of,
     read_decisions,
@@ -76,7 +75,7 @@ def run_regret_board(
     to_gw: int = 38,
     horizon: int = DEFAULT_PLAN_HORIZON,
     model: str = "dc_layered_v2",
-    chip_arm: ChipArm = DEFAULT_LIVE_CHIP_ARM,
+    chip_arm: ChipArm = "optimised",
     chip_rules_season: str | None = None,
     force_play: bool = True,
     lineup_reopt: bool = True,
