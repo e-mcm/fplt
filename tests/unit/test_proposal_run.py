@@ -737,7 +737,7 @@ def test_decision_only_proposal_skips_stage1_and_records_it(
     decision = decide_and_summarise(data_dir, result)
     assert decision is not None
     # Both treatment arms and the control were simulated on selection.
-    assert {"off", "rule_based", "optimised"} <= set(sim.chips)
+    assert {"off", "rule_based", "valued"} <= set(sim.chips)
     assert "stage 1 skipped" in decision.reason
     results = experiment_dir(data_dir, result.experiment_id) / "results"
     verdict = json.loads((results / "verdict.json").read_text())
