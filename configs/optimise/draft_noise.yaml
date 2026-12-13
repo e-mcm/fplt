@@ -1,0 +1,16 @@
+# Seeded noisy initial draft for decision replays (fplt.optimise.draft_noise).
+# Read only when a replay passes --draft-seed (fplt decisions, fplt decisions
+# --chip-board, fplt sim-season) or draft_seed= in the library. Live planning,
+# ops and automation never read it.
+#
+# The GW1 draft squad is solved on forecasts times one factor per player:
+#   factor = exp(scale * z - scale**2 / 2),  z ~ N(0, 1) per (seed, season, player)
+# so E[factor] = 1 (mean-preserving) and factor > 0 (a zero forecast stays zero).
+#
+# scale is the sd of log(factor). Chosen as the relative error of a draftable
+# player's horizon-average forecast: player-fixture RMSE is about 2.6-2.7 pts
+# (docs/model-landscape.md) on ~4 xPts for a typical draft pick, ~0.65 per GW;
+# one factor covers the whole draft horizon, so divide by sqrt(H): ~0.38 at
+# H=3, ~0.23 at H=8. 0.3 sits between the two board horizons. Override per run
+# with --draft-noise.
+scale: 0.3
