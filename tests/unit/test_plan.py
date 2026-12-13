@@ -696,6 +696,8 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
         assert path2.exists()
         assert "runs" in path2.parts
         assert rid2
+        # The decision sim plays GW1 and GW2, so it needs forecasts made at both.
+        _score(tmp_path, target_gws=(1, 2), as_of_gws=(1, 2))
         path = run_decisions(tmp_path, "rolling_mean_v1", "2024-25", 1, 2, 1)
         decisions = pl.read_parquet(path)
         assert set(decisions["gw"].unique().to_list()) == {1, 2}
@@ -709,12 +711,16 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
 def test_run_decisions_passes_pit_fixture_cutoffs_when_chips_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chip_arm: str
 ) -> None:
-    """Chips-on decision sims hand each deadline to the weekly chip scheduler."""
+    """Every decision sim hands each deadline's cutoff to ``simulate_decisions``.
+
+    Chips-on arms schedule chips from it; every arm (chips-off included)
+    uses it to exempt blank deadlines from the forecast preflight.
+    """
     from fplt.data.pit import PITData
     from fplt.optimise.decisions import _empty_decisions
 
     _stage(tmp_path)
-    _score(tmp_path, target_gws=(1, 2))
+    _score(tmp_path, target_gws=(1, 2), as_of_gws=(1, 2))
     seen: dict[str, object] = {}
 
     def fake_simulate(*_args: object, **kwargs: object) -> pl.DataFrame:
@@ -733,7 +739,7 @@ def test_run_decisions_passes_pit_fixture_cutoffs_when_chips_on(
     )
     pit = PITData(DataStore(tmp_path))
     expected = {gw: pit.view(GWKey("2024-25", gw)).cutoff for gw in (1, 2)}
-    assert seen["fixture_cutoffs"] == (None if chip_arm == "off" else expected)
+    assert seen["fixture_cutoffs"] == expected
 
 
 def test_decisions_cli_default_horizon_is_three(
@@ -1190,6 +1196,7 @@ def _score(
     *,
     scores: dict[int, float] | None = None,
     target_gws: tuple[int, ...] = (1,),
+    as_of_gws: tuple[int, ...] = (1,),
 ) -> None:
     path = ledger_path(root)
     if path.exists():
@@ -1199,14 +1206,18 @@ def _score(
     if scores is not None:
         pool = pool.filter(pl.col("player_key").is_in(list(scores)))
     records: list[dict[str, object]] = []
-    for row, target_gw in product(pool.iter_rows(named=True), target_gws):
+    for row, target_gw, as_of_gw in product(
+        pool.iter_rows(named=True), target_gws, as_of_gws
+    ):
+        if target_gw < as_of_gw:
+            continue
         key = int(row["player_key"])
         records.append(
             {
                 "model_id": spec.model_id,
                 "run_kind": "live",
                 "as_of_season": "2024-25",
-                "as_of_gw": 1,
+                "as_of_gw": as_of_gw,
                 "target_season": "2024-25",
                 "target_gw": target_gw,
                 "horizon": max(target_gws),

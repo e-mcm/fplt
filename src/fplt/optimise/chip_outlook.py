@@ -28,6 +28,7 @@ from fplt.optimise.chip_gate import (
 from fplt.optimise.chip_scheduler import score_chip_opportunities
 from fplt.optimise.chip_windows import ChipUseWindows
 from fplt.optimise.state import ChipInventory
+from fplt.optimise.wildcard_value import WildcardValue
 from fplt.schemas.chip_outlook import ChipOutlookSchema
 from fplt.schemas.plan import ExpectedPointsSchema
 from fplt.scoring.chips import ChipName, ChipRules
@@ -55,6 +56,7 @@ _COLUMNS: dict[str, pl.DataType] = {
     "window": pl.String(),
     "gw": pl.Int64(),
     "gain": pl.Float64(),
+    "gain_horizon": pl.Int64(),
     "is_landmark": pl.Boolean(),
     "in_horizon": pl.Boolean(),
     "forced": pl.Boolean(),
@@ -98,6 +100,7 @@ def build_chip_outlook(
     horizon: Sequence[int],
     plan_chips: Sequence[str | None],
     hold_gate: ChipHoldGate | None = None,
+    wildcard: WildcardValue | None = None,
 ) -> pl.DataFrame:
     """Build the chip outlook for one deadline.
 
@@ -118,19 +121,28 @@ def build_chip_outlook(
         plan_chips: Chip the solved plan plays at each step (``None`` if none).
         hold_gate: Points hold gate the windows were built with, if any; its
             threshold fills ``threshold`` for in-horizon BB / TC / FH weeks.
+        wildcard: Optional ``measure_wildcard_value`` result for this
+            deadline. It fills ``gain`` / ``gain_horizon`` of the Wildcard row
+            for ``as_of_gw`` only; every other Wildcard gain stays null.
 
     Returns:
         ``ChipOutlookSchema`` rows sorted by chip, window and gameweek.
 
     Raises:
-        ValueError: ``plan_chips`` and ``horizon`` differ in length, or an
-            owned player lacks a position (``deadline_chip_gain``).
+        ValueError: ``plan_chips`` and ``horizon`` differ in length, an
+            owned player lacks a position (``deadline_chip_gain``), or
+            ``wildcard`` was measured at another deadline.
         pandera.errors.SchemaError: ``forecasts`` repeats a player × week.
     """
     if len(plan_chips) != len(horizon):
         raise ValueError(
             f"chip outlook GW{as_of_gw}: {len(plan_chips)} plan chips for "
             f"{len(horizon)} horizon weeks"
+        )
+    if wildcard is not None and wildcard.gameweek != as_of_gw:
+        raise ValueError(
+            f"chip outlook GW{as_of_gw}: Wildcard value measured at "
+            f"GW{wildcard.gameweek}"
         )
     weekly = require_dataframe(ExpectedPointsSchema.validate(forecasts))
     xpts_by_gw: dict[int, dict[int, float]] = {}
@@ -158,6 +170,8 @@ def build_chip_outlook(
             )
             gains[cell.chip, cell.gameweek] = gain
             window_gains.setdefault((cell.chip, cell.window), []).append(gain)
+    if wildcard is not None:
+        gains["wildcard", as_of_gw] = wildcard.gain
     rows: list[dict[str, Any]] = []
     for cell in grid:
         gated = _GATED.get(cell.chip)
@@ -189,6 +203,11 @@ def build_chip_outlook(
                 "window": cell.window,
                 "gw": cell.gameweek,
                 "gain": gain,
+                "gain_horizon": wildcard.horizon
+                if wildcard is not None
+                and cell.chip == "wildcard"
+                and cell.gameweek == as_of_gw
+                else None,
                 "is_landmark": None
                 if gated is None
                 else cell.gameweek in marks[LANDMARK_OF[gated]],
@@ -247,6 +266,13 @@ def _reason(rows: Sequence[Mapping[str, Any]]) -> str:
         parts = ["allowed in no horizon week"]
     else:
         parts = [f"allowed {_gws(ok)}"]
+    measured = [r for r in rows if r["gain_horizon"] is not None]
+    if measured:
+        row = measured[0]
+        parts.append(
+            f"forecast gain {_num(row['gain'])} in GW{row['gw']} over "
+            f"{row['gain_horizon']} weeks (not calibrated; no decision uses it)"
+        )
     if chip != "wildcard":
         kind = LANDMARK_OF[_GATED[chip]]
         seen = [int(r["gw"]) for r in rows if r["is_landmark"]]
