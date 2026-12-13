@@ -36,7 +36,7 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 CaptureCheckpoint = Literal["T-90m"]
 PlannerObjective = Literal["mean", "mean_minus_sd"]
 ChipScheduler = Literal["season_v1"]
-ChipArmName = Literal["off", "rule_based", "optimised", "gated", "valued"]
+ChipArmName = Literal["off", "rule_based", "optimised", "gated", "valued", "forecast"]
 CaptainPolicy = Literal["max_xpts"]
 PriceForecastName = Literal["flat", "mean_gw_delta"]
 McBackend = Literal["python", "native"]

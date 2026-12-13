@@ -137,11 +137,13 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
     "optimised",
     "gated",
     "valued",
+    "forecast",
 )
-# Default board arms. ``gated`` (the optimised arm with the points hold gate)
-# and ``valued`` (the optimised arm with the gate's hold values as MILP chip
-# terminal values) are opt-in: boards add them with ``--chip-arms``,
-# ``run_plan`` with ``chip_arm=...``; neither is a live default.
+# Default board arms. ``gated`` (the optimised arm with the points hold gate),
+# ``valued`` (the optimised arm with the gate's hold values as MILP chip
+# terminal values) and ``forecast`` (the optimised arm with BB / FH scored
+# from the deadline's forecasts) are opt-in: boards add them with
+# ``--chip-arms``, ``run_plan`` with ``chip_arm=...``; none is a live default.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
@@ -466,9 +468,10 @@ def simulate_decisions(
         chip_arm: ``off`` (chips disabled), ``rule_based`` (forced landmark
             chips), ``optimised`` (MILP chooses under chip rules), or
             ``gated`` (optimised with the points hold gate; needs
-            ``chip_hold_gate``), or ``valued`` (optimised with the gate's
+            ``chip_hold_gate``), ``valued`` (optimised with the gate's
             hold values as MILP chip terminal values, ``chip_terminal_values``;
-            needs ``chip_hold_gate``).
+            needs ``chip_hold_gate``), or ``forecast`` (optimised with BB / FH
+            weeks scored from the deadline's forecasts).
         chip_rules_season: Season whose ``configs/chips`` file to load when
             chips are on. Defaults to ``season``.
         chip_windows: Optional precomputed windows; when omitted, both chip
@@ -519,7 +522,8 @@ def simulate_decisions(
         ValueError: A week has no candidates, the squad rules cannot be met,
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
             ``gated`` / ``valued`` without ``chip_hold_gate`` (or with
-            precomputed ``chip_windows``) or another arm with it, or
+            precomputed ``chip_windows``) or another arm with it,
+            ``forecast`` with precomputed ``chip_windows``, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
         ChipTerminalValueError: ``valued`` and a horizon week has no
             forecasts made at its deadline.
@@ -539,6 +543,11 @@ def simulate_decisions(
             f"chip_arm={chip_arm!r} needs chip_hold_gate and no precomputed "
             "chip_windows when it is 'gated' or 'valued'; chip_hold_gate needs "
             f"chip_arm='gated' or 'valued' (got chip_arm={chip_arm!r})"
+        )
+    if chip_arm == "forecast" and chip_windows is not None:
+        raise ValueError(
+            "chip_arm='forecast' schedules its windows each deadline; got "
+            "precomputed chip_windows"
         )
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
@@ -608,6 +617,7 @@ def simulate_decisions(
                         gameweeks=gameweeks,
                         force_play=force_play,
                         hold_gate=chip_hold_gate if chip_arm == "gated" else None,
+                        forecast_scores=chip_arm == "forecast",
                     )
                 if chip_arm == "valued":
                     terminal = _valued_terminal_values(
@@ -981,7 +991,8 @@ def run_plan(
     same scheduler with the points hold gate on BB / TC / FH, or
     ``chip_arm="valued"`` (opt-in) for the ``optimised`` scheduler with the
     gate's hold values as the MILP's chip terminal values
-    (``chip_terminal_values``).
+    (``chip_terminal_values``), or ``chip_arm="forecast"`` (opt-in) for it
+    with BB / FH weeks scored from the deadline's forecasts.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -1161,7 +1172,7 @@ def run_plan(
                 )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
-                if chip_arm in ("optimised", "gated", "valued"):
+                if chip_arm in ("optimised", "gated", "valued", "forecast"):
                     plan_windows = _scheduled_windows(
                         fixtures=fixtures,
                         season=season,
@@ -1174,6 +1185,7 @@ def run_plan(
                         gameweeks=rest_of_season,
                         force_play=force_play,
                         hold_gate=scheduler_gate,
+                        forecast_scores=chip_arm == "forecast",
                     )
                 else:
                     plan_windows = _rule_based_windows(
@@ -1747,9 +1759,10 @@ def run_chip_decision_board(
     """Run the chip decision board and return a season scoreboard.
 
     Default arms are chips-off, rule-based landmarks, and optimised MILP
-    chips; ``gated`` (optimised with the points hold gate) and ``valued``
-    (optimised with the gate's hold values as MILP chip terminal values) are
-    opt-in. Season
+    chips; ``gated`` (optimised with the points hold gate), ``valued``
+    (optimised with the gate's hold values as MILP chip terminal values) and
+    ``forecast`` (optimised with BB / FH scored from forecasts) are opt-in.
+    Season
     points use current chip scoring (TC ×3, BB bench). When
     ``chip_rules_season`` differs from ``season``, rows are labelled as a
     counterfactual (e.g. 2024-25 under 2025/26 rules).
@@ -2558,8 +2571,12 @@ def _scheduled_windows(
     gameweeks: list[int],
     force_play: bool = True,
     hold_gate: ChipHoldGate | None = None,
+    forecast_scores: bool = False,
 ) -> ChipUseWindows:
     """Build season-level windows for one deadline of the optimised arm.
+
+    ``hold_gate`` / ``forecast_scores`` select the ``gated`` / ``forecast``
+    variants (``schedule_chip_windows``).
 
     ``predictions`` is the season's ledger slice (every ``as_of_gw``). Only
     forecasts made at ``as_of_gw`` are scheduled: later ones leak
@@ -2595,6 +2612,7 @@ def _scheduled_windows(
         gameweeks=gameweeks,
         force_play=force_play,
         hold_gate=hold_gate,
+        forecast_scores=forecast_scores,
     )
 
 

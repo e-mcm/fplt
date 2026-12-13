@@ -46,6 +46,24 @@ without forecasts score 0 points; that only matters when weeks are scarce
 (every remaining week gets a chip, so a 0 week takes the chip whose
 forecast weeks gain least), because a window ending inside the horizon
 has forecasts for every remaining week.
+
+**Forecast scores (opt-in ``forecast`` arm).** With ``forecast_scores`` set,
+Bench Boost and Free Hit are scored in expected points instead of by
+counting doubles / blanks, so a half with neither still ranks its weeks;
+everything else (option-value cut, its unique-best force, force-play) is
+the default path. A week with forecasts made at the deadline scores
+``deadline_chip_gain`` for the owned squad: a double doubles the bench's
+xPts, a blank raises the Free Hit gain. The Free Hit gain is an optimistic
+bound (it ignores budget and the club cap); that is fine here because the
+arm only compares Free Hit weeks with each other. A later week without a
+forecast has no points estimate. If the deadline's fixtures show it as a
+landmark for the chip (``landmark_gameweeks``: a double for BB, a blank
+for FH) it gets ``RANK_LANDMARK`` and beats every forecast week, so the
+chip is held for it; otherwise it gets ``RANK_UNSCORED`` and does not
+enter the comparison. Ranks order weeks before scores, so points are never
+compared with a stand-in number. Force-play packing counts these BB / FH
+grants as points grants (summed apart from the heuristic TC / WC scores)
+and first maximises how many land on ``RANK_LANDMARK`` weeks.
 """
 
 from __future__ import annotations
@@ -62,6 +80,7 @@ import polars as pl
 from fplt.optimise.chip_gate import (
     LANDMARK_OF,
     ChipHoldGate,
+    GatedChip,
     deadline_chip_gain,
     landmark_gameweeks,
 )
@@ -75,18 +94,33 @@ from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, ChipWindow
 
 _CHIP_ORDER: tuple[ChipName, ...] = ("bboost", "3xc", "freehit", "wildcard")
+# Chips the ``forecast`` arm scores in expected points.
+_FORECAST_CHIPS: tuple[GatedChip, ...] = ("bboost", "freehit")
+RANK_UNSCORED = -1
+"""Opportunity rank of a week left out of the option-value comparison."""
+RANK_SCORED = 0
+"""Opportunity rank of a week compared by its score (the default)."""
+RANK_LANDMARK = 1
+"""Opportunity rank of an unforecast landmark week: beats every scored week."""
 logger = logging.getLogger(__name__)
 _SCORE_EPS = 1e-9
 
 
 @dataclass(frozen=True)
 class ChipOpportunity:
-    """One coarse (chip, window, gameweek) opportunity score."""
+    """One coarse (chip, window, gameweek) opportunity score.
+
+    ``rank`` orders weeks before ``score`` in the option-value cut:
+    ``RANK_SCORED`` (default) compares by score, ``RANK_LANDMARK`` beats
+    every scored week, ``RANK_UNSCORED`` is left out of the comparison. Only
+    the ``forecast`` arm sets a rank other than the default.
+    """
 
     chip: ChipName
     window: str
     gameweek: int
     score: float
+    rank: int = RANK_SCORED
 
     @property
     def grant(self) -> ChipGrant:
@@ -108,6 +142,7 @@ def schedule_chip_windows(
     gameweeks: Sequence[int] | None = None,
     force_play: bool = True,
     hold_gate: ChipHoldGate | None = None,
+    forecast_scores: bool = False,
 ) -> ChipUseWindows:
     """Build allowed / forced / no-chip windows for the rest of the half.
 
@@ -141,6 +176,10 @@ def schedule_chip_windows(
             option-value cut may force a unique near-horizon best.
         hold_gate: When set, gate BB / TC / FH on expected-points gains
             (see module docstring). ``None`` (default) keeps the heuristic.
+        forecast_scores: When true (the ``forecast`` arm), score BB / FH
+            weeks with ``deadline_chip_gain`` and rank unforecast weeks by
+            their visible landmarks (see module docstring). Needs
+            ``position`` on ``player_teams``; not with ``hold_gate``.
 
     Returns:
         ``ChipUseWindows`` ready for ``plan_squad(..., chip_windows=...)``.
@@ -151,11 +190,19 @@ def schedule_chip_windows(
             With ``hold_gate``: no ``position`` column, no
             forecasts for a near-horizon gameweek, or no calibration for a
             grant's window (``ChipGateConfigError``).
+            With ``forecast_scores``: also set ``hold_gate``, no
+            ``position`` column, or no forecasts for a near-horizon
+            gameweek.
     """
     if as_of_gw < 1 or as_of_gw > 38:
         raise ValueError(f"as_of_gw must be in 1..38, got {as_of_gw}")
     if short_horizon < 1:
         raise ValueError("short_horizon must be at least 1")
+    if forecast_scores and hold_gate is not None:
+        raise ValueError(
+            "chip scheduler takes forecast_scores or hold_gate, not both "
+            "(the forecast and gated arms)"
+        )
     opportunities = score_chip_opportunities(
         fixtures,
         season=season,
@@ -168,6 +215,19 @@ def schedule_chip_windows(
         gameweeks=gameweeks,
     )
     thresholds = None
+    points_grants: frozenset[ChipGrant] = frozenset()
+    near_end = min(38, as_of_gw + short_horizon - 1)
+    if forecast_scores:
+        opportunities, points_grants = _forecast_scored(
+            opportunities,
+            fixtures=fixtures,
+            season=season,
+            as_of_gw=as_of_gw,
+            near_end=near_end,
+            predictions=predictions,
+            player_teams=player_teams,
+            owned_player_keys=owned_player_keys,
+        )
     if hold_gate is not None:
         opportunities, thresholds = _points_gated(
             opportunities,
@@ -176,7 +236,7 @@ def schedule_chip_windows(
             season=season,
             rules=rules,
             as_of_gw=as_of_gw,
-            near_end=min(38, as_of_gw + short_horizon - 1),
+            near_end=near_end,
             predictions=predictions,
             player_teams=player_teams,
             owned_player_keys=owned_player_keys,
@@ -188,7 +248,81 @@ def schedule_chip_windows(
         rules=rules,
         force_play=force_play,
         thresholds=thresholds,
+        points_grants=points_grants,
     )
+
+
+def _forecast_scored(
+    opportunities: Sequence[ChipOpportunity],
+    *,
+    fixtures: pl.DataFrame,
+    season: str,
+    as_of_gw: int,
+    near_end: int,
+    predictions: pl.DataFrame | None,
+    player_teams: pl.DataFrame | None,
+    owned_player_keys: Sequence[int] | None,
+) -> tuple[tuple[ChipOpportunity, ...], frozenset[ChipGrant]]:
+    """Rescore BB / FH in points for the ``forecast`` arm; rank unforecast weeks.
+
+    Returns the rescored rows and the BB / FH grants (points grants for
+    force-play packing). Like the hold gate, a draft deadline (no owned
+    squad) holds BB / FH: every week is ``RANK_UNSCORED``, so the cut
+    allows none and only force-play packing can place them.
+
+    Raises:
+        ValueError: ``player_teams`` has no ``position`` column, or a
+            near-horizon gameweek has no forecasts.
+    """
+    grants = frozenset(
+        row.grant for row in opportunities if row.chip in _FORECAST_CHIPS
+    )
+    owned = list(owned_player_keys or ())
+    if not owned:
+        logger.info("forecast chip arm gw=%s: no owned squad, holding BB/FH", as_of_gw)
+        held = tuple(
+            replace(row, score=0.0, rank=RANK_UNSCORED) if row.grant in grants else row
+            for row in opportunities
+        )
+        return held, grants
+    if player_teams is None or "position" not in player_teams.columns:
+        raise ValueError(f"forecast chip arm at GW{as_of_gw} needs player positions")
+    positions = {
+        int(key): str(position)
+        for key, position in player_teams.select("player_key", "position").iter_rows()
+    }
+    xpts_by_gw: dict[int, dict[int, float]] = {}
+    for gw, key, xpts in _normalise_predictions(predictions, as_of_gw).iter_rows():
+        xpts_by_gw.setdefault(int(gw), {})[int(key)] = float(xpts)
+    landmarks = landmark_gameweeks(fixtures, season=season)
+    rows: list[ChipOpportunity] = []
+    for row in opportunities:
+        chip = row.chip
+        if chip != "bboost" and chip != "freehit":
+            rows.append(row)
+            continue
+        week = xpts_by_gw.get(row.gameweek)
+        if week:
+            gain = deadline_chip_gain(chip, week=week, positions=positions, owned=owned)
+            rows.append(replace(row, score=gain))
+        elif row.gameweek <= near_end:
+            raise ValueError(
+                f"forecast chip arm at GW{as_of_gw} has no forecasts for "
+                f"GW{row.gameweek} inside the short horizon"
+            )
+        elif row.gameweek in landmarks[LANDMARK_OF[chip]]:
+            rows.append(replace(row, score=0.0, rank=RANK_LANDMARK))
+        else:
+            rows.append(replace(row, score=0.0, rank=RANK_UNSCORED))
+        logger.debug(
+            "forecast chip arm gw=%s chip=%s target_gw=%s score=%.2f rank=%s",
+            as_of_gw,
+            chip,
+            row.gameweek,
+            rows[-1].score,
+            rows[-1].rank,
+        )
+    return tuple(rows), grants
 
 
 def _points_gated(
@@ -384,6 +518,7 @@ def windows_from_opportunities(
     rules: ChipRules | None = None,
     force_play: bool = True,
     thresholds: Mapping[ChipGrant, Mapping[int, float]] | None = None,
+    points_grants: AbstractSet[ChipGrant] = frozenset(),
 ) -> ChipUseWindows:
     """Apply the option-value cut and emit ``ChipUseWindows``.
 
@@ -401,6 +536,13 @@ def windows_from_opportunities(
             only in its listed weeks whose score clears the threshold (an
             empty map holds it everywhere); force-play packing still applies
             and maximises listed (points) grants' scores before the rest.
+        points_grants: Further grants scored in expected points (the
+            ``forecast`` arm's BB / FH). They keep the option-value cut and
+            its packing triggers; packing and forced-week collisions keep
+            their scores apart from heuristic ones.
+
+    The cut compares weeks by ``(rank, score)``; ``RANK_UNSCORED`` weeks
+    are left out, and a grant with no other week is held (empty set).
 
     Returns:
         Allowed / forced / no-chip hooks for the short-horizon MILP.
@@ -416,35 +558,40 @@ def windows_from_opportunities(
     # Option-value cut is per ChipGrant: second-half doubles must not empty the
     # first-half allow-list (and vice versa).
     for grant, rows in by_grant.items():
-        scores = {row.gameweek: row.score for row in rows}
-        if not scores:
-            continue
         if thresholds is not None and grant in thresholds:
+            scores = {row.gameweek: row.score for row in rows}
             allowed.setdefault(grant.name, set()).update(
                 gw
                 for gw, limit in thresholds[grant].items()
                 if gw in scores and scores[gw] + _SCORE_EPS >= limit
             )
             continue
-        best_score = max(scores.values())
-        later = {gw: score for gw, score in scores.items() if gw > near_end}
-        deferred_best = max(later.values()) if later else 0.0
+        ranked = {
+            row.gameweek: (row.rank, row.score)
+            for row in rows
+            if row.rank != RANK_UNSCORED
+        }
+        if not ranked:
+            allowed.setdefault(grant.name, set())
+            continue
+        best = max(ranked.values())
+        later = [value for gw, value in ranked.items() if gw > near_end]
+        deferred_best = max(later) if later else (RANK_SCORED, 0.0)
         keep: set[int] = set()
-        for gameweek, score in scores.items():
-            if gameweek <= near_end:
-                if score + _SCORE_EPS >= deferred_best:
-                    keep.add(gameweek)
-            elif score + _SCORE_EPS >= best_score:
+        for gameweek, value in ranked.items():
+            if _at_least(value, deferred_best if gameweek <= near_end else best):
                 keep.add(gameweek)
         best_gws = [
-            gw for gw, score in scores.items() if abs(score - best_score) <= _SCORE_EPS
+            gw
+            for gw, (rank, score) in ranked.items()
+            if rank == best[0] and abs(score - best[1]) <= _SCORE_EPS
         ]
         keep.update(best_gws)
         allowed.setdefault(grant.name, set()).update(keep)
         if (
             len(best_gws) == 1
             and best_gws[0] <= near_end
-            and best_score + _SCORE_EPS >= deferred_best
+            and _at_least(best, deferred_best)
         ):
             forced_candidates[grant.name] = best_gws[0]
 
@@ -456,10 +603,12 @@ def windows_from_opportunities(
             forced_candidates=forced_candidates,
             as_of_gw=as_of_gw,
             near_end=near_end,
-            points_grants=frozenset(thresholds or ()),
+            gated_grants=frozenset(thresholds or ()),
+            points_grants=frozenset(thresholds or ()) | frozenset(points_grants),
         )
 
-    forced = _resolve_forced_collisions(forced_candidates, by_grant)
+    points_chips = {grant.name for grant in (*(thresholds or ()), *points_grants)}
+    forced = _resolve_forced_collisions(forced_candidates, by_grant, points_chips)
     # Force-play packing may have dropped a colliding option-value force;
     # keep every surviving forced week allowed.
     for chip, gameweek in forced.items():
@@ -493,6 +642,7 @@ def _apply_force_play_packing(
     forced_candidates: dict[ChipName, int],
     as_of_gw: int,
     near_end: int,
+    gated_grants: AbstractSet[ChipGrant],
     points_grants: AbstractSet[ChipGrant],
 ) -> None:
     """Pack remaining chips onto their best remaining GWs of each half-window.
@@ -500,7 +650,7 @@ def _apply_force_play_packing(
     Triggers when ``stop_event`` is inside the short horizon, or when the
     number of remaining chips is at least the number of remaining
     gameweeks in the window (must play from now or a grant expires). A
-    window with a remaining grant in ``points_grants`` (hold gate on) uses
+    window with a remaining grant in ``gated_grants`` (hold gate on) uses
     only the second trigger: the gate's hold value already falls to zero
     as the window ends, and forcing on a long-range forecast as soon as
     the window end enters the horizon made the played week depend on the
@@ -526,7 +676,7 @@ def _apply_force_play_packing(
             continue
         stop_in_horizon = window.stop_event <= near_end
         scarce = len(eligible) <= len(grants_left)
-        gated = any(grant in points_grants for grant in grants_left)
+        gated = any(grant in gated_grants for grant in grants_left)
         if not scarce and (gated or not stop_in_horizon):
             continue
         score_at: dict[tuple[ChipName, int], float] = {
@@ -534,7 +684,15 @@ def _apply_force_play_packing(
             for grant in grants_left
             for row in by_grant.get(grant, ())
         }
-        plan = _best_packing(grants_left, eligible, score_at, points_grants)
+        landmarks = frozenset(
+            (row.chip, row.gameweek)
+            for grant in grants_left
+            for row in by_grant.get(grant, ())
+            if row.rank == RANK_LANDMARK
+        )
+        plan = _best_packing(
+            grants_left, eligible, score_at, points_grants, landmarks=landmarks
+        )
         for grant, gameweek in plan.items():
             forced_candidates[grant.name] = gameweek
             allowed.setdefault(grant.name, set()).add(gameweek)
@@ -545,12 +703,16 @@ def _best_packing(
     weeks: Sequence[int],
     score_at: Mapping[tuple[ChipName, int], float],
     points_grants: AbstractSet[ChipGrant],
+    *,
+    landmarks: AbstractSet[tuple[str, int]] = frozenset(),
 ) -> dict[ChipGrant, int]:
     """Return the best one-chip-per-week placement of ``grants`` on ``weeks``.
 
     Places ``min(len(grants), len(weeks))`` grants on distinct weeks (a
     missing score counts 0.0) and picks the placement that maximises, in
-    order: (1) the summed score of ``points_grants`` (expected points under
+    order: (0) how many grants land on one of their ``landmarks`` weeks
+    (``RANK_LANDMARK``: unforecast, so no score; empty except under the
+    ``forecast`` arm), (1) the summed score of ``points_grants`` (expected points under
     the hold gate), (2) the summed score of the other grants (heuristic
     units: Wildcard, or every grant when ungated), so a heuristic score is
     never traded against points; (3) each grant's week, compared in
@@ -565,11 +727,12 @@ def _best_packing(
     """
     n_pack = min(len(grants), len(weeks))
 
-    def key(plan: dict[ChipGrant, int]) -> tuple[float, float, tuple[int, ...]]:
+    def key(plan: dict[ChipGrant, int]) -> tuple[int, float, float, tuple[int, ...]]:
         scores = [
             (grant, score_at.get((grant.name, gw), 0.0)) for grant, gw in plan.items()
         ]
         return (
+            sum((grant.name, gw) in landmarks for grant, gw in plan.items()),
             math.fsum(score for grant, score in scores if grant in points_grants),
             math.fsum(score for grant, score in scores if grant not in points_grants),
             tuple(plan.get(grant, 0) for grant in grants),
@@ -586,8 +749,13 @@ def _best_packing(
 def _resolve_forced_collisions(
     forced_candidates: Mapping[ChipName, int],
     by_grant: Mapping[ChipGrant, Sequence[ChipOpportunity]],
+    points_chips: AbstractSet[str] = frozenset(),
 ) -> dict[ChipName, int]:
-    """Keep at most one forced chip per gameweek (higher score wins)."""
+    """Keep at most one forced chip per gameweek (higher score wins).
+
+    When the colliding chips mix ``points_chips`` (expected points) with
+    heuristic ones, scores are not compared and fixed chip order decides.
+    """
     score_at = {
         (row.chip, row.gameweek): row.score
         for rows in by_grant.values()
@@ -598,15 +766,27 @@ def _resolve_forced_collisions(
         by_gw.setdefault(gameweek, []).append(chip)
     chosen: dict[ChipName, int] = {}
     for gameweek, chips in by_gw.items():
+        mixed = len({chip in points_chips for chip in chips}) > 1
         winner = max(
             chips,
             key=lambda chip: (
-                score_at.get((chip, gameweek), 0.0),
+                0.0 if mixed else score_at.get((chip, gameweek), 0.0),
                 -_CHIP_ORDER.index(chip),
             ),
         )
         chosen[winner] = gameweek
     return chosen
+
+
+def _at_least(value: tuple[int, float], other: tuple[int, float]) -> bool:
+    """Return whether ``(rank, score)`` ``value`` ranks at least ``other``.
+
+    A higher rank wins outright; equal ranks compare scores with
+    ``_SCORE_EPS`` slack (the cut's tolerance).
+    """
+    if value[0] != other[0]:
+        return value[0] > other[0]
+    return value[1] + _SCORE_EPS >= other[1]
 
 
 def _score_chip(
