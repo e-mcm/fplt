@@ -28,6 +28,7 @@ from fplt.data.remote import Remote, RemoteError, grouped_transfers, lsf
 from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.optimise.chip_gate import chip_hold_gate_config_path
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer, RunKind
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
@@ -285,14 +286,15 @@ def chip_policy_identity(chips: PolicyChips) -> dict[str, object]:
         chips: ``pipeline.policy.chips`` of the production config.
 
     Returns:
-        Arm, force-play flag and, for the ``gated`` arm, the sha256 of the
-        hold-gate file, so a refit calibration re-plans.
+        Arm, force-play flag and, for the ``gated`` / ``valued`` arms, the
+        sha256 of the hold-gate file, so a refit calibration re-plans.
 
     Raises:
-        FileNotFoundError: The ``gated`` arm's hold-gate file is missing.
+        FileNotFoundError: The ``gated`` / ``valued`` arm's hold-gate file is
+            missing.
     """
     gate_sha: str | None = None
-    if chips.arm == "gated":
+    if chips.arm in HOLD_GATE_ARMS:
         gate_path = chip_hold_gate_config_path(chips.hold_gate)
         gate_sha = hashlib.sha256(gate_path.read_bytes()).hexdigest()
     return {"arm": chips.arm, "force_play": chips.force_play, "hold_gate": gate_sha}
