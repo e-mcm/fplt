@@ -8,9 +8,10 @@ budget, squad composition, and FPL 50% sell-on selling prices (as-of staged
 decision bakeoff. Default chip policy is ``off`` (N5 board / ``--with-oracle``);
 pass ``chip_arm="optimised"`` (and fixtures) for a chips-on attainable ceiling.
 
-Chip timing regret is computed when the decision frame played any chip
-(Bench Boost / Triple Captain local opt on the owned XV). While chips are
-off for the whole season the column stays null (``status="chips_off"``).
+Chip timing regret is charged once per Bench Boost / Triple Captain grant
+(``chip_grant_regret``) when a policy played any chip that season. While a
+policy's chips are off for the whole season the column stays null
+(``status="chips_off"``).
 
 Share of attainable points = realised season total ÷ oracle season total.
 
@@ -32,6 +33,7 @@ from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.chip_timing import chip_grant_regret, spanned_windows
 from fplt.optimise.chip_windows import (
     ChipArm,
     chip_arm_model_id,
@@ -454,8 +456,8 @@ def chip_timing_regret(
 
     Args:
         chips_enabled: When false, returns ``status='chips_off'``.
-        chip: Active scoring chip name when computed (``bboost`` / ``3xc``).
-        regret: Points left on the table vs best scoring chip on the XV.
+        chip: Scoring chip name when computed (``bboost`` / ``3xc``).
+        regret: Points left on the table by that chip's grant.
 
     Returns:
         A ``ChipTimingRegret`` value object.
@@ -469,6 +471,7 @@ def component_regret(
     decisions: pl.DataFrame,
     *,
     market: pl.DataFrame | None = None,
+    chip_rules: ChipRules | None = None,
 ) -> pl.DataFrame:
     """Compute captaincy, XI/bench, transfer, and chip-timing regret per GW.
 
@@ -485,22 +488,32 @@ def component_regret(
       candidate pool with ``price`` / ``team_key`` / actuals) for a usable
       transfer pool; ledger-only frames without market leave transfer regret
       at 0.
-    - **Chip timing**: when any chip was played in the season, best of
-      {none, Bench Boost, Triple Captain} on the owned XV minus the scoring
-      chip that was active (wildcard / freehit count as none for multipliers).
-      Null while chips are off for the whole frame.
+    - **Chip timing**: charged once per Bench Boost / Triple Captain grant,
+      not per week (``chip_grant_regret``): best realised single-week gain in
+      the grant's window minus the gain in the week it was played (0 if it
+      expired unplayed), floored at 0, on the week it was played or the
+      window's last ledger week. Every other week carries 0. A week where a
+      scoring chip was played in a window the ledger does not span (so the
+      grant's holding is unknown, e.g. a one-week frame) is null. Null for
+      every week of a model × season that played no chip (chips off).
+      Before this, every no-chip week was charged its bench or captain
+      points (bug:meaning).
 
     Args:
         decisions: Rows matching ``DecisionSchema`` for one or more models.
         market: Optional ``gw``, ``player_key``, ``position``, ``team_key``,
             ``price``, and optional ``actual_pts`` / ``actual_minutes`` for
             transfer hindsight.
+        chip_rules: Chip rules for the grants; default
+            ``ChipRules.for_season`` of each season in ``decisions`` (pass
+            them for a counterfactual chip-rules year).
 
     Returns:
         A frame matching ``ComponentRegretSchema``.
 
     Raises:
-        ValueError: Required columns are missing.
+        ValueError: Required columns are missing, or ``chip_grant_regret``
+            rejects the chip plays.
     """
     required = {
         "model_id",
@@ -524,7 +537,7 @@ def component_regret(
     if decisions.is_empty():
         return _empty_regret()
 
-    chips_on = _frame_played_chips(decisions)
+    chip_regret = _chip_regret_by_week(decisions, chip_rules)
     rows: list[dict[str, object]] = []
     keys = (
         decisions.select("model_id", "season", "gw")
@@ -546,11 +559,7 @@ def component_regret(
         xfer_regret = _transfer_regret(
             part, hit=hit, free_transfers=free, market=market_gw
         )
-        if chips_on:
-            chip_hook = _chip_timing_regret_gw(part)
-            chip_value: int | None = chip_hook.regret
-        else:
-            chip_value = None
+        chip_value = chip_regret.get((str(model_id), str(season), int(gameweek)))
         rows.append(
             {
                 "model_id": str(model_id),
@@ -571,6 +580,7 @@ def summarise_attainable(
     oracle: pl.DataFrame,
     *,
     market: pl.DataFrame | None = None,
+    chip_rules: ChipRules | None = None,
 ) -> pl.DataFrame:
     """Join policy season totals to the oracle and attach component regret.
 
@@ -580,6 +590,7 @@ def summarise_attainable(
             suffix).
         market: Optional full GW candidate pool forwarded to
             ``component_regret`` for transfer hindsight.
+        chip_rules: Forwarded to ``component_regret``.
 
     Returns:
         A frame matching ``AttainableShareSchema``.
@@ -600,7 +611,7 @@ def summarise_attainable(
         str(row["season"]): int(row["total_points"])
         for row in oracle_summary.iter_rows(named=True)
     }
-    regret = component_regret(policy, market=market)
+    regret = component_regret(policy, market=market, chip_rules=chip_rules)
     regret_tot = (
         regret.group_by("model_id", "season").agg(
             pl.col("captaincy_regret").sum(),
@@ -909,36 +920,39 @@ def _transfer_regret(
     return max(0, best_net - policy_net)
 
 
-def _chip_timing_regret_gw(part: pl.DataFrame) -> ChipTimingRegret:
-    """Best scoring chip on the owned XV minus the chip that was active."""
-    kept = part.filter(~pl.col("sold")) if "sold" in part.columns else part
-    if kept.filter(pl.col("in_xi")).is_empty():
-        return chip_timing_regret(chips_enabled=True, chip=None, regret=0)
-    raw = None
-    if "chip" in part.columns and part.height:
-        value = part["chip"][0]
-        raw = None if value is None else str(value)
-    scoring = raw if raw in _SCORING_CHIPS else None
-    chosen = score_gameweek(kept, hit=0.0, chip=scoring)
-    best = chosen
-    best_chip = scoring
-    for trial in (None, "bboost", "3xc"):
-        trial_pts = score_gameweek(kept, hit=0.0, chip=trial)
-        if trial_pts > best:
-            best = trial_pts
-            best_chip = trial
-    regret = max(0, best - chosen)
-    return chip_timing_regret(
-        chips_enabled=True,
-        chip=best_chip if regret else scoring,
-        regret=regret,
-    )
+def _chip_regret_by_week(
+    decisions: pl.DataFrame, chip_rules: ChipRules | None
+) -> dict[tuple[str, str, int], int | None]:
+    """Map (model, season, gw) to chip-timing regret; missing keys are null.
 
-
-def _frame_played_chips(decisions: pl.DataFrame) -> bool:
+    A model × season that played no chip is left out (null, chips off).
+    Every other week starts at 0; each grant's regret is added on its
+    charged week, and a week with a scoring chip that no spanned grant
+    claims is null.
+    """
     if "chip" not in decisions.columns:
-        return False
-    return decisions.filter(pl.col("chip").is_not_null()).height > 0
+        return {}
+    out: dict[tuple[str, str, int], int | None] = {}
+    for (model_id, season), part in decisions.group_by(
+        "model_id", "season", maintain_order=True
+    ):
+        if part.filter(pl.col("chip").is_not_null()).is_empty():
+            continue
+        key = (str(model_id), str(season))
+        rules = chip_rules or ChipRules.for_season(key[1])
+        gws = sorted(int(gw) for gw in part["gw"].unique().to_list())
+        week: dict[int, int | None] = dict.fromkeys(gws, 0)
+        unclaimed = set(
+            part.filter(pl.col("chip").is_in(sorted(_SCORING_CHIPS)))["gw"].to_list()
+        )
+        if spanned_windows(gws, rules):
+            grants = chip_grant_regret(part, rules)
+            unclaimed -= set(grants["played_gw"].drop_nulls().to_list())
+            for charged, regret in grants.select("charged_gw", "regret").iter_rows():
+                week[charged] = int(week[charged] or 0) + regret
+        week.update(dict.fromkeys(unclaimed))
+        out.update({(*key, gw): value for gw, value in week.items()})
+    return out
 
 
 def _market_for_gw(market: pl.DataFrame | None, gameweek: int) -> pl.DataFrame | None:

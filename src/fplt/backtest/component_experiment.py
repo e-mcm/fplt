@@ -878,6 +878,39 @@ def resolve_arm_models(
     return {arm.label: arm.model for arm in resolved}
 
 
+def resolve_arm_pipelines(
+    base: str | PipelineSpec,
+    *,
+    component: str,
+    arms: Sequence[str | Mapping[str, Any]],
+    arm_labels: Sequence[str] | None = None,
+) -> dict[str, PipelineSpec]:
+    """Resolve arm label -> patched ``PipelineSpec`` (control included).
+
+    Same resolution and labels as ``resolve_arm_models``; stage 2 reads the
+    arms' pipeline fields beyond the model (``decision_chip_policies``).
+
+    Args:
+        base: ``production``, a ModelSpec name, or an inline ``PipelineSpec``.
+        component: Slot under test.
+        arms: Treatment arm patches.
+        arm_labels: Optional explicit treatment labels.
+
+    Returns:
+        Mapping from arm label (``control`` first) to its pipeline.
+    """
+    pipeline = base if isinstance(base, PipelineSpec) else load_base_pipeline(base)
+    resolved = _resolve_arms(
+        pipeline,
+        component=component,
+        arms=arms,
+        specs=load_model_specs(),
+        n_sims_override=None,
+        arm_labels=arm_labels,
+    )
+    return {arm.label: arm.pipeline for arm in resolved}
+
+
 def _maybe_override_sims(model: ModelSpec, n_sims: int | None) -> ModelSpec:
     if n_sims is None:
         return model
@@ -1609,6 +1642,7 @@ __all__ = [
     "measure_to_arm_metrics",
     "model_for_pipeline",
     "resolve_arm_models",
+    "resolve_arm_pipelines",
     "parse_arm_patch",
     "parse_component_window",
     "run_component_experiment",
