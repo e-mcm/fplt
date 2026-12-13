@@ -185,6 +185,7 @@ def test_use_owned_by_two_windows_raises() -> None:
     rules = ChipRules.model_validate(
         {
             "one_chip_per_gameweek": True,
+            "wildcard_keeps_free_transfers": True,
             "free_hit_keeps_free_transfers": True,
             "windows": [
                 {"id": "half", "start_event": 2, "stop_event": 19},

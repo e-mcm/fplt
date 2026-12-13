@@ -366,6 +366,7 @@ def test_fit_errors() -> None:
     overlapping = ChipRules.model_validate(
         {
             "one_chip_per_gameweek": True,
+            "wildcard_keeps_free_transfers": True,
             "free_hit_keeps_free_transfers": True,
             "windows": [
                 {"id": "a", "start_event": 2, "stop_event": 20},
