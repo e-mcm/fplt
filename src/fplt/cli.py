@@ -769,6 +769,14 @@ def main(argv: list[str] | None = None) -> None:
     chip_report.add_argument(
         "--out", type=Path, help="Write parquet tables + chip_report.md here"
     )
+    chip_report.add_argument(
+        "--free-hit-capture",
+        action="store_true",
+        help=(
+            "Also re-solve each week's Free Hit and report its capture "
+            "(reads forecasts, realised points and prices; slower)"
+        ),
+    )
     weekly_report = sub.add_parser(
         "weekly-report",
         parents=[log_flags],
@@ -4669,6 +4677,7 @@ def _chip_report(args: argparse.Namespace) -> None:
             str(args.season),
             chip_rules_season=args.chip_rules_season,
             control=str(args.control),
+            free_hit_capture=bool(args.free_hit_capture),
         )
     except (ChipReportError, ValueError) as exc:
         logger.error("chip-report failed: %s", exc)
