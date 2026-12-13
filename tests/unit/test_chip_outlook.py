@@ -17,6 +17,7 @@ from fplt.optimise.chip_outlook import (
 )
 from fplt.optimise.chip_windows import ChipUseWindows
 from fplt.optimise.state import ChipInventory
+from fplt.optimise.wildcard_value import WildcardValue
 from fplt.schemas.chip_outlook import ChipOutlookSchema
 from fplt.scoring.chips import ChipRules
 from tests.builders import staged_fixtures
@@ -156,6 +157,45 @@ def test_wildcard_rows_have_no_gain_and_show_forced_week() -> None:
         "forced"
     ]
     assert [r["forced"] for r in rows] == [False] * 5 + [True]
+
+
+def _wildcard(gameweek: int = 14) -> WildcardValue:
+    return WildcardValue(
+        gameweek=gameweek,
+        horizon=5,
+        gain=12.5,
+        objective_wildcard=212.5,
+        objective_no_wildcard=200.0,
+        status_wildcard="kOptimal",
+        status_no_wildcard="kOptimal",
+        gap_wildcard=0.0,
+        gap_no_wildcard=0.0,
+    )
+
+
+def test_measured_wildcard_fills_only_the_deadline_row() -> None:
+    frame = _outlook(wildcard=_wildcard())
+    rows = _rows(frame, "wildcard")
+    assert rows[0]["gw"] == 14
+    assert rows[0]["gain"] == pytest.approx(12.5)
+    assert rows[0]["gain_horizon"] == 5
+    assert all(r["gain"] is None and r["gain_horizon"] is None for r in rows[1:])
+    # Only the Wildcard row carries a horizon; other chips are one-week gains.
+    assert frame["gain_horizon"].drop_nulls().to_list() == [5]
+    reason = chip_outlook_reasons(frame)[5]
+    assert reason == (
+        "Wildcard (first): forced GW19, beyond the horizon (allowed in every "
+        "horizon week; forecast gain 12.5 in GW14 over 5 weeks (not "
+        "calibrated; no decision uses it))"
+    )
+    assert "| 14 | 12.5 |  | allowed |  |" in format_chip_outlook(frame)
+    # Without a measurement every Wildcard gain stays null.
+    assert _outlook()["gain_horizon"].null_count() == _outlook().height
+
+
+def test_wildcard_measured_at_another_deadline_raises() -> None:
+    with pytest.raises(ValueError, match="measured at GW15"):
+        _outlook(wildcard=_wildcard(15))
 
 
 def test_forced_week_played_or_skipped() -> None:

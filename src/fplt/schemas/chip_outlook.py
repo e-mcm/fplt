@@ -23,7 +23,19 @@ class ChipOutlookSchema(pa.DataFrameModel):
         nullable=True,
         description=(
             "deadline_chip_gain xPts on the owned squad from forecasts made at "
-            "as_of_gw; null for Wildcard, a week with no forecast, or no squad."
+            "as_of_gw; null for a week with no forecast, or no squad. Wildcard: "
+            "null unless measured (fplt plan --wildcard-value), then only in the "
+            "as_of_gw week: measure_wildcard_value's forecast gain (plan with "
+            "the Wildcard forced now minus plan with it forbidden) over "
+            "gain_horizon weeks. Reported only; no decision reads it."
+        ),
+    )
+    gain_horizon: int = pa.Field(
+        nullable=True,
+        ge=1,
+        description=(
+            "Weeks the Wildcard gain was measured over; null on every other "
+            "row (one-week gains of BB / TC / FH, unmeasured Wildcard)."
         ),
     )
     is_landmark: bool = pa.Field(
