@@ -148,6 +148,8 @@ An EvalSpec with a pre-registered `gate:` (eval-protocol §2.7) is decided at st
 
 A proposal whose arms change only decision-stage fields (today `policy.chips.arm` / `force_play` / `hold_gate`) has nothing for stage 1 to screen, so it skips stage 1: every arm goes to stage 2 and is judged by the existing stage-2 rule alone, and the skip is recorded (`stop_reason=stage1_skipped`, a `stage1` / `skipped` verdict gate). A proposal that also changes a model field keeps the two-stage flow. See `docs/design.md` §5.2.
 
+Stage 2 plans at the manifest `horizon`. A proposal sets it with `stage2_horizon: <weeks>` (default 1, so existing proposals are unchanged), e.g. `stage2_horizon: 3` to play a chip policy at the live planning horizon. Forecasts that do not reach a planned week fail with `HorizonNotHonouredError`; the horizon used is shown in `summary.md`.
+
 Other kinds are the same shape. A snapshot comparison is `mode: snapshot`, one deadline, `measures: [{stage: prediction}]`, `decision: {type: none}`. A refactor is an `env` patch with `decision: {type: equivalence, margin: …}`. A horizon study is a `planner.horizon` grid measured at `season`.
 
 ## 7. What changes in the data model

@@ -77,6 +77,8 @@ A lever that changes only the score component (Dixon–Coles decay, two-timescal
 
 **Score-only.** Proposals whose measures are all `component:score` run stage 1 score-only (only the score slot is fitted; no Monte Carlo) and skip stage 2.
 
+**Stage-2 horizon.** Stage 2 plays the decision simulation at the manifest `horizon`: `max(suites.steps, 1)` for an EvalSpec, `stage2_horizon` for a proposal (default 1). Run time grows with it: each deadline forecasts `horizon` target weeks and the planner solves a `horizon`-week MILP. A model whose forecasts do not reach a planned week fails with `HorizonNotHonouredError` (no silent shorter plan). `summary.md` records the horizon used.
+
 **Recent-data exception.** A score lever that needs data only available recently (e.g. Opta team xG from 2022-23) uses development `2023-24`, confirmation `2024-25` and the standing holdout, with a disjoint GW split inside a season if more confirmation capacity is needed (§1). Expect lower power.
 
 **Re-runs of levers already screened on a season** (the 2026-27 GW13 half-life and two-timescale sweeps used `2023-24`): that season leaves their confirmation set, so their confirmation is `2024-25` only.

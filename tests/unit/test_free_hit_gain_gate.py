@@ -315,7 +315,7 @@ def _owned_state() -> SquadState:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("arm", ["gated", "valued"])
+@pytest.mark.parametrize("arm", ["gated", "valued", "forecast_valued"])
 def test_run_plan_feasible_gate_prices_the_free_hit(arm: str, tmp_path: Path) -> None:
     """The plan's scheduler, terminal values and outlook all get the squad market."""
     copy_chip_world(tmp_path)
