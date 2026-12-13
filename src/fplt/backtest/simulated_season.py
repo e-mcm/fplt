@@ -74,7 +74,13 @@ from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
 
 ORACLE_PATH_MODEL_ID = "hindsight_oracle_sim_v1"
-_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
+_CHIP_ARMS: tuple[ChipArm, ...] = (
+    "off",
+    "rule_based",
+    "optimised",
+    "gated",
+    "forecast",
+)
 logger = logging.getLogger(__name__)
 
 

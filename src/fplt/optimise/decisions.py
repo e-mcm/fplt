@@ -122,10 +122,17 @@ logger = logging.getLogger(__name__)
 # A blank gameweek drops a couple of clubs. Below half the candidate pool,
 # the missing rows are being treated as zero and the plan is not usable.
 _MIN_COVERAGE = 0.5
-_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
+_CHIP_ARMS: tuple[ChipArm, ...] = (
+    "off",
+    "rule_based",
+    "optimised",
+    "gated",
+    "forecast",
+)
 # Default board arms. ``gated`` (the optimised arm with the points hold gate)
-# is opt-in: boards add it with ``--chip-arms``, ``run_plan`` with
-# ``chip_arm="gated"``; it is never a live default.
+# and ``forecast`` (the optimised arm with BB / FH scored from the deadline's
+# forecasts) are opt-in: boards add them with ``--chip-arms``, ``run_plan``
+# with ``chip_arm=...``; neither is a live default.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
@@ -331,7 +338,8 @@ def simulate_decisions(
         chip_arm: ``off`` (chips disabled), ``rule_based`` (forced landmark
             chips), ``optimised`` (MILP chooses under chip rules), or
             ``gated`` (optimised with the points hold gate; needs
-            ``chip_hold_gate``).
+            ``chip_hold_gate``), or ``forecast`` (optimised with BB / FH
+            weeks scored from the deadline's forecasts).
         chip_rules_season: Season whose ``configs/chips`` file to load when
             chips are on. Defaults to ``season``.
         chip_windows: Optional precomputed windows; when omitted, both chip
@@ -382,8 +390,9 @@ def simulate_decisions(
         ValueError: A week has no candidates, the squad rules cannot be met,
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
             ``gated`` without ``chip_hold_gate`` (or with precomputed
-            ``chip_windows``) or another arm with it, or ``pin_wildcard``
-            fails ``validate_wildcard_pin``.
+            ``chip_windows``) or another arm with it, ``forecast`` with
+            precomputed ``chip_windows``, or ``pin_wildcard`` fails
+            ``validate_wildcard_pin``.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
     """
@@ -396,6 +405,11 @@ def simulate_decisions(
             "chip_arm='gated' needs chip_hold_gate and no precomputed "
             f"chip_windows; chip_hold_gate needs chip_arm='gated' (got "
             f"chip_arm={chip_arm!r})"
+        )
+    if chip_arm == "forecast" and chip_windows is not None:
+        raise ValueError(
+            "chip_arm='forecast' schedules its windows each deadline; got "
+            "precomputed chip_windows"
         )
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
@@ -456,6 +470,7 @@ def simulate_decisions(
                         gameweeks=gameweeks,
                         force_play=force_play,
                         hold_gate=chip_hold_gate,
+                        forecast_scores=chip_arm == "forecast",
                     )
         if pin is not None and active_windows is not None:
             active_windows = apply_wildcard_pin(
@@ -812,8 +827,10 @@ def run_plan(
     Chip policy defaults to ``DEFAULT_LIVE_CHIP_ARM`` (``optimised``): the
     season chip scheduler rebuilds ``ChipUseWindows`` for this deadline, then
     the short-horizon MILP chooses under ``ChipRules``. Pass ``chip_arm="off"``
-    for the pre-C6 chips-off path, or ``chip_arm="gated"`` (opt-in) for the
-    same scheduler with the points hold gate on BB / TC / FH.
+    for the pre-C6 chips-off path, ``chip_arm="gated"`` (opt-in) for the
+    same scheduler with the points hold gate on BB / TC / FH, or
+    ``chip_arm="forecast"`` (opt-in) for it with BB / FH weeks scored from
+    the deadline's forecasts.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -968,7 +985,7 @@ def run_plan(
                 )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
-                if chip_arm in ("optimised", "gated"):
+                if chip_arm in ("optimised", "gated", "forecast"):
                     plan_windows = _scheduled_windows(
                         fixtures=fixtures,
                         season=season,
@@ -981,6 +998,7 @@ def run_plan(
                         gameweeks=rest_of_season,
                         force_play=force_play,
                         hold_gate=hold_gate,
+                        forecast_scores=chip_arm == "forecast",
                     )
                 else:
                     plan_windows = _rule_based_windows(
@@ -1515,7 +1533,8 @@ def run_chip_decision_board(
     """Run the chip decision board and return a season scoreboard.
 
     Default arms are chips-off, rule-based landmarks, and optimised MILP
-    chips; ``gated`` (optimised with the points hold gate) is opt-in. Season
+    chips; ``gated`` (optimised with the points hold gate) and ``forecast``
+    (optimised with BB / FH scored from forecasts) are opt-in. Season
     points use current chip scoring (TC ×3, BB bench). When
     ``chip_rules_season`` differs from ``season``, rows are labelled as a
     counterfactual (e.g. 2024-25 under 2025/26 rules).
@@ -2319,8 +2338,12 @@ def _scheduled_windows(
     gameweeks: list[int],
     force_play: bool = True,
     hold_gate: ChipHoldGate | None = None,
+    forecast_scores: bool = False,
 ) -> ChipUseWindows:
     """Build season-level windows for one deadline of the optimised arm.
+
+    ``hold_gate`` / ``forecast_scores`` select the ``gated`` / ``forecast``
+    variants (``schedule_chip_windows``).
 
     ``predictions`` is the season's ledger slice (every ``as_of_gw``). Only
     forecasts made at ``as_of_gw`` are scheduled: later ones leak
@@ -2356,6 +2379,7 @@ def _scheduled_windows(
         gameweeks=gameweeks,
         force_play=force_play,
         hold_gate=hold_gate,
+        forecast_scores=forecast_scores,
     )
 
 

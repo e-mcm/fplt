@@ -18,8 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fplt.optimise.state import ChipInventory
 from fplt.scoring.chips import ChipName, ChipRules, ChipWindow
 
-ChipArm = Literal["off", "rule_based", "optimised", "gated"]
-"""``gated`` is the optimised arm with the points hold gate (backtests only)."""
+ChipArm = Literal["off", "rule_based", "optimised", "gated", "forecast"]
+"""``gated`` / ``forecast``: optimised with the hold gate / forecast BB-FH scores."""
 _CHIP_ORDER: tuple[ChipName, ...] = ("wildcard", "freehit", "bboost", "3xc")
 
 

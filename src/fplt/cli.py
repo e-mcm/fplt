@@ -348,13 +348,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     plan.add_argument(
         "--chip-arm",
-        choices=["off", "rule_based", "optimised", "gated"],
+        choices=["off", "rule_based", "optimised", "gated", "forecast"],
         default=DEFAULT_LIVE_CHIP_ARM,
         help=(
             "Chip policy for live planning: optimised runs the season chip "
             "scheduler then MILP (default); off disables chips; rule_based "
             "forces landmark windows; gated (opt-in) adds the points hold "
-            "gate on BB / TC / FH. Ignored with --decisions (stays chips-off)"
+            "gate on BB / TC / FH; forecast (opt-in) scores BB / FH weeks "
+            "from the deadline's forecasts. Ignored with --decisions "
+            "(stays chips-off)"
         ),
     )
     plan.add_argument(
@@ -548,11 +550,12 @@ def main(argv: list[str] | None = None) -> None:
     decisions.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised", "gated"],
+        choices=["off", "rule_based", "optimised", "gated", "forecast"],
         default=["off", "rule_based", "optimised"],
         help=(
             "Chip arms for --chip-board (default: off rule_based optimised; "
-            "gated = optimised with the points hold gate, opt-in)"
+            "gated = optimised with the points hold gate, forecast = "
+            "optimised with BB / FH scored from forecasts; both opt-in)"
         ),
     )
     decisions.add_argument(
@@ -776,11 +779,12 @@ def main(argv: list[str] | None = None) -> None:
     sim_season.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised", "gated"],
+        choices=["off", "rule_based", "optimised", "gated", "forecast"],
         default=["off", "rule_based", "optimised"],
         help=(
             "Chip arms to CRN-compare (default: off rule_based optimised; "
-            "gated = optimised with the points hold gate, opt-in)"
+            "gated = optimised with the points hold gate, forecast = "
+            "optimised with BB / FH scored from forecasts; both opt-in)"
         ),
     )
     sim_season.add_argument(
