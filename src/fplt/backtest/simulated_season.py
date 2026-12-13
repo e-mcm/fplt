@@ -65,9 +65,14 @@ from fplt.optimise.decisions import (
     require_forecasts,
     simulate_decisions,
 )
+from fplt.optimise.draft_noise import (
+    replay_base_model_id,
+    require_seeded_draft_start,
+    resolve_draft_noise,
+)
 from fplt.optimise.realised import summarise_decisions
 from fplt.optimise.state import SquadState, load_squad_state
-from fplt.optimise.wildcard_pin import pinned_wildcard_model_id, validate_wildcard_pin
+from fplt.optimise.wildcard_pin import validate_wildcard_pin
 from fplt.schemas.simulated_season import (
     JointTruthSimSchema,
     PolicyDiffSESchema,
@@ -498,6 +503,8 @@ def run_simulated_season_eval(
     pairs: Sequence[tuple[str, str]] | None = None,
     fixtures: pl.DataFrame | None = None,
     fixture_cutoffs: Mapping[int, datetime] | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> SimulatedSeasonReport:
     """Run every policy on shared outcome paths and report paired SEs.
 
@@ -536,6 +543,10 @@ def run_simulated_season_eval(
         fixture_cutoffs: Optional deadline per gameweek; the policies'
             weekly chip scheduler sees only fixture rows published by then
             (``simulate_decisions``).
+        draft_seed: Optional noisy GW1 draft seed given to every policy
+            (``simulate_decisions``), so all policies start from one squad.
+            The path oracle keeps its own draft.
+        draft_noise: Optional draft noise scale override.
 
     Returns:
         ``SimulatedSeasonReport`` with path totals and pairwise SEs.
@@ -634,6 +645,8 @@ def run_simulated_season_eval(
                 force_play=policy.force_play,
                 chip_hold_gate=policy.chip_hold_gate,
                 pin_wildcard=policy.pin_wildcard,
+                draft_seed=draft_seed,
+                draft_noise=draft_noise,
             )
             summary = summarise_decisions(decisions)
             total = int(summary["total_points"][0]) if not summary.is_empty() else 0
@@ -679,6 +692,8 @@ def run_chip_arm_sim_season(
     force_play: bool = True,
     chip_hold_gate_path: Path | None = None,
     pin_wildcard: Sequence[int] | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> SimulatedSeasonReport:
     """Run chip-arm simulated-season SE from staged data + the prediction ledger.
 
@@ -709,6 +724,10 @@ def run_chip_arm_sim_season(
         pin_wildcard: Optional Wildcard gameweeks played by every chip arm
             (``simulate_decisions``); policy ids then use
             ``pinned_wildcard_model_id`` so the report shows the pin.
+        draft_seed: Optional noisy GW1 draft seed shared by every arm;
+            policy ids then use ``replay_base_model_id``
+            (``...::draft_seed_<seed>``) so the report shows it.
+        draft_noise: Optional draft noise scale override.
 
     Returns:
         ``SimulatedSeasonReport`` with path totals and paired SEs.
@@ -717,6 +736,7 @@ def run_chip_arm_sim_season(
         KeyError: Unknown model spec or missing deadline.
         ValueError: Empty arms, missing ledger actuals, or chip fixtures, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
+        DraftNoiseError: ``draft_seed`` with bad noise or ``from_gw`` > 1.
         FileNotFoundError: ``gated`` / ``valued`` requested and the
             calibration is missing.
         ChipGateConfigError: The calibration lacks a chip-rules window.
@@ -734,7 +754,9 @@ def run_chip_arm_sim_season(
     )
     store = DataStore(data_dir)
     gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
-    base_id = spec.model_id
+    seeded = resolve_draft_noise(draft_seed, draft_noise)
+    if seeded is not None:
+        require_seeded_draft_start(gameweeks, owned=0)
     if pin_wildcard is not None:
         validate_wildcard_pin(
             pin_wildcard,
@@ -742,7 +764,9 @@ def run_chip_arm_sim_season(
             gameweeks=gameweeks,
             draft_gw=gameweeks[0] if gameweeks else None,
         )
-        base_id = pinned_wildcard_model_id(spec.model_id, pin_wildcard)
+    base_id = replay_base_model_id(
+        spec.model_id, pin_wildcard=pin_wildcard, draft=seeded
+    )
     pools = [
         candidates_as_of(PITData(store).view(GWKey(season, gw))).with_columns(
             pl.lit(gw).alias("gw")
@@ -784,7 +808,7 @@ def run_chip_arm_sim_season(
     )
     logger.info(
         "chip-arm sim-season model=%s season=%s gw=%s-%s arms=%s "
-        "force_play=%s pin_wildcard=%s n_paths=%s",
+        "force_play=%s pin_wildcard=%s draft_seed=%s n_paths=%s",
         model_name,
         season,
         from_gw,
@@ -792,6 +816,7 @@ def run_chip_arm_sim_season(
         list(arms),
         force_play,
         pin_wildcard,
+        draft_seed,
         n_paths,
     )
     return run_simulated_season_eval(
@@ -807,6 +832,8 @@ def run_chip_arm_sim_season(
         with_attainable=with_attainable,
         fixtures=fixtures,
         fixture_cutoffs=cutoffs,
+        draft_seed=draft_seed,
+        draft_noise=draft_noise,
     )
 
 
