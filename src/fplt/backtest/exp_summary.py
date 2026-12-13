@@ -97,6 +97,8 @@ def render_summary(
         f"- Stage-1 n_sims {manifest.stage1_n_sims}; "
         f"production n_sims {manifest.production_n_sims}.",
         f"- Decision rule: {outcome.decision_source}; stopped at {outcome.stopped_at}.",
+        f"- Stage-2 planning horizon: {manifest.horizon} week(s) (manifest "
+        "`horizon`; forecast steps and planner look-ahead).",
         f"- Holdout touches this season: {outcome.holdout_touches}.",
     ]
     return "\n".join(lines) + "\n"

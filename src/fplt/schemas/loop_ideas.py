@@ -202,6 +202,24 @@ class ProposalSpec(BaseModel):
     est_cost_minutes: int = Field(ge=1)
     windows: ProposalWindows
     rerun_reason: str | None = None
+    stage2_horizon: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Planning horizon (weeks, incl. the deadline) stage 2 plays the "
+            "decision simulation at; frozen as the manifest horizon. Unset: 1."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_horizon(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # Keeps the proposal_hash of every proposal written before the field.
+        data = handler(self)
+        if self.stage2_horizon is None:
+            data.pop("stage2_horizon", None)
+        return data
 
 
 class IdeaEntry(BaseModel):

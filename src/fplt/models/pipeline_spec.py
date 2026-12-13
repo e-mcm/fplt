@@ -37,7 +37,9 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 CaptureCheckpoint = Literal["T-90m"]
 PlannerObjective = Literal["mean", "mean_minus_sd"]
 ChipScheduler = Literal["season_v1"]
-ChipArmName = Literal["off", "rule_based", "optimised", "gated", "valued", "forecast"]
+ChipArmName = Literal[
+    "off", "rule_based", "optimised", "gated", "valued", "forecast", "forecast_valued"
+]
 CaptainPolicy = Literal["max_xpts"]
 PriceForecastName = Literal["flat", "mean_gw_delta"]
 McBackend = Literal["python", "native"]
@@ -94,7 +96,7 @@ class PolicyChips(BaseModel):
     """Chip scheduler identity, live arm, force-play flag and hold-gate file.
 
     ``hold_gate`` names a calibration file under ``configs/optimise/`` for
-    ``arm: gated`` or ``arm: valued`` (``None``: the default
+    ``arm: gated``, ``valued`` or ``forecast_valued`` (``None``: the default
     ``chip_hold_gate.yaml``). It is
     left out of ``pipeline_hash`` when unset, so pipelines written before
     the field existed keep their hash.
@@ -113,7 +115,8 @@ class PolicyChips(BaseModel):
             return self
         if self.arm not in HOLD_GATE_ARMS:
             raise ValueError(
-                "policy.chips.hold_gate needs arm 'gated' or 'valued' "
+                "policy.chips.hold_gate needs arm 'gated', 'valued' or "
+                "'forecast_valued' "
                 f"(got arm {self.arm!r})"
             )
         name = self.hold_gate

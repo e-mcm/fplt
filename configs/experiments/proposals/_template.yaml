@@ -14,6 +14,9 @@
 #   default metric list). Stage 2 runs only if a measure has stage decision or
 #   season; a score slot whose measures are all component:score runs score-only.
 # est_cost_minutes: GHA-minutes estimate for budget checks
+# stage2_horizon: optional planning horizon (weeks) for stage 2; default 1.
+#   Set 3 to play decisions at the live horizon (slower: more forecast weeks
+#   per deadline and a bigger MILP).
 # rerun_reason: set only when deliberately re-running an equivalent pipeline_hash
 
 hypothesis: "Raising minutes logistic_blend improves played-minutes Brier without hurting season points."

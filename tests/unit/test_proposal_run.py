@@ -751,3 +751,75 @@ def test_decision_only_proposal_skips_stage1_and_records_it(
     again = _run(data_dir, str(path))  # resume reuses the stored screen
     assert again.resumed is True
     assert again.experiment_id == result.experiment_id
+
+
+# --- stage-2 planning horizon ----------------------------------------------
+
+
+def test_stage2_horizon_is_left_out_of_the_hash_when_unset() -> None:
+    """Existing proposals (no field) keep their ``proposal_hash``."""
+    from fplt.loop.proposal_submit import proposal_hash, stage2_horizon
+    from fplt.store.experiments import hash_eval_spec_payload
+
+    raw = _chip_payload()
+    unset = ProposalSpec.model_validate(raw)
+    assert "stage2_horizon" not in unset.model_dump(mode="json")
+    assert proposal_hash(unset) == hash_eval_spec_payload(
+        ProposalSpec.model_validate(raw).model_dump(mode="json")
+    )
+    assert stage2_horizon(unset) == 1
+    set3 = ProposalSpec.model_validate({**raw, "stage2_horizon": 3})
+    assert set3.model_dump(mode="json")["stage2_horizon"] == 3
+    assert proposal_hash(set3) != proposal_hash(unset)
+    assert stage2_horizon(set3) == 3
+    with pytest.raises(ValueError, match="greater than or equal to 1"):
+        ProposalSpec.model_validate({**raw, "stage2_horizon": 0})
+
+
+class _HorizonSim:
+    """Stub ``simulate_arm_gw_nets``: records the horizon each arm plays."""
+
+    def __init__(self) -> None:
+        self.horizons: list[int] = []
+
+    def __call__(
+        self,
+        _d: Path,
+        _spec: Any,
+        _season: str,
+        from_gw: int,
+        to_gw: int,
+        horizon: int,
+        **_kw: Any,
+    ) -> pl.DataFrame:
+        self.horizons.append(horizon)
+        gws = list(range(from_gw, to_gw + 1))
+        return pl.DataFrame({"gw": gws, "net_points": [50] * len(gws)}).cast(pl.Int64)
+
+
+@pytest.mark.parametrize(("declared", "played"), [(3, 3), (None, 1)])
+@pytest.mark.timeout(120)
+def test_stage2_plays_and_records_the_declared_horizon(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: int | None,
+    played: int,
+) -> None:
+    from fplt.backtest import decision_scorer
+    from fplt.backtest.exp_run import decide_and_summarise
+
+    sim = _HorizonSim()
+    monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
+    data_dir = _league(tmp_path)
+    extra = {} if declared is None else {"stage2_horizon": declared}
+    path = _write(tmp_path / "props", _chip_payload(**extra), "chips_h")
+    result = _run(data_dir, str(path))
+    manifest = load_experiment_manifest(data_dir, result.experiment_id)
+    assert manifest.horizon == played
+    decide_and_summarise(data_dir, result)
+    assert sim.horizons
+    assert set(sim.horizons) == {played}
+    summary = (
+        experiment_dir(data_dir, result.experiment_id) / "results" / "summary.md"
+    ).read_text()
+    assert f"Stage-2 planning horizon: {played} week(s)" in summary

@@ -17,7 +17,7 @@ from typing import Any, get_args
 import polars as pl
 
 from fplt.backtest.produce_ledger import produce_ledger
-from fplt.data.pit import PITData
+from fplt.data.pit import PITData, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
 from fplt.models.pipeline_patch import flat_diff
@@ -115,6 +115,59 @@ def decision_chip_policies(
                 f"(supports {list(supported)})"
             )
     return chips
+
+
+class HorizonNotHonouredError(ValueError):
+    """Stage 2 was asked to plan further ahead than the arm's forecasts reach.
+
+    Without it the planner would score the missing weeks as zero points and
+    the arm would play a shorter horizon than the manifest records.
+    """
+
+
+def require_horizon_forecasts(
+    predictions: pl.DataFrame,
+    fixtures: pl.DataFrame,
+    *,
+    model_id: str,
+    season: str,
+    gameweeks: list[int],
+    horizon: int,
+) -> None:
+    """Refuse a stage-2 sim whose forecasts do not cover ``horizon`` weeks.
+
+    Every deadline's forecasts (``as_of_gw == gw``) must reach each target of
+    ``horizon_gameweeks(gw, horizon)`` that has a fixture; a blank target has
+    no rows by construction (``horizon_gameweeks``).
+
+    Args:
+        predictions: ``as_of_gw`` / ``target_gw`` rows for one model-season.
+        fixtures: Staged fixtures of ``season`` (blank targets are exempt).
+        model_id: Named in the error.
+        season: Season simulated.
+        gameweeks: Deadlines played.
+        horizon: Planning horizon stage 2 was asked for.
+
+    Raises:
+        HorizonNotHonouredError: A deadline lacks forecasts for a target week
+            with fixtures; names the model, season, deadline and week.
+    """
+    played = {int(gw) for gw in fixtures["gw"].unique().to_list()}
+    pairs = {
+        (int(a), int(t))
+        for a, t in predictions.select("as_of_gw", "target_gw").unique().iter_rows()
+    }
+    for deadline in gameweeks:
+        if (deadline, deadline) not in pairs:
+            continue  # no forecasts at all: require_forecasts names it
+        for target in horizon_gameweeks(deadline, horizon):
+            if target in played and (deadline, target) not in pairs:
+                raise HorizonNotHonouredError(
+                    f"stage 2 plans {horizon} weeks ahead but model_id="
+                    f"{model_id!r} has no {season} GW{target} forecasts made at "
+                    f"the GW{deadline} deadline; the model does not forecast "
+                    "that far, so lower stage2_horizon"
+                )
 
 
 def _policy_payload(pipeline: PipelineSpec) -> dict[str, Any]:
@@ -259,6 +312,10 @@ def simulate_arm_gw_nets(
         chips: The arm's chip policy; ``None`` (or arm ``off``) plays chips
             off with exactly the pre-chip-policy arguments.
 
+    Raises:
+        HorizonNotHonouredError: ``horizon > 1`` and the forecasts do not
+            reach that far (``require_horizon_forecasts``).
+
     Returns:
         ``gw``, ``net_points`` (see ``gw_net_points``); empty when the arm has
         no predictions or no scored outcomes.
@@ -288,6 +345,15 @@ def simulate_arm_gw_nets(
         )
         for gw in gameweeks
     ]
+    if horizon > 1:
+        require_horizon_forecasts(
+            predictions,
+            store.read("fixtures").filter(pl.col("season") == season),
+            model_id=spec.model_id,
+            season=season,
+            gameweeks=gameweeks,
+            horizon=horizon,
+        )
     draft = load_squad_state().model_copy(
         update={"owned": [], "bank": 1000, "free_transfers": 1}
     )
@@ -359,10 +425,12 @@ __all__ = [
     "DECISION_METRIC",
     "DECISION_STAGE",
     "HONOURED_CHIP_PATHS",
+    "HorizonNotHonouredError",
     "UnhonouredPipelineFieldError",
     "attach_outcomes",
     "decision_chip_policies",
     "gw_net_points",
     "per_unit_decision_rows",
+    "require_horizon_forecasts",
     "simulate_arm_gw_nets",
 ]
