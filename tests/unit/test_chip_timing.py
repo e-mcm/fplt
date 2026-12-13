@@ -12,9 +12,18 @@ from hypothesis import strategies as st
 import fplt.optimise as optimise
 from fplt.optimise import attainable
 from fplt.optimise.attainable import component_regret
-from fplt.optimise.chip_timing import chip_grant_regret, chip_timing, spanned_windows
+from fplt.optimise.chip_timing import (
+    chip_capture,
+    chip_grant_regret,
+    chip_timing,
+    spanned_windows,
+)
 from fplt.optimise.decisions import actual_rows_from_ledger
-from fplt.schemas.attainable import ChipGrantRegretSchema, ChipTimingSchema
+from fplt.schemas.attainable import (
+    ChipCaptureSchema,
+    ChipGrantRegretSchema,
+    ChipTimingSchema,
+)
 from fplt.scoring.chips import ChipGrant, ChipRules, ChipWindow
 
 _XI_POSITIONS = ["GK"] + ["DEF"] * 3 + ["MID"] * 4 + ["FWD"] * 3
@@ -154,9 +163,9 @@ def test_unplayed_chip_has_null_played_fields() -> None:
     assert row["median_gain"] == 6.0
 
 
-def test_double_gameweek_sums_both_fixtures() -> None:
-    """Captain's two DGW fixtures (5 + 9) give a Triple Captain gain of 14."""
-    week = _week(2, captain_pts=0)
+def _dgw_week(gw: int) -> pl.DataFrame:
+    """Ledger GW whose captain plays twice (5 + 9 pts), summed by the ledger."""
+    week = _week(gw, captain_pts=0)
     ledger_rows: list[dict[str, object]] = []
     fixtures = {key: [(100, 2)] for key in range(1, 16)}
     fixtures[_CAPTAIN_KEY] = [(100, 5), (101, 9)]
@@ -166,9 +175,9 @@ def test_double_gameweek_sums_both_fixtures() -> None:
                 {
                     "model_id": "m",
                     "target_season": "2025-26",
-                    "as_of_gw": 2,
+                    "as_of_gw": gw,
                     "horizon": 1,
-                    "target_gw": 2,
+                    "target_gw": gw,
                     "player_key": key,
                     "fixture_id": fixture_id + key,
                     "actual_pts": 0 if key > 11 else pts,
@@ -176,12 +185,16 @@ def test_double_gameweek_sums_both_fixtures() -> None:
                 }
             )
     actuals = actual_rows_from_ledger(pl.DataFrame(ledger_rows), "m", "2025-26")
-    dgw = (
+    return (
         week.drop("actual_pts", "actual_minutes")
         .join(actuals.drop("gw"), on="player_key", how="left", validate="1:1")
         .select(week.columns)
     )
-    decisions = _season(_week(1, captain_pts=10), dgw, _week(3, captain_pts=7))
+
+
+def test_double_gameweek_sums_both_fixtures() -> None:
+    """Captain's two DGW fixtures (5 + 9) give a Triple Captain gain of 14."""
+    decisions = _season(_week(1, captain_pts=10), _dgw_week(2), _week(3, captain_pts=7))
     row = _one(chip_timing(decisions, _rules()), "3xc", "first")
     assert (row["best_gw"], row["best_gain"]) == (2, 14)
 
@@ -521,3 +534,82 @@ def test_grant_regret_identities(
         )
         again = attainable._chip_regret_by_week(replay, _rules(one_chip=False))
         assert list(again.values()) == [0] * 6
+
+
+def _capture(out: pl.DataFrame, chip: str, window: str) -> float | None:
+    return _one(out, chip, window)["capture"]
+
+
+def test_capture_ratio_for_best_worse_unplayed_and_zero_best() -> None:
+    decisions = _season(
+        _week(1, captain_pts=8),
+        _week(2, captain_pts=2, chip="3xc"),
+        _week(3, captain_pts=4, bench_pts=(0, 0, 0, 6), chip="bboost"),
+        _week(4, captain_pts=5, chip="3xc"),
+        _week(5),
+        _week(6),
+    )
+    out = chip_capture(decisions, _rules())
+    ChipCaptureSchema.validate(out)
+    assert out.height == 4
+    assert out["held"].all()
+    assert _capture(out, "3xc", "first") == pytest.approx(2 / 8)
+    assert _capture(out, "bboost", "first") == 1.0
+    assert _capture(out, "3xc", "second") == 1.0
+    # Second-window BB never played, but its benches all score 0: no ratio.
+    assert _one(out, "bboost", "second")["best_gain"] == 0
+    assert _capture(out, "bboost", "second") is None
+
+
+def test_capture_is_zero_when_a_held_chip_expires_unplayed() -> None:
+    decisions = _season(
+        _week(1, captain_pts=3, chip="bboost"),
+        _week(2, captain_pts=7),
+        _week(3),
+    )
+    row = _one(chip_capture(decisions, _rules()), "3xc", "first")
+    assert (row["held"], row["played_gw"], row["best_gw"]) == (True, None, 2)
+    assert row["capture"] == 0.0
+
+
+def test_capture_is_null_when_the_grant_was_not_held() -> None:
+    decisions = _season(_week(2, captain_pts=9, chip="3xc"), _week(3, captain_pts=4))
+    row = _one(chip_capture(decisions, _rules()), "3xc", "first")
+    assert row["held"] is False
+    assert (row["played_gw"], row["gain_at_played"], row["best_gain"]) == (2, 9, 9)
+    assert row["capture"] is None
+
+
+def test_capture_counts_both_double_gameweek_fixtures() -> None:
+    """Captain's DGW fixtures (5 + 9) make GW2 the best TC week (gain 14)."""
+    decisions = _season(_week(1, captain_pts=7, chip="3xc"), _dgw_week(2), _week(3))
+    row = _one(chip_capture(decisions, _rules()), "3xc", "first")
+    assert (row["best_gw"], row["best_gain"]) == (2, 14)
+    assert row["capture"] == pytest.approx(0.5)
+
+
+def test_capture_can_be_negative_and_empty_input_is_empty() -> None:
+    decisions = _season(
+        _week(1, bench_pts=(-1, 0, 0, 0), chip="bboost"),
+        _week(2, bench_pts=(0, 0, 0, 4)),
+        _week(3),
+    )
+    assert _capture(chip_capture(decisions, _rules()), "bboost", "first") == -0.25
+    empty = chip_capture(_week(1).clear(), _rules())
+    assert empty.is_empty()
+    assert empty.columns == list(ChipCaptureSchema.to_schema().columns)
+
+
+def test_capture_matches_grant_regret_identity() -> None:
+    """Capture and grant regret share gains: regret = best * (1 - capture)."""
+    decisions = _season(
+        _week(1, captain_pts=10, bench_pts=(0, 0, 0, 3)),
+        _week(2, captain_pts=4, chip="3xc"),
+        _week(3, bench_pts=(0, 0, 0, 1), chip="bboost"),
+    )
+    capture = chip_capture(decisions, _rules())
+    regret = chip_grant_regret(decisions, _rules())
+    for row in regret.iter_rows(named=True):
+        ratio = _capture(capture, row["chip"], row["window"])
+        assert ratio is not None
+        assert row["regret"] == pytest.approx(row["best_gain"] * (1 - ratio))
