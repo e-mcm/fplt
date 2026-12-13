@@ -26,6 +26,7 @@ from fplt.optimise.chip_gate import (
     landmark_gameweeks,
 )
 from fplt.optimise.chip_scheduler import score_chip_opportunities
+from fplt.optimise.free_hit_gain import FreeHitMarket
 from fplt.optimise.state import ChipInventory
 from fplt.schemas.plan import ExpectedPointsSchema
 from fplt.scoring.chips import ChipGrant, ChipRules
@@ -49,6 +50,7 @@ def chip_terminal_values(
     forecasts: pl.DataFrame,
     candidates: pl.DataFrame,
     owned_player_keys: Sequence[int],
+    free_hit_market: FreeHitMarket | None = None,
 ) -> dict[ChipGrant, float]:
     """Return ``plan_squad``'s ``chip_terminal_values`` for one deadline.
 
@@ -71,10 +73,11 @@ def chip_terminal_values(
     discounted like a play at the horizon's last week, no more, though it
     can only be played later; no further tunable is added.
 
-    Known limitation: the gate's Free Hit gain ignores budget and the club
-    cap (``chip_points_gain``), so its hold value is above what a Free Hit
-    gains in the MILP and Free Hit tends to be held until its window is
-    about to end.
+    Known limitation: a gate fitted on the ``unconstrained`` Free Hit gain
+    (budget and club cap ignored, ``chip_points_gain``) has a hold value
+    above what a Free Hit gains in the MILP, so Free Hit tends to be held
+    until its window is about to end. A gate fitted on ``feasible`` gains
+    avoids that; either way the squad's gains use the gate's measure.
 
     Args:
         hold_gate: Points hold gate (``load_chip_hold_gate``).
@@ -88,6 +91,8 @@ def chip_terminal_values(
         candidates: ``CandidateSchema`` rows; ``player_key`` → ``position``
             (the Free Hit pool, as the gate uses).
         owned_player_keys: Squad owned at the deadline (empty: a draft).
+        free_hit_market: Needed when ``hold_gate.free_hit_gain`` is
+            ``feasible`` and ``centre`` is ``squad``; unused otherwise.
 
     Returns:
         Grant → value (xPts, ``>= 0``); Wildcard, spent grants and windows
@@ -97,6 +102,8 @@ def chip_terminal_values(
         ChipTerminalValueError: ``hold_gate`` is ``None``, or a horizon
             week has no forecasts while a grant needs a hold value.
         ChipGateConfigError: The gate has no quantiles for a grant's window.
+        FreeHitMarketError: A ``feasible`` gate needs ``free_hit_market``
+            data it lacks.
         ValueError: ``horizon`` is empty, or an owned player lacks a
             position (``deadline_chip_gain``).
     """
@@ -138,10 +145,16 @@ def chip_terminal_values(
     for grant in held:
         chip = cast(GatedChip, grant.name)
         shift = 0.0
-        if owned:
+        # Only ``centre: squad`` reads the gains (``squad_shift`` is 0 otherwise).
+        if owned and hold_gate.centre == "squad":
             gains = [
                 deadline_chip_gain(
-                    chip, week=xpts_by_gw[gw], positions=positions, owned=owned
+                    chip,
+                    week=xpts_by_gw[gw],
+                    positions=positions,
+                    owned=owned,
+                    free_hit_gain=hold_gate.free_hit_gain,
+                    market=free_hit_market,
                 )
                 for gw in weeks[grant]
                 if gw in xpts_by_gw

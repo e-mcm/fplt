@@ -42,6 +42,12 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from fplt.optimise.chip_windows import gameweek_landmarks, team_fixture_counts
+from fplt.optimise.free_hit_gain import (
+    FreeHitGainMeasure,
+    FreeHitMarket,
+    FreeHitMarketError,
+    feasible_free_hit_points,
+)
 from fplt.scoring.chips import ChipRules
 
 GatedChip = Literal["bboost", "3xc", "freehit"]
@@ -102,6 +108,7 @@ class ChipGateProvenance(BaseModel):
     created_at: datetime | None = None
     pooled_landmark: tuple[str, ...] = ()
     note: str = ""
+    free_hit_gain: FreeHitGainMeasure = "unconstrained"
 
 
 class ChipHoldGate(BaseModel):
@@ -118,6 +125,9 @@ class ChipHoldGate(BaseModel):
     ``centre`` is a policy, not a fitted value: ``calibrated`` (default)
     uses the quantiles as fitted; ``squad`` re-centres them on the squad's
     own forecast gains each deadline (``squad_shift``).
+    ``provenance.free_hit_gain`` names the Free Hit gain the quantiles were
+    fitted on (``unconstrained`` when absent); every gain compared with them
+    uses the same measure (``free_hit_gain``).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -148,6 +158,11 @@ class ChipHoldGate(BaseModel):
             if any(not 0.0 <= p <= 1.0 for p in probs):
                 raise ValueError(f"p_landmark.{kind} values must be in [0, 1]")
         return self
+
+    @property
+    def free_hit_gain(self) -> FreeHitGainMeasure:
+        """Return the Free Hit gain measure this calibration was fitted on."""
+        return self.provenance.free_hit_gain
 
     def require_windows(self, rules: ChipRules) -> None:
         """Raise unless every BB / TC / FH grant window of ``rules`` is fitted.
@@ -480,15 +495,20 @@ def chip_points_gain(
     positions: Mapping[int, str],
     owned: Iterable[int],
     pool: Iterable[int],
+    market: FreeHitMarket | None = None,
 ) -> float:
     """Return a chip's expected-points gain for one gameweek.
 
     * ``bboost``: xPts of owned players outside the best XI (the bench).
     * ``3xc``: the best owned player's xPts (the extra armband).
-    * ``freehit``: best XI from ``pool`` plus owned, ignoring budget and the
-      club cap, minus the owned best XI. An optimistic upper bound: its level
-      is roughly flat week to week and it rises when owned players blank;
-      the FH calibration is fitted on this same bound.
+    * ``freehit`` without ``market`` (``unconstrained``): best XI from
+      ``pool`` plus owned, ignoring budget and the club cap, minus the owned
+      best XI. An optimistic upper bound: its level is roughly flat week to
+      week and it rises when owned players blank.
+    * ``freehit`` with ``market`` (``feasible``): the XI of the best legal
+      fifteen within the bank plus the owned selling value and the club cap
+      (``feasible_free_hit_points``) minus the owned best XI. Never above
+      the unconstrained gain.
 
     Args:
         chip: Gated chip name.
@@ -497,11 +517,14 @@ def chip_points_gain(
         positions: Player key to position for owned and pool players.
         owned: Current fifteen.
         pool: Purchasable player keys this gameweek (Free Hit only).
+        market: Prices, clubs, selling prices and bank for the ``feasible``
+            Free Hit gain; ``None`` gives the ``unconstrained`` one.
 
     Returns:
         Expected points the chip adds this gameweek.
 
     Raises:
+        FreeHitMarketError: ``market`` lacks data the feasible gain needs.
         ValueError: An owned player lacks a position or no valid XI exists.
     """
     squad = set(owned)
@@ -510,6 +533,11 @@ def chip_points_gain(
         return sum(xpts.get(key, 0.0) for key in squad) - current
     if chip == "3xc":
         return max(xpts.get(key, 0.0) for key in squad)
+    if market is not None:
+        best = feasible_free_hit_points(
+            xpts, positions, owned=squad, pool=pool, market=market
+        )
+        return best - current
     return best_xi_points(xpts, positions, squad | set(pool)) - current
 
 
@@ -519,26 +547,44 @@ def deadline_chip_gain(
     week: Mapping[int, float],
     positions: Mapping[int, str],
     owned: Iterable[int],
+    free_hit_gain: FreeHitGainMeasure = "unconstrained",
+    market: FreeHitMarket | None = None,
 ) -> float:
     """Return the gate's gain for ``chip`` in one week, as the scheduler sees it.
 
     The Free Hit pool is every forecast player with a known position. The
     scheduler and ``chip_calibration`` both call this, so the calibration is
-    fitted on exactly the gain the gate compares.
+    fitted on exactly the gain the gate compares; pass the gate's
+    ``free_hit_gain`` so a gate is always compared with its own measure.
 
     Args:
         chip: Gated chip name.
         week: Player key to xPts for the week (deadline forecasts).
         positions: Player key to position (the deadline's candidates).
         owned: Squad owned at the deadline.
+        free_hit_gain: Free Hit measure (``ChipHoldGate.free_hit_gain``).
+        market: Needed for a ``feasible`` Free Hit gain; ignored otherwise.
 
     Returns:
         ``chip_points_gain`` for that week.
 
     Raises:
+        FreeHitMarketError: ``feasible`` Free Hit without ``market``, or a
+            market missing data (``feasible_free_hit_points``).
         ValueError: An owned player lacks a position or no valid XI exists.
     """
     pool = [key for key in week if key in positions]
+    feasible = chip == "freehit" and free_hit_gain == "feasible"
+    if feasible and market is None:
+        raise FreeHitMarketError(
+            "feasible Free Hit gain needs a FreeHitMarket (prices, clubs, "
+            "selling prices, bank)"
+        )
     return chip_points_gain(
-        chip, xpts=week, positions=positions, owned=owned, pool=pool
+        chip,
+        xpts=week,
+        positions=positions,
+        owned=owned,
+        pool=pool,
+        market=market if feasible else None,
     )
