@@ -17,8 +17,13 @@ from fplt.automation.official_slate import (
 from fplt.automation.ops_tick import run_ops_tick
 from fplt.automation.production import OfficialLine, ProductionOps, load_production_ops
 from fplt.data.store import DataStore
-from fplt.models.pipeline_spec import PolicyChips, live_pipeline_defaults
+from fplt.models.pipeline_spec import (
+    PolicyChips,
+    live_pipeline_defaults,
+    live_policy_chips,
+)
 from fplt.optimise.chip_gate import chip_hold_gate_config_path
+from fplt.optimise.decisions import DEFAULT_LIVE_CHIP_HOLD_GATE
 from fplt.settings import Settings, get_settings
 from fplt.store.official import official_checkpoint_dir
 from fplt.store.push import maybe_push_official, push_official
@@ -1368,7 +1373,12 @@ def test_resolved_chips_uses_config_unless_overridden() -> None:
     assert _resolved_chips(gated, "gated") == gated.pipeline.policy.chips
     # An override keeps force-play; only ``gated`` keeps the hold-gate file.
     assert _resolved_chips(gated, "off") == PolicyChips(arm="off", force_play=False)
-    assert _resolved_chips(plain, "gated") == PolicyChips(arm="gated")
+    # The live default carries its hold-gate file; a gate arm keeps it.
+    assert plain.pipeline.policy.chips == live_policy_chips()
+    assert _resolved_chips(plain, "gated") == PolicyChips(
+        arm="gated", hold_gate=DEFAULT_LIVE_CHIP_HOLD_GATE
+    )
+    assert _resolved_chips(plain, "optimised") == PolicyChips(arm="optimised")
     # ``valued`` reads the same hold gate, so it keeps the file too.
     assert _resolved_chips(gated, "valued") == PolicyChips(
         arm="valued", force_play=False, hold_gate="squad.yaml"

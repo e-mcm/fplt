@@ -21,7 +21,8 @@ YAML behaviour is unchanged. ``resolve_squad_state(..., as_of_gw=…)`` refuses
 to resolve a finished GW from the live squad (#381).
 
 Plans use ``run_plan``'s live default chip policy
-(``DEFAULT_LIVE_CHIP_ARM`` = optimised: season chip scheduler → MILP).
+(``DEFAULT_LIVE_CHIP_ARM`` = valued: season chip scheduler → MILP with
+chip terminal values from ``DEFAULT_LIVE_CHIP_HOLD_GATE``).
 Horizon stays ``DEFAULT_PLAN_HORIZON`` (3).
 """
 

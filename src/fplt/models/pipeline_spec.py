@@ -28,6 +28,7 @@ from fplt.optimise.candidate_prune import DEFAULT_TARGET_POOL
 from fplt.optimise.chip_windows import HOLD_GATE_ARMS
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
+    DEFAULT_LIVE_CHIP_HOLD_GATE,
     DEFAULT_LIVE_PRICE_FORECAST_METHOD,
 )
 from fplt.optimise.highs_options import DEFAULT_HIGHS_OPTIONS
@@ -124,6 +125,18 @@ class PolicyChips(BaseModel):
         return self
 
 
+def live_policy_chips() -> PolicyChips:
+    """Return the live chip policy: the live arm with its hold-gate file."""
+    return PolicyChips(
+        arm=DEFAULT_LIVE_CHIP_ARM,
+        hold_gate=(
+            DEFAULT_LIVE_CHIP_HOLD_GATE
+            if DEFAULT_LIVE_CHIP_ARM in HOLD_GATE_ARMS
+            else None
+        ),
+    )
+
+
 class PolicySpec(BaseModel):
     """Decision-policy stage: hits, chips, captain, lineup, and prices."""
 
@@ -131,7 +144,7 @@ class PolicySpec(BaseModel):
 
     max_hits: int = Field(default=1, ge=0)
     hit_min_gain: float = Field(default=4.0, ge=0.0)
-    chips: PolicyChips = Field(default_factory=PolicyChips)
+    chips: PolicyChips = Field(default_factory=lambda: live_policy_chips())
     captain: CaptainPolicy = "max_xpts"
     lineup_reopt: bool = True
     price_forecast: PriceForecastName = DEFAULT_LIVE_PRICE_FORECAST_METHOD
