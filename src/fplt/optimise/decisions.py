@@ -63,6 +63,13 @@ from fplt.optimise.chip_windows import (
     rule_based_chip_windows,
     rules_label,
 )
+from fplt.optimise.draft_noise import (
+    perturb_draft_points,
+    replay_base_model_id,
+    require_seeded_draft_start,
+    resolve_draft_noise,
+    restore_draft_forecasts,
+)
 from fplt.optimise.highs_options import HighsSolveOptions
 from fplt.optimise.objective_levers import PlannerObjectiveName
 from fplt.optimise.plan import (
@@ -104,11 +111,7 @@ from fplt.optimise.state import (
     apply_entry_picks,
     load_squad_state,
 )
-from fplt.optimise.wildcard_pin import (
-    apply_wildcard_pin,
-    pinned_wildcard_model_id,
-    validate_wildcard_pin,
-)
+from fplt.optimise.wildcard_pin import apply_wildcard_pin, validate_wildcard_pin
 from fplt.optimise.wildcard_value import (
     DEFAULT_WILDCARD_VALUE_HORIZON,
     WildcardValue,
@@ -467,6 +470,8 @@ def simulate_decisions(
     risk_lambda: float = 0.0,
     chip_hold_gate: ChipHoldGate | None = None,
     pin_wildcard: Sequence[int] | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
@@ -530,6 +535,13 @@ def simulate_decisions(
             (``apply_wildcard_pin``: forced once inside the horizon, the pin
             wins collisions) and a window with no pinned week plays none.
             ``off`` ignores it. ``None`` (default) leaves every arm as is.
+        draft_seed: Optional seed (backtests only) for a noisy GW1 draft
+            (``fplt.optimise.draft_noise``): the draft squad is solved
+            chips-off on forecasts times a per-(seed, season, player) factor,
+            so every arm drafts the same squad; its XI / captain and every
+            later week use the real forecasts. ``None`` (default) keeps the
+            planner's own draft.
+        draft_noise: Optional noise scale override (default: config).
 
     Returns:
         A frame matching ``DecisionSchema``.
@@ -541,6 +553,8 @@ def simulate_decisions(
             precomputed ``chip_windows``) or another arm with it,
             ``forecast`` with precomputed ``chip_windows``, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
+        DraftNoiseError: ``draft_seed`` with bad noise or on a run that does
+            not draft at GW1 from an empty squad.
         ChipTerminalValueError: ``valued`` / ``forecast_valued`` and a
             horizon week has no forecasts made at its deadline.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
@@ -581,6 +595,9 @@ def simulate_decisions(
             draft_gw=gameweeks[0] if gameweeks and not state.owned else None,
         )
     )
+    draft = resolve_draft_noise(draft_seed, draft_noise)
+    if draft is not None:
+        require_seeded_draft_start(gameweeks, owned=len(state.owned))
     static_windows = _static_windows_for_arm(chip_arm, chip_windows=chip_windows)
     # Rule-based and optimised windows are rebuilt at every deadline from
     # what that deadline can see; precomputed ``chip_windows`` stay fixed.
@@ -605,9 +622,12 @@ def simulate_decisions(
             raise ValueError(f"no candidates for gw {gameweek}")
         # As-of sell-on refresh; optional within-horizon list forecasts below.
         current = apply_market_prices(current, market_prices_from_candidates(pool))
-        active_windows = static_windows
+        # A seeded draft picks its squad chips-off, so every arm drafts alike.
+        seeded = draft is not None and gameweek == gameweeks[0]
+        chips_on = chip_arm != "off" and not seeded
+        active_windows = None if seeded else static_windows
         terminal: dict[ChipGrant, float] | None = None
-        if schedule_each_week:
+        if schedule_each_week and not seeded:
             rules = require_not_none(rules, what="rules")
             visible = _visible_fixtures(fixtures, fixture_cutoffs, gameweek)
             with timed_phase("plan/chips"):
@@ -673,19 +693,22 @@ def simulate_decisions(
         )
         started = time.perf_counter()
         scenarios = scenario_for_gw(gameweek) if scenario_for_gw is not None else None
+        points = _window_points(predictions, gameweek, window)
         solved = plan_squad(
             pool,
-            _window_points(predictions, gameweek, window),
+            perturb_draft_points(points, draft, season=season)
+            if seeded and draft is not None
+            else points,
             current,
             initial=not current.owned,
             horizon=len(window),
-            season=season if chip_arm != "off" else None,
-            gameweeks=window if chip_arm != "off" else None,
-            chip_windows=active_windows if chip_arm != "off" else None,
-            chip_rules_season=rules_season if chip_arm != "off" else None,
+            season=season if chips_on else None,
+            gameweeks=window if chips_on else None,
+            chip_windows=active_windows if chips_on else None,
+            chip_rules_season=rules_season if chips_on else None,
             chip_terminal_values=terminal,
             warm_start=prior_plan,
-            lineup_reopt=lineup_reopt,
+            lineup_reopt=lineup_reopt and not seeded,
             scenarios=scenarios,
             price_forecast=forecast,
             highs_options=highs_options,
@@ -694,6 +717,10 @@ def simulate_decisions(
             objective=objective,
             risk_lambda=risk_lambda,
         )
+        if seeded:
+            solved = restore_draft_forecasts(
+                solved, points, lineup_reopt=lineup_reopt, scenarios=scenarios
+            )
         logger.info(
             "simulate gw=%s arm=%s horizon=%s pool=%s elapsed=%.2fs points=%.1f",
             gameweek,
@@ -1607,6 +1634,8 @@ def run_decisions(
     n_scenario_sims: int | None = None,
     chip_hold_gate: ChipHoldGate | None = None,
     pin_wildcard: Sequence[int] | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> Path:
     """Simulate an optimal GW1 squad across a season and append the ledger.
 
@@ -1638,16 +1667,22 @@ def run_decisions(
             and ``'valued'``.
         pin_wildcard: Optional Wildcard pin (``simulate_decisions``). Rows,
             ``off`` included, go under ``pinned_wildcard_model_id``.
+        draft_seed: Optional noisy GW1 draft seed (``simulate_decisions``).
+            Rows, ``off`` included, go under ``replay_base_model_id``
+            (``...::draft_seed_<seed>``, after any Wildcard pin).
+        draft_noise: Optional draft noise scale override.
 
     Returns:
         The decision parquet path.
 
     Raises:
         KeyError: The spec name or a gameweek deadline is unknown.
+        DraftNoiseError: ``draft_seed`` with bad noise or ``from_gw`` > 1.
         MissingForecastsError: The ledger has no forecasts for the spec's
             ``model_id`` at a non-blank deadline (checked before any solve).
     """
     spec = load_model_specs()[model_name]
+    seeded = resolve_draft_noise(draft_seed, draft_noise)
     squad_rules = load_squad_state()
     draft = squad_rules.model_copy(
         update={"owned": [], "bank": 1000, "free_transfers": 1}
@@ -1661,6 +1696,8 @@ def run_decisions(
         )
     store = DataStore(data_dir)
     gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
+    if seeded is not None:
+        require_seeded_draft_start(gameweeks, owned=0)
     pools = [
         candidates_as_of(PITData(store).view(GWKey(season, gw))).with_columns(
             pl.lit(gw).alias("gw")
@@ -1684,10 +1721,8 @@ def run_decisions(
         fixture_cutoffs=cutoffs,
     )
     # Chips-off keeps the historical model_id so existing boards stay stable.
-    base_id = (
-        spec.model_id
-        if pin_wildcard is None
-        else pinned_wildcard_model_id(spec.model_id, pin_wildcard)
+    base_id = replay_base_model_id(
+        spec.model_id, pin_wildcard=pin_wildcard, draft=seeded
     )
     ledger_id = base_id if chip_arm == "off" else chip_arm_model_id(base_id, chip_arm)
     windows_log: dict[int, ChipUseWindows] = {}
@@ -1729,6 +1764,8 @@ def run_decisions(
             scenario_for_gw=scenario_for_gw,
             chip_hold_gate=chip_hold_gate,
             pin_wildcard=pin_wildcard,
+            draft_seed=draft_seed,
+            draft_noise=draft_noise,
         )
         path = write_decisions(data_dir, frame)
         if windows_log:
@@ -1744,6 +1781,7 @@ def run_decisions(
         "n_gw": len(gameweeks),
         "horizon": horizon,
         "chip_arm": chip_arm,
+        "draft_seed": draft_seed,
     }
     logger.info(format_kind_summary("decisions", decision_timings, meta=meta))
     write_timing_record("decisions", decision_timings, meta=meta)
@@ -1814,6 +1852,8 @@ def run_chip_decision_board(
     n_scenario_sims: int | None = None,
     chip_hold_gate_path: Path | None = None,
     pin_wildcard: Sequence[int] | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> pl.DataFrame:
     """Run the chip decision board and return a season scoreboard.
 
@@ -1857,6 +1897,10 @@ def run_chip_decision_board(
             arm, ``off`` included, is written and read under
             ``pinned_wildcard_model_id``, so the scoreboard's
             ``base_model_id`` shows the pin and unpinned rows are untouched.
+        draft_seed: Optional noisy GW1 draft seed shared by every arm
+            (``simulate_decisions``); every arm is written and read under
+            ``replay_base_model_id``, so ``base_model_id`` shows the seed.
+        draft_noise: Optional draft noise scale override.
 
     Returns:
         Scoreboard from ``summarise_chip_decisions``.
@@ -1865,6 +1909,8 @@ def run_chip_decision_board(
         ValueError: ``models`` or ``arms`` is empty, or ``pin_wildcard`` fails
             ``validate_wildcard_pin`` (checked up front when ``simulate``;
             the draft is the first staged deadline).
+        DraftNoiseError: ``draft_seed`` with bad noise, or (when
+            ``simulate``) a first staged deadline other than GW1.
         FileNotFoundError: ``gated`` / ``valued`` is requested and the
             calibration file is missing.
         ChipGateConfigError: The calibration lacks quantiles for a window
@@ -1883,25 +1929,29 @@ def run_chip_decision_board(
         else highs_options
     )
     gate = gated_arm_gate(arms, rules_season, chip_hold_gate_path)
-    if pin_wildcard is not None and simulate:
+    seeded = resolve_draft_noise(draft_seed, draft_noise)
+    if (pin_wildcard is not None or seeded is not None) and simulate:
         # Fail before the first arm's fit / predict work; staged deadlines,
         # so a pin on a blank gameweek (no deadline) is refused.
         played = [
             key.gw
             for key in PITData(DataStore(data_dir)).window(season, from_gw, to_gw)
         ]
-        validate_wildcard_pin(
-            pin_wildcard,
-            ChipRules.for_season(rules_season),
-            gameweeks=played,
-            draft_gw=played[0] if played else None,
-        )
+        if seeded is not None:
+            require_seeded_draft_start(played, owned=0)
+        if pin_wildcard is not None:
+            validate_wildcard_pin(
+                pin_wildcard,
+                ChipRules.for_season(rules_season),
+                gameweeks=played,
+                draft_gw=played[0] if played else None,
+            )
     if simulate:
         for name in models:
             for arm in arms:
                 logger.info(
                     "chip board simulate model=%s arm=%s season=%s rules=%s "
-                    "pin_wildcard=%s force_play=%s lineup_reopt=%s "
+                    "pin_wildcard=%s draft_seed=%s force_play=%s lineup_reopt=%s "
                     "joint_scenarios=%s price_forecast=%s skill_shrink=%s "
                     "highs_seed=%s highs_threads=%s",
                     name,
@@ -1909,6 +1959,7 @@ def run_chip_decision_board(
                     season,
                     rules_season,
                     pin_wildcard,
+                    draft_seed,
                     force_play,
                     lineup_reopt,
                     joint_scenarios,
@@ -1935,13 +1986,13 @@ def run_chip_decision_board(
                     n_scenario_sims=n_scenario_sims,
                     chip_hold_gate=gate if arm in HOLD_GATE_ARMS else None,
                     pin_wildcard=pin_wildcard,
+                    draft_seed=draft_seed,
+                    draft_noise=draft_noise,
                 )
     specs = load_model_specs()
     id_to_name = {
-        (
-            specs[name].model_id
-            if pin_wildcard is None
-            else pinned_wildcard_model_id(specs[name].model_id, pin_wildcard)
+        replay_base_model_id(
+            specs[name].model_id, pin_wildcard=pin_wildcard, draft=seeded
         ): name
         for name in models
     }
@@ -2083,6 +2134,8 @@ def run_decision_bakeoff(
     *,
     simulate: bool = True,
     max_mean_ppg: float | None = None,
+    draft_seed: int | None = None,
+    draft_noise: float | None = None,
 ) -> pl.DataFrame:
     """Simulate decisions for each model (optional) and return a season scoreboard.
 
@@ -2095,6 +2148,9 @@ def run_decision_bakeoff(
         horizon: Planner horizon (must match the backtest ``--steps`` used).
         simulate: When true, call ``run_decisions`` for each model first.
         max_mean_ppg: When set, fail if any model's mean pts/GW exceeds this.
+        draft_seed: Optional noisy GW1 draft seed (``run_decisions``); rows
+            are written and read under ``...::draft_seed_<seed>`` ids.
+        draft_noise: Optional draft noise scale override.
 
     Returns:
         Summary from ``summarise_decisions`` for ``season`` and ``models``.
@@ -2102,22 +2158,38 @@ def run_decision_bakeoff(
     Raises:
         KeyError: An unknown model name.
         ValueError: ``models`` is empty, or mean pts/GW exceeds ``max_mean_ppg``.
+        DraftNoiseError: ``draft_seed`` with bad noise or ``from_gw`` > 1.
     """
     if not models:
         raise ValueError("models must be non-empty")
+    seeded = resolve_draft_noise(draft_seed, draft_noise)
     if simulate:
         for name in models:
             logger.info(
-                "decision bakeoff simulate model=%s season=%s gw=%s-%s horizon=%s",
+                "decision bakeoff simulate model=%s season=%s gw=%s-%s horizon=%s "
+                "draft_seed=%s",
                 name,
                 season,
                 from_gw,
                 to_gw,
                 horizon,
+                draft_seed,
             )
-            run_decisions(data_dir, name, season, from_gw, to_gw, horizon)
+            run_decisions(
+                data_dir,
+                name,
+                season,
+                from_gw,
+                to_gw,
+                horizon,
+                draft_seed=draft_seed,
+                draft_noise=draft_noise,
+            )
     specs = load_model_specs()
-    id_to_name = {specs[name].model_id: name for name in models}
+    id_to_name = {
+        replay_base_model_id(specs[name].model_id, draft=seeded): name
+        for name in models
+    }
     frame = read_decisions(data_dir).filter(
         (pl.col("season") == season) & pl.col("model_id").is_in(list(id_to_name))
     )

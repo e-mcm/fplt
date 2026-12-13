@@ -142,6 +142,15 @@ _PIN_WILDCARD_HELP = (
     "gameweeks (at most one per Wildcard window; a window with no pinned "
     "week plays none). Pinned rows use <model_id>::wc_pin_<gws> ids"
 )
+_DRAFT_SEED_HELP = (
+    "Backtest only: draft the GW1 squad on forecasts with seeded per-player "
+    "noise (same squad for every arm); later weeks use the real forecasts. "
+    "Rows use <model_id>::draft_seed_<n> ids (after any ::wc_pin_ tag)"
+)
+_DRAFT_NOISE_HELP = (
+    "Noise scale (sd of log factor) for --draft-seed "
+    "(default: configs/optimise/draft_noise.yaml)"
+)
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from fplt.data.remote import Remote
 
@@ -611,6 +620,8 @@ def main(argv: list[str] | None = None) -> None:
         metavar="GW",
         help=f"{_PIN_WILDCARD_HELP} (needs --chip-board)",
     )
+    decisions.add_argument("--draft-seed", type=int, help=_DRAFT_SEED_HELP)
+    decisions.add_argument("--draft-noise", type=float, help=_DRAFT_NOISE_HELP)
     decisions.add_argument(
         "--no-force-play",
         action="store_true",
@@ -852,6 +863,8 @@ def main(argv: list[str] | None = None) -> None:
         metavar="GW",
         help=_PIN_WILDCARD_HELP,
     )
+    sim_season.add_argument("--draft-seed", type=int, help=_DRAFT_SEED_HELP)
+    sim_season.add_argument("--draft-noise", type=float, help=_DRAFT_NOISE_HELP)
     sim_season.add_argument(
         "--chip-rules-season",
         help="Chip-rules year (default: --season)",
@@ -4583,6 +4596,8 @@ def _sim_season(args: argparse.Namespace) -> None:
                 force_play=not bool(args.no_force_play),
                 chip_hold_gate_path=args.chip_hold_gate,
                 pin_wildcard=args.pin_wildcard,
+                draft_seed=args.draft_seed,
+                draft_noise=args.draft_noise,
             )
             print(f"## model={model_name}")
             print(format_simulated_season_report(report))
@@ -4722,6 +4737,8 @@ def _decisions(args: argparse.Namespace) -> None:
                 ),
                 chip_hold_gate_path=args.chip_hold_gate,
                 pin_wildcard=args.pin_wildcard,
+                draft_seed=args.draft_seed,
+                draft_noise=args.draft_noise,
             )
             print(format_chip_decision_scoreboard(summary))
         else:
@@ -4734,6 +4751,8 @@ def _decisions(args: argparse.Namespace) -> None:
                 args.horizon,
                 simulate=not bool(args.summarise_only),
                 max_mean_ppg=None if max_mean <= 0 else max_mean,
+                draft_seed=args.draft_seed,
+                draft_noise=args.draft_noise,
             )
             if bool(args.with_oracle):
                 if not bool(args.summarise_only):
