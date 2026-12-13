@@ -466,9 +466,9 @@ def test_gain_series_feasible_measure() -> None:
     )
     with pytest.raises(FreeHitMarketError, match="2024-25 GW2 squad"):
         _series(free_hit_gain="feasible")
+    markets = _markets(50)
+    del markets[3]
     with pytest.raises(FreeHitMarketError, match="GW3 squad"):
-        markets = _markets(50)
-        del markets[3]
         _series(free_hit_gain="feasible", markets=markets)
 
 
