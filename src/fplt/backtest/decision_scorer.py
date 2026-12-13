@@ -39,6 +39,7 @@ from fplt.backtest.eval_gate import gate_series
 from fplt.backtest.produce_ledger import produce_ledger
 from fplt.data.store import DataStore
 from fplt.models.contracts import PointsPredictor
+from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.manifests import RETEST_ROLES, ExperimentManifest, ExperimentWindow
@@ -129,6 +130,8 @@ class DecisionSeriesProducer:
             set, layered arms inject cached component fits for deadlines
             stage 1 already fitted instead of refitting; ``None`` fits fresh.
         cache_stats: Hit / miss counts for those lookups.
+        chips: Arm label (control included) to the chip policy it plays
+            (``decision_chip_policies``); ``None`` plays every arm chips off.
     """
 
     data_dir: Path
@@ -140,6 +143,7 @@ class DecisionSeriesProducer:
     horizon: int
     fit_cache: FitCacheAddress | None = None
     cache_stats: CacheStats = field(default_factory=CacheStats)
+    chips: Mapping[str, PolicyChips] | None = None
     _nets: dict[tuple[str, DecisionWindow], pl.DataFrame] = field(
         default_factory=dict[tuple[str, DecisionWindow], pl.DataFrame], repr=False
     )
@@ -265,6 +269,7 @@ class DecisionSeriesProducer:
                 self.horizon,
                 eval_seed=self._eval_seed(win.season),
                 model=self._model(spec),
+                chips=None if self.chips is None else self.chips[label],
             )
         return self._nets[key]
 
