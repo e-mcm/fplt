@@ -19,11 +19,15 @@ from __future__ import annotations
 import polars as pl
 
 from fplt.optimise.realised import resolve_chip, score_gameweek
-from fplt.schemas.attainable import ChipGrantRegretSchema, ChipTimingSchema
+from fplt.schemas.attainable import (
+    ChipCaptureSchema,
+    ChipGrantRegretSchema,
+    ChipTimingSchema,
+)
 from fplt.scoring.chips import ChipRules
 from fplt.utils.frames import require_dataframe
 
-__all__ = ["chip_grant_regret", "chip_timing", "spanned_windows"]
+__all__ = ["chip_capture", "chip_grant_regret", "chip_timing", "spanned_windows"]
 
 _TIMED_CHIPS: tuple[str, ...] = ("bboost", "3xc")
 _REQUIRED = frozenset(
@@ -192,12 +196,7 @@ def chip_grant_regret(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame
         ValueError: As ``chip_timing``.
     """
     timing = chip_timing(decisions, rules)
-    weeks = {
-        str(model_id): sorted(gws)
-        for model_id, gws in decisions.group_by("model_id")
-        .agg(pl.col("gw").unique())
-        .iter_rows()
-    }
+    weeks = _ledger_weeks(decisions)
     windows = {window.id: window for window in rules.windows}
     rows: list[dict[str, object]] = []
     for row in timing.iter_rows(named=True):
@@ -222,6 +221,65 @@ def chip_grant_regret(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame
     }
     frame = pl.DataFrame(rows, schema=schema)
     return require_dataframe(ChipGrantRegretSchema.validate(frame))
+
+
+def chip_capture(decisions: pl.DataFrame, rules: ChipRules) -> pl.DataFrame:
+    """Return the share of each chip grant's best week the policy captured.
+
+    ``capture = gain_at_played / best_gain`` per Bench Boost / Triple Captain
+    grant, from the ``chip_timing`` gains (realised points on the policy's own
+    fifteen; double gameweeks summed, blanks score 0). It is 0 when the chip
+    expired unplayed and null when the grant was not held (the ledger does
+    not span its window, see ``spanned_windows``) or the best gain is not
+    positive, where a ratio means nothing. A played week with a negative gain
+    gives a negative capture. Unlike season points, it does not move with
+    the squad's overall luck, so it compares chip policies with less noise.
+
+    Args:
+        decisions: ``DecisionSchema`` rows with realised outcomes for one
+            season (one or more ``model_id``).
+        rules: The season's ``ChipRules``.
+
+    Returns:
+        A frame matching ``ChipCaptureSchema``: one row per model × chip ×
+        window that has an eligible ledger week.
+
+    Raises:
+        ValueError: As ``chip_timing``.
+    """
+    timing = chip_timing(decisions, rules)
+    weeks = _ledger_weeks(decisions)
+    held = pl.Series(
+        "held",
+        [
+            window in spanned_windows(weeks[model_id], rules)
+            for model_id, window in timing.select("model_id", "window").iter_rows()
+        ],
+        dtype=pl.Boolean,
+    )
+    gain = pl.col("gain_at_played").fill_null(0).cast(pl.Float64)
+    capture = (
+        pl.when(~pl.col("held") | (pl.col("best_gain") <= 0))
+        .then(None)
+        .otherwise(gain / pl.col("best_gain"))
+    )
+    frame = timing.with_columns(held).select(
+        *_GRANT_KEYS[:4],
+        "held",
+        *_GRANT_KEYS[4:],
+        capture.alias("capture"),
+    )
+    return require_dataframe(ChipCaptureSchema.validate(frame))
+
+
+def _ledger_weeks(decisions: pl.DataFrame) -> dict[str, list[int]]:
+    """Return each model's sorted ledger gameweeks."""
+    return {
+        str(model_id): sorted(gws)
+        for model_id, gws in decisions.group_by("model_id")
+        .agg(pl.col("gw").unique())
+        .iter_rows()
+    }
 
 
 def _weekly_gains(decisions: pl.DataFrame) -> pl.DataFrame:
