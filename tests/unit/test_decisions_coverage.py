@@ -47,10 +47,11 @@ def _inventory(**remaining: int) -> ChipInventory:
     return ChipInventory(remaining=base, played=[])
 
 
-def _rules(*, free_hit_keeps: bool = True) -> ChipRules:
+def _rules(*, wildcard_keeps: bool = True, free_hit_keeps: bool = True) -> ChipRules:
     return ChipRules.model_validate(
         {
             "one_chip_per_gameweek": True,
+            "wildcard_keeps_free_transfers": wildcard_keeps,
             "free_hit_keeps_free_transfers": free_hit_keeps,
             "windows": [
                 {
@@ -145,8 +146,14 @@ def test_simulate_rejects_unknown_chip_arm_and_empty_gw_pool() -> None:
             "price": [50],
         }
     )
+    # GW2 has forecasts but no candidates, so the pool check is what fails.
     predictions = pl.DataFrame(
-        {"as_of_gw": [1], "target_gw": [1], "player_key": [1], "xpts": [1.0]}
+        {
+            "as_of_gw": [1, 2],
+            "target_gw": [1, 2],
+            "player_key": [1, 1],
+            "xpts": [1.0, 1.0],
+        }
     )
     actuals = pl.DataFrame(
         {
@@ -295,14 +302,24 @@ def test_next_free_after_chip_wildcard_and_freehit() -> None:
         {
             "bank": 0,
             "free_transfers": 2,
-            "ft_bank_cap": 2,
+            "ft_bank_cap": 5,
             "hit_cost": 4,
             "decay": 1.0,
             "bench_weight": 0.0,
             "owned": [],
         }
     )
-    assert _next_free_after_chip(state, chip="wildcard", moves=3, rules=None) == 1
+    for chip in ("wildcard", "freehit"):
+        with pytest.raises(ValueError, match="without season ChipRules"):
+            _next_free_after_chip(state, chip=chip, moves=3, rules=None)
+    assert _next_free_after_chip(state, chip=None, moves=3, rules=None) == 1
+    assert _next_free_after_chip(state, chip=None, moves=0, rules=None) == 3
+    wc_keep = _next_free_after_chip(state, chip="wildcard", moves=9, rules=_rules())
+    assert wc_keep == 2  # banked FTs kept, the chip week banks no extra one
+    wc_reset = _next_free_after_chip(
+        state, chip="wildcard", moves=9, rules=_rules(wildcard_keeps=False)
+    )
+    assert wc_reset == 1
     keep = _next_free_after_chip(
         state, chip="freehit", moves=0, rules=_rules(free_hit_keeps=True)
     )

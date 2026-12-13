@@ -23,6 +23,7 @@ _MODEL = "rolling_mean_v1"
 _RULES = ChipRules.model_validate(
     {
         "one_chip_per_gameweek": True,
+        "wildcard_keeps_free_transfers": True,
         "free_hit_keeps_free_transfers": True,
         "windows": [
             {"id": "first", "start_event": 2, "stop_event": 5},

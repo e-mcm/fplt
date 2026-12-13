@@ -472,6 +472,8 @@ def test_chip_ex_chips_on_scorecard(tmp_path: Path) -> None:
     attr = pl.read_parquet(run_dir(tmp_path, result.run_id) / "attribution.parquet")
     assert attr["chip_value"][0] is not None
     assert float(attr["chip_value"][0]) > 0
+    # One week spans no chip window: grant timing regret is unknown, not 0.
+    assert attr["chip_timing_regret"][0] is None
 
 
 def test_format_empty_scorecard() -> None:

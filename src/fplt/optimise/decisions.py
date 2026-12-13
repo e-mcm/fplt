@@ -35,6 +35,7 @@ from fplt.data.fpl_client import (
 from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.models.spec_identity import load_model_id_aliases
 from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
 from fplt.optimise.chip_outlook import (
     build_chip_outlook,
@@ -101,6 +102,12 @@ from fplt.optimise.wildcard_pin import (
     pinned_wildcard_model_id,
     validate_wildcard_pin,
 )
+from fplt.optimise.wildcard_value import (
+    DEFAULT_WILDCARD_VALUE_HORIZON,
+    WildcardValue,
+    measure_wildcard_value,
+    require_wildcard_playable,
+)
 from fplt.schemas.plan import CandidateSchema, ChipWindowsSchema, DecisionSchema
 from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, empty_remaining
 from fplt.settings import Settings, get_settings, secret_value
@@ -130,11 +137,13 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
     "optimised",
     "gated",
     "valued",
+    "forecast",
 )
-# Default board arms. ``gated`` (the optimised arm with the points hold gate)
-# and ``valued`` (the optimised arm with the gate's hold values as MILP chip
-# terminal values) are opt-in: boards add them with ``--chip-arms``,
-# ``run_plan`` with ``chip_arm=...``; neither is a live default.
+# Default board arms. ``gated`` (the optimised arm with the points hold gate),
+# ``valued`` (the optimised arm with the gate's hold values as MILP chip
+# terminal values) and ``forecast`` (the optimised arm with BB / FH scored
+# from the deadline's forecasts) are opt-in: boards add them with
+# ``--chip-arms``, ``run_plan`` with ``chip_arm=...``; none is a live default.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
@@ -151,6 +160,7 @@ DEFAULT_LIVE_PRICE_FORECAST_METHOD: PriceForecastMethod = "mean_gw_delta"
 __all__ = [
     "DEFAULT_LIVE_CHIP_ARM",
     "DEFAULT_LIVE_PRICE_FORECAST_METHOD",
+    "MissingForecastsError",
     "PastGameweekSquadError",
     "advance_squad_from_plan",
     "assert_sane_mean_ppg",
@@ -163,6 +173,7 @@ __all__ = [
     "points_from_ledger",
     "read_chip_windows",
     "read_decisions",
+    "require_forecasts",
     "ResolvedSquad",
     "resolve_squad_state",
     "run_chip_decision_board",
@@ -203,6 +214,123 @@ class PastGameweekSquadError(ValueError):
         )
         self.as_of_gw = as_of_gw
         self.last_finished = last_finished
+
+
+class MissingForecastsError(ValueError):
+    """A decision sim found no forecasts for its model at a deadline.
+
+    Without this check a decision board, decision sim or sim-season planned
+    on empty points and wrote seasons scoring zero (bug kind ``workflow``):
+    the forecasts sat under the model's pre-migration id, so the reader
+    returned nothing for the current one.
+    """
+
+    def __init__(
+        self,
+        model_id: str,
+        season: str,
+        gameweek: int,
+        *,
+        any_rows: bool,
+        aliased_id: str | None = None,
+    ) -> None:
+        """Name the model, season and deadline, and the alias when there is one.
+
+        Args:
+            model_id: Model id the forecasts were read under.
+            season: Season simulated.
+            gameweek: First deadline that has no forecasts.
+            any_rows: Whether the model has forecasts at other deadlines.
+            aliased_id: The other id of ``model_id``'s row in
+                ``configs/models/model_id_aliases.yaml``, if any.
+        """
+        where = (
+            f"made at the GW{gameweek} deadline"
+            if any_rows
+            else f"at all (first simulated deadline GW{gameweek})"
+        )
+        message = (
+            f"no forecasts for model_id={model_id!r} season={season} {where}; "
+            "run the backtest / predict for this model first"
+        )
+        if aliased_id is not None:
+            message += (
+                f"; forecasts may be stored under its aliased model_id "
+                f"{aliased_id!r} (configs/models/model_id_aliases.yaml), which "
+                "decision readers do not resolve"
+            )
+        super().__init__(message)
+        self.model_id = model_id
+        self.season = season
+        self.gameweek = gameweek
+        self.aliased_id = aliased_id
+
+
+def require_forecasts(
+    predictions: pl.DataFrame,
+    *,
+    model_id: str,
+    season: str,
+    gameweeks: Sequence[int],
+    fixtures: pl.DataFrame | None = None,
+    fixture_cutoffs: Mapping[int, datetime] | None = None,
+) -> None:
+    """Refuse a decision sim whose deadlines have no forecasts, before any solve.
+
+    Every simulated deadline needs forecasts made at it (``as_of_gw == gw``).
+    A blank deadline (no fixture in that gameweek among the ``fixtures`` rows
+    visible by its cutoff) has none by construction and is exempt. The draft
+    is an ordinary deadline: it needs its own forecasts and nothing else.
+
+    Args:
+        predictions: ``as_of_gw`` (and planner columns) for one model/season,
+            from ``prediction_rows_from_ledger``.
+        model_id: Id the predictions were read under; named in the error.
+        season: Season simulated.
+        gameweeks: Deadlines to play.
+        fixtures: Staged fixtures used to find blank deadlines. ``None``
+            exempts none.
+        fixture_cutoffs: Deadline per gameweek (``fixture_cutoffs_for``);
+            ``None`` uses every fixture row.
+
+    Raises:
+        MissingForecastsError: A non-blank deadline has no forecasts.
+    """
+    blank: set[int] = set()
+    if fixtures is not None:
+        for gameweek in gameweeks:
+            visible = require_not_none(
+                _visible_fixtures(fixtures, fixture_cutoffs, gameweek),
+                what="fixtures",
+            )
+            if visible.filter(
+                (pl.col("season") == season) & (pl.col("gw") == gameweek)
+            ).is_empty():
+                blank.add(gameweek)
+    made: set[int] = (
+        set()
+        if predictions.is_empty()
+        else {int(gw) for gw in predictions["as_of_gw"].unique().to_list()}
+    )
+    for gameweek in gameweeks:
+        if gameweek not in blank and gameweek not in made:
+            raise MissingForecastsError(
+                model_id,
+                season,
+                gameweek,
+                any_rows=bool(made),
+                aliased_id=_aliased_model_id(model_id),
+            )
+
+
+def _aliased_model_id(model_id: str) -> str | None:
+    """Other id of ``model_id``'s alias row (old ↔ new), or ``None``."""
+    for row in load_model_id_aliases():
+        if model_id == row.old_model_id:
+            return row.new_model_id
+        if model_id == row.new_model_id:
+            return row.old_model_id
+    return None
 
 
 def candidates_as_of(view: PITView) -> pl.DataFrame:
@@ -340,9 +468,10 @@ def simulate_decisions(
         chip_arm: ``off`` (chips disabled), ``rule_based`` (forced landmark
             chips), ``optimised`` (MILP chooses under chip rules), or
             ``gated`` (optimised with the points hold gate; needs
-            ``chip_hold_gate``), or ``valued`` (optimised with the gate's
+            ``chip_hold_gate``), ``valued`` (optimised with the gate's
             hold values as MILP chip terminal values, ``chip_terminal_values``;
-            needs ``chip_hold_gate``).
+            needs ``chip_hold_gate``), or ``forecast`` (optimised with BB / FH
+            weeks scored from the deadline's forecasts).
         chip_rules_season: Season whose ``configs/chips`` file to load when
             chips are on. Defaults to ``season``.
         chip_windows: Optional precomputed windows; when omitted, both chip
@@ -393,12 +522,16 @@ def simulate_decisions(
         ValueError: A week has no candidates, the squad rules cannot be met,
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
             ``gated`` / ``valued`` without ``chip_hold_gate`` (or with
-            precomputed ``chip_windows``) or another arm with it, or
+            precomputed ``chip_windows``) or another arm with it,
+            ``forecast`` with precomputed ``chip_windows``, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
         ChipTerminalValueError: ``valued`` and a horizon week has no
             forecasts made at its deadline.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
+        MissingForecastsError: A non-blank deadline has no forecasts
+            (``require_forecasts``; blanks need ``fixtures`` to be exempt),
+            checked before the first solve.
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(f"unknown chip_arm {chip_arm!r}")
@@ -410,6 +543,11 @@ def simulate_decisions(
             f"chip_arm={chip_arm!r} needs chip_hold_gate and no precomputed "
             "chip_windows when it is 'gated' or 'valued'; chip_hold_gate needs "
             f"chip_arm='gated' or 'valued' (got chip_arm={chip_arm!r})"
+        )
+    if chip_arm == "forecast" and chip_windows is not None:
+        raise ValueError(
+            "chip_arm='forecast' schedules its windows each deadline; got "
+            "precomputed chip_windows"
         )
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
@@ -431,6 +569,14 @@ def simulate_decisions(
     # what that deadline can see; precomputed ``chip_windows`` stay fixed.
     schedule_each_week = chip_arm != "off" and chip_windows is None
     current = _ensure_chip_inventory(state, rules) if rules is not None else state
+    require_forecasts(
+        predictions,
+        model_id=model_id,
+        season=season,
+        gameweeks=gameweeks,
+        fixtures=fixtures,
+        fixture_cutoffs=fixture_cutoffs,
+    )
     scored = _actuals(actuals)
     check_player_gw_actuals(scored, season)
     rows: list[dict[str, object]] = []
@@ -471,6 +617,7 @@ def simulate_decisions(
                         gameweeks=gameweeks,
                         force_play=force_play,
                         hold_gate=chip_hold_gate if chip_arm == "gated" else None,
+                        forecast_scores=chip_arm == "forecast",
                     )
                 if chip_arm == "valued":
                     terminal = _valued_terminal_values(
@@ -819,6 +966,7 @@ def run_plan(
     shrinkage: float = 0.0,
     objective: PlannerObjectiveName = "mean",
     risk_lambda: float = 0.0,
+    wildcard_value: bool = False,
     run_kind: str = "adhoc",
     checkpoint: str | None = None,
     line: str | None = None,
@@ -843,7 +991,8 @@ def run_plan(
     same scheduler with the points hold gate on BB / TC / FH, or
     ``chip_arm="valued"`` (opt-in) for the ``optimised`` scheduler with the
     gate's hold values as the MILP's chip terminal values
-    (``chip_terminal_values``).
+    (``chip_terminal_values``), or ``chip_arm="forecast"`` (opt-in) for it
+    with BB / FH weeks scored from the deadline's forecasts.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -883,6 +1032,12 @@ def run_plan(
         shrinkage: EB prior strength κ (``PlannerSpec.shrinkage``).
         objective: ``mean`` or ``mean_minus_sd`` (``PlannerSpec.objective``).
         risk_lambda: λ for mean − λ·sd (``PlannerSpec.risk_lambda``).
+        wildcard_value: Opt-in (default off; automation never sets it).
+            After the plan is solved, measure the Wildcard's forecast gain
+            with ``measure_wildcard_value`` (two more solves over up to
+            ``DEFAULT_WILDCARD_VALUE_HORIZON`` weeks) and show it in the
+            chip outlook's Wildcard row for this deadline. The plan itself
+            is unchanged. Needs chips on and a Wildcard playable now.
         run_kind: Dual-write run kind (``adhoc`` or ``official``).
         checkpoint: Ops checkpoint label for official runs.
         line: Official line name when ``run_kind="official"``.
@@ -910,12 +1065,19 @@ def run_plan(
         ValueError: This deadline has no predictions, a horizon week is
             missing or all zero, a week covers fewer than half the
             candidates, ``chip_arm`` is unknown, ``chip_hold_gate_path`` is
-            set without ``gated`` / ``valued``, or chips lack staged fixtures.
+            set without ``gated`` / ``valued``, or chips lack staged fixtures,
+            or ``wildcard_value`` is set with ``chip_arm="off"``.
+        WildcardUnavailableError: ``wildcard_value`` and no Wildcard can be
+            played this deadline (raised before solving).
+        WildcardHorizonError: ``wildcard_value`` and the forecasts or
+            ``step_weights`` do not cover the measurement horizon.
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(
             f"unknown chip_arm {chip_arm!r} for run_plan: supports {list(_CHIP_ARMS)}"
         )
+    if wildcard_value and chip_arm == "off":
+        raise ValueError("wildcard_value needs chips on (chip_arm != 'off')")
     if chip_hold_gate_path is not None and chip_arm not in HOLD_GATE_ARMS:
         raise ValueError(
             "chip_hold_gate_path needs chip_arm='gated' or 'valued' "
@@ -1001,13 +1163,16 @@ def run_plan(
             with timed_phase("plan/chips"):
                 rules = ChipRules.for_season(rules_season)
                 state = _ensure_chip_inventory(state, rules)
+                if wildcard_value:
+                    # Fail before any solve when there is nothing to measure.
+                    require_wildcard_playable(rules, state, gameweek)
                 # Deadline-visible captures only: later rearrangements stay hidden.
                 fixtures = (
                     view.table("fixtures").filter(pl.col("season") == season).collect()
                 )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
-                if chip_arm in ("optimised", "gated", "valued"):
+                if chip_arm in ("optimised", "gated", "valued", "forecast"):
                     plan_windows = _scheduled_windows(
                         fixtures=fixtures,
                         season=season,
@@ -1020,6 +1185,7 @@ def run_plan(
                         gameweeks=rest_of_season,
                         force_play=force_play,
                         hold_gate=scheduler_gate,
+                        forecast_scores=chip_arm == "forecast",
                     )
                 else:
                     plan_windows = _rule_based_windows(
@@ -1099,6 +1265,23 @@ def run_plan(
             objective=objective,
             risk_lambda=risk_lambda,
         )
+        measured = None
+        if wildcard_value:
+            with timed_phase("plan/wildcard_value"):
+                measured = _measure_wildcard(
+                    view=view,
+                    store=store,
+                    ledger=ledger,
+                    model_id=spec.model_id,
+                    candidates=candidates,
+                    state=state,
+                    chip_rules_season=rules_season,
+                    price_forecast_method=price_forecast_method,
+                    step_weights=step_weights,
+                    shrinkage=shrinkage,
+                    objective=objective,
+                    risk_lambda=risk_lambda,
+                )
         with timed_phase("plan/write"):
             table = plan_table(solved, spec.model_id, season, gameweek, window)
             names = _player_names(view)
@@ -1117,6 +1300,7 @@ def run_plan(
                     horizon=window,
                     plan_chips=list(solved.chips),
                     hold_gate=scheduler_gate,
+                    wildcard=measured,
                 )
             report = _with_explain_sections(
                 report,
@@ -1419,6 +1603,8 @@ def run_decisions(
 
     Raises:
         KeyError: The spec name or a gameweek deadline is unknown.
+        MissingForecastsError: The ledger has no forecasts for the spec's
+            ``model_id`` at a non-blank deadline (checked before any solve).
     """
     spec = load_model_specs()[model_name]
     squad_rules = load_squad_state()
@@ -1440,16 +1626,21 @@ def run_decisions(
         )
         for gw in gameweeks
     ]
-    cutoffs = (
-        fixture_cutoffs_for(store, season, gameweeks) if chip_arm != "off" else None
-    )
+    # Every arm passes fixtures + cutoffs: chips-off ignores them except to
+    # exempt blank deadlines from ``require_forecasts``.
+    cutoffs = fixture_cutoffs_for(store, season, gameweeks)
     ledger = read_predictions(data_dir)
     predictions = _prediction_rows(ledger, spec.model_id, season)
     actuals = _actual_rows(ledger, spec.model_id, season)
-    fixtures = (
-        store.read("fixtures").filter(pl.col("season") == season)
-        if chip_arm != "off"
-        else None
+    fixtures = store.read("fixtures").filter(pl.col("season") == season)
+    # Under the spec's own id (not the arm id) so the error can name an alias.
+    require_forecasts(
+        predictions,
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+        fixtures=fixtures,
+        fixture_cutoffs=cutoffs,
     )
     # Chips-off keeps the historical model_id so existing boards stay stable.
     base_id = (
@@ -1568,9 +1759,10 @@ def run_chip_decision_board(
     """Run the chip decision board and return a season scoreboard.
 
     Default arms are chips-off, rule-based landmarks, and optimised MILP
-    chips; ``gated`` (optimised with the points hold gate) and ``valued``
-    (optimised with the gate's hold values as MILP chip terminal values) are
-    opt-in. Season
+    chips; ``gated`` (optimised with the points hold gate), ``valued``
+    (optimised with the gate's hold values as MILP chip terminal values) and
+    ``forecast`` (optimised with BB / FH scored from forecasts) are opt-in.
+    Season
     points use current chip scoring (TC ×3, BB bench). When
     ``chip_rules_season`` differs from ``season``, rows are labelled as a
     counterfactual (e.g. 2024-25 under 2025/26 rules).
@@ -1618,6 +1810,8 @@ def run_chip_decision_board(
             calibration file is missing.
         ChipGateConfigError: The calibration lacks quantiles for a window
             of the chip rules.
+        MissingForecastsError: With ``simulate``, a model has no forecasts
+            at a non-blank deadline (``run_decisions``, before any solve).
     """
     if not models:
         raise ValueError("models must be non-empty")
@@ -2170,6 +2364,10 @@ def advance_squad_from_plan(
 
     Returns:
         Post-deadline ``SquadState``.
+
+    Raises:
+        ValueError: The plan plays a Wildcard or Free Hit but ``rules`` is
+            ``None``.
     """
     return _advance(state, plan, pool, gameweek=gameweek, rules=rules)
 
@@ -2244,13 +2442,12 @@ def _next_free_after_chip(
     moves: int,
     rules: ChipRules | None,
 ) -> int:
-    if chip == "wildcard":
-        return 1
-    if chip == "freehit":
-        keep = True if rules is None else rules.free_hit_keeps_free_transfers
-        if keep:
-            return next_free_transfers(state.free_transfers, 0, state.ft_bank_cap)
-        return 1
+    if rules is not None:
+        return rules.next_free_transfers(
+            state.free_transfers, chip=chip, moves=moves, cap=state.ft_bank_cap
+        )
+    if chip in {"wildcard", "freehit"}:
+        raise ValueError(f"chip {chip!r} played without season ChipRules")
     return next_free_transfers(state.free_transfers, moves, state.ft_bank_cap)
 
 
@@ -2374,8 +2571,12 @@ def _scheduled_windows(
     gameweeks: list[int],
     force_play: bool = True,
     hold_gate: ChipHoldGate | None = None,
+    forecast_scores: bool = False,
 ) -> ChipUseWindows:
     """Build season-level windows for one deadline of the optimised arm.
+
+    ``hold_gate`` / ``forecast_scores`` select the ``gated`` / ``forecast``
+    variants (``schedule_chip_windows``).
 
     ``predictions`` is the season's ledger slice (every ``as_of_gw``). Only
     forecasts made at ``as_of_gw`` are scheduled: later ones leak
@@ -2411,6 +2612,7 @@ def _scheduled_windows(
         gameweeks=gameweeks,
         force_play=force_play,
         hold_gate=hold_gate,
+        forecast_scores=forecast_scores,
     )
 
 
@@ -2460,6 +2662,7 @@ def _chip_outlook_section(
     horizon: list[int],
     plan_chips: list[str | None],
     hold_gate: ChipHoldGate | None,
+    wildcard: WildcardValue | None = None,
 ) -> str:
     """Build and log the deadline's chip outlook; return its report section.
 
@@ -2486,9 +2689,57 @@ def _chip_outlook_section(
         horizon=horizon,
         plan_chips=plan_chips,
         hold_gate=hold_gate,
+        wildcard=wildcard,
     )
     log_chip_outlook(outlook)
     return f"\n## Chip outlook\n\n{format_chip_outlook(outlook)}\n"
+
+
+def _measure_wildcard(
+    *,
+    view: PITView,
+    store: DataStore,
+    ledger: pl.DataFrame,
+    model_id: str,
+    candidates: pl.DataFrame,
+    state: SquadState,
+    chip_rules_season: str,
+    price_forecast_method: PriceForecastMethod | None,
+    step_weights: Sequence[float] | None,
+    shrinkage: float,
+    objective: PlannerObjectiveName,
+    risk_lambda: float,
+) -> WildcardValue:
+    """Measure the Wildcard at ``view``'s deadline from the plan's inputs.
+
+    Same forecasts (``as_of_gw == gw``), squad, price-forecast method and
+    planner settings as the plan, over up to
+    ``DEFAULT_WILDCARD_VALUE_HORIZON`` weeks capped at the season's end.
+    """
+    season, gameweek = view.as_of.season, view.as_of.gw
+    window = horizon_gameweeks(gameweek, DEFAULT_WILDCARD_VALUE_HORIZON)
+    forecast = _price_forecast_for_deadline(
+        method=_normalize_price_forecast_method(price_forecast_method),
+        store=store,
+        season=season,
+        gameweek=gameweek,
+        pool=candidates,
+        horizon=len(window),
+    )
+    return measure_wildcard_value(
+        candidates,
+        points_from_ledger(ledger, model_id, season, gameweek, window),
+        state,
+        season=season,
+        gameweeks=window,
+        blank=frozenset(_blank_gameweeks(view, season, window)),
+        chip_rules_season=chip_rules_season,
+        price_forecast=forecast,
+        step_weights=step_weights,
+        shrinkage=shrinkage,
+        objective=objective,
+        risk_lambda=risk_lambda,
+    )
 
 
 def _actuals(frame: pl.DataFrame) -> pl.DataFrame:

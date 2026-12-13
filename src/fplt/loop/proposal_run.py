@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from fplt.backtest.component_experiment import model_for_pipeline
+from fplt.backtest.decision_series import decision_chip_policies
 from fplt.backtest.exp_run import (
     ExpRunResult,
     ScreenMetric,
@@ -163,8 +164,9 @@ def validate_proposal_ref(
 
     Raises:
         FileNotFoundError: Proposal missing.
-        ValueError: Invalid proposal, unsupported slot, unresolvable arm or
-            an arm identical to the base (``ProposalValidationError``).
+        ValueError: Invalid proposal, unsupported slot, unresolvable arm,
+            an arm identical to the base (``ProposalValidationError``) or one
+            stage 2 cannot play (``UnhonouredPipelineFieldError``).
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
@@ -173,6 +175,10 @@ def validate_proposal_ref(
         proposal, base_loader=base_loader, specs=specs
     )
     require_live_arms(path.stem, control, treatments, specs=specs)
+    decision_chip_policies(
+        {arm.label: arm.pipeline for arm in (control, *treatments)},
+        control=control.label,
+    )
     return slot
 
 
@@ -293,6 +299,8 @@ def run_proposal_experiment(
             proposal (``require_proposal_power``).
         ProposalValidationError: An arm resolves to the base pipeline
             (``require_live_arms``).
+        UnhonouredPipelineFieldError: An arm sets a pipeline field stage 2
+            does not read (``decision_chip_policies``); nothing is submitted.
         CoveragePreflightError: A new experiment's declared source is below
             its floor at some arm × deadline (``submit_proposal`` preflight,
             F4); nothing is submitted or fitted.
@@ -306,6 +314,10 @@ def run_proposal_experiment(
         proposal, base_loader=base_loader, specs=specs
     )
     require_live_arms(path.stem, control, treatments, specs=specs)
+    decision_chip_policies(
+        {arm.label: arm.pipeline for arm in (control, *treatments)},
+        control=control.label,
+    )
     require_proposal_power(proposal, path.stem, data_dir, base_loader=base_loader)
     cheap_sims = (
         stage1_n_sims if stage1_n_sims is not None else load_loop_config().stage1_n_sims

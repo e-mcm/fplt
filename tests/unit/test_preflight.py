@@ -188,6 +188,7 @@ def _chip_yaml() -> str:
     return yaml.safe_dump(
         {
             "one_chip_per_gameweek": True,
+            "wildcard_keeps_free_transfers": True,
             "free_hit_keeps_free_transfers": True,
             "windows": [
                 {

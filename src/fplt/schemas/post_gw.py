@@ -59,7 +59,13 @@ class PostGwAttributionSchema(pa.DataFrameModel):
     captaincy_regret: int = pa.Field(ge=0)
     xi_bench_regret: int = pa.Field(ge=0)
     transfer_regret: int = pa.Field(ge=0)
-    chip_timing_regret: int = pa.Field(nullable=True, ge=0)
+    chip_timing_regret: int = pa.Field(
+        nullable=True,
+        ge=0,
+        description="component_regret on this week's picks alone. One week "
+        "spans no chip window, so this is null (chip regret is charged per "
+        "grant over its whole window; see ComponentRegretSchema).",
+    )
     hindsight_best: int
     regret: int = pa.Field(ge=0)
     hit: float = pa.Field(ge=0)

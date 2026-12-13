@@ -1,5 +1,7 @@
 # Pre-2025/26: two wildcards (one per half); one FH, BB, and TC for the season.
 one_chip_per_gameweek: true
+# Before 2024-25 a Wildcard resets saved free transfers to 1 next week.
+wildcard_keeps_free_transfers: false
 free_hit_keeps_free_transfers: true
 windows:
   - id: first_wildcard

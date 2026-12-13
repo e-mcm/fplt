@@ -21,6 +21,7 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.component_cache import LAYERED_COMPONENT_SLOTS
 from fplt.models.composite import CompositePredictor
+from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.spec import ModelSpec
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.store.experiments import experiment_dir, load_experiment_manifest
@@ -123,6 +124,48 @@ def test_decision_simulates_survivors_and_writes_per_unit_once(
     assert set(rows["diff"].to_list()) == {5.0}
     assert (results / "verdict.json").is_file()
     assert (results / "summary.md").is_file()
+
+
+def test_model_lever_plays_stage2_chips_off(
+    stage1: tuple[Path, ExpRunResult], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model-only experiment keeps ``arm_chips`` unset: stage 2 chips off."""
+    data_dir, result = stage1
+    assert result.arm_chips is None
+    seen: list[object] = []
+
+    def sim(*args: Any, chips: object = None, **kw: Any) -> pl.DataFrame:
+        seen.append(chips)
+        return _Sim()(*args, **kw)
+
+    monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
+    decide_and_summarise(data_dir, _with_survivor(result))
+    assert seen
+    assert set(seen) == {None}
+
+
+def test_stage2_plays_each_arm_chip_policy(
+    stage1: tuple[Path, ExpRunResult], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``ExpRunResult.arm_chips`` reaches every simulated arm by label."""
+    data_dir, result = stage1
+    chips = {
+        "control": PolicyChips(arm="optimised"),
+        "treatment": PolicyChips(arm="off"),
+    }
+    seen: dict[str, str] = {}
+
+    def sim(
+        _d: Path, spec: ModelSpec, *a: Any, chips: PolicyChips, **kw: Any
+    ) -> pl.DataFrame:
+        seen[spec.name] = chips.arm
+        return _Sim()(_d, spec, *a, **kw)
+
+    monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
+    decide_and_summarise(
+        data_dir, dataclasses.replace(_with_survivor(result), arm_chips=chips)
+    )
+    assert seen == {"dc_layered_v4": "optimised", "dc_layered_v2": "off"}
 
 
 def test_decided_experiment_is_not_resimulated(
