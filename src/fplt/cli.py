@@ -128,6 +128,7 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.realised import DEFAULT_MAX_MEAN_PPG
 from fplt.optimise.regret_board import run_regret_board, write_regret_board
 from fplt.optimise.state import load_squad_state, rebuild_squad_state
+from fplt.optimise.wildcard_value import DEFAULT_WILDCARD_VALUE_HORIZON
 from fplt.settings import SettingsConfigError, get_settings, secret_value
 from fplt.types import GWKey
 from fplt.utils.breadcrumbs import run_guard
@@ -397,6 +398,17 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         default=None,
         help="Draw count for --joint-scenarios (default: 500)",
+    )
+    plan.add_argument(
+        "--wildcard-value",
+        action="store_true",
+        help=(
+            "Opt-in: measure the Wildcard's forecast gain this deadline (plan "
+            "with it forced now minus plan without it, up to "
+            f"{DEFAULT_WILDCARD_VALUE_HORIZON} weeks; two extra solves) and "
+            "show it in the chip outlook. Reported only: not calibrated, and "
+            "no decision reads it. Ignored with --decisions"
+        ),
     )
     plan.add_argument(
         "--horizon-decay",
@@ -4129,6 +4141,7 @@ def _plan(args: argparse.Namespace) -> None:
             step_weights=_step_weights_for_decay(
                 str(args.horizon_decay), int(args.horizon)
             ),
+            wildcard_value=bool(args.wildcard_value),
         )
     except (
         FileExistsError,

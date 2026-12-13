@@ -101,6 +101,12 @@ from fplt.optimise.wildcard_pin import (
     pinned_wildcard_model_id,
     validate_wildcard_pin,
 )
+from fplt.optimise.wildcard_value import (
+    DEFAULT_WILDCARD_VALUE_HORIZON,
+    WildcardValue,
+    measure_wildcard_value,
+    require_wildcard_playable,
+)
 from fplt.schemas.plan import CandidateSchema, ChipWindowsSchema, DecisionSchema
 from fplt.scoring.chips import ChipGrant, ChipName, ChipRules, empty_remaining
 from fplt.settings import Settings, get_settings, secret_value
@@ -819,6 +825,7 @@ def run_plan(
     shrinkage: float = 0.0,
     objective: PlannerObjectiveName = "mean",
     risk_lambda: float = 0.0,
+    wildcard_value: bool = False,
     run_kind: str = "adhoc",
     checkpoint: str | None = None,
     line: str | None = None,
@@ -883,6 +890,12 @@ def run_plan(
         shrinkage: EB prior strength κ (``PlannerSpec.shrinkage``).
         objective: ``mean`` or ``mean_minus_sd`` (``PlannerSpec.objective``).
         risk_lambda: λ for mean − λ·sd (``PlannerSpec.risk_lambda``).
+        wildcard_value: Opt-in (default off; automation never sets it).
+            After the plan is solved, measure the Wildcard's forecast gain
+            with ``measure_wildcard_value`` (two more solves over up to
+            ``DEFAULT_WILDCARD_VALUE_HORIZON`` weeks) and show it in the
+            chip outlook's Wildcard row for this deadline. The plan itself
+            is unchanged. Needs chips on and a Wildcard playable now.
         run_kind: Dual-write run kind (``adhoc`` or ``official``).
         checkpoint: Ops checkpoint label for official runs.
         line: Official line name when ``run_kind="official"``.
@@ -910,12 +923,19 @@ def run_plan(
         ValueError: This deadline has no predictions, a horizon week is
             missing or all zero, a week covers fewer than half the
             candidates, ``chip_arm`` is unknown, ``chip_hold_gate_path`` is
-            set without ``gated`` / ``valued``, or chips lack staged fixtures.
+            set without ``gated`` / ``valued``, or chips lack staged fixtures,
+            or ``wildcard_value`` is set with ``chip_arm="off"``.
+        WildcardUnavailableError: ``wildcard_value`` and no Wildcard can be
+            played this deadline (raised before solving).
+        WildcardHorizonError: ``wildcard_value`` and the forecasts or
+            ``step_weights`` do not cover the measurement horizon.
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(
             f"unknown chip_arm {chip_arm!r} for run_plan: supports {list(_CHIP_ARMS)}"
         )
+    if wildcard_value and chip_arm == "off":
+        raise ValueError("wildcard_value needs chips on (chip_arm != 'off')")
     if chip_hold_gate_path is not None and chip_arm not in HOLD_GATE_ARMS:
         raise ValueError(
             "chip_hold_gate_path needs chip_arm='gated' or 'valued' "
@@ -1001,6 +1021,9 @@ def run_plan(
             with timed_phase("plan/chips"):
                 rules = ChipRules.for_season(rules_season)
                 state = _ensure_chip_inventory(state, rules)
+                if wildcard_value:
+                    # Fail before any solve when there is nothing to measure.
+                    require_wildcard_playable(rules, state, gameweek)
                 # Deadline-visible captures only: later rearrangements stay hidden.
                 fixtures = (
                     view.table("fixtures").filter(pl.col("season") == season).collect()
@@ -1099,6 +1122,23 @@ def run_plan(
             objective=objective,
             risk_lambda=risk_lambda,
         )
+        measured = None
+        if wildcard_value:
+            with timed_phase("plan/wildcard_value"):
+                measured = _measure_wildcard(
+                    view=view,
+                    store=store,
+                    ledger=ledger,
+                    model_id=spec.model_id,
+                    candidates=candidates,
+                    state=state,
+                    chip_rules_season=rules_season,
+                    price_forecast_method=price_forecast_method,
+                    step_weights=step_weights,
+                    shrinkage=shrinkage,
+                    objective=objective,
+                    risk_lambda=risk_lambda,
+                )
         with timed_phase("plan/write"):
             table = plan_table(solved, spec.model_id, season, gameweek, window)
             names = _player_names(view)
@@ -1117,6 +1157,7 @@ def run_plan(
                     horizon=window,
                     plan_chips=list(solved.chips),
                     hold_gate=scheduler_gate,
+                    wildcard=measured,
                 )
             report = _with_explain_sections(
                 report,
@@ -2460,6 +2501,7 @@ def _chip_outlook_section(
     horizon: list[int],
     plan_chips: list[str | None],
     hold_gate: ChipHoldGate | None,
+    wildcard: WildcardValue | None = None,
 ) -> str:
     """Build and log the deadline's chip outlook; return its report section.
 
@@ -2486,9 +2528,57 @@ def _chip_outlook_section(
         horizon=horizon,
         plan_chips=plan_chips,
         hold_gate=hold_gate,
+        wildcard=wildcard,
     )
     log_chip_outlook(outlook)
     return f"\n## Chip outlook\n\n{format_chip_outlook(outlook)}\n"
+
+
+def _measure_wildcard(
+    *,
+    view: PITView,
+    store: DataStore,
+    ledger: pl.DataFrame,
+    model_id: str,
+    candidates: pl.DataFrame,
+    state: SquadState,
+    chip_rules_season: str,
+    price_forecast_method: PriceForecastMethod | None,
+    step_weights: Sequence[float] | None,
+    shrinkage: float,
+    objective: PlannerObjectiveName,
+    risk_lambda: float,
+) -> WildcardValue:
+    """Measure the Wildcard at ``view``'s deadline from the plan's inputs.
+
+    Same forecasts (``as_of_gw == gw``), squad, price-forecast method and
+    planner settings as the plan, over up to
+    ``DEFAULT_WILDCARD_VALUE_HORIZON`` weeks capped at the season's end.
+    """
+    season, gameweek = view.as_of.season, view.as_of.gw
+    window = horizon_gameweeks(gameweek, DEFAULT_WILDCARD_VALUE_HORIZON)
+    forecast = _price_forecast_for_deadline(
+        method=_normalize_price_forecast_method(price_forecast_method),
+        store=store,
+        season=season,
+        gameweek=gameweek,
+        pool=candidates,
+        horizon=len(window),
+    )
+    return measure_wildcard_value(
+        candidates,
+        points_from_ledger(ledger, model_id, season, gameweek, window),
+        state,
+        season=season,
+        gameweeks=window,
+        blank=frozenset(_blank_gameweeks(view, season, window)),
+        chip_rules_season=chip_rules_season,
+        price_forecast=forecast,
+        step_weights=step_weights,
+        shrinkage=shrinkage,
+        objective=objective,
+        risk_lambda=risk_lambda,
+    )
 
 
 def _actuals(frame: pl.DataFrame) -> pl.DataFrame:

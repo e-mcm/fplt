@@ -131,9 +131,11 @@ class GameweekPlan:
     ``chips`` is one entry per horizon step: ``\"wildcard\"``, ``\"freehit\"``,
     ``\"bboost\"``, ``\"3xc\"``, or ``None``.
 
-    ``solve_elapsed`` / ``mip_status`` / ``pool_size`` are filled by
-    ``plan_squad`` for the pruning-loss harness and logging; older
-    constructors may leave them unset.
+    ``solve_elapsed`` / ``mip_status`` / ``pool_size`` / ``mip_gap`` are
+    filled by ``plan_squad`` for the pruning-loss harness and logging; older
+    constructors may leave them unset. ``mip_gap`` is HiGHS's relative MIP
+    gap on the MILP objective (which also carries the vice-captain
+    tie-break), not on ``points``.
     """
 
     picks: pl.DataFrame
@@ -144,6 +146,7 @@ class GameweekPlan:
     solve_elapsed: float | None = None
     mip_status: str | None = None
     pool_size: int | None = None
+    mip_gap: float | None = None
 
 
 def plan_squad(
@@ -459,6 +462,7 @@ def plan_squad(
         solve_elapsed=float(elapsed),
         mip_status=status.name,
         pool_size=int(count),
+        mip_gap=float(solver.getInfo().mip_gap),
     )
 
 
