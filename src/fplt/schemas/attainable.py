@@ -134,9 +134,9 @@ class ChipCaptureSchema(pa.DataFrameModel):
     best_gain: int
     capture: float = pa.Field(
         nullable=True,
-        le=1,
-        description="gain_at_played / best_gain; 0 if it expired unplayed; null "
-        "when not held or best_gain <= 0.",
+        description="gain_at_played / best_gain (at most 1; negative if the "
+        "played week lost points); 0 if it expired unplayed; null when not held "
+        "or best_gain <= 0.",
     )
 
     class Config(pa.DataFrameModel.Config):
