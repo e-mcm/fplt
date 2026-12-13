@@ -371,3 +371,85 @@ def test_off_vs_optimised_arms_play_different_chips_and_reach_a_verdict(
     # holdout because this tiny world has no holdout season.
     assert decision.stopped_at == "holdout"
     assert producer.per_unit_rows().height == 6
+
+
+# --- stage-2 horizon must be reachable by the forecasts ---------------------
+
+
+def _pred(pairs: list[tuple[int, int]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        {"as_of_gw": [a for a, _ in pairs], "target_gw": [t for _, t in pairs]}
+    )
+
+
+def _fixtures(gws: list[int]) -> pl.DataFrame:
+    return pl.DataFrame({"season": ["2024-25"] * len(gws), "gw": gws})
+
+
+def test_require_horizon_forecasts_accepts_full_and_blank_targets() -> None:
+    from fplt.backtest.decision_series import require_horizon_forecasts
+
+    full = _pred([(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (2, 4)])
+    require_horizon_forecasts(
+        full,
+        _fixtures([1, 2, 3, 4]),
+        model_id="m",
+        season="2024-25",
+        gameweeks=[1, 2],
+        horizon=3,
+    )
+    # GW3 is blank (no fixture): no rows needed for it.
+    blank = _pred([(1, 1), (1, 2), (2, 2), (2, 4)])
+    require_horizon_forecasts(
+        blank,
+        _fixtures([1, 2, 4]),
+        model_id="m",
+        season="2024-25",
+        gameweeks=[1, 2],
+        horizon=3,
+    )
+    # A deadline with no forecasts at all is left to require_forecasts.
+    require_horizon_forecasts(
+        _pred([(2, 2), (2, 3)]),
+        _fixtures([1, 2, 3]),
+        model_id="m",
+        season="2024-25",
+        gameweeks=[1, 2],
+        horizon=2,
+    )
+
+
+def test_require_horizon_forecasts_names_the_missing_week() -> None:
+    from fplt.backtest.decision_series import (
+        HorizonNotHonouredError,
+        require_horizon_forecasts,
+    )
+
+    short = _pred([(1, 1), (1, 2), (2, 2), (2, 3)])
+    with pytest.raises(
+        HorizonNotHonouredError,
+        match=r"'m' has no 2024-25 GW3 forecasts made at the GW1",
+    ):
+        require_horizon_forecasts(
+            short,
+            _fixtures([1, 2, 3, 4]),
+            model_id="m",
+            season="2024-25",
+            gameweeks=[1, 2],
+            horizon=3,
+        )
+
+
+def test_chip_world_forecasts_honour_h2_and_refuse_h3(
+    chip_world: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chip world forecasts one week ahead: H=2 plays, H=3 fails loudly."""
+    from fplt.backtest.decision_series import HorizonNotHonouredError
+
+    spy = _spy(monkeypatch)
+    spec = load_model_specs()[_MODEL]
+    simulate_arm_gw_nets(chip_world, spec, CHIP_WORLD_SEASON, 1, 2, 2)
+    assert spy.calls[-1]["horizon"] == 2
+    with pytest.raises(HorizonNotHonouredError, match="lower stage2_horizon"):
+        simulate_arm_gw_nets(chip_world, spec, CHIP_WORLD_SEASON, 1, 2, 3)
+    assert len(spy.calls) == 1  # refused before any solve
