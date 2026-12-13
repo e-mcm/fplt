@@ -361,12 +361,13 @@ def main(argv: list[str] | None = None) -> None:
         choices=["off", "rule_based", "optimised", "gated", "valued", "forecast"],
         default=DEFAULT_LIVE_CHIP_ARM,
         help=(
-            "Chip policy for live planning: optimised runs the season chip "
-            "scheduler then MILP (default); off disables chips; rule_based "
-            "forces landmark windows; gated (opt-in) adds the points hold "
-            "gate on BB / TC / FH; valued (opt-in) gives the MILP the gate's "
-            "hold values as chip terminal values; forecast (opt-in) scores "
-            "BB / FH weeks from the deadline's forecasts. Ignored with "
+            "Chip policy for live planning: valued (default) runs the season "
+            "chip scheduler then MILP with the hold gate's values as chip "
+            "terminal values; optimised is the same without terminal values; "
+            "off disables chips; rule_based forces landmark windows; gated "
+            "(opt-in) adds the points hold gate on BB / TC / FH; forecast "
+            "(opt-in) scores BB / FH weeks from the deadline's forecasts. "
+            "Ignored with "
             "--decisions "
             "(stays chips-off)"
         ),
@@ -376,7 +377,8 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help=(
             "Hold-gate calibration YAML for --chip-arm gated / valued "
-            "(default: configs/optimise/chip_hold_gate.yaml)"
+            "(default: configs/optimise/chip_hold_gate.yaml for gated, "
+            "chip_hold_gate_squad.yaml for valued)"
         ),
     )
     plan.add_argument(
@@ -670,8 +672,8 @@ def main(argv: list[str] | None = None) -> None:
     regret_board.add_argument(
         "--chip-arm",
         choices=["off", "rule_based", "optimised"],
-        default=DEFAULT_LIVE_CHIP_ARM,
-        help=f"Policy chip arm (default: {DEFAULT_LIVE_CHIP_ARM})",
+        default="optimised",
+        help="Policy chip arm (default: optimised)",
     )
     regret_board.add_argument(
         "--chip-rules-season",

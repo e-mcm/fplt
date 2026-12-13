@@ -156,6 +156,10 @@ def test_resolve_arm_pipelines_matches_patched_arms_and_hashes() -> None:
     assert list(pipes) == [CONTROL_ARM, "t"]
     assert pipeline_hash(pipes[CONTROL_ARM]) == pipeline_hash(production)
     assert pipes["t"].policy.chips.arm == "off"
+    # Regression (bug:workflow): the live base names a hold-gate file, which
+    # only a gate arm may carry; an arm-only patch must clear it, not fail.
+    assert production.policy.chips.hold_gate is not None
+    assert pipes["t"].policy.chips.hold_gate is None
     chips = decision_chip_policies(pipes, control=CONTROL_ARM)
     assert chips is not None
     assert chips[CONTROL_ARM] == production.policy.chips

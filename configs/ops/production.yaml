@@ -127,8 +127,15 @@ pipeline:
     hit_min_gain: 4.0
     chips:
       scheduler: season_v1
-      arm: optimised
+      # Chip value (2026-12-13): `valued` = the optimised scheduler plus an
+      # end-of-horizon value for each unused Bench Boost / Triple Captain /
+      # Free Hit, taken from the squad-centred hold gate. Owner-approved fix
+      # (an unused chip was worth nothing at the horizon's end); provisional
+      # keep: chip_valued_live_ab. Revert to `arm: optimised` (and drop
+      # hold_gate) only by an explicit flip PR.
+      arm: valued
       force_play: true
+      hold_gate: chip_hold_gate_squad.yaml
     captain: max_xpts
     lineup_reopt: true
     price_forecast: mean_gw_delta

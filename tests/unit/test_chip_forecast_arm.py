@@ -437,9 +437,9 @@ def test_forced_collision_does_not_compare_points_with_heuristic() -> None:
 
 def test_forecast_arm_is_opt_in_with_its_own_ledger_id() -> None:
     assert "forecast" not in DEFAULT_CHIP_ARMS
-    assert DEFAULT_LIVE_CHIP_ARM == "optimised"
+    assert DEFAULT_LIVE_CHIP_ARM == "valued"
     assert chip_arm_model_id("abc", "forecast") == "abc::chip_forecast"
-    assert PolicyChips().arm == "optimised"
+    assert PolicyChips().arm == "valued"
     assert PolicyChips(arm="forecast").arm == "forecast"
     with pytest.raises(ValidationError, match="hold_gate needs arm 'gated'"):
         PolicyChips(arm="forecast", hold_gate="chip_hold_gate.yaml")

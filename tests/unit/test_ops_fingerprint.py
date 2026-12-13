@@ -835,7 +835,7 @@ def test_chip_policy_identity_hashes_gate_file_only_when_gated(
     monkeypatch.setattr(
         "fplt.automation.ops_data.chip_hold_gate_config_path", fake_path
     )
-    assert chip_policy_identity(PolicyChips()) == {
+    assert chip_policy_identity(PolicyChips(arm="optimised")) == {
         "arm": "optimised",
         "force_play": True,
         "hold_gate": None,

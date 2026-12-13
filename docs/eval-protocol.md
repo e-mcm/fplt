@@ -260,7 +260,8 @@ Boards that claim live-comparable season points **report against this config**. 
 | Flag | Reference / live |
 |---|---|
 | `horizon` | `3` (`DEFAULT_PLAN_HORIZON`) |
-| `chip_arm` | `optimised` (`DEFAULT_LIVE_CHIP_ARM`) |
+| `chip_arm` | `valued` (`DEFAULT_LIVE_CHIP_ARM`; `optimised` before 2026-12-13, so earlier reference-board season points are not comparable) |
+| `hold_gate` | `chip_hold_gate_squad.yaml` (`DEFAULT_LIVE_CHIP_HOLD_GATE`, under `configs/optimise/`) |
 | `force_play` | `true` |
 | `lineup_reopt` | `true` |
 | `price_forecast` | `mean_gw_delta` (`DEFAULT_LIVE_PRICE_FORECAST_METHOD`) |
