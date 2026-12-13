@@ -162,7 +162,8 @@ def test_replay_free_transfers_wildcard_freehit_and_cap() -> None:
         rules=rules,
         started_event=1,
     )
-    # See module notes in fixture: ends at 3 after GW9 (cap respected at GW8).
+    # GW3 Wildcard and GW5 Free Hit keep the count (2024-25 rules); the cap
+    # binds at GW8, so the run ends at 3 after three GW9 moves.
     assert free == 3
 
 
@@ -447,6 +448,21 @@ def test_replay_freehit_without_keep_resets() -> None:
         rules=rules,
     )
     assert free == 1
+
+
+def test_replay_wildcard_keeps_banked_free_transfers_from_2024_25() -> None:
+    """Regression: a 2024-25+ Wildcard keeps saved FTs (it used to reset to 1)."""
+    current = [{"event": gw, "event_transfers": 0} for gw in (1, 2, 3)]
+    current.append({"event": 4, "event_transfers": 11})
+    chips = [{"name": "wildcard", "event": 4}]
+    kept = replay_free_transfers(
+        current, chips, ft_bank_cap=5, rules=ChipRules.for_season("2024-25")
+    )
+    assert kept == 4
+    reset = replay_free_transfers(
+        current, chips, ft_bank_cap=5, rules=ChipRules.for_season("2023-24")
+    )
+    assert reset == 1
 
 
 def test_replay_hits_when_moves_exceed_free() -> None:

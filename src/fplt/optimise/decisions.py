@@ -2351,6 +2351,10 @@ def advance_squad_from_plan(
 
     Returns:
         Post-deadline ``SquadState``.
+
+    Raises:
+        ValueError: The plan plays a Wildcard or Free Hit but ``rules`` is
+            ``None``.
     """
     return _advance(state, plan, pool, gameweek=gameweek, rules=rules)
 
@@ -2425,13 +2429,12 @@ def _next_free_after_chip(
     moves: int,
     rules: ChipRules | None,
 ) -> int:
-    if chip == "wildcard":
-        return 1
-    if chip == "freehit":
-        keep = True if rules is None else rules.free_hit_keeps_free_transfers
-        if keep:
-            return next_free_transfers(state.free_transfers, 0, state.ft_bank_cap)
-        return 1
+    if rules is not None:
+        return rules.next_free_transfers(
+            state.free_transfers, chip=chip, moves=moves, cap=state.ft_bank_cap
+        )
+    if chip in {"wildcard", "freehit"}:
+        raise ValueError(f"chip {chip!r} played without season ChipRules")
     return next_free_transfers(state.free_transfers, moves, state.ft_bank_cap)
 
 

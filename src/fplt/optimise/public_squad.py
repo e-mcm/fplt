@@ -180,15 +180,15 @@ def replay_free_transfers(
     """Replay finished-GW history into free transfers for the next deadline.
 
     Starts at 1 FT on the entry's first deadline, then for each finished
-    gameweek applies wildcard / free-hit semantics from ``rules`` and the
-    banking rule in ``next_free_transfers`` (cap from ``ft_bank_cap`` /
-    ``configs/squad_state.yaml``).
+    gameweek applies ``ChipRules.next_free_transfers`` (Wildcard / Free Hit
+    keep-or-reset from ``rules``, otherwise banking with the cap from
+    ``ft_bank_cap`` / ``configs/squad_state.yaml``).
 
     Args:
         current: ``entry/{id}/history/`` ``current[]`` rows (finished GWs).
         chips: ``entry/{id}/history/`` ``chips[]`` rows with ``name`` + ``event``.
         ft_bank_cap: Maximum banked free transfers.
-        rules: Season ``ChipRules`` (``free_hit_keeps_free_transfers``, …).
+        rules: Season ``ChipRules`` (``wildcard_keeps_free_transfers``, …).
         started_event: Entry's first gameweek (``started_event``).
 
     Returns:
@@ -211,13 +211,7 @@ def replay_free_transfers(
             continue
         moves = int(row.get("event_transfers") or 0)
         chip = by_event.get(event)
-        free = _next_free_after_chip(
-            free,
-            chip=chip,
-            moves=moves,
-            cap=ft_bank_cap,
-            rules=rules,
-        )
+        free = rules.next_free_transfers(free, chip=chip, moves=moves, cap=ft_bank_cap)
     return free
 
 
@@ -288,30 +282,6 @@ def compare_public_to_my_team(
                     f"selling_price element={element} public={sell} my_team={other}"
                 )
     return mismatches
-
-
-def _next_free_after_chip(
-    free: int,
-    *,
-    chip: str | None,
-    moves: int,
-    cap: int,
-    rules: ChipRules,
-) -> int:
-    if chip == "wildcard":
-        return 1
-    if chip == "freehit":
-        if rules.free_hit_keeps_free_transfers:
-            return _banked_free_transfers(free, 0, cap)
-        return 1
-    return _banked_free_transfers(free, moves, cap)
-
-
-def _banked_free_transfers(free: int, moves: int, cap: int) -> int:
-    """Mirror ``plan.next_free_transfers`` (local copy avoids import cycles)."""
-    if moves <= free:
-        return min(cap, free - moves + 1)
-    return 1
 
 
 def _ft_after_pending(free: int, pending: int, cap: int) -> int:
