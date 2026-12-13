@@ -473,6 +473,7 @@ def simulate_decisions(
     pin_wildcard: Sequence[int] | None = None,
     draft_seed: int | None = None,
     draft_noise: float | None = None,
+    squad_states_log: dict[int, SquadState] | None = None,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
@@ -543,6 +544,9 @@ def simulate_decisions(
             later week use the real forecasts. ``None`` (default) keeps the
             planner's own draft.
         draft_noise: Optional noise scale override (default: config).
+        squad_states_log: Optional mutable map filled with the squad entering
+            each deadline (bank, selling prices at that deadline's prices),
+            e.g. for the ``feasible`` Free Hit gain in chip calibration.
 
     Returns:
         A frame matching ``DecisionSchema``.
@@ -623,6 +627,8 @@ def simulate_decisions(
             raise ValueError(f"no candidates for gw {gameweek}")
         # As-of sell-on refresh; optional within-horizon list forecasts below.
         current = apply_market_prices(current, market_prices_from_candidates(pool))
+        if squad_states_log is not None:
+            squad_states_log[gameweek] = current
         # A seeded draft picks its squad chips-off, so every arm drafts alike.
         seeded = draft is not None and gameweek == gameweeks[0]
         chips_on = chip_arm != "off" and not seeded
