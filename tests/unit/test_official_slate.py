@@ -1369,6 +1369,10 @@ def test_resolved_chips_uses_config_unless_overridden() -> None:
     # An override keeps force-play; only ``gated`` keeps the hold-gate file.
     assert _resolved_chips(gated, "off") == PolicyChips(arm="off", force_play=False)
     assert _resolved_chips(plain, "gated") == PolicyChips(arm="gated")
+    # ``valued`` reads the same hold gate, so it keeps the file too.
+    assert _resolved_chips(gated, "valued") == PolicyChips(
+        arm="valued", force_play=False, hold_gate="squad.yaml"
+    )
     with pytest.raises(ValidationError, match="arm"):
         _resolved_chips(plain, "nope")
 
@@ -1383,6 +1387,8 @@ def test_resolved_chips_uses_config_unless_overridden() -> None:
             PolicyChips(arm="gated", force_play=False, hold_gate="squad.yaml"),
             "squad.yaml",
         ),
+        (PolicyChips(arm="valued"), "chip_hold_gate.yaml"),
+        (PolicyChips(arm="valued", hold_gate="squad.yaml"), "squad.yaml"),
     ],
 )
 def test_slate_plan_passes_chip_policy_to_run_plan(
