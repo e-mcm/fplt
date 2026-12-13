@@ -44,6 +44,7 @@ def _rules(*, one_chip: bool = True) -> ChipRules:
     ]
     return ChipRules(
         one_chip_per_gameweek=one_chip,
+        wildcard_keeps_free_transfers=True,
         free_hit_keeps_free_transfers=True,
         windows=windows,
         grants=grants,
@@ -318,6 +319,7 @@ def test_chip_played_twice_in_a_window_raises() -> None:
 def test_chip_played_outside_its_windows_raises() -> None:
     rules = ChipRules(
         one_chip_per_gameweek=True,
+        wildcard_keeps_free_transfers=True,
         free_hit_keeps_free_transfers=True,
         windows=[ChipWindow(id="late", start_event=2, stop_event=3)],
         grants=[ChipGrant(name="bboost", window="late")],

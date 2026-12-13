@@ -256,6 +256,8 @@ def test_plan_cli_passes_chip_arm_override(
         get_settings.cache_clear()
     assert run.call_args.kwargs["chip_arm"] == "off"
     assert run.call_args.kwargs["force_play"] is True
+    # The two extra Wildcard solves are opt-in only.
+    assert run.call_args.kwargs["wildcard_value"] is False
 
 
 def test_plan_cli_passes_no_force_play(
@@ -283,6 +285,32 @@ def test_plan_cli_passes_no_force_play(
         get_settings.cache_clear()
     assert run.call_args.kwargs["force_play"] is False
     assert run.call_args.kwargs["chip_arm"] == DEFAULT_LIVE_CHIP_ARM
+
+
+def test_plan_cli_passes_wildcard_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("FPLT_ENTRY_ID", raising=False)
+    get_settings.cache_clear()
+    run = MagicMock(return_value=(object(), tmp_path / "p.parquet", "r\n", "r_test"))
+    monkeypatch.setattr("fplt.cli.run_plan", run)
+    try:
+        main(
+            [
+                "plan",
+                "--model",
+                "rolling_mean_v1",
+                "--season",
+                "2024-25",
+                "--gw",
+                "5",
+                "--wildcard-value",
+            ]
+        )
+    finally:
+        get_settings.cache_clear()
+    assert run.call_args.kwargs["wildcard_value"] is True
 
 
 def test_plan_rebuild_clears_owned_and_folds_selling_prices(

@@ -248,7 +248,7 @@ def test_wildcard_suppresses_hits_on_many_transfers() -> None:
     assert on.picks.filter(pl.col("bought")).height >= 2
 
 
-def test_wildcard_resets_free_transfers_next_week() -> None:
+def test_wildcard_resets_free_transfers_before_2024_25() -> None:
     pool, owned, bank = _owned_squad()
     # Make week-0 transfers valuable so WC is used; week 1 flat.
     plan = plan_squad(
@@ -263,12 +263,34 @@ def test_wildcard_resets_free_transfers_next_week() -> None:
         ),
         initial=False,
         horizon=2,
-        season="2025-26",
+        season="2023-24",
         gameweeks=[5, 6],
     )
     assert plan.chips[0] == "wildcard"
     assert plan.hits[0] == 0.0
     assert plan.free_transfers == (2, 1)
+
+
+def test_wildcard_keeps_banked_free_transfers_from_2024_25() -> None:
+    """Regression (calc): a Wildcard used to reset four banked FTs to one."""
+    pool, owned, bank = _owned_squad()
+    plan = plan_squad(
+        pool.drop("xpts"),
+        _wildcard_horizon_points(pool),
+        _state(
+            bank=bank,
+            owned=owned,
+            free_transfers=4,
+            ft_bank_cap=5,
+            chips=_inventory(wildcard=1),
+        ),
+        initial=False,
+        horizon=2,
+        season="2025-26",
+        gameweeks=[5, 6],
+    )
+    assert plan.chips[0] == "wildcard"
+    assert plan.free_transfers == (4, 4)
 
 
 def test_free_hit_reverts_squad_next_week() -> None:
@@ -300,7 +322,7 @@ def test_free_hit_reverts_squad_next_week() -> None:
     assert week1 == owned_keys
 
 
-def test_free_hit_banks_free_transfers_through() -> None:
+def test_free_hit_keeps_free_transfers_unchanged() -> None:
     pool, owned, bank = _owned_squad()
     owned_keys = {player.player_key for player in owned}
     plan = plan_squad(
@@ -309,8 +331,8 @@ def test_free_hit_banks_free_transfers_through() -> None:
         _state(
             bank=bank,
             owned=owned,
-            free_transfers=1,
-            ft_bank_cap=2,
+            free_transfers=2,
+            ft_bank_cap=3,
             chips=_inventory(freehit=1),
         ),
         initial=False,
@@ -319,8 +341,8 @@ def test_free_hit_banks_free_transfers_through() -> None:
         gameweeks=[5, 6],
     )
     assert plan.chips[0] == "freehit"
-    # Unused FT banks: 1 → 2 under the cap.
-    assert plan.free_transfers == (1, 2)
+    # Saved FTs are kept, and the Free Hit week banks no extra one: 2 → 2.
+    assert plan.free_transfers == (2, 2)
 
 
 def test_one_chip_per_gameweek_includes_wildcard_and_free_hit() -> None:

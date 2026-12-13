@@ -8,9 +8,10 @@ initial draft and those buys are not transfers.
 
 Pass ``season`` and ``gameweeks`` to enable chips from ``ChipRules`` and
 ``SquadState.chips``: Bench Boost, Triple Captain, Wildcard (hit
-suppression; next free transfer resets to 1), and Free Hit (temporary
-squad; step ``t+1`` continues from ``t-1``; free-transfer banking passes
-through when ``free_hit_keeps_free_transfers``). Optional ``chip_windows``
+suppression), and Free Hit (temporary squad; step ``t+1`` continues from
+``t-1``). After a Wildcard or Free Hit the free-transfer count is kept
+unchanged when the season's ``*_keeps_free_transfers`` flag is set, else it
+resets to 1 (``ChipRules.next_free_transfers``). Optional ``chip_windows``
 restricts or forces chips by gameweek (Wave C3 hooks for C5). Optional
 ``chip_terminal_values`` gives a chip kept past the horizon a value, so the
 solver plays a chip only when it beats holding it.
@@ -131,9 +132,11 @@ class GameweekPlan:
     ``chips`` is one entry per horizon step: ``\"wildcard\"``, ``\"freehit\"``,
     ``\"bboost\"``, ``\"3xc\"``, or ``None``.
 
-    ``solve_elapsed`` / ``mip_status`` / ``pool_size`` are filled by
-    ``plan_squad`` for the pruning-loss harness and logging; older
-    constructors may leave them unset.
+    ``solve_elapsed`` / ``mip_status`` / ``pool_size`` / ``mip_gap`` are
+    filled by ``plan_squad`` for the pruning-loss harness and logging; older
+    constructors may leave them unset. ``mip_gap`` is HiGHS's relative MIP
+    gap on the MILP objective (which also carries the vice-captain
+    tie-break), not on ``points``.
     """
 
     picks: pl.DataFrame
@@ -144,6 +147,7 @@ class GameweekPlan:
     solve_elapsed: float | None = None
     mip_status: str | None = None
     pool_size: int | None = None
+    mip_gap: float | None = None
 
 
 def plan_squad(
@@ -459,6 +463,7 @@ def plan_squad(
         solve_elapsed=float(elapsed),
         mip_status=status.name,
         pool_size=int(count),
+        mip_gap=float(solver.getInfo().mip_gap),
     )
 
 
@@ -1402,7 +1407,6 @@ def _transfers(
     if not priced:
         return
     cap = state.ft_bank_cap
-    keep_fh_ft = True if rules is None else rules.free_hit_keeps_free_transfers
     for step in priced:
         moves = columns.moves[step]
         _sum(solver, moves, 1, 1)
@@ -1428,7 +1432,7 @@ def _transfers(
                 if pay is not None:
                     _hit_pay(solver, pay, link, columns.wc[step])
         if step + 1 in columns.free:
-            _carry(solver, columns, step, cap, keep_fh_ft)
+            _carry(solver, columns, step, cap, rules)
 
 
 def _hit_pay(solver: highspy.Highs, pay: int, link: int, wildcard: int) -> None:
@@ -1449,18 +1453,25 @@ def _carry(
     columns: _Columns,
     step: int,
     cap: int,
-    keep_fh_ft: bool,
+    rules: ChipRules | None,
 ) -> None:
-    """Bank free transfers, with Wildcard reset and Free Hit pass-through.
+    """Bank free transfers; Wildcard / Free Hit keep the count or reset to 1.
 
-    Wildcard always leaves 1 FT next week. Free Hit with
-    ``free_hit_keeps_free_transfers`` makes no permanent moves, so the
-    ordinary zero-move carry already preserves banking; without that flag,
-    Free Hit resets like Wildcard.
+    Mirrors ``ChipRules.next_free_transfers``. A chip that resets forces 1
+    FT next week. A chip that keeps forces next week's count to equal this
+    week's (``free_next[n] >= free[n] + chip - 1``). Either chip relaxes the
+    ordinary banking rows, which bind only when no such chip is played.
+    Without ``rules`` chips are pinned off, so the chip lists are empty.
     """
-    wc = columns.wc[step]
-    fh = columns.fh[step]
-    resets = [wc] if keep_fh_ft else [wc, fh]
+    keeps: list[int] = []
+    resets: list[int] = []
+    if rules is not None:
+        for chip, kept in (
+            (columns.wc[step], rules.wildcard_keeps_free_transfers),
+            (columns.fh[step], rules.free_hit_keeps_free_transfers),
+        ):
+            (keeps if kept else resets).append(chip)
+    chips = [*keeps, *resets]
     for nxt in range(1, cap + 1):
         incoming = [
             columns.link[step][free, made]
@@ -1469,14 +1480,14 @@ def _carry(
             if _next_free(free, made, cap) == nxt
         ]
         free_next = columns.free[step + 1][nxt]
-        # free - sum(incoming) ∈ [-R, R] with R driven by reset chips.
+        # free - sum(incoming) ∈ [-R, R] with R driven by Wildcard / Free Hit.
         _row(
             solver,
             -solver.getInfinity(),
             0.0,
-            np.asarray([free_next, *incoming, *resets], dtype=np.int32),
+            np.asarray([free_next, *incoming, *chips], dtype=np.int32),
             np.asarray(
-                [1.0, *([-1.0] * len(incoming)), *([-1.0] * len(resets))],
+                [1.0, *([-1.0] * len(incoming)), *([-1.0] * len(chips))],
                 dtype=np.float64,
             ),
         )
@@ -1484,9 +1495,9 @@ def _carry(
             solver,
             0.0,
             solver.getInfinity(),
-            np.asarray([free_next, *incoming, *resets], dtype=np.int32),
+            np.asarray([free_next, *incoming, *chips], dtype=np.int32),
             np.asarray(
-                [1.0, *([-1.0] * len(incoming)), *([1.0] * len(resets))],
+                [1.0, *([-1.0] * len(incoming)), *([1.0] * len(chips))],
                 dtype=np.float64,
             ),
         )
@@ -1496,6 +1507,14 @@ def _carry(
         else:
             for chip in resets:
                 _at_most(solver, [free_next, chip], 1)
+        for chip in keeps:
+            _row(
+                solver,
+                -1.0,
+                solver.getInfinity(),
+                np.array([free_next, columns.free[step][nxt], chip], dtype=np.int32),
+                np.array([1.0, -1.0, -1.0]),
+            )
 
 
 def _and(solver: highspy.Highs, both: int, left: int, right: int) -> None:
@@ -1530,7 +1549,6 @@ def _read(
     chips: list[str | None] = []
     total = 0.0
     free = state.free_transfers
-    keep_fh_ft = True if rules is None else rules.free_hit_keeps_free_transfers
     keys = pool["player_key"].to_list()
     weights = _resolve_plan_weights(state, horizon, step_weights)
     for step in range(horizon):
@@ -1547,12 +1565,13 @@ def _read(
             else:
                 hits.append(float(state.hit_cost * max(0, moves - free)))
             available.append(free)
-            if chip == "wildcard" or (chip == "freehit" and not keep_fh_ft):
-                free = 1
-            elif chip == "freehit":
-                free = _next_free(free, 0, state.ft_bank_cap)
-            else:
+            if rules is None:
+                # Chips are pinned off without rules (see ``_chips``).
                 free = _next_free(free, moves, state.ft_bank_cap)
+            else:
+                free = rules.next_free_transfers(
+                    free, chip=chip, moves=moves, cap=state.ft_bank_cap
+                )
         weight = weights[step]
         if chip == "freehit":
             playing = _on(values, columns.fh_xi[step])

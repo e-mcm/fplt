@@ -1,5 +1,7 @@
 # Same two-set rules as 2025-26 until official changes are published.
 one_chip_per_gameweek: true
+# From 2024-25 Wildcard and Free Hit keep saved free transfers (count unchanged).
+wildcard_keeps_free_transfers: true
 free_hit_keeps_free_transfers: true
 windows:
   - id: first
