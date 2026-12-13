@@ -727,7 +727,7 @@ def slate_predict(
 def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
     """Return the slate's chip policy: the config's, or it with ``chip_arm``.
 
-    An override to an arm without a hold gate (not ``gated`` / ``valued``)
+    An override to an arm without a hold gate (not in ``HOLD_GATE_ARMS``)
     drops the config's hold-gate file.
 
     Raises:

@@ -349,7 +349,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     plan.add_argument(
         "--chip-arm",
-        choices=["off", "rule_based", "optimised", "gated", "valued", "forecast"],
+        choices=[
+            "off",
+            "rule_based",
+            "optimised",
+            "gated",
+            "valued",
+            "forecast",
+            "forecast_valued",
+        ],
         default=DEFAULT_LIVE_CHIP_ARM,
         help=(
             "Chip policy for live planning: optimised runs the season chip "
@@ -357,7 +365,8 @@ def main(argv: list[str] | None = None) -> None:
             "forces landmark windows; gated (opt-in) adds the points hold "
             "gate on BB / TC / FH; valued (opt-in) gives the MILP the gate's "
             "hold values as chip terminal values; forecast (opt-in) scores "
-            "BB / FH weeks from the deadline's forecasts. Ignored with "
+            "BB / FH weeks from the deadline's forecasts; forecast_valued "
+            "(opt-in) does both. Ignored with "
             "--decisions "
             "(stays chips-off)"
         ),
@@ -366,7 +375,8 @@ def main(argv: list[str] | None = None) -> None:
         "--chip-hold-gate",
         type=Path,
         help=(
-            "Hold-gate calibration YAML for --chip-arm gated / valued "
+            "Hold-gate calibration YAML for --chip-arm gated / valued / "
+            "forecast_valued "
             "(default: configs/optimise/chip_hold_gate.yaml)"
         ),
     )
@@ -564,21 +574,31 @@ def main(argv: list[str] | None = None) -> None:
     decisions.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised", "gated", "valued", "forecast"],
+        choices=[
+            "off",
+            "rule_based",
+            "optimised",
+            "gated",
+            "valued",
+            "forecast",
+            "forecast_valued",
+        ],
         default=["off", "rule_based", "optimised"],
         help=(
             "Chip arms for --chip-board (default: off rule_based optimised; "
             "gated = optimised with the points hold gate; valued = "
             "optimised with the gate's hold values as MILP chip terminal "
             "values; forecast = optimised with BB / FH scored from "
-            "forecasts; all three opt-in)"
+            "forecasts; forecast_valued = forecast plus valued's terminal "
+            "values; all four opt-in)"
         ),
     )
     decisions.add_argument(
         "--chip-hold-gate",
         type=Path,
         help=(
-            "Hold-gate calibration YAML for the gated / valued arms "
+            "Hold-gate calibration YAML for the gated / valued / "
+            "forecast_valued arms "
             "(default: configs/optimise/chip_hold_gate.yaml)"
         ),
     )
@@ -795,21 +815,31 @@ def main(argv: list[str] | None = None) -> None:
     sim_season.add_argument(
         "--chip-arms",
         nargs="+",
-        choices=["off", "rule_based", "optimised", "gated", "valued", "forecast"],
+        choices=[
+            "off",
+            "rule_based",
+            "optimised",
+            "gated",
+            "valued",
+            "forecast",
+            "forecast_valued",
+        ],
         default=["off", "rule_based", "optimised"],
         help=(
             "Chip arms to CRN-compare (default: off rule_based optimised; "
             "gated = optimised with the points hold gate; valued = "
             "optimised with the gate's hold values as MILP chip terminal "
             "values; forecast = optimised with BB / FH scored from "
-            "forecasts; all three opt-in)"
+            "forecasts; forecast_valued = forecast plus valued's terminal "
+            "values; all four opt-in)"
         ),
     )
     sim_season.add_argument(
         "--chip-hold-gate",
         type=Path,
         help=(
-            "Hold-gate calibration YAML for the gated / valued arms "
+            "Hold-gate calibration YAML for the gated / valued / "
+            "forecast_valued arms "
             "(default: configs/optimise/chip_hold_gate.yaml)"
         ),
     )

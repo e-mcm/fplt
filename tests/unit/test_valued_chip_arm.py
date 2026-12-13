@@ -68,7 +68,7 @@ def test_valued_arm_is_opt_in_and_needs_the_gate() -> None:
     assert chip_arm_model_id("abc", "valued") == "abc::chip_valued"
     assert "valued" not in DEFAULT_CHIP_ARMS
     assert DEFAULT_LIVE_CHIP_ARM == "optimised"
-    assert HOLD_GATE_ARMS == ("gated", "valued")
+    assert {"gated", "valued"} <= set(HOLD_GATE_ARMS)
 
 
 def test_gated_arm_gate_loads_for_valued(tmp_path: Path) -> None:
@@ -80,7 +80,7 @@ def test_gated_arm_gate_loads_for_valued(tmp_path: Path) -> None:
 
 def test_run_plan_valued_gate_errors_fail_before_planning(tmp_path: Path) -> None:
     with patch("fplt.optimise.decisions.DataStore") as store:
-        with pytest.raises(ValueError, match="needs chip_arm='gated' or 'valued'"):
+        with pytest.raises(ValueError, match="needs chip_arm='gated', 'valued'"):
             run_plan(tmp_path, _MODEL, "2025-26", 1, 1, chip_hold_gate_path=tmp_path)
         with pytest.raises(FileNotFoundError):
             run_plan(

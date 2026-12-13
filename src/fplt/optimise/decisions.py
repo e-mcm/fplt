@@ -45,7 +45,9 @@ from fplt.optimise.chip_outlook import (
 from fplt.optimise.chip_scheduler import schedule_chip_windows
 from fplt.optimise.chip_terminal import chip_terminal_values
 from fplt.optimise.chip_windows import (
+    FORECAST_SCORE_ARMS,
     HOLD_GATE_ARMS,
+    TERMINAL_VALUE_ARMS,
     ChipArm,
     ChipUseWindows,
     chip_arm_model_id,
@@ -138,12 +140,14 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
     "gated",
     "valued",
     "forecast",
+    "forecast_valued",
 )
 # Default board arms. ``gated`` (the optimised arm with the points hold gate),
 # ``valued`` (the optimised arm with the gate's hold values as MILP chip
-# terminal values) and ``forecast`` (the optimised arm with BB / FH scored
-# from the deadline's forecasts) are opt-in: boards add them with
-# ``--chip-arms``, ``run_plan`` with ``chip_arm=...``; none is a live default.
+# terminal values), ``forecast`` (the optimised arm with BB / FH scored
+# from the deadline's forecasts) and ``forecast_valued`` (both) are opt-in:
+# boards add them with ``--chip-arms``, ``run_plan`` with ``chip_arm=...``;
+# none is a live default.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
 # Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
@@ -521,12 +525,12 @@ def simulate_decisions(
     Raises:
         ValueError: A week has no candidates, the squad rules cannot be met,
             ``mean_gw_delta`` is set without ``store``, or ``chip_arm`` is
-            ``gated`` / ``valued`` without ``chip_hold_gate`` (or with
+            a ``HOLD_GATE_ARMS`` arm without ``chip_hold_gate`` (or with
             precomputed ``chip_windows``) or another arm with it,
             ``forecast`` with precomputed ``chip_windows``, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
-        ChipTerminalValueError: ``valued`` and a horizon week has no
-            forecasts made at its deadline.
+        ChipTerminalValueError: ``valued`` / ``forecast_valued`` and a
+            horizon week has no forecasts made at its deadline.
         OutputSanityError: ``actuals`` or a played GW total breaks a hard
             bound in ``fplt.optimise.sanity`` (checked before returning).
         MissingForecastsError: A non-blank deadline has no forecasts
@@ -541,8 +545,9 @@ def simulate_decisions(
     ):
         raise ValueError(
             f"chip_arm={chip_arm!r} needs chip_hold_gate and no precomputed "
-            "chip_windows when it is 'gated' or 'valued'; chip_hold_gate needs "
-            f"chip_arm='gated' or 'valued' (got chip_arm={chip_arm!r})"
+            "chip_windows when it is 'gated', 'valued' or 'forecast_valued'; "
+            "chip_hold_gate needs chip_arm='gated', 'valued' or "
+            f"'forecast_valued' (got chip_arm={chip_arm!r})"
         )
     if chip_arm == "forecast" and chip_windows is not None:
         raise ValueError(
@@ -617,9 +622,9 @@ def simulate_decisions(
                         gameweeks=gameweeks,
                         force_play=force_play,
                         hold_gate=chip_hold_gate if chip_arm == "gated" else None,
-                        forecast_scores=chip_arm == "forecast",
+                        forecast_scores=chip_arm in FORECAST_SCORE_ARMS,
                     )
-                if chip_arm == "valued":
+                if chip_arm in TERMINAL_VALUE_ARMS:
                     terminal = _valued_terminal_values(
                         fixtures=visible,
                         season=season,
@@ -992,7 +997,9 @@ def run_plan(
     ``chip_arm="valued"`` (opt-in) for the ``optimised`` scheduler with the
     gate's hold values as the MILP's chip terminal values
     (``chip_terminal_values``), or ``chip_arm="forecast"`` (opt-in) for it
-    with BB / FH weeks scored from the deadline's forecasts.
+    with BB / FH weeks scored from the deadline's forecasts, or
+    ``chip_arm="forecast_valued"`` (opt-in) for ``forecast``'s scheduler
+    with ``valued``'s terminal values.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -1011,12 +1018,12 @@ def run_plan(
             on the plan run manifest; ignored when ``squad`` is omitted
             (taken from ``resolve_squad_state`` instead).
         chip_arm: Chip policy (default ``optimised`` for live / automation).
-            ``gated`` / ``valued`` load the hold gate before any planning
-            work.
+            ``HOLD_GATE_ARMS`` (``gated`` / ``valued`` / ``forecast_valued``)
+            load the hold gate before any planning work.
         chip_rules_season: Chip-rules year when chips are on. Defaults to
             ``season``.
-        chip_hold_gate_path: Hold-gate calibration for ``chip_arm="gated"``
-            or ``"valued"`` (default ``configs/optimise/chip_hold_gate.yaml``);
+        chip_hold_gate_path: Hold-gate calibration for a ``HOLD_GATE_ARMS``
+            arm (default ``configs/optimise/chip_hold_gate.yaml``);
             only valid with those arms.
         force_play: When true (default), the optimised scheduler force-packs
             remaining half-window chips. Pass false for ablations
@@ -1056,16 +1063,16 @@ def run_plan(
         KeyError: The spec name or the gameweek is unknown.
         FPLAPIError: Live load fails when ``FPLT_ENTRY_ID`` is set and no
             ``entry_json`` / ``squad`` was provided.
-        FileNotFoundError: ``gated`` / ``valued`` and the calibration file
-            is missing.
-        ChipGateConfigError: ``gated`` / ``valued`` and a chip-rules window
-            has no quantiles.
-        ChipTerminalValueError: ``valued`` and a horizon week has no
-            forecasts made at this deadline.
+        FileNotFoundError: A ``HOLD_GATE_ARMS`` arm and the calibration
+            file is missing.
+        ChipGateConfigError: A ``HOLD_GATE_ARMS`` arm and a chip-rules
+            window has no quantiles.
+        ChipTerminalValueError: ``valued`` / ``forecast_valued`` and a
+            horizon week has no forecasts made at this deadline.
         ValueError: This deadline has no predictions, a horizon week is
             missing or all zero, a week covers fewer than half the
             candidates, ``chip_arm`` is unknown, ``chip_hold_gate_path`` is
-            set without ``gated`` / ``valued``, or chips lack staged fixtures,
+            set without a ``HOLD_GATE_ARMS`` arm, or chips lack staged fixtures,
             or ``wildcard_value`` is set with ``chip_arm="off"``.
         WildcardUnavailableError: ``wildcard_value`` and no Wildcard can be
             played this deadline (raised before solving).
@@ -1080,7 +1087,8 @@ def run_plan(
         raise ValueError("wildcard_value needs chips on (chip_arm != 'off')")
     if chip_hold_gate_path is not None and chip_arm not in HOLD_GATE_ARMS:
         raise ValueError(
-            "chip_hold_gate_path needs chip_arm='gated' or 'valued' "
+            "chip_hold_gate_path needs chip_arm='gated', 'valued' or "
+            "'forecast_valued' "
             f"(got chip_arm={chip_arm!r})"
         )
     # Fail on a missing / uncovered calibration before any planning work.
@@ -1156,8 +1164,8 @@ def run_plan(
             plan_windows: ChipUseWindows | None = None
             plan_rules_season: str | None = None
             plan_terminal: dict[ChipGrant, float] | None = None
-            # The ``gated`` scheduler uses the gate; ``valued`` uses it only
-            # for the MILP's terminal values.
+            # The ``gated`` scheduler uses the gate; ``TERMINAL_VALUE_ARMS``
+            # use it only for the MILP's terminal values.
             scheduler_gate = hold_gate if chip_arm == "gated" else None
         if chip_arm != "off":
             with timed_phase("plan/chips"):
@@ -1172,7 +1180,13 @@ def run_plan(
                 )
                 predictions = _prediction_rows(ledger, spec.model_id, season)
                 rest_of_season = list(range(gameweek, 39))
-                if chip_arm in ("optimised", "gated", "valued", "forecast"):
+                if chip_arm in (
+                    "optimised",
+                    "gated",
+                    "valued",
+                    "forecast",
+                    "forecast_valued",
+                ):
                     plan_windows = _scheduled_windows(
                         fixtures=fixtures,
                         season=season,
@@ -1185,7 +1199,7 @@ def run_plan(
                         gameweeks=rest_of_season,
                         force_play=force_play,
                         hold_gate=scheduler_gate,
-                        forecast_scores=chip_arm == "forecast",
+                        forecast_scores=chip_arm in FORECAST_SCORE_ARMS,
                     )
                 else:
                     plan_windows = _rule_based_windows(
@@ -1197,7 +1211,7 @@ def run_plan(
                         state=state,
                         gameweeks=rest_of_season,
                     )
-                if chip_arm == "valued":
+                if chip_arm in TERMINAL_VALUE_ARMS:
                     plan_terminal = _valued_terminal_values(
                         fixtures=fixtures,
                         season=season,
@@ -1712,7 +1726,7 @@ def run_decisions(
 def gated_arm_gate(
     arms: Sequence[ChipArm], chip_rules_season: str, path: Path | None
 ) -> ChipHoldGate | None:
-    """Load the hold gate when ``arms`` include ``gated`` or ``valued``.
+    """Load the hold gate when ``arms`` include a ``HOLD_GATE_ARMS`` arm.
 
     Args:
         arms: Requested chip arms.
@@ -1720,11 +1734,11 @@ def gated_arm_gate(
         path: Calibration YAML (``None``: the default config file).
 
     Returns:
-        The validated gate, or ``None`` without a ``gated`` / ``valued`` arm.
+        The validated gate, or ``None`` without a ``HOLD_GATE_ARMS`` arm.
 
     Raises:
-        FileNotFoundError: ``gated`` / ``valued`` is requested and the file
-            is missing.
+        FileNotFoundError: A ``HOLD_GATE_ARMS`` arm is requested and the
+            file is missing.
         ChipGateConfigError: A chip-rules window has no quantiles.
     """
     if not set(arms) & set(HOLD_GATE_ARMS):
