@@ -20,6 +20,7 @@ from fplt.cli import main
 from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
+    chip_hold_gate_config_path,
     load_chip_hold_gate,
     write_chip_hold_gate,
 )
@@ -31,6 +32,7 @@ from fplt.optimise.chip_windows import (
 from fplt.optimise.decisions import (
     DEFAULT_CHIP_ARMS,
     DEFAULT_LIVE_CHIP_ARM,
+    DEFAULT_LIVE_CHIP_HOLD_GATE,
     gated_arm_gate,
     read_chip_windows,
     read_decisions,
@@ -141,7 +143,15 @@ def test_run_plan_gate_arguments_fail_before_planning(tmp_path: Path) -> None:
     """A gate path without ``gated``, or a bad calibration, fails up front."""
     with patch("fplt.optimise.decisions.DataStore") as store:
         with pytest.raises(ValueError, match="chip_hold_gate_path needs"):
-            run_plan(tmp_path, _MODEL, "2024-25", 1, 1, chip_hold_gate_path=tmp_path)
+            run_plan(
+                tmp_path,
+                _MODEL,
+                "2024-25",
+                1,
+                1,
+                chip_arm="optimised",
+                chip_hold_gate_path=tmp_path,
+            )
         with pytest.raises(FileNotFoundError):
             run_plan(
                 tmp_path,
@@ -163,11 +173,11 @@ def test_run_plan_gate_arguments_fail_before_planning(tmp_path: Path) -> None:
 def test_run_plan_gated_arm_holds_what_the_gate_blocks(tmp_path: Path) -> None:
     """A hold value (1000) no gain reaches empties BB / TC / FH; WC unchanged.
 
-    The default ``optimised`` arm plays BB and TC in the same two weeks.
+    The ``optimised`` arm plays BB and TC in the same two weeks.
     """
     copy_chip_world(tmp_path)
     path = write_chip_hold_gate(_gate(1000.0), tmp_path / "gate.yaml")
-    optimised, *_ = _plan(tmp_path)
+    optimised, *_ = _plan(tmp_path, chip_arm="optimised")
     gated, _path, report, _run = _plan(
         tmp_path, chip_arm="gated", chip_hold_gate_path=path
     )
@@ -193,21 +203,26 @@ def test_run_plan_squad_centred_gate_runs_on_live_path(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
-def test_run_plan_default_arm_unchanged_and_never_reads_gate(
+def test_run_plan_default_arm_is_valued_with_the_live_gate(
     tmp_path: Path,
 ) -> None:
-    """The live default stays ``optimised`` and never loads a hold gate."""
-    assert DEFAULT_LIVE_CHIP_ARM == "optimised"
+    """No chip arguments == ``valued`` with the live gate; ``optimised`` reads none."""
+    assert DEFAULT_LIVE_CHIP_ARM == "valued"
     copy_chip_world(tmp_path)
-    with patch(
-        "fplt.optimise.decisions.load_chip_hold_gate",
-        side_effect=AssertionError("default arm read the hold gate"),
-    ):
-        default, *_ = _plan(tmp_path)
-        explicit, *_ = _plan(tmp_path, chip_arm="optimised")
+    default, *_ = _plan(tmp_path)
+    explicit, *_ = _plan(
+        tmp_path,
+        chip_arm="valued",
+        chip_hold_gate_path=chip_hold_gate_config_path(DEFAULT_LIVE_CHIP_HOLD_GATE),
+    )
     assert default.chips == explicit.chips
     assert default.points == pytest.approx(explicit.points)
     assert default.picks.equals(explicit.picks)
+    with patch(
+        "fplt.optimise.decisions.load_chip_hold_gate",
+        side_effect=AssertionError("optimised arm read the hold gate"),
+    ):
+        _plan(tmp_path, chip_arm="optimised")
 
 
 def test_cli_plan_forwards_gated_arm_and_gate_path(

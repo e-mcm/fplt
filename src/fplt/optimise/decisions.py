@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 import polars as pl
 
@@ -36,7 +36,12 @@ from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.models.spec_identity import load_model_id_aliases
-from fplt.optimise.chip_gate import ChipHoldGate, load_chip_hold_gate
+from fplt.optimise.chip_gate import (
+    ChipGateConfigError,
+    ChipHoldGate,
+    chip_hold_gate_config_path,
+    load_chip_hold_gate,
+)
 from fplt.optimise.chip_outlook import (
     build_chip_outlook,
     format_chip_outlook,
@@ -143,14 +148,20 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
 # ``valued`` (the optimised arm with the gate's hold values as MILP chip
 # terminal values) and ``forecast`` (the optimised arm with BB / FH scored
 # from the deadline's forecasts) are opt-in: boards add them with
-# ``--chip-arms``, ``run_plan`` with ``chip_arm=...``; none is a live default.
+# ``--chip-arms``, ``run_plan`` with ``chip_arm=...``. The live default
+# (``DEFAULT_LIVE_CHIP_ARM``) is ``valued``; boards keep these three.
 DEFAULT_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised")
 
-# Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. Chosen
-# after the C6 three-arm board (optimised > chips-off > rule-based on
-# 2025-26 H=3). Keep ``DEFAULT_PLAN_HORIZON`` at 3; do not flip from this.
-# Catch-up past GWs is predict-only (#381) and never reaches this arm.
-DEFAULT_LIVE_CHIP_ARM: Literal["off", "rule_based", "optimised"] = "optimised"
+# Live ``fplt plan`` / automation ``pre_deadline`` / checkpoints. ``valued``
+# since 2026-12-13 (owner-approved fix, provisional keep
+# ``chip_valued_live_ab``): the ``optimised`` scheduler (C6 board winner)
+# plus an end-of-horizon value for each unused BB / TC / FH, so a chip the
+# plan does not play is no longer worth nothing. Keep ``DEFAULT_PLAN_HORIZON``
+# at 3. Catch-up past GWs is predict-only (#381) and never reaches this arm.
+DEFAULT_LIVE_CHIP_ARM: ChipArm = "valued"
+# Hold-gate file (under ``configs/optimise/``) the live arm takes its chip
+# values from: the squad-centred copy of the fitted gate.
+DEFAULT_LIVE_CHIP_HOLD_GATE = "chip_hold_gate_squad.yaml"
 
 # Live within-horizon list prices. Kept off until the FDB-218 season-points
 # promote (both seasons ≥ control); ``mean_gw_delta`` is the kept treatment.
@@ -159,6 +170,7 @@ DEFAULT_LIVE_PRICE_FORECAST_METHOD: PriceForecastMethod = "mean_gw_delta"
 
 __all__ = [
     "DEFAULT_LIVE_CHIP_ARM",
+    "DEFAULT_LIVE_CHIP_HOLD_GATE",
     "DEFAULT_LIVE_PRICE_FORECAST_METHOD",
     "MissingForecastsError",
     "PastGameweekSquadError",
@@ -984,15 +996,16 @@ def run_plan(
     ``FPLT_ENTRY_ID`` is set, else the YAML draft. The resolved
     ``squad_source`` is written to the plan run manifest tags.
 
-    Chip policy defaults to ``DEFAULT_LIVE_CHIP_ARM`` (``optimised``): the
+    Chip policy defaults to ``DEFAULT_LIVE_CHIP_ARM`` (``valued``): the
     season chip scheduler rebuilds ``ChipUseWindows`` for this deadline, then
-    the short-horizon MILP chooses under ``ChipRules``. Pass ``chip_arm="off"``
-    for the pre-C6 chips-off path, ``chip_arm="gated"`` (opt-in) for the
-    same scheduler with the points hold gate on BB / TC / FH, or
-    ``chip_arm="valued"`` (opt-in) for the ``optimised`` scheduler with the
-    gate's hold values as the MILP's chip terminal values
-    (``chip_terminal_values``), or ``chip_arm="forecast"`` (opt-in) for it
-    with BB / FH weeks scored from the deadline's forecasts.
+    the short-horizon MILP chooses under ``ChipRules`` with the hold gate's
+    values as chip terminal values (``chip_terminal_values``), read from
+    ``DEFAULT_LIVE_CHIP_HOLD_GATE`` unless ``chip_hold_gate_path`` is given.
+    Pass ``chip_arm="optimised"`` for the same scheduler without terminal
+    values (live before 2026-12-13), ``chip_arm="off"`` for the pre-C6
+    chips-off path, ``chip_arm="gated"`` (opt-in) for the scheduler with the
+    points hold gate on BB / TC / FH, or ``chip_arm="forecast"`` (opt-in) for
+    BB / FH weeks scored from the deadline's forecasts.
 
     Re-planning the same key creates a new plan run; readers use the newest.
 
@@ -1016,7 +1029,9 @@ def run_plan(
         chip_rules_season: Chip-rules year when chips are on. Defaults to
             ``season``.
         chip_hold_gate_path: Hold-gate calibration for ``chip_arm="gated"``
-            or ``"valued"`` (default ``configs/optimise/chip_hold_gate.yaml``);
+            (default ``configs/optimise/chip_hold_gate.yaml``) or
+            ``"valued"`` (default ``DEFAULT_LIVE_CHIP_HOLD_GATE``, see
+            ``live_chip_hold_gate_path``);
             only valid with those arms.
         force_play: When true (default), the optimised scheduler force-packs
             remaining half-window chips. Pass false for ablations
@@ -1084,11 +1099,22 @@ def run_plan(
             f"(got chip_arm={chip_arm!r})"
         )
     # Fail on a missing / uncovered calibration before any planning work.
-    hold_gate = gated_arm_gate(
-        [chip_arm],
-        chip_rules_season if chip_rules_season is not None else season,
-        chip_hold_gate_path,
-    )
+    try:
+        hold_gate = gated_arm_gate(
+            [chip_arm],
+            chip_rules_season if chip_rules_season is not None else season,
+            live_chip_hold_gate_path(chip_arm, chip_hold_gate_path),
+        )
+    except ChipGateConfigError as exc:
+        if chip_hold_gate_path is not None or chip_arm != DEFAULT_LIVE_CHIP_ARM:
+            raise
+        # The live default was not asked for by name: say how to plan a
+        # season whose chip rules the live hold gate was not fitted for.
+        raise ChipGateConfigError(
+            f"{exc}; the default chip arm {chip_arm!r} needs them to plan "
+            f"{season}: pass chip_arm='optimised' (--chip-arm optimised) to "
+            "plan without chip values"
+        ) from exc
     if hold_gate is not None:
         logger.info(
             "chip hold gate centre=%s margin=%s", hold_gate.centre, hold_gate.margin
@@ -1732,6 +1758,24 @@ def gated_arm_gate(
     gate = load_chip_hold_gate(path)
     gate.require_windows(ChipRules.for_season(chip_rules_season))
     return gate
+
+
+def live_chip_hold_gate_path(chip_arm: str, path: Path | None) -> Path | None:
+    """Return the hold-gate file ``run_plan`` reads for ``chip_arm``.
+
+    Args:
+        chip_arm: The plan's chip arm.
+        path: An explicit hold-gate file, or ``None``.
+
+    Returns:
+        ``path`` when given. Otherwise ``DEFAULT_LIVE_CHIP_HOLD_GATE`` under
+        ``configs/optimise/`` for the live arm (``DEFAULT_LIVE_CHIP_ARM``),
+        so a plan run with no chip arguments matches the unattended run,
+        and ``None`` (the loader's default file) for every other arm.
+    """
+    if path is None and chip_arm == DEFAULT_LIVE_CHIP_ARM:
+        return chip_hold_gate_config_path(DEFAULT_LIVE_CHIP_HOLD_GATE)
+    return path
 
 
 def run_chip_decision_board(

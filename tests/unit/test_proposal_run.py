@@ -692,7 +692,7 @@ class _ChipSim:
     ) -> pl.DataFrame:
         arm = "off" if chips is None else chips.arm
         self.chips.append(arm)
-        bonus = {"optimised": 0, "off": 3, "rule_based": 1}[arm]
+        bonus = {"valued": 0, "off": 3, "rule_based": 1}[arm]
         gws = list(range(from_gw, to_gw + 1))
         return pl.DataFrame({"gw": gws, "net_points": [50 + bonus] * len(gws)}).cast(
             pl.Int64
@@ -721,7 +721,7 @@ def test_decision_only_proposal_skips_stage1_and_records_it(
     assert "policy.chips.arm" in result.stage1_skip_reason
     assert result.arm_metrics.is_empty()
     assert result.arm_chips is not None
-    assert result.arm_chips["control"].arm == "optimised"
+    assert result.arm_chips["control"].arm == "valued"
     manifest = load_experiment_manifest(data_dir, result.experiment_id)
     assert manifest.stage1_n_sims is None
     treatments = [a.arm for a in manifest.arms if a.role == "treatment"]

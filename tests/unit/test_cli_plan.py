@@ -227,7 +227,7 @@ def test_plan_without_entry_skips_resolve(
     assert squad.owned == []
     assert squad.bank == 1000
     assert run.call_args.kwargs["chip_arm"] == DEFAULT_LIVE_CHIP_ARM
-    assert DEFAULT_LIVE_CHIP_ARM == "optimised"
+    assert DEFAULT_LIVE_CHIP_ARM == "valued"
 
 
 def test_plan_cli_passes_chip_arm_override(
