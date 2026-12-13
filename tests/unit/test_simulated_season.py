@@ -794,6 +794,7 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
             "fplt.backtest.simulated_season.run_simulated_season_eval",
             return_value=fake_report,
         ) as eval_mock,
+        patch("fplt.backtest.simulated_season.require_forecasts") as preflight,
     ):
         pit_cls.return_value.view.return_value = object()
         report = run_chip_arm_sim_season(
@@ -820,6 +821,11 @@ def test_run_chip_arm_sim_season_loads_ledger_and_delegates(tmp_path) -> None:
     policies = eval_mock.call_args.args[1]
     assert [p.chip_arm for p in policies] == ["off", "optimised"]
     assert all(p.force_play for p in policies)
+    # The forecast preflight runs under the spec's own id, before the eval.
+    assert preflight.call_args.args[0] is preds
+    assert preflight.call_args.kwargs["model_id"] == "mid"
+    assert preflight.call_args.kwargs["gameweeks"] == [1, 2]
+    assert preflight.call_args.kwargs["fixture_cutoffs"] is _CUTOFFS
 
 
 def test_run_chip_arm_sim_season_forwards_force_play(tmp_path) -> None:
@@ -912,6 +918,9 @@ def test_run_chip_arm_sim_season_forwards_force_play(tmp_path) -> None:
             "fplt.backtest.simulated_season.run_simulated_season_eval",
             return_value=fake_report,
         ) as eval_mock,
+        # Mocked fixtures carry no ``available_at``; the preflight has its own
+        # tests (test_missing_forecasts.py).
+        patch("fplt.backtest.simulated_season.require_forecasts"),
     ):
         pit_cls.return_value.view.return_value = object()
         run_chip_arm_sim_season(
