@@ -5,9 +5,11 @@ control / treatment pairs. This module recognises a proposal reference, submits
 it as a ``proposal``-flavour experiment (``submit_proposal``: frozen arms,
 windows and ``DecisionSpec``) and runs the shared stage-1 component screen.
 
-Stage 1 screens one layered component, so a proposal that intervenes at the
-planner, policy or data level is rejected until per-GW decision series exist
-(#494): it can only be judged at stage 2.
+Stage 1 screens one layered component. A proposal whose every arm differs
+from the control only in decision-stage fields (``DECISION_ONLY_PATHS``, the
+chip policy) skips stage 1 and sends every arm to stage 2, which judges it
+under the unchanged decision rule (``decision_only_reason``). Any other
+planner, policy or data intervention is still rejected (``component_slot``).
 
 Stages are inferred from the existing proposal fields (#601): the first
 ``component:<slot>`` / ``prediction`` gate picks the stage-1 screen metric; a
@@ -25,13 +27,18 @@ from pathlib import Path
 import yaml
 
 from fplt.backtest.component_experiment import model_for_pipeline
-from fplt.backtest.decision_series import decision_chip_policies
+from fplt.backtest.decision_series import (
+    DECISION_STAGE,
+    HONOURED_CHIP_PATHS,
+    decision_chip_policies,
+)
 from fplt.backtest.exp_run import (
     ExpRunResult,
     ScreenMetric,
     execute_stage1,
     screen_candidates_for,
     screen_metric_from_gates,
+    skip_stage1,
 )
 from fplt.backtest.experiment_speed import production_n_sims_from_params
 from fplt.backtest.power_gate import UnderpoweredExperimentError
@@ -44,7 +51,7 @@ from fplt.loop.validate import (
     intervention_stage,
     proposal_power_check,
 )
-from fplt.models.pipeline_patch import ResolvedArm
+from fplt.models.pipeline_patch import ResolvedArm, resolved_flat_diff
 from fplt.models.pipeline_spec import behaviour_pipeline_hash
 from fplt.models.spec import ModelSpec
 from fplt.schemas.loop_ideas import ProposalSpec
@@ -53,6 +60,9 @@ logger = logging.getLogger(__name__)
 
 _PROPOSAL_KEYS = frozenset({"hypothesis", "intervention"})
 _STAGE2_STAGES = frozenset({"decision", "season"})
+# Pipeline leaves only stage 2 reads: an arm that changes nothing else cannot
+# move any stage-1 (model / forecast) metric.
+DECISION_ONLY_PATHS = frozenset(HONOURED_CHIP_PATHS)
 
 
 def resolve_proposal_path(ref: str, *, proposals_dir: Path | None = None) -> Path:
@@ -98,16 +108,74 @@ def component_slot(proposal: ProposalSpec) -> str:
 
     Raises:
         ValueError: The intervention is not on a layered component, so stage 1
-            cannot screen it (needs the stage-2 decision series, #494).
+            cannot screen it; only a decision-only proposal
+            (``decision_only_reason``) may skip stage 1 (#494).
     """
     stage = intervention_stage(proposal.intervention)
     if not stage.startswith("component:"):
         raise ValueError(
             f"proposal intervenes at stage {stage!r}; stage 1 screens a layered "
-            "component only. Planner / policy / data interventions need "
-            "per-GW decision series (#494) before they can run."
+            "component only. Of the planner / policy / data fields, only "
+            f"{', '.join(sorted(DECISION_ONLY_PATHS))} may skip stage 1 and "
+            "be judged on the per-GW decision series (#494) alone."
         )
     return stage.split(":", 1)[1]
+
+
+def decision_only_reason(
+    control: ResolvedArm,
+    treatments: Sequence[ResolvedArm],
+    *,
+    specs: dict[str, ModelSpec] | None = None,
+) -> str | None:
+    """Return why stage 1 is skipped, or ``None`` for the two-stage flow.
+
+    Stage 1 is skipped only when every treatment arm's resolved pipeline
+    differs from the control at ``DECISION_ONLY_PATHS`` and nowhere else. An
+    arm that also changes a model / forecast field (a mixed proposal) keeps
+    the two-stage flow.
+
+    Args:
+        control: Unpatched base arm.
+        treatments: Resolved treatment arms.
+        specs: Optional ModelSpec registry.
+
+    Returns:
+        A one-line reason naming the changed paths, or ``None``.
+    """
+    changed: set[str] = set()
+    for arm in treatments:
+        paths = set(resolved_flat_diff(control.pipeline, arm.pipeline, specs=specs))
+        if not paths or not paths <= DECISION_ONLY_PATHS:
+            return None
+        changed |= paths
+    if not changed:
+        return None
+    return (
+        "every arm differs from control only in decision-stage fields "
+        f"({', '.join(sorted(changed))}), which no stage-1 model / forecast "
+        "metric can see; all arms go to stage 2"
+    )
+
+
+def require_decision_only_shape(proposal: ProposalSpec, name: str) -> None:
+    """Refuse a decision-only proposal that stage 2 alone cannot judge.
+
+    Raises:
+        ProposalValidationError: No ``decision`` / ``season`` measure, or a
+            declared stage-1 gate (``component:<slot>`` / ``prediction``),
+            which nothing would score.
+    """
+    if stage2_skip_reason(proposal) is not None:
+        raise ProposalValidationError(
+            f"decision-only proposal {name!r} skips stage 1, so it needs a "
+            "decision / season measure for stage 2 to judge it"
+        )
+    if stage1_screen_metric(proposal) is not None:
+        raise ProposalValidationError(
+            f"decision-only proposal {name!r} declares a stage-1 gate, but "
+            "stage 1 is skipped (no model / forecast field changes)"
+        )
 
 
 def stage1_screen_metric(proposal: ProposalSpec) -> ScreenMetric | None:
@@ -170,16 +238,30 @@ def validate_proposal_ref(
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
-    slot = component_slot(proposal)
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
+    slot = _stage1_slot(proposal, path.stem, control, treatments, specs)
     require_live_arms(path.stem, control, treatments, specs=specs)
     decision_chip_policies(
         {arm.label: arm.pipeline for arm in (control, *treatments)},
         control=control.label,
     )
-    return slot
+    return DECISION_STAGE if slot is None else slot
+
+
+def _stage1_slot(
+    proposal: ProposalSpec,
+    name: str,
+    control: ResolvedArm,
+    treatments: Sequence[ResolvedArm],
+    specs: dict[str, ModelSpec] | None,
+) -> str | None:
+    """Stage-1 slot, or ``None`` for a decision-only proposal (checked)."""
+    if decision_only_reason(control, treatments, specs=specs) is None:
+        return component_slot(proposal)
+    require_decision_only_shape(proposal, name)
+    return None
 
 
 def require_live_arms(
@@ -277,7 +359,9 @@ def run_proposal_experiment(
 
     Re-running the same proposal resumes the same experiment: completed arms
     are skipped and results already on disk are reused. The screen metric,
-    score-only mode and stage-2 skip are inferred from the proposal (#601).
+    score-only mode and stage-2 skip are inferred from the proposal (#601). A
+    decision-only proposal (``decision_only_reason``) skips stage 1: every arm
+    goes to stage 2 (``skip_stage1``) and ``stage1_skip_reason`` is set.
 
     Args:
         data_dir: Local data root (``fplt-lab`` mirror).
@@ -298,7 +382,9 @@ def run_proposal_experiment(
         UnderpoweredExperimentError: The primary window cannot resolve the
             proposal (``require_proposal_power``).
         ProposalValidationError: An arm resolves to the base pipeline
-            (``require_live_arms``).
+            (``require_live_arms``), or a decision-only proposal has no
+            stage-2 measure or declares a stage-1 gate
+            (``require_decision_only_shape``).
         UnhonouredPipelineFieldError: An arm sets a pipeline field stage 2
             does not read (``decision_chip_policies``); nothing is submitted.
         CoveragePreflightError: A new experiment's declared source is below
@@ -309,10 +395,10 @@ def run_proposal_experiment(
     """
     path = resolve_proposal_path(ref, proposals_dir=proposals_dir)
     proposal = load_proposal_spec(path)
-    slot = component_slot(proposal)
     control, treatments = resolve_proposal_arms(
         proposal, base_loader=base_loader, specs=specs
     )
+    slot = _stage1_slot(proposal, path.stem, control, treatments, specs)
     require_live_arms(path.stem, control, treatments, specs=specs)
     decision_chip_policies(
         {arm.label: arm.pipeline for arm in (control, *treatments)},
@@ -336,9 +422,23 @@ def run_proposal_experiment(
         lockfile_hash=lockfile_hash,
         submitted_by=submitted_by,
         host=host,
-        stage1_n_sims=cheap_sims,
+        stage1_n_sims=None if slot is None else cheap_sims,
         production_n_sims=production_n_sims,
     )
+    if slot is None:
+        reason = decision_only_reason(control, treatments, specs=specs)
+        logger.info("proposal %s: stage 1 skipped: %s", path.stem, reason)
+        return skip_stage1(
+            data_dir,
+            manifest.experiment_id,
+            base=control.pipeline,
+            patches=[arm.patch for arm in treatments],
+            labels=[arm.label for arm in treatments],
+            batch_id=manifest.batch_id or "proposal",
+            production_n_sims=production_n_sims,
+            reason=str(reason),
+            n_sims_override=n_sims_override,
+        )
     score_only = is_score_only(proposal, slot)
     if score_only:
         logger.info("proposal %s: score-only stage 1 (all measures score)", path.stem)
@@ -369,9 +469,12 @@ def run_proposal_experiment(
 
 
 __all__ = [
+    "DECISION_ONLY_PATHS",
     "component_slot",
+    "decision_only_reason",
     "is_proposal_ref",
     "is_score_only",
+    "require_decision_only_shape",
     "require_live_arms",
     "require_proposal_power",
     "resolve_proposal_path",

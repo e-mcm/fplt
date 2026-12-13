@@ -548,3 +548,206 @@ def test_cli_exp_run_validate_only_proposal(
     main(["exp", "run", str(path), "--validate-only"])
     assert "kind=proposal slot=minutes" in capsys.readouterr().out
     assert not data_dir.exists()
+
+
+# --- decision-only proposals skip stage 1 ----------------------------------
+
+_CHIPS = "policy.chips.arm"
+_SEASON_MEASURE = [{"stage": "season", "metrics": ["season_points"]}]
+
+
+def _chip_payload(**overrides: Any) -> dict[str, Any]:
+    return _payload(
+        intervention={"sweep": {_CHIPS: ["off", "rule_based"]}},
+        measures=_SEASON_MEASURE,
+        **overrides,
+    )
+
+
+def _arms(intervention: dict[str, Any]) -> tuple[Any, list[Any]]:
+    from fplt.loop.proposal_submit import resolve_proposal_arms
+
+    spec = ProposalSpec.model_validate(_payload(intervention=intervention))
+    return resolve_proposal_arms(spec)
+
+
+@pytest.mark.parametrize(
+    ("intervention", "decision_only"),
+    [
+        ({"patch": {_CHIPS: "off"}}, True),
+        ({"patch": {"policy.chips.force_play": False}}, True),
+        ({"sweep": {_CHIPS: ["off", "rule_based"]}}, True),
+        ({"patch": {_BLEND: 0.8}}, False),  # model lever: two-stage
+        ({"patch": {_BLEND: 0.8, _CHIPS: "off"}}, False),  # mixed: two-stage
+        ({"patch": {"policy.max_hits": 3}}, False),  # not a decision-only path
+    ],
+)
+def test_decision_only_reason_only_for_chip_only_arms(
+    intervention: dict[str, Any], decision_only: bool
+) -> None:
+    control, treatments = _arms(intervention)
+    reason = proposal_run.decision_only_reason(control, treatments)
+    assert (reason is not None) is decision_only
+    if reason is not None:
+        assert "policy.chips" in reason
+
+
+def test_decision_only_reason_none_without_treatments() -> None:
+    control, _ = _arms({"patch": {_CHIPS: "off"}})
+    assert proposal_run.decision_only_reason(control, []) is None
+
+
+def test_decision_only_proposal_validates_as_decision(tmp_path: Path) -> None:
+    path = _write(tmp_path / "props", _chip_payload(), "chips")
+    assert validate_proposal_ref(str(path)) == "decision"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        (
+            {"measures": [{"stage": "component:minutes", "metrics": ["brier_60"]}]},
+            "needs a decision / season measure",
+        ),
+        (
+            {
+                "gates": {
+                    "type": "superiority",
+                    "primary": {"stage": "season", "metric": "season_points"},
+                    "gates": [{"stage": "component:minutes", "metric": "brier_60"}],
+                }
+            },
+            "declares a stage-1 gate",
+        ),
+    ],
+)
+def test_decision_only_proposal_stage2_cannot_judge_is_refused(
+    tmp_path: Path, overrides: dict[str, Any], match: str
+) -> None:
+    data_dir = _league(tmp_path)
+    payload = _chip_payload()
+    payload.update(overrides)
+    path = _write(tmp_path / "props", payload, "bad_chips")
+    with pytest.raises(ValueError, match=match):
+        validate_proposal_ref(str(path))
+    with pytest.raises(ValueError, match=match):
+        _run(data_dir, str(path))
+    assert list_experiment_ids(data_dir) == []
+
+
+def test_model_and_mixed_proposals_keep_the_two_stage_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Model and mixed levers still call ``execute_stage1``, never the skip."""
+    calls: list[str] = []
+
+    def fake_execute(data_dir: Path, exp_id: str, **kwargs: Any) -> ExpRunResult:
+        calls.append(kwargs["component"])
+        return ExpRunResult(
+            batch_id="b",
+            experiment_id=exp_id,
+            arm_metrics=pl.DataFrame(),
+            screen=pl.DataFrame(),
+            skipped_arms=(),
+            cache=CacheStats(),
+            stage1_n_sims=40,
+            production_n_sims=None,
+        )
+
+    def no_skip(*_a: object, **_k: object) -> ExpRunResult:
+        raise AssertionError("stage 1 must not be skipped")
+
+    monkeypatch.setattr(proposal_run, "execute_stage1", fake_execute)
+    monkeypatch.setattr(proposal_run, "skip_stage1", no_skip)
+    data_dir = _league(tmp_path)
+    for name, patch in (
+        ("model", {_BLEND: 0.8}),
+        ("mixed", {_BLEND: 0.8, _CHIPS: "off"}),
+    ):
+        path = _write(tmp_path / "props", _payload(intervention={"patch": patch}), name)
+        result = _run(data_dir, str(path))
+        assert result.stage1_skip_reason is None
+        manifest = load_experiment_manifest(data_dir, result.experiment_id)
+        assert manifest.stage1_n_sims == 40
+    assert calls == ["minutes", "minutes"]
+
+
+class _ChipSim:
+    """Stub ``simulate_arm_gw_nets``: records each arm's chip policy."""
+
+    def __init__(self) -> None:
+        self.chips: list[str] = []
+
+    def __call__(
+        self,
+        _d: Path,
+        _spec: Any,
+        _season: str,
+        from_gw: int,
+        to_gw: int,
+        _h: int,
+        *,
+        chips: Any = None,
+        **_kw: Any,
+    ) -> pl.DataFrame:
+        arm = "off" if chips is None else chips.arm
+        self.chips.append(arm)
+        bonus = {"optimised": 0, "off": 3, "rule_based": 1}[arm]
+        gws = list(range(from_gw, to_gw + 1))
+        return pl.DataFrame({"gw": gws, "net_points": [50 + bonus] * len(gws)}).cast(
+            pl.Int64
+        )
+
+
+@pytest.mark.timeout(120)
+def test_decision_only_proposal_skips_stage1_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every chip arm reaches stage 2 unscreened; the skip is on every record."""
+    from fplt.backtest import decision_scorer
+    from fplt.backtest.exp_run import decide_and_summarise
+
+    def no_stage1(*_a: object, **_k: object) -> ExpRunResult:
+        raise AssertionError("stage 1 must be skipped")
+
+    monkeypatch.setattr(proposal_run, "execute_stage1", no_stage1)
+    sim = _ChipSim()
+    monkeypatch.setattr(decision_scorer, "simulate_arm_gw_nets", sim)
+    data_dir = _league(tmp_path)
+    path = _write(tmp_path / "props", _chip_payload(), "chips")
+
+    result = _run(data_dir, str(path))
+    assert result.stage1_skip_reason is not None
+    assert "policy.chips.arm" in result.stage1_skip_reason
+    assert result.arm_metrics.is_empty()
+    assert result.arm_chips is not None
+    assert result.arm_chips["control"].arm == "optimised"
+    manifest = load_experiment_manifest(data_dir, result.experiment_id)
+    assert manifest.stage1_n_sims is None
+    treatments = [a.arm for a in manifest.arms if a.role == "treatment"]
+    assert len(treatments) == 2
+    screen = TwoStageScreenSchema.validate(result.screen)
+    rows = screen.filter(pl.col("arm") != "control")
+    assert sorted(rows["arm"].to_list()) == sorted(treatments)
+    assert set(rows["stop_reason"]) == {"stage1_skipped"}
+    assert rows["stage2_selected"].all()
+    assert not rows["stage1_pass"].any()
+    assert rows["stage1_q"].null_count() == rows.height
+
+    decision = decide_and_summarise(data_dir, result)
+    assert decision is not None
+    # Both treatment arms and the control were simulated on selection.
+    assert {"off", "rule_based", "optimised"} <= set(sim.chips)
+    assert "stage 1 skipped" in decision.reason
+    results = experiment_dir(data_dir, result.experiment_id) / "results"
+    verdict = json.loads((results / "verdict.json").read_text())
+    assert verdict["gates"][0]["stage"] == "stage1"
+    assert verdict["gates"][0]["status"] == "skipped"
+    assert "stage 1 skipped" in verdict["reason"]
+    summary = (results / "summary.md").read_text()
+    assert "Stage 1 skipped" in summary
+    assert "| arm | effect | q | pass |" not in summary
+
+    again = _run(data_dir, str(path))  # resume reuses the stored screen
+    assert again.resumed is True
+    assert again.experiment_id == result.experiment_id
