@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -294,3 +295,19 @@ def test_capture_cells_are_formatted_to_two_decimals() -> None:
     md = format_chip_report(report)
     assert f"| {_RB} | 3xc | first | True | 2 | 2 | 3 | 6 | 0.33 |" in md
     assert "| m | bboost | first | True |  |  | 2 | 0 |  |" in md
+
+
+def test_default_report_markdown_is_pinned(tmp_path: Path) -> None:
+    """Without ``--free-hit-capture`` the report is byte-identical to before it.
+
+    The hash is ``chip_report.md`` for ``_ledger()`` as written before the
+    Free Hit capture option existed.
+    """
+    _write_ledger(tmp_path, _ledger())
+    report = run_chip_report(tmp_path, ["m"], _SEASON)
+    assert report.free_hit is None
+    md = write_chip_report(report, tmp_path / "out").read_bytes()
+    assert hashlib.sha256(md).hexdigest() == (
+        "608670c997bc57cea483ea9a3d8094515944859f9118443037c37b909f549089"
+    )
+    assert not (tmp_path / "out" / "free_hit_capture.parquet").exists()

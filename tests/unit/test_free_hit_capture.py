@@ -9,6 +9,7 @@ from typing import Any
 import polars as pl
 import pytest
 
+from fplt.optimise.chip_report import format_chip_report, run_chip_report
 from fplt.optimise.free_hit_capture import (
     FreeHitCaptureError,
     free_hit_capture,
@@ -379,3 +380,57 @@ def test_from_data_reads_forecasts_actuals_and_prices(
         tmp_path, decisions.clear(), rules, season=CHIP_WORLD_SEASON
     )
     assert empty.is_empty()
+
+
+def test_chip_report_free_hit_capture_is_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from fplt.cli import main
+    from fplt.settings import get_settings
+
+    _data_dir(tmp_path, monkeypatch)
+    monkeypatch.setenv("FPLT_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    args = ["chip-report", "--season", CHIP_WORLD_SEASON, "--models", "m"]
+    plain = run_chip_report(tmp_path, ["m"], CHIP_WORLD_SEASON)
+    assert plain.free_hit is None
+    main([*args, "--out", str(tmp_path / "plain")])
+    printed = capsys.readouterr().out
+    assert (
+        printed
+        == format_chip_report(plain)
+        + "\n"
+        + str(tmp_path / "plain" / "chip_report.md")
+        + "\n"
+    )
+    assert not (tmp_path / "plain" / "free_hit_capture.parquet").exists()
+
+    main([*args, "--free-hit-capture", "--out", str(tmp_path / "fh")])
+    printed = capsys.readouterr().out
+    assert printed.startswith(format_chip_report(plain))
+    assert "## Free Hit capture (re-solved; gain when played / best)" in printed
+    assert "| m::chip_optimised | season | False |  |  | 2 | 20 |  |  |" in printed
+    written = pl.read_parquet(tmp_path / "fh" / "free_hit_capture.parquet")
+    assert written.height == 2
+    FreeHitCaptureSchema.validate(written)
+
+
+def test_chip_report_formats_free_hit_capture_to_two_decimals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    _data_dir(tmp_path, monkeypatch)
+    report = run_chip_report(tmp_path, ["m"], CHIP_WORLD_SEASON, free_hit_capture=True)
+    assert report.free_hit is not None
+    held = report.free_hit.with_columns(
+        pl.lit(True).alias("held"),
+        pl.lit(2).alias("played_gw"),
+        pl.lit(10).alias("gain_at_played"),
+        pl.lit(0.5).alias("capture"),
+        pl.lit(7).alias("actual_gain_at_played"),
+    )
+    md = format_chip_report(replace(report, free_hit=held))
+    assert "| m | season | True | 2 | 10 | 2 | 20 | 0.50 | 7 |" in md

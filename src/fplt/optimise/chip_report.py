@@ -9,7 +9,9 @@ chip arm of a model: the bare model id (chips off) and
   cumulative diff, hit and chip, so a season gap can be traced to the weeks
   that made it (for example a Wildcard followed by a weaker squad);
 * chip timing: ``chip_timing`` per arm;
-* chip capture: ``chip_capture`` per arm (share of each grant's best week).
+* chip capture: ``chip_capture`` per arm (share of each grant's best week);
+* Free Hit capture (opt-in): ``free_hit_capture`` per arm, which re-solves
+  the Free Hit and so also reads forecasts, realised points and prices.
 
 Points come from ``gw_net_points`` (the realised scorer with each week's
 chip), never re-scored here.
@@ -18,7 +20,7 @@ chip), never re-scored here.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import polars as pl
@@ -28,6 +30,7 @@ from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_timing import chip_capture, chip_timing
 from fplt.optimise.chip_windows import parse_chip_arm_model_id
 from fplt.optimise.decisions import read_decisions
+from fplt.optimise.free_hit_capture import free_hit_capture_from_data
 from fplt.schemas.attainable import ChipCaptureSchema
 from fplt.schemas.chip_report import (
     ChipArmGwSchema,
@@ -60,6 +63,7 @@ class ChipReport:
     timing: pl.DataFrame
     capture: pl.DataFrame
     control: str
+    free_hit: pl.DataFrame | None = None
 
 
 def _arm_rows(decisions: pl.DataFrame, base_model_id: str) -> pl.DataFrame:
@@ -279,6 +283,28 @@ def format_chip_report(report: ChipReport) -> str:
             .rows()
         ],
     )
+    if report.free_hit is not None:
+        lines += ["", "## Free Hit capture (re-solved; gain when played / best)", ""]
+        lines += _table(
+            ["Model id", "Window", "Held", "Played", "Gain", "Best GW", "Best gain"]
+            + ["Capture", "Actual gain"],
+            [
+                [*row[:7], None if row[7] is None else f"{row[7]:.2f}", row[8]]
+                for row in report.free_hit.sort("model_id", "window")
+                .select(
+                    "model_id",
+                    "window",
+                    "held",
+                    "played_gw",
+                    "gain_at_played",
+                    "best_gw",
+                    "best_gain",
+                    "capture",
+                    "actual_gain_at_played",
+                )
+                .rows()
+            ],
+        )
     return "\n".join(lines)
 
 
@@ -289,6 +315,7 @@ def run_chip_report(
     *,
     chip_rules_season: str | None = None,
     control: str = "off",
+    free_hit_capture: bool = False,
 ) -> ChipReport:
     """Read ``ledger/decisions`` under ``data_dir`` and build the chip report.
 
@@ -299,6 +326,8 @@ def run_chip_report(
         season: Season to report.
         chip_rules_season: ``ChipRules`` year (default ``season``).
         control: Control arm (default ``off``).
+        free_hit_capture: Also build ``ChipReport.free_hit``
+            (``free_hit_capture_from_data``; default off).
 
     Returns:
         The ``ChipReport`` from ``build_chip_report``.
@@ -306,6 +335,8 @@ def run_chip_report(
     Raises:
         ChipReportError: No ledger rows for ``season``, or see
             ``build_chip_report``.
+        FreeHitCaptureError: ``free_hit_capture`` and an eligible week lacks
+            forecasts, realised points or prices.
     """
     rows = read_decisions(data_dir).filter(pl.col("season") == season)
     if rows.is_empty():
@@ -313,16 +344,26 @@ def run_chip_report(
     specs = load_model_specs()
     bases = [specs[m].model_id if m in specs else m for m in models]
     rules = ChipRules.for_season(chip_rules_season or season)
-    return build_chip_report(rows, bases, rules, control=control)
+    report = build_chip_report(rows, bases, rules, control=control)
+    if not free_hit_capture:
+        return report
+    arms = pl.concat([_arm_rows(rows, base).drop("arm") for base in bases])
+    free_hit = free_hit_capture_from_data(data_dir, arms, rules, season=season)
+    return replace(report, free_hit=free_hit)
 
 
 def write_chip_report(report: ChipReport, out_dir: Path) -> Path:
-    """Write the four tables as parquet plus ``chip_report.md``; return the md."""
+    """Write the tables as parquet plus ``chip_report.md``; return the md.
+
+    ``free_hit_capture.parquet`` is written only when the report has one.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     report.summary.write_parquet(out_dir / "chip_summary.parquet")
     report.per_gw.write_parquet(out_dir / "chip_per_gw.parquet")
     report.timing.write_parquet(out_dir / "chip_timing.parquet")
     report.capture.write_parquet(out_dir / "chip_capture.parquet")
+    if report.free_hit is not None:
+        report.free_hit.write_parquet(out_dir / "free_hit_capture.parquet")
     path = out_dir / "chip_report.md"
     path.write_text(format_chip_report(report) + "\n", encoding="utf-8")
     return path
