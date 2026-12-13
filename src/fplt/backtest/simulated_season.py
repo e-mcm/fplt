@@ -86,6 +86,7 @@ _CHIP_ARMS: tuple[ChipArm, ...] = (
     "optimised",
     "gated",
     "valued",
+    "forecast",
 )
 logger = logging.getLogger(__name__)
 
