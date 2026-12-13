@@ -151,6 +151,17 @@ def _configure_tick(
         return original(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr("fplt.automation.ops_tick.run_official_checkpoint", _official)
+    # plan_deadline plans with run_plan's live default (``valued``), whose hold
+    # gate has no quantiles for this world's one-window 2024-25 chip rules.
+    # These tests cover the ops plumbing, not the chip policy: plan with the
+    # ``optimised`` arm, as they did while it was the default.
+    from fplt.optimise.decisions import run_plan as _real_run_plan
+
+    def _plan_optimised(*args: object, **kwargs: object) -> object:
+        kwargs.setdefault("chip_arm", "optimised")
+        return _real_run_plan(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("fplt.automation.cycle.run_plan", _plan_optimised)
     # Benchmark archive pulls OpenFPL (network); e2e replaces network only.
     monkeypatch.setattr(
         "fplt.automation.cycle.archive_if_missing",
