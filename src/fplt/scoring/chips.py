@@ -55,11 +55,18 @@ class ChipGrant(BaseModel):
 
 
 class ChipRules(BaseModel):
-    """The FPL chip table for one season."""
+    """The FPL chip table for one season.
+
+    ``wildcard_keeps_free_transfers`` / ``free_hit_keeps_free_transfers``:
+    when true, the free-transfer count after that chip's gameweek equals the
+    count before it (banked transfers are kept, and the chip week banks no
+    extra one). When false, the next gameweek has one free transfer.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     one_chip_per_gameweek: bool
+    wildcard_keeps_free_transfers: bool
     free_hit_keeps_free_transfers: bool
     windows: list[ChipWindow] = Field(min_length=1)
     grants: list[ChipGrant] = Field(min_length=1)
@@ -109,6 +116,36 @@ class ChipRules(BaseModel):
         for grant in self.grants:
             counts[grant.name] = counts.get(grant.name, 0) + 1
         return counts
+
+    def next_free_transfers(
+        self, free: int, *, chip: str | None, moves: int, cap: int
+    ) -> int:
+        """Return free transfers at the next deadline after one gameweek.
+
+        This is the single statement of the free-transfer transition. The
+        MILP in ``fplt.optimise.plan`` encodes the same rule as constraints,
+        and tests check the two agree for every chip and season.
+
+        Args:
+            free: Free transfers available this gameweek.
+            chip: Chip played this gameweek (``wildcard``, ``freehit``,
+                ``bboost``, ``3xc``) or ``None``.
+            moves: Permanent transfers made (ignored for Wildcard / Free Hit).
+            cap: Maximum free transfers that can be banked.
+
+        Returns:
+            Free transfers for the next gameweek. Wildcard and Free Hit keep
+            ``free`` when this season's ``*_keeps_free_transfers`` flag is
+            set, else reset to 1. Otherwise unused transfers bank (up to
+            ``cap``) and spending more than ``free`` leaves 1.
+        """
+        if chip == "wildcard":
+            return free if self.wildcard_keeps_free_transfers else 1
+        if chip == "freehit":
+            return free if self.free_hit_keeps_free_transfers else 1
+        if moves <= free:
+            return min(cap, free - moves + 1)
+        return 1
 
     def grants_for_window(self, window_id: str) -> list[ChipGrant]:
         """Return grants that belong to ``window_id``.
