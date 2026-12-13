@@ -44,6 +44,7 @@ from fplt.optimise.decisions import (
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.price_forecast import PriceForecastMethod
 from fplt.optimise.realised import summarise_decisions
+from fplt.scoring.chips import ChipRules
 
 logger = logging.getLogger(__name__)
 
@@ -202,8 +203,9 @@ def run_regret_board(
 
     store = DataStore(data_dir)
     market = _market_frame(store, season, from_gw, to_gw)
-    per_gw = component_regret(policy, market=market)
-    summary = summarise_attainable(policy, oracle, market=market)
+    rules = ChipRules.for_season(rules_season)
+    per_gw = component_regret(policy, market=market, chip_rules=rules)
+    summary = summarise_attainable(policy, oracle, market=market, chip_rules=rules)
     meta: dict[str, Any] = {
         "season": season,
         "from_gw": from_gw,

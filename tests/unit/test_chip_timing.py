@@ -10,9 +10,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import fplt.optimise as optimise
-from fplt.optimise.chip_timing import chip_timing
+from fplt.optimise import attainable
+from fplt.optimise.attainable import component_regret
+from fplt.optimise.chip_timing import chip_grant_regret, chip_timing, spanned_windows
 from fplt.optimise.decisions import actual_rows_from_ledger
-from fplt.schemas.attainable import ChipTimingSchema
+from fplt.schemas.attainable import ChipGrantRegretSchema, ChipTimingSchema
 from fplt.scoring.chips import ChipGrant, ChipRules, ChipWindow
 
 _XI_POSITIONS = ["GK"] + ["DEF"] * 3 + ["MID"] * 4 + ["FWD"] * 3
@@ -342,3 +344,180 @@ def test_regret_is_non_negative_and_best_dominates(
     bb = _one(out, "bboost", "first")
     gains = [2 * value for value in bench[: len(captain)]]
     assert bb["best_gain"] == max(gains)
+
+
+def test_component_regret_charges_nothing_when_each_chip_hits_its_best_week() -> None:
+    """Regression (bug:meaning): no-chip weeks were charged the bench as BB regret."""
+    decisions = _season(
+        _week(1, bench_pts=(1, 1, 1, 1)),
+        _week(2, bench_pts=(3, 2, 2, 5), chip="bboost"),
+        _week(3, bench_pts=(0, 0, 0, 2), captain_pts=9, chip="3xc"),
+        _week(4, bench_pts=(1, 0, 0, 1)),
+        _week(5, bench_pts=(4, 4, 4, 4), chip="bboost"),
+        _week(6, captain_pts=7, chip="3xc"),
+    )
+    regret = component_regret(decisions, chip_rules=_rules())
+    assert regret["chip_timing_regret"].to_list() == [0] * 6
+
+
+def _chip_regret(decisions: pl.DataFrame, **kwargs: Any) -> dict[int, int | None]:
+    out = component_regret(decisions, chip_rules=_rules(**kwargs))
+    gws, values = out["gw"].to_list(), out["chip_timing_regret"].to_list()
+    return dict(zip(gws, values, strict=True))
+
+
+def test_late_play_is_charged_once_on_the_played_week() -> None:
+    decisions = _season(
+        _week(1, captain_pts=13, bench_pts=(0, 0, 0, 5)),
+        _week(2, captain_pts=6, chip="3xc"),
+        _week(3, captain_pts=2, chip="bboost"),
+        _week(4, captain_pts=8, chip="3xc"),
+        _week(5, bench_pts=(1, 1, 1, 1), chip="bboost"),
+        _week(6),
+    )
+    # TC first: best 13 (GW1), played 6 → 7 on GW2. BB first: best 5, played
+    # 0 → 5 on GW3. Second window: both chips on their best weeks.
+    assert _chip_regret(decisions) == {1: 0, 2: 7, 3: 5, 4: 0, 5: 0, 6: 0}
+    grants = chip_grant_regret(decisions, _rules())
+    ChipGrantRegretSchema.validate(grants)
+    assert grants.height == 4
+    assert int(grants["regret"].sum()) == 12
+
+
+def test_unplayed_grant_is_charged_its_best_gain_on_the_window_end() -> None:
+    decisions = _season(
+        _week(1, captain_pts=4, bench_pts=(0, 0, 0, 3)),
+        _week(2, captain_pts=9, chip="wildcard"),
+        _week(3, captain_pts=1, bench_pts=(0, 0, 0, 1)),
+    )
+    # A wildcard makes the season chips-on; TC (best 4, GW2 excluded) and BB
+    # (best 3) expire unplayed and are charged to GW3, the window's last week.
+    assert _chip_regret(decisions) == {1: 0, 2: 0, 3: 7}
+    row = chip_grant_regret(decisions, _rules()).filter(pl.col("chip") == "3xc")
+    assert row.select("played_gw", "best_gw", "charged_gw", "regret").row(0) == (
+        None,
+        1,
+        3,
+        4,
+    )
+
+
+def test_unplayed_grant_falls_back_to_the_last_ledger_week_in_its_window() -> None:
+    decisions = _season(
+        _week(1, chip="3xc"),
+        _week(2, bench_pts=(0, 0, 0, 2)),
+        _week(4),
+        _week(6),
+    )
+    # GW3 is a league-wide blank (no ledger row); the window is still spanned.
+    regret = _chip_regret(decisions)
+    assert regret[2] == 2  # first-window BB expires: best 2, charged to GW2
+    assert regret[6] == 2  # second window: BB best 0, TC best 2
+
+
+def test_negative_best_gain_is_floored_at_zero() -> None:
+    decisions = _season(
+        _week(1, bench_pts=(-1, 0, 0, 0), chip="3xc"),
+        _week(2, bench_pts=(-2, 0, 0, 0)),
+        _week(3, bench_pts=(-1, 0, 0, 0)),
+    )
+    grants = chip_grant_regret(decisions, _rules())
+    bb = grants.filter(pl.col("chip") == "bboost")
+    assert (bb["best_gain"][0], bb["regret"][0]) == (-1, 0)
+
+
+def test_window_not_spanned_gives_null_on_its_played_week() -> None:
+    decisions = _season(
+        _week(2, chip="bboost"),
+        _week(3),
+        _week(4, captain_pts=5, chip="3xc"),
+        _week(5),
+        _week(6, bench_pts=(0, 0, 0, 3)),
+    )
+    # The ledger starts after the first window opens: holding unknown.
+    assert spanned_windows([2, 3, 4, 5, 6], _rules()) == {"second"}
+    regret = _chip_regret(decisions)
+    assert regret[2] is None
+    assert regret[3] == 0
+    assert regret[4] == 0
+    assert regret[6] == 3  # BB second window expires (best 3); TC on its best
+    assert set(chip_grant_regret(decisions, _rules())["window"]) == {"second"}
+
+
+def test_chips_off_policy_is_null_beside_a_chips_on_policy() -> None:
+    decisions = _season(
+        *(_week(gw, model_id="off", bench_pts=(0, 0, 0, 4)) for gw in (1, 2, 3)),
+        _week(1, model_id="on", chip="3xc"),
+        *(_week(gw, model_id="on", bench_pts=(0, 0, 0, 4)) for gw in (2, 3)),
+    )
+    out = component_regret(decisions, chip_rules=_rules()).sort("model_id", "gw")
+    assert out["chip_timing_regret"].to_list() == [None, None, None, 0, 0, 4]
+    no_chip_column = component_regret(_week(1).drop("chip"), chip_rules=_rules())
+    assert no_chip_column["chip_timing_regret"][0] is None
+
+
+def test_spanned_windows_and_empty_grant_frame() -> None:
+    assert spanned_windows([], _rules()) == set()
+    assert spanned_windows([3, 1, 6], _rules()) == {"first", "second"}
+    assert spanned_windows([1, 2], _rules()) == set()
+    empty = chip_grant_regret(_week(1).clear(), _rules())
+    assert empty.is_empty()
+    assert empty.columns == list(ChipGrantRegretSchema.to_schema().columns)
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(240)
+@settings(max_examples=30, deadline=None)
+@given(
+    captain=st.lists(st.integers(-1, 15), min_size=6, max_size=6),
+    bench=st.lists(st.integers(-1, 8), min_size=6, max_size=6),
+    plays=st.lists(st.one_of(st.none(), st.integers(0, 2)), min_size=4, max_size=4),
+)
+def test_grant_regret_identities(
+    captain: list[int], bench: list[int], plays: list[int | None]
+) -> None:
+    """Kind guard: regret is per grant, bounded by its best gain, zero at best."""
+    chips = ("3xc", "bboost", "3xc", "bboost")
+    played: dict[int, str] = {}
+    for slot, (chip, offset) in enumerate(zip(chips, plays, strict=True)):
+        if offset is not None and 3 * (slot // 2) + offset + 1 not in played:
+            played[3 * (slot // 2) + offset + 1] = chip
+    weeks = [
+        _week(
+            gw,
+            captain_pts=captain[gw - 1],
+            bench_pts=(bench[gw - 1], 0, 0, 0),
+            chip=played.get(gw),
+        )
+        for gw in range(1, 7)
+    ]
+    decisions = _season(*weeks)
+    if not played:
+        decisions = decisions.with_columns(
+            pl.when(pl.col("gw") == 1)
+            .then(pl.lit("wildcard"))
+            .otherwise(pl.col("chip"))
+            .alias("chip")
+        )
+    per_week = attainable._chip_regret_by_week(decisions, _rules(one_chip=False))
+    grants = chip_grant_regret(decisions, _rules(one_chip=False))
+    assert grants.height == 4
+    # Charged once per grant: the weekly column sums to the grant regrets.
+    assert sum(v or 0 for v in per_week.values()) == int(grants["regret"].sum())
+    assert None not in per_week.values()
+    for row in grants.iter_rows(named=True):
+        # Bounded by the best gain, plus any loss the played week itself made
+        # (a Bench Boost on a negative bench).
+        loss = max(0, -(row["gain_at_played"] or 0))
+        assert 0 <= row["regret"] <= max(row["best_gain"], 0) + loss
+    # Metamorphic: replaying every chip on its best week leaves zero regret.
+    best = {row["best_gw"]: row["chip"] for row in grants.iter_rows(named=True)}
+    if len(best) == 4:
+        replay = _season(
+            *(
+                w.with_columns(pl.lit(best.get(gw), dtype=pl.Utf8).alias("chip"))
+                for gw, w in enumerate(weeks, start=1)
+            )
+        )
+        again = attainable._chip_regret_by_week(replay, _rules(one_chip=False))
+        assert list(again.values()) == [0] * 6
