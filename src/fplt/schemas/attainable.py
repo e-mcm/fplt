@@ -111,3 +111,35 @@ class ChipGrantRegretSchema(pa.DataFrameModel):
         strict = True
         coerce = True
         unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
+
+
+class ChipCaptureSchema(pa.DataFrameModel):
+    """Per-chip capture ratio: one row per model × season × chip × window.
+
+    ``capture = gain_at_played / best_gain`` compares chip policies with less
+    noise than season points. Gains come from ``chip_timing``; ``held`` from
+    ``spanned_windows``. Built by ``fplt.optimise.chip_timing.chip_capture``.
+    """
+
+    model_id: str
+    season: str
+    chip: str = pa.Field(isin=["bboost", "3xc"])
+    window: str = pa.Field(description="ChipRules window id.")
+    held: bool = pa.Field(
+        description="Ledger spans the window, so the grant was held for all of it."
+    )
+    played_gw: int = pa.Field(nullable=True, ge=1, le=38)
+    gain_at_played: int = pa.Field(nullable=True)
+    best_gw: int = pa.Field(ge=1, le=38, description="Earliest best week on ties.")
+    best_gain: int
+    capture: float = pa.Field(
+        nullable=True,
+        description="gain_at_played / best_gain (at most 1; negative if the "
+        "played week lost points); 0 if it expired unplayed; null when not held "
+        "or best_gain <= 0.",
+    )
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["model_id", "season", "chip", "window"]  # noqa: RUF012
