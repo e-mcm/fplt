@@ -18,7 +18,7 @@ _DEFAULT_PATH = (
     Path(__file__).resolve().parents[3] / "configs" / "boards" / "reference.yaml"
 )
 
-ChipArmName = Literal["off", "rule_based", "optimised"]
+ChipArmName = Literal["off", "rule_based", "optimised", "gated", "valued", "forecast"]
 PriceForecastName = Literal["flat", "mean_gw_delta"]
 
 
@@ -61,6 +61,7 @@ class ReferenceBoard(BaseModel):
     version: int = Field(ge=1)
     horizon: int = Field(ge=1)
     chip_arm: ChipArmName
+    hold_gate: str | None = None
     force_play: bool
     lineup_reopt: bool
     price_forecast: PriceForecastName

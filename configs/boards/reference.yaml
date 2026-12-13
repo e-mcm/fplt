@@ -8,7 +8,9 @@
 
 version: 1
 horizon: 3
-chip_arm: optimised
+chip_arm: valued
+# Hold-gate file under configs/optimise/ (chip_arm gated / valued only).
+hold_gate: chip_hold_gate_squad.yaml
 force_play: true
 lineup_reopt: true
 price_forecast: mean_gw_delta

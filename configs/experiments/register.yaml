@@ -821,3 +821,37 @@ entries:
       fix; crowd lever keep: crowd_transfers_ab).
 
       '
+- id: chip_valued_live_ab
+  status: keep
+  base: production
+  written:
+    date: '2026-12-13'
+    task: live-chip-valued
+    path: decision_policy
+    verdict: keep
+    provisional: true
+    provisional_reason: Owner-approved fix, not a runner verdict. The live planner gave an unused
+      chip no value at the end of its 3-week horizon; the owner judged that a defect and approved
+      `policy.chips.arm` valued on 2026-12-13. The experiment runner could not score a chip-only
+      proposal on that date (stage 1 compares identical forecasts), so the evidence is four chip-board
+      season replays. Four paired seasons cannot separate arms a few tens of points apart. Revisit with
+      a decision-only experiment and with live post_gw results.
+    control: optimised
+    treatment: valued (hold_gate chip_hold_gate_squad.yaml)
+    windows:
+    - role: board_replay
+      seasons:
+      - 2024-25
+      - 2025-26
+      note: 'Chip boards on main after #868 (fplt decisions --chip-board, dc_layered_v4_native forecasts,
+        horizon 3, 2025-26 chip rules, Wildcards pinned, squad-centred gate fitted on the other season).
+        Season points, optimised -> valued. 2024-25, Wildcards GW8/28: 2314 -> 2331; GW12/32: 2273 ->
+        2285. 2025-26, GW8/28: 2088 -> 2118; GW12/32: 1931 -> 2046 (optimised scored below chips-off
+        1941 there). Every chip was played in every run. With the fitted (not squad-centred) gate: 2314,
+        2273, 2058, 2064 (0, 0, -30, +133 against optimised). Chips off: 2181, 2181, 1941, 1941.'
+    notes: 'Not tested: the live model''s forecasts (boards use dc_layered_v4_native), the live gate
+      file itself (fitted on both seasons; the boards cross-fit), unpinned Wildcards. Known limit: the
+      Free Hit value comes from a gain that ignores budget and the club cap, so it is too high. GW15
+      2026-27 replay (T-6h): optimised plans the Free Hit for GW17, valued holds it.
+
+      '

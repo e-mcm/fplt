@@ -26,6 +26,7 @@ from fplt.models.pipeline_spec import (
 )
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import resolved_spec_payload
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS
 
 
 class PatchError(ValueError):
@@ -86,7 +87,7 @@ def apply_patch(
         ValidationError: The patched mapping is not a valid ``PipelineSpec``.
     """
     loaded = specs if specs is not None else load_model_specs()
-    normalised = _normalise_patch(patch)
+    normalised = _with_implied_hold_gate(base, _normalise_patch(patch))
     arm_pipeline = _build_arm_pipeline(base, normalised, specs=loaded)
     validate_resolved_diff(base, normalised, arm_pipeline, specs=loaded)
     digest = pipeline_hash(arm_pipeline, specs=loaded)
@@ -181,7 +182,7 @@ def validate_resolved_diff(
         UnknownPatchPathError: ``patch`` names a path missing on the base.
     """
     loaded = specs if specs is not None else load_model_specs()
-    normalised = _normalise_patch(patch)
+    normalised = _with_implied_hold_gate(base, _normalise_patch(patch))
     base_payload = resolved_pipeline_payload(base, specs=loaded)
     arm_payload = resolved_pipeline_payload(arm, specs=loaded)
     actual = flat_diff(base_payload, arm_payload)
@@ -214,7 +215,7 @@ def expected_resolved_diff(
         KeyError: Component substitution names an unknown ModelSpec.
     """
     loaded = specs if specs is not None else load_model_specs()
-    normalised = _normalise_patch(patch)
+    normalised = _with_implied_hold_gate(base, _normalise_patch(patch))
     before = resolved_pipeline_payload(base, specs=loaded)
     after = copy.deepcopy(before)
     for path, value in normalised.items():
@@ -295,6 +296,33 @@ def resolved_flat_diff(
 
 
 _MISSING = object()
+
+
+_CHIP_ARM_PATH = "policy.chips.arm"
+_HOLD_GATE_PATH = "policy.chips.hold_gate"
+
+
+def _with_implied_hold_gate(
+    base: PipelineSpec, patch: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Add ``policy.chips.hold_gate: None`` to an arm patch that implies it.
+
+    A hold-gate file is only valid on a hold-gate arm (``HOLD_GATE_ARMS``).
+    When the base names one (the live policy does) and the patch moves
+    ``policy.chips.arm`` to an arm without a gate, the file must go too, or
+    the arm could not be patched at all. The cleared path is added to the
+    patch, so the recorded patch and the resolved diff both show it.
+    """
+    out = dict(patch)
+    arm = out.get(_CHIP_ARM_PATH)
+    if (
+        arm is not None
+        and arm not in HOLD_GATE_ARMS
+        and _HOLD_GATE_PATH not in out
+        and base.policy.chips.hold_gate is not None
+    ):
+        out[_HOLD_GATE_PATH] = None
+    return {key: out[key] for key in sorted(out)}
 
 
 def _normalise_patch(patch: Mapping[str, Any]) -> dict[str, Any]:

@@ -11,11 +11,14 @@ from fplt.backtest.ledger import align_ledger_columns, ledger_path
 from fplt.cli import main
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.chip_gate import ChipGateConfigError, chip_hold_gate_config_path
 from fplt.optimise.chip_windows import ChipUseWindows, rule_based_chip_windows
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
+    DEFAULT_LIVE_CHIP_HOLD_GATE,
     _require_usable_points,
     actual_rows_from_ledger,
+    live_chip_hold_gate_path,
     points_from_ledger,
     prediction_rows_from_ledger,
     run_decision_bakeoff,
@@ -601,7 +604,12 @@ def test_run_plan_resolves_squad_when_entry_id_set(
     monkeypatch.setattr("fplt.optimise.decisions.resolve_squad_state", fake_resolve)
     try:
         solved, _path, _report, _run_id = run_plan(
-            tmp_path, "rolling_mean_v1", "2024-25", 1, 1
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            chip_arm="optimised",
         )
     finally:
         get_settings.cache_clear()
@@ -631,6 +639,7 @@ def test_run_plan_skips_resolve_when_squad_passed(
             1,
             1,
             squad=_state(),
+            chip_arm="optimised",
         )
     finally:
         get_settings.cache_clear()
@@ -657,6 +666,8 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
                 "1",
                 "--horizon",
                 "1",
+                "--chip-arm",
+                "optimised",
             ]
         )
         printed = capsys.readouterr().out
@@ -679,6 +690,8 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
                 "1",
                 "--horizon",
                 "1",
+                "--chip-arm",
+                "optimised",
             ]
         )
         again = capsys.readouterr()
@@ -691,7 +704,13 @@ def test_plan_command_writes_the_report_and_rejects_unknown_models(
         assert len(replan_lines) == 1
         assert replan_lines[0] != str(saved[0])
         _s2, path2, _r2, rid2 = run_plan(
-            tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state()
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            squad=_state(),
+            chip_arm="optimised",
         )
         assert path2.exists()
         assert "runs" in path2.parts
@@ -781,16 +800,61 @@ def test_decisions_cli_default_horizon_is_three(
     assert DEFAULT_PLAN_HORIZON == 3
 
 
-def test_live_chip_arm_default_is_optimised() -> None:
-    """Live plan / automation default matches the C6 board winner."""
-    assert DEFAULT_LIVE_CHIP_ARM == "optimised"
+def test_live_chip_arm_default_is_valued() -> None:
+    """Live plan / automation default: optimised plus chip terminal values."""
+    assert DEFAULT_LIVE_CHIP_ARM == "valued"
+    assert DEFAULT_LIVE_CHIP_HOLD_GATE == "chip_hold_gate_squad.yaml"
+    assert chip_hold_gate_config_path(DEFAULT_LIVE_CHIP_HOLD_GATE).is_file()
     assert DEFAULT_PLAN_HORIZON == 3
 
 
-def test_run_plan_defaults_to_optimised_chip_arm(
+def test_live_chip_hold_gate_path_defaults_only_the_live_arm(tmp_path: Path) -> None:
+    """Only the live arm, with no explicit file, reads the live hold gate."""
+    live = chip_hold_gate_config_path(DEFAULT_LIVE_CHIP_HOLD_GATE)
+    assert live_chip_hold_gate_path(DEFAULT_LIVE_CHIP_ARM, None) == live
+    assert live_chip_hold_gate_path("gated", None) is None
+    assert live_chip_hold_gate_path("optimised", None) is None
+    explicit = tmp_path / "gate.yaml"
+    assert live_chip_hold_gate_path(DEFAULT_LIVE_CHIP_ARM, explicit) == explicit
+
+
+def test_run_plan_default_arm_names_the_fix_for_an_uncovered_season(
+    tmp_path: Path,
+) -> None:
+    """The live default needs gate windows the season's chip rules lack.
+
+    2024-25 has one chip window per season; the live hold gate is fitted for
+    the 2025-26 first / second windows. The default must fail loudly, before
+    planning, and say how to plan that season.
+    """
+    _stage(tmp_path)
+    _score(tmp_path)
+    with pytest.raises(ChipGateConfigError, match=r"--chip-arm optimised") as err:
+        run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+    assert "no quantiles" in str(err.value)
+    assert "2024-25" in str(err.value)
+    assert not (tmp_path / "runs").exists() or not list(
+        (tmp_path / "runs").glob("run=*/plan*")
+    )
+    # Asking for the arm by name with a file keeps the plain message.
+    with pytest.raises(ChipGateConfigError) as plain:
+        run_plan(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            squad=_state(),
+            chip_arm="valued",
+            chip_hold_gate_path=chip_hold_gate_config_path(),
+        )
+    assert "--chip-arm optimised" not in str(plain.value)
+
+
+def test_run_plan_optimised_chip_arm_schedules_then_enables_chips(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``run_plan`` without ``chip_arm`` schedules windows then enables chips."""
+    """``chip_arm='optimised'`` schedules windows then enables chips."""
     _stage(tmp_path)
     _score(tmp_path)
     seen: dict[str, object] = {}
@@ -802,7 +866,13 @@ def test_run_plan_defaults_to_optimised_chip_arm(
 
     monkeypatch.setattr("fplt.optimise.decisions.plan_squad", spy_plan)
     solved, _path, _report, _run_id = run_plan(
-        tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state()
+        tmp_path,
+        "rolling_mean_v1",
+        "2024-25",
+        1,
+        1,
+        squad=_state(),
+        chip_arm="optimised",
     )
     assert seen["season"] == "2024-25"
     assert seen["gameweeks"] == [1]
@@ -901,7 +971,15 @@ def test_run_plan_chip_scheduler_ignores_rearrangements_after_deadline(
         return ChipUseWindows()
 
     monkeypatch.setattr("fplt.optimise.decisions._scheduled_windows", spy_windows)
-    run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+    run_plan(
+        tmp_path,
+        "rolling_mean_v1",
+        "2024-25",
+        1,
+        1,
+        squad=_state(),
+        chip_arm="optimised",
+    )
     fixtures = seen["fixtures"]
     assert isinstance(fixtures, pl.DataFrame)
     assert fixtures.filter(pl.col("fixture_id") == 1)["gw"].to_list() == [1]
@@ -930,6 +1008,7 @@ def test_run_plan_forwards_force_play_to_scheduler(
         1,
         squad=_state(),
         force_play=False,
+        chip_arm="optimised",
     )
     assert seen["force_play"] is False
 
@@ -993,17 +1072,49 @@ def test_run_plan_flat_price_forecast_skips_matrix(
 def test_run_plan_rejects_missing_or_blank_predictions(tmp_path: Path) -> None:
     _stage(tmp_path)
     with pytest.raises(ValueError, match="no predictions"):
-        run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+        run_plan(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            squad=_state(),
+            chip_arm="optimised",
+        )
     _score(tmp_path)
     with pytest.raises(ValueError, match="gameweek 2"):
-        run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 2, squad=_state())
+        run_plan(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            2,
+            squad=_state(),
+            chip_arm="optimised",
+        )
     keys = [int(key) for key in _pool()["player_key"].to_list()]
     _score(tmp_path, scores=dict.fromkeys(keys, 0.0))
     with pytest.raises(ValueError, match="all zero"):
-        run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+        run_plan(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            squad=_state(),
+            chip_arm="optimised",
+        )
     _score(tmp_path, scores={keys[0]: 5.0})
     with pytest.raises(ValueError, match="missing predictions"):
-        run_plan(tmp_path, "rolling_mean_v1", "2024-25", 1, 1, squad=_state())
+        run_plan(
+            tmp_path,
+            "rolling_mean_v1",
+            "2024-25",
+            1,
+            1,
+            squad=_state(),
+            chip_arm="optimised",
+        )
 
 
 @pytest.mark.parametrize(
