@@ -275,6 +275,7 @@ def test_committed_production_lines_slate() -> None:
 def test_policy_chips_hold_gate_needs_gated_arm_and_a_file_name() -> None:
     assert PolicyChips(arm="gated", hold_gate="squad.yaml").hold_gate == "squad.yaml"
     assert PolicyChips(arm="gated").hold_gate is None
+    assert PolicyChips(arm="valued", hold_gate="squad.yaml").hold_gate == "squad.yaml"
     with pytest.raises(ValidationError, match="needs arm 'gated'"):
         PolicyChips(arm="optimised", hold_gate="squad.yaml")
     for bad in ("optimise/squad.yaml", "..\\squad.yaml", "squad.yml"):

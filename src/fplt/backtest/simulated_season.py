@@ -49,7 +49,12 @@ from fplt.optimise.attainable import (
     simulate_hindsight_oracle,
 )
 from fplt.optimise.chip_gate import ChipHoldGate
-from fplt.optimise.chip_windows import ChipArm, ChipUseWindows, chip_arm_model_id
+from fplt.optimise.chip_windows import (
+    HOLD_GATE_ARMS,
+    ChipArm,
+    ChipUseWindows,
+    chip_arm_model_id,
+)
 from fplt.optimise.decisions import (
     DEFAULT_CHIP_ARMS,
     actual_rows_from_ledger,
@@ -74,7 +79,13 @@ from fplt.types import GWKey
 from fplt.utils.frames import require_dataframe, require_not_none
 
 ORACLE_PATH_MODEL_ID = "hindsight_oracle_sim_v1"
-_CHIP_ARMS: tuple[ChipArm, ...] = ("off", "rule_based", "optimised", "gated")
+_CHIP_ARMS: tuple[ChipArm, ...] = (
+    "off",
+    "rule_based",
+    "optimised",
+    "gated",
+    "valued",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -87,7 +98,8 @@ class DecisionPolicy:
     (``simulate_decisions(..., chip_arm=...)``).
 
     ``force_play`` is forwarded to the optimised chip scheduler (default on).
-    ``chip_hold_gate`` is the points hold gate of the ``gated`` arm.
+    ``chip_hold_gate`` is the points hold gate of the ``gated`` / ``valued``
+    arms.
     ``pin_wildcard`` pins the Wildcard weeks (``simulate_decisions``).
     ``horizon`` overrides the eval-level look-ahead when set — needed to CRN-
     compare H=3 force-on vs H=8 force-off in one N6 run (promote case E).
@@ -409,7 +421,8 @@ def chip_arm_policies(
         chip_windows: Optional precomputed windows per arm (otherwise
             rule-based builds landmarks and optimised schedules weekly).
         force_play: Forwarded to optimised arms (default true; ablation off).
-        chip_hold_gate: Points hold gate, given to the ``gated`` arm only.
+        chip_hold_gate: Points hold gate, given to the ``gated`` and
+            ``valued`` arms only.
         pin_wildcard: Optional Wildcard pin, given to every non-off arm.
 
     Returns:
@@ -417,7 +430,7 @@ def chip_arm_policies(
 
     Raises:
         ValueError: ``arms`` is empty or contains an unknown arm, or
-            ``gated`` is requested without ``chip_hold_gate``.
+            ``gated`` / ``valued`` is requested without ``chip_hold_gate``.
     """
     if not arms:
         raise ValueError("arms must be non-empty")
@@ -425,8 +438,8 @@ def chip_arm_policies(
     for arm in arms:
         if arm not in _CHIP_ARMS:
             raise ValueError(f"unknown chip_arm {arm!r}")
-        if arm == "gated" and chip_hold_gate is None:
-            raise ValueError("chip_arm 'gated' needs chip_hold_gate")
+        if arm in HOLD_GATE_ARMS and chip_hold_gate is None:
+            raise ValueError(f"chip_arm {arm!r} needs chip_hold_gate")
         policy_id = (
             base_model_id if arm == "off" else chip_arm_model_id(base_model_id, arm)
         )
@@ -439,7 +452,7 @@ def chip_arm_policies(
                 chip_windows=windows,
                 chip_rules_season=chip_rules_season,
                 force_play=force_play,
-                chip_hold_gate=chip_hold_gate if arm == "gated" else None,
+                chip_hold_gate=chip_hold_gate if arm in HOLD_GATE_ARMS else None,
                 pin_wildcard=(
                     None
                     if pin_wildcard is None or arm == "off"
@@ -680,8 +693,8 @@ def run_chip_arm_sim_season(
         from_gw: First gameweek.
         to_gw: Last gameweek, inclusive.
         horizon: Planner horizon (does not flip ``DEFAULT_PLAN_HORIZON``).
-        arms: Chip arms (default off / rule_based / optimised; ``gated`` is
-            opt-in).
+        arms: Chip arms (default off / rule_based / optimised; ``gated`` and
+            ``valued`` are opt-in).
         chip_rules_season: Chip-rules year (default ``season``).
         n_paths: Monte Carlo path count.
         seed: Master draw seed.
@@ -689,8 +702,8 @@ def run_chip_arm_sim_season(
             :class:`OraclePin` (eval horizon + state decay).
         force_play: Optimised-arm half-window packing (default true; CLI
             ``--no-force-play`` sets false). Does not flip the live default.
-        chip_hold_gate_path: Hold-gate calibration for the ``gated`` arm
-            (default ``configs/optimise/chip_hold_gate.yaml``).
+        chip_hold_gate_path: Hold-gate calibration for the ``gated`` and
+            ``valued`` arms (default ``configs/optimise/chip_hold_gate.yaml``).
         pin_wildcard: Optional Wildcard gameweeks played by every chip arm
             (``simulate_decisions``); policy ids then use
             ``pinned_wildcard_model_id`` so the report shows the pin.
@@ -702,7 +715,8 @@ def run_chip_arm_sim_season(
         KeyError: Unknown model spec or missing deadline.
         ValueError: Empty arms, missing ledger actuals, or chip fixtures, or
             ``pin_wildcard`` fails ``validate_wildcard_pin``.
-        FileNotFoundError: ``gated`` requested and the calibration is missing.
+        FileNotFoundError: ``gated`` / ``valued`` requested and the
+            calibration is missing.
         ChipGateConfigError: The calibration lacks a chip-rules window.
     """
     if not arms:

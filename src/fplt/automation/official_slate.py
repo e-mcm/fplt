@@ -58,6 +58,7 @@ from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.predictions import require_scored_predictions
 from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_gate import chip_hold_gate_config_path
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS
 from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.state import SquadState
 from fplt.schemas.manifests import BuildManifest, RunKind, RunMode
@@ -726,7 +727,8 @@ def slate_predict(
 def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
     """Return the slate's chip policy: the config's, or it with ``chip_arm``.
 
-    An override other than ``gated`` drops the config's hold-gate file.
+    An override to an arm without a hold gate (not ``gated`` / ``valued``)
+    drops the config's hold-gate file.
 
     Raises:
         ValidationError: ``chip_arm`` is not a known arm.
@@ -734,7 +736,7 @@ def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
     chips = ops.pipeline.policy.chips
     if chip_arm is None or chip_arm == chips.arm:
         return chips
-    hold_gate = chips.hold_gate if chip_arm == "gated" else None
+    hold_gate = chips.hold_gate if chip_arm in HOLD_GATE_ARMS else None
     return PolicyChips.model_validate(
         {**chips.model_dump(), "arm": chip_arm, "hold_gate": hold_gate}
     )
@@ -771,7 +773,7 @@ def _slate_plan(
             chip_arm=chips.arm,
             chip_hold_gate_path=(
                 chip_hold_gate_config_path(chips.hold_gate)
-                if chips.arm == "gated"
+                if chips.arm in HOLD_GATE_ARMS
                 else None
             ),
             force_play=chips.force_play,
