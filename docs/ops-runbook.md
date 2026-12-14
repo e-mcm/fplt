@@ -348,7 +348,7 @@ Informational plan push from `ops-tick` / `ops-catchup`
 
 | | |
 |---|---|
-| **Means** | A new production plan `report.md` was written and pushed to ntfy/SMTP. |
+| **Means** | A new production plan `report.md` was pushed to ntfy/SMTP, with a this-GW leaders block in front: top 5 players per position by xPts and by P(haul), the 5 fixtures with the biggest expected-goals gap, and the 5 sides most likely to keep a clean sheet. |
 | **Urgency** | **Info**. Escalate via [#ops-05-apply-policy](#ops-05-apply-policy) when the plan needs approval or apply. |
 | **Fix** | Read the report under `$FPLT_DATA_DIR/plans/…/report.md` (no command required) |
 

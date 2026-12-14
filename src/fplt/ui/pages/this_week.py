@@ -302,7 +302,10 @@ def _render_plan_report(report: str | None, selection: OfficialSelection) -> Non
             "(older run, or not pulled: `fplt data pull --official`)."
         )
         return
-    st.caption("Same text as the ntfy suggestion; written by the plan run.")
+    st.caption(
+        "Written by the plan run. The recommendation ntfy puts this week's "
+        "player and fixture leaders in front of this text."
+    )
     with st.expander("Horizon plan (per GW)", expanded=True):
         if not sections.horizon:
             st.write("No per-GW blocks in this report.")

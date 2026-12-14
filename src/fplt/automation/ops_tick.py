@@ -80,6 +80,7 @@ from fplt.automation.post_gw import (
 )
 from fplt.automation.post_gw_lines import PostGwInputError
 from fplt.automation.production import ProductionOps, load_production_ops
+from fplt.automation.recommendation_digest import attach_recommendation_digest
 from fplt.automation.release import resolve_prod_tag_label
 from fplt.automation.runbook import (
     OPS_01_TOKEN_EXPIRY,
@@ -664,9 +665,17 @@ def run_ops_tick(
                 )
 
                 if notify_live and (caught or due_gw is not None) and not notified_plan:
-                    text = with_manual_apply_banner(
-                        reports(root) or "No plan yet.",
-                        auth,
+                    report = reports(root) or "No plan yet."
+                    text = (
+                        compose_recommendation(
+                            root,
+                            upcoming_key,
+                            report,
+                            auth,
+                            spec_label=primary.spec,
+                        )
+                        if upcoming_key is not None
+                        else with_manual_apply_banner(report, auth)
                     )
                     notify_recommendation(cfg, "fplt recommendation", text)
 
@@ -768,6 +777,35 @@ def run_ops_tick(
             except Exception:
                 logger.exception("failed to publish status after ops-tick error")
             raise
+
+
+def compose_recommendation(
+    data_dir: Path,
+    key: GWKey,
+    report: str,
+    auth: AuthCheckResult | None,
+    *,
+    spec_label: str,
+) -> str:
+    """Build the recommendation alert: this-GW leaders, then the plan report.
+
+    The manual-apply banner stays above both when the token is already dead.
+    A digest that cannot be built is omitted and the report still sends.
+
+    Args:
+        data_dir: Local data root.
+        key: Deadline the alert is about.
+        report: Newest plan ``report.md``, or the no-plan line.
+        auth: Token check from this tick. ``None`` skips the banner.
+        spec_label: Primary official spec whose predict run is ranked.
+
+    Returns:
+        Alert body ending with a newline when it is non-empty.
+    """
+    body = attach_recommendation_digest(data_dir, key, report, spec_label=spec_label)
+    if auth is None:
+        return body if body.endswith("\n") else f"{body}\n"
+    return with_manual_apply_banner(body, auth)
 
 
 def _primary_ready(root: Path, ops: ProductionOps) -> Callable[[GWKey], bool]:
@@ -1051,9 +1089,14 @@ def _run_checkpoint(
             )
         notified = False
         if notify and checkpoint.notify:
-            text = reports(root) or f"No plan yet for {key.season} gw{key.gw}."
-            if auth is not None:
-                text = with_manual_apply_banner(text, auth)
+            report = reports(root) or f"No plan yet for {key.season} gw{key.gw}."
+            text = compose_recommendation(
+                root,
+                key,
+                report,
+                auth,
+                spec_label=ops.primary_line().spec,
+            )
             notified = bool(
                 notify_recommendation(
                     settings,
