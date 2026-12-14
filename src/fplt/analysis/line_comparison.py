@@ -28,11 +28,22 @@ from fplt.utils.frames import require_dataframe
 
 __all__ = [
     "compare_lines",
+    "decision_line_points_clause",
     "empty_line_comparison",
     "pre_freehit_squad",
     "score_ex_chips",
     "score_line_weeks",
 ]
+
+# The manager's played squad. The ntfy alert already leads with those points.
+_ACTUAL_LINE = "actual"
+_CLAUSE_COLUMNS = (
+    "gw",
+    "line",
+    "chip_adjusted",
+    "realised_points",
+    "weekly_diff",
+)
 
 
 def empty_line_comparison() -> pl.DataFrame:
@@ -254,6 +265,75 @@ def compare_lines(
                     }
                 )
     return require_dataframe(LineComparisonSchema.validate(pl.DataFrame(out)))
+
+
+def decision_line_points_clause(
+    line_comparison: pl.DataFrame | None,
+    *,
+    gw: int,
+    skip_lines: tuple[str, ...] = (_ACTUAL_LINE,),
+) -> str | None:
+    """Format each decision line's with-chips points for one ntfy alert.
+
+    Lists every line scored in ``gw`` except ``skip_lines`` (the manager's
+    ``actual`` squad, whose points already lead the alert). A week whose only
+    remaining line is the primary (weekly diff 0) returns None, so the alert
+    does not repeat the plan total.
+
+    Args:
+        line_comparison: ``LineComparisonSchema`` rows, or None.
+        gw: Gameweek to report.
+        skip_lines: Line names left out of the clause.
+
+    Returns:
+        ``lines: name (model) [chip] points (±diff), ...``, highest points
+        first, or None when there is no shadow squad to report.
+
+    Raises:
+        ValueError: The frame has rows but is missing a required column.
+    """
+    if line_comparison is None or line_comparison.is_empty():
+        return None
+    missing = [name for name in _CLAUSE_COLUMNS if name not in line_comparison.columns]
+    if missing:
+        raise ValueError(
+            f"line_comparison missing columns {missing} for the GW{gw} points clause"
+        )
+    week = line_comparison.filter(
+        (pl.col("gw") == gw)
+        & (~pl.col("chip_adjusted"))
+        & (~pl.col("line").is_in(list(skip_lines)))
+    )
+    if week.is_empty():
+        return None
+    rows = list(week.iter_rows(named=True))
+    if len(rows) == 1 and int(rows[0]["weekly_diff"]) == 0:
+        return None
+    rows.sort(key=lambda row: (-int(row["realised_points"]), str(row["line"])))
+    has_model = "model_id" in week.columns
+    has_chip = "chip" in week.columns
+    tokens = [
+        _points_token(row, has_model=has_model, has_chip=has_chip) for row in rows
+    ]
+    return "lines: " + ", ".join(tokens)
+
+
+def _points_token(row: Mapping[str, Any], *, has_model: bool, has_chip: bool) -> str:
+    """One ``name (model) chip points (±diff)`` token."""
+    bits = [str(row["line"])]
+    if has_model:
+        model = row["model_id"]
+        if model is not None and str(model) != "":
+            bits.append(f"({model})")
+    if has_chip:
+        chip = row["chip"]
+        if chip is not None and str(chip) != "":
+            bits.append(str(chip))
+    token = " ".join(bits) + f" {int(row['realised_points'])}"
+    diff = int(row["weekly_diff"])
+    if diff != 0:
+        token += f" ({diff:+d})"
+    return token
 
 
 def _chip(picks: pl.DataFrame) -> str | None:

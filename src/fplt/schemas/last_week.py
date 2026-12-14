@@ -41,6 +41,37 @@ class LastWeekLinesStdSchema(pa.DataFrameModel):
         unique = ["model_id", "season", "through_gw"]  # noqa: RUF012
 
 
+class LastWeekLinePointsSchema(pa.DataFrameModel):
+    """One decision line's squad points through a gameweek.
+
+    ``points`` is this gameweek with chips; ``season_points`` sums every
+    scored week at or before ``gw``. Both are null-free on the with-chips
+    side except ``points`` / ``weekly_diff``, which are null when the line
+    has history but no row in ``gw``. Ex-chips columns are null when that
+    counterfactual is missing. ``season_diff`` is the cumulative paired
+    gap versus the primary on the line's latest scored week.
+    """
+
+    line: str
+    model_id: str
+    season: str
+    gw: int = pa.Field(ge=1, le=38)
+    chip: str = pa.Field(nullable=True)
+    points: int = pa.Field(nullable=True)
+    points_ex_chips: int = pa.Field(nullable=True)
+    weekly_diff: int = pa.Field(nullable=True)
+    weekly_diff_ex_chips: int = pa.Field(nullable=True)
+    season_points: int
+    season_points_ex_chips: int = pa.Field(nullable=True)
+    season_diff: int
+    season_diff_ex_chips: int = pa.Field(nullable=True)
+
+    class Config(pa.DataFrameModel.Config):
+        strict = True
+        coerce = True
+        unique = ["line", "season", "gw"]  # noqa: RUF012
+
+
 class LastWeekSkillSchema(pa.DataFrameModel):
     """Season-to-date forecast skill / calibration metric with optional CI."""
 
@@ -165,6 +196,22 @@ LAST_WEEK_LINES_STD_COLUMNS: dict[str, pl.DataType] = {
     "plan_ev_sum": pl.Float64(),
 }
 
+LAST_WEEK_LINE_POINTS_COLUMNS: dict[str, pl.DataType] = {
+    "line": pl.Utf8(),
+    "model_id": pl.Utf8(),
+    "season": pl.Utf8(),
+    "gw": pl.Int64(),
+    "chip": pl.Utf8(),
+    "points": pl.Int64(),
+    "points_ex_chips": pl.Int64(),
+    "weekly_diff": pl.Int64(),
+    "weekly_diff_ex_chips": pl.Int64(),
+    "season_points": pl.Int64(),
+    "season_points_ex_chips": pl.Int64(),
+    "season_diff": pl.Int64(),
+    "season_diff_ex_chips": pl.Int64(),
+}
+
 LAST_WEEK_SKILL_COLUMNS: dict[str, pl.DataType] = {
     "metric": pl.Utf8(),
     "label": pl.Utf8(),
@@ -225,6 +272,7 @@ LAST_WEEK_OPS_REVIEW_COLUMNS: dict[str, pl.DataType] = {
 __all__ = [
     "LAST_WEEK_BENCHMARKS_COLUMNS",
     "LAST_WEEK_CATALOG_COLUMNS",
+    "LAST_WEEK_LINE_POINTS_COLUMNS",
     "LAST_WEEK_LINES_STD_COLUMNS",
     "LAST_WEEK_OPS_REVIEW_COLUMNS",
     "LAST_WEEK_PIT_HIST_COLUMNS",
@@ -234,6 +282,7 @@ __all__ = [
     "LAST_WEEK_SKILL_COLUMNS",
     "LastWeekBenchmarksSchema",
     "LastWeekCatalogSchema",
+    "LastWeekLinePointsSchema",
     "LastWeekLinesStdSchema",
     "LastWeekOpsReviewSchema",
     "LastWeekPitHistSchema",

@@ -430,8 +430,9 @@ def test_summary_and_ntfy_lead_with_season_points() -> None:
     )
     line = format_post_gw_ntfy(with_avg, std, line_comparison=cmp)
     assert line.startswith("GW3: you 48 pts (avg 55, rank ↓1,234); plan 61 pts")
-    # ``actual`` is never reported as the best challenger line.
-    assert "best line" not in line
+    # A line behind the plan is still named. ``actual`` stays in the "you" lead.
+    assert "lines: shadow 60 (-1)" in line
+    assert "actual" not in line.split("lines:", 1)[1]
     up = with_avg.with_columns(pl.lit(500.0).alias("rank_change"))
     assert "rank ↑500" in format_post_gw_ntfy(up, std, line_comparison=cmp)
     bare = format_post_gw_ntfy(scorecard, std, line_comparison=cmp)
@@ -593,8 +594,8 @@ def test_freehit_ex_chips_relines_pre_squad(tmp_path: Path) -> None:
 
 
 def test_line_comparison_shadow_diff(tmp_path: Path) -> None:
+    from fplt.analysis.line_comparison import decision_line_points_clause
     from fplt.automation.post_gw import (
-        _best_line_ntfy,
         _line_comparison_summary_lines,
         format_post_gw_ntfy,
     )
@@ -632,20 +633,105 @@ def test_line_comparison_shadow_diff(tmp_path: Path) -> None:
     body = (run_dir(tmp_path, result.run_id) / "summary.md").read_text(encoding="utf-8")
     assert "## Lines (chips / ex-chips)" in body
     assert "shadow" in body
+    shadow_bits = [ln for ln in body.splitlines() if "shadow_model" in ln]
+    assert shadow_bits
+    assert all("season " in ln for ln in shadow_bits)
     ntfy = format_post_gw_ntfy(
         pl.read_parquet(run_dir(tmp_path, result.run_id) / "scorecard.parquet"),
         pl.read_parquet(run_dir(tmp_path, result.run_id) / "season_to_date.parquet"),
         line_comparison=cmp,
     )
-    assert "best line shadow +4" in ntfy
-    assert _best_line_ntfy(None, gw=1) is None
-    assert _best_line_ntfy(cmp.clear(), gw=1) is None
-    assert _best_line_ntfy(cmp, gw=99) is None
+    clause = decision_line_points_clause(cmp, gw=1)
+    assert clause is not None
+    assert clause.startswith("lines: shadow ")
+    assert "(+4)" in clause
+    assert "primary " in clause
+    assert clause in ntfy
+    assert decision_line_points_clause(None, gw=1) is None
+    assert decision_line_points_clause(cmp.clear(), gw=1) is None
+    assert decision_line_points_clause(cmp, gw=99) is None
     primary_only = cmp.filter(pl.col("line") == "primary")
-    assert _best_line_ntfy(primary_only, gw=1) is None
+    assert decision_line_points_clause(primary_only, gw=1) is None
     assert _line_comparison_summary_lines(cmp.clear(), gw=1) == [
         "_No line comparison rows._"
     ]
+
+
+def test_summary_names_each_line_season_points() -> None:
+    """Season points on a line are the sum of its weeks, not only this GW."""
+    scorecard = pl.DataFrame(
+        [
+            {
+                "model_id": "prod",
+                "season": _SEASON,
+                "gw": 2,
+                "gw_kind": "normal",
+                "plan_ev": 50.0,
+                "realised_points": 61,
+                "realised_minus_plan_ev": 11.0,
+                "pmf_percentile": None,
+                "fpl_average": None,
+                "fpl_highest": None,
+                "rank_change": None,
+                "season_points_to_date": 101,
+                "points_at_rank": None,
+                "percentile": None,
+                "realised_ex_chips": 61,
+                "chip": None,
+            }
+        ]
+    )
+    std = pl.DataFrame(
+        {
+            "model_id": ["prod"],
+            "season": [_SEASON],
+            "through_gw": [2],
+            "gameweeks": [2],
+            "season_points": [101],
+            "plan_ev_sum": [90.0],
+            "regret_sum": [0],
+            "captaincy_regret_sum": [0],
+            "hits_sum": [0.0],
+            "hit_payback_to_date": [0.0],
+            "points_at_rank": [None],
+            "percentile": [None],
+        }
+    )
+
+    def _row(line: str, model: str, gw: int, points: int, diff: int, cum: int) -> dict:
+        return {
+            "line": line,
+            "model_id": model,
+            "season": _SEASON,
+            "gw": gw,
+            "gw_kind": "normal",
+            "chip_adjusted": False,
+            "chip": None,
+            "wildcard_active": False,
+            "realised_points": points,
+            "primary_points": 40 if gw == 1 else 61,
+            "weekly_diff": diff,
+            "cumulative_diff": cum,
+            "ci_lo": None,
+            "ci_hi": None,
+            "n_gw": gw,
+        }
+
+    cmp = pl.DataFrame(
+        [
+            _row("v4_h3", "prod", 1, 40, 0, 0),
+            _row("v4_h3", "prod", 2, 61, 0, 0),
+            _row("challenger_h3", "crowd", 1, 42, 2, 2),
+            _row("challenger_h3", "crowd", 2, 70, 9, 11),
+        ]
+    )
+    body = format_post_gw_summary(scorecard, std, pl.DataFrame(), line_comparison=cmp)
+    challenger = [ln for ln in body.splitlines() if "challenger_h3" in ln]
+    assert len(challenger) == 1
+    assert "crowd" in challenger[0]
+    assert "70 pts" in challenger[0]
+    assert "season 112" in challenger[0]
+    assert "STD +11" in challenger[0]
 
 
 def test_freehit_ex_chips_incomplete_ledger_null(tmp_path: Path) -> None:

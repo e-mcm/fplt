@@ -9,6 +9,7 @@ import pytest
 
 from fplt.analysis.last_week import (
     benchmarks_table,
+    decision_line_points,
     default_post_gw_selection,
     header_fields,
     lines_season_to_date,
@@ -572,3 +573,122 @@ def test_benchmarks_edge_paths_and_helpers() -> None:
         biggest_misses=pl.DataFrame(),
     )
     assert detail.benchmarks.is_empty()
+    assert detail.line_points.is_empty()
+
+
+def _comparison_row(**overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "line": "v4_h3",
+        "model_id": "prod",
+        "season": _SEASON,
+        "gw": 2,
+        "chip_adjusted": False,
+        "chip": None,
+        "realised_points": 61,
+        "weekly_diff": 0,
+        "cumulative_diff": 0,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_decision_line_points_season_and_missing_week() -> None:
+    """Season totals sum prior GWs; a line with no row this GW keeps a null week."""
+    frame = pl.DataFrame(
+        [
+            _comparison_row(gw=1, realised_points=40, cumulative_diff=0),
+            _comparison_row(
+                gw=1, chip_adjusted=True, realised_points=40, cumulative_diff=0
+            ),
+            _comparison_row(gw=2, realised_points=61, cumulative_diff=0),
+            _comparison_row(
+                gw=2, chip_adjusted=True, realised_points=55, cumulative_diff=0
+            ),
+            _comparison_row(
+                line="challenger_h3",
+                model_id="crowd",
+                gw=1,
+                realised_points=42,
+                weekly_diff=2,
+                cumulative_diff=2,
+            ),
+            _comparison_row(
+                line="challenger_h3",
+                model_id="crowd",
+                gw=1,
+                chip_adjusted=True,
+                realised_points=42,
+                weekly_diff=2,
+                cumulative_diff=2,
+            ),
+            _comparison_row(
+                line="challenger_h3",
+                model_id="crowd",
+                gw=2,
+                chip="bboost",
+                realised_points=70,
+                weekly_diff=9,
+                cumulative_diff=11,
+            ),
+            _comparison_row(
+                line="challenger_h3",
+                model_id="crowd",
+                gw=2,
+                chip_adjusted=True,
+                chip="bboost",
+                realised_points=60,
+                weekly_diff=5,
+                cumulative_diff=7,
+            ),
+            _comparison_row(
+                line="v4_h5",
+                model_id="prod",
+                gw=1,
+                realised_points=30,
+                weekly_diff=-10,
+                cumulative_diff=-10,
+            ),
+            _comparison_row(
+                line="v4_h5",
+                model_id="prod",
+                gw=1,
+                chip_adjusted=True,
+                realised_points=30,
+                weekly_diff=-10,
+                cumulative_diff=-10,
+            ),
+        ]
+    )
+    points = decision_line_points(frame, gw=2)
+    assert points["line"].to_list() == ["challenger_h3", "v4_h3", "v4_h5"]
+    challenger = points.row(0, named=True)
+    assert challenger["model_id"] == "crowd"
+    assert challenger["points"] == 70
+    assert challenger["weekly_diff"] == 9
+    assert challenger["chip"] == "bboost"
+    assert challenger["points_ex_chips"] == 60
+    assert challenger["season_points"] == 112
+    assert challenger["season_points_ex_chips"] == 102
+    assert challenger["season_diff"] == 11
+    assert challenger["season_diff_ex_chips"] == 7
+    missed = points.filter(pl.col("line") == "v4_h5").row(0, named=True)
+    assert missed["points"] is None
+    assert missed["weekly_diff"] is None
+    assert missed["season_points"] == 30
+    assert missed["season_diff"] == -10
+    primary = points.filter(pl.col("line") == "v4_h3").row(0, named=True)
+    assert primary["season_points"] == 101
+    assert primary["points_ex_chips"] == 55
+    earlier = decision_line_points(frame, gw=1)
+    assert set(earlier["line"].to_list()) == {"v4_h3", "challenger_h3", "v4_h5"}
+    assert (
+        int(earlier.filter(pl.col("line") == "challenger_h3")["season_points"][0]) == 42
+    )
+    assert decision_line_points(frame.clear(), gw=2).is_empty()
+    assert decision_line_points(pl.DataFrame(), gw=2).is_empty()
+    assert decision_line_points(frame, gw=0).is_empty()
+    with pytest.raises(ValueError, match="missing columns"):
+        decision_line_points(frame.select("line", "gw"), gw=2)
+    ex_only = frame.filter(pl.col("chip_adjusted"))
+    with pytest.raises(ValueError, match="no with-chips"):
+        decision_line_points(ex_only, gw=2)
