@@ -37,6 +37,7 @@ import polars as pl
 from fplt.backtest.ledger import read_predictions
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
+from fplt.optimise.actuals_guard import require_realised_points
 from fplt.optimise.chip_timing import spanned_windows
 from fplt.optimise.decisions import (
     actual_rows_from_ledger,
@@ -197,6 +198,8 @@ def free_hit_capture(
         FreeHitCaptureError: An eligible week has no forecasts, realised
             points or candidates, a squad player has no price, club or
             position, or a played Free Hit has no earlier ledger week.
+        FreeHitInfeasibleError: A permanent fifteen that is itself illegal
+            and no legal fifteen within its value (``feasible_free_hit_squad``).
         ValueError: Columns are missing, several seasons, or Free Hit played
             twice in a window or outside every window that grants it.
     """
@@ -333,6 +336,9 @@ def free_hit_capture_from_data(
 
     Raises:
         FreeHitCaptureError: As ``free_hit_capture``.
+        MissingRealisedPointsError: Staged stats show a forecast player
+            played a ledger gameweek the prediction ledger has no realised
+            points for (``require_realised_points``).
     """
     if decisions.is_empty():
         return free_hit_capture(
@@ -354,9 +360,13 @@ def free_hit_capture_from_data(
         ]
     )
     ledger = read_predictions(data_dir)
+    stats = store.read("player_fixture_stats")
     forecast_ids = decisions["model_id"].str.split("::").list.first()
     parts: list[pl.DataFrame] = []
     for forecast_id in sorted(forecast_ids.unique().to_list()):
+        require_realised_points(
+            ledger, stats, model_id=forecast_id, season=season, gameweeks=gameweeks
+        )
         parts.append(
             free_hit_capture(
                 decisions.filter(forecast_ids == forecast_id),

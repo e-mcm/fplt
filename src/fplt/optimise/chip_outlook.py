@@ -142,6 +142,8 @@ def build_chip_outlook(
             ``wildcard`` was measured at another deadline, or
             ``free_hit_gain`` differs from ``hold_gate``'s.
         FreeHitMarketError: ``feasible`` without a complete market.
+        FreeHitInfeasibleError: ``feasible`` and no legal fifteen fits a
+            week's budget (``deadline_chip_gain``).
         pandera.errors.SchemaError: ``forecasts`` repeats a player × week.
     """
     if len(plan_chips) != len(horizon):

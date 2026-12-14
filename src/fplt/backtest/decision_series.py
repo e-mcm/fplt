@@ -23,6 +23,7 @@ from fplt.models.contracts import PointsPredictor
 from fplt.models.pipeline_patch import flat_diff
 from fplt.models.pipeline_spec import PipelineSpec, PolicyChips
 from fplt.models.spec import ModelSpec
+from fplt.optimise.actuals_guard import require_realised_points
 from fplt.optimise.chip_gate import chip_hold_gate_config_path, load_chip_hold_gate
 from fplt.optimise.chip_windows import HOLD_GATE_ARMS, ChipArm
 from fplt.optimise.decisions import (
@@ -315,6 +316,9 @@ def simulate_arm_gw_nets(
     Raises:
         HorizonNotHonouredError: ``horizon > 1`` and the forecasts do not
             reach that far (``require_horizon_forecasts``).
+        MissingRealisedPointsError: Staged stats show a forecast player
+            played a replayed gameweek the outcomes join left without
+            realised points (``require_realised_points``).
 
     Returns:
         ``gw``, ``net_points`` (see ``gw_net_points``); empty when the arm has
@@ -338,6 +342,13 @@ def simulate_arm_gw_nets(
     if predictions.is_empty() or actuals.is_empty():
         return gw_net_points(pl.DataFrame())
     gameweeks = [key.gw for key in PITData(store).window(season, from_gw, to_gw)]
+    require_realised_points(
+        ledger,
+        store.read("player_fixture_stats"),
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+    )
     pit = PITData(store)
     pools = [
         candidates_as_of(pit.view(GWKey(season, gw))).with_columns(

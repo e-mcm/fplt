@@ -57,10 +57,12 @@ logger = logging.getLogger(__name__)
 # 12: vaastav ``players`` carry the club as of each gameweek (one row per club
 #    spell; a move stamped at the first new-club GW's deadline), not the
 #    end-of-season club at 1 July.
-# 13: FPL API ``player_fixture_stats`` in a double gameweek carry each
+# 13: a vaastav player whose first ``merged_gw`` row is after the season's
+#    opening gameweek is stamped at that gameweek's deadline, not 1 July.
+# 14: FPL API ``player_fixture_stats`` in a double gameweek carry each
 #    fixture's own stats (from ``explain``), not the whole-gameweek total on
 #    every fixture row.
-STAGING_VERSION = 13
+STAGING_VERSION = 14
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

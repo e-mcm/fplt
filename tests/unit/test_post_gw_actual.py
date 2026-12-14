@@ -153,6 +153,34 @@ def test_actual_rows_carry_chip_transfers_and_xpts() -> None:
     assert xpts[1] == 0.0
 
 
+def test_actual_keeps_a_week_whose_log_sells_one_player_twice(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Regression: a wildcard week selling a player twice dropped the whole GW.
+
+    2026-27, top 40 of the overall league: 13 of 520 team-gameweeks (all
+    wildcard / free hit weeks) logged a player bought back and sold again, so
+    two ``sold`` rows broke the decision key and the week was skipped.
+    """
+    caplog.set_level(logging.WARNING)
+    frame = actual_decisions(
+        season=_SEASON,
+        picks_by_gw={13: _picks(chip="wildcard", points=38, cost=0)},
+        transfers=[
+            {"event": 13, "element_in": 115, "element_out": 120},
+            {"event": 13, "element_in": 120, "element_out": 114},
+            {"event": 13, "element_in": 114, "element_out": 120},
+        ],
+        players=_players(),
+        outcomes=_outcomes(),
+    )
+    assert frame is not None
+    assert frame.filter(pl.col("sold"))["player_key"].to_list() == [20]
+    assert frame.height == 16
+    assert score_gameweek(frame, hit=0.0) == 38
+    assert "skipping" not in caplog.text
+
+
 def test_actual_skips_bad_gws_and_warns_on_rescore_mismatch(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

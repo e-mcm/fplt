@@ -11,8 +11,10 @@ import pytest
 from fplt.automation.post_gw import run_pending_post_gw, run_post_gw
 from fplt.automation.post_gw_lines import (
     CandidateLines,
+    MissingLineOutcomesError,
     PostGwInputError,
     candidate_line_decisions,
+    gw_outcomes,
     line_gw_decisions,
     slate_failures,
 )
@@ -277,13 +279,124 @@ def test_pointer_missing_raises(tmp_path: Path) -> None:
         )
 
 
-def test_player_without_outcome_gets_zero(tmp_path: Path) -> None:
-    _write_gameweeks(tmp_path, checked=[1])
+def _write_fixtures(root: Path, rows: list[tuple[int, int, int, int, int]]) -> None:
+    """Staged fixtures ``(fixture_id, gw, home, away, capture day)``."""
+    DataStore(root).write(
+        "fixtures",
+        pl.DataFrame(
+            [
+                {
+                    "season": _SEASON,
+                    "fixture_id": fid,
+                    "gw": gw,
+                    "team_h_key": home,
+                    "team_a_key": away,
+                    "kickoff_time": _TS,
+                    "team_h_score": 1,
+                    "team_a_score": 0,
+                    "finished": True,
+                    "available_at": _TS.replace(day=day),
+                    "source": "fpl_api",
+                }
+                for fid, gw, home, away, day in rows
+            ]
+        ),
+    )
+
+
+def _line_missing_player_1(root: Path) -> None:
+    """GW1 line ``cand`` (every plan row at club 1); player 1 has no outcome."""
+    _write_gameweeks(root, checked=[1])
     frame = _cand(1, _XI_CAND)
-    _write_outcomes(tmp_path, [frame.filter(pl.col("player_key") != 1)], dgw=False)
-    _write_line(tmp_path, "cand", frame)
+    _write_outcomes(root, [frame.filter(pl.col("player_key") != 1)], dgw=False)
+    _write_line(root, "cand", frame)
+
+
+def test_blank_player_without_outcome_gets_zero(tmp_path: Path) -> None:
+    """Club 1 has no GW1 fixture: no outcome row is a true blank."""
+    _line_missing_player_1(tmp_path)
+    _write_fixtures(tmp_path, [(1, 1, 3, 4, 1)])
+    rows = _cand_rows(tmp_path, 1, "cand")["cand"]
+    blank = rows.filter(pl.col("player_key") == 1)
+    assert blank["actual_pts"].to_list() == [0] * blank.height
+    assert blank["actual_minutes"].to_list() == [0] * blank.height
+
+
+def test_missing_outcome_for_a_club_that_played_raises(tmp_path: Path) -> None:
+    """Regression (``meaning``): club 1 played GW1, player 1 has no outcome.
+
+    He used to be scored 0 points / 0 minutes, i.e. as not having played.
+    """
+    _line_missing_player_1(tmp_path)
+    _write_fixtures(tmp_path, [(1, 1, 1, 2, 1)])
+    err = _only_failure(_cand_lines(tmp_path, 1, "cand"))
+    assert isinstance(err, MissingLineOutcomesError)
+    assert (err.line, err.key, err.source) == (
+        "cand",
+        GWKey(_SEASON, 1),
+        "player_fixture_outcomes",
+    )
+    assert err.player_keys == [1]
+    assert f"line=cand season={_SEASON} gw=1" in str(err)
+    assert "player_key [1]" in str(err)
+
+
+def test_fixture_moved_out_of_the_gameweek_is_a_blank(tmp_path: Path) -> None:
+    """The newest capture of fixture 1 puts it in GW2, so GW1 was a blank."""
+    _line_missing_player_1(tmp_path)
+    _write_fixtures(tmp_path, [(1, 1, 1, 2, 1), (1, 2, 1, 2, 5), (2, 1, 3, 4, 1)])
     rows = _cand_rows(tmp_path, 1, "cand")["cand"]
     assert rows.filter(pl.col("player_key") == 1)["actual_minutes"][0] == 0
+
+
+def test_missing_outcome_without_fixtures_fails_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No fixture rows: a blank cannot be told from a missing outcome."""
+    _line_missing_player_1(tmp_path)
+    err = _only_failure(_cand_lines(tmp_path, 1, "cand"))
+    assert err.source == "fixtures"
+    assert "player_key [1]" in str(err)
+    real = DataStore.read
+
+    def boom(self: DataStore, name: str) -> pl.DataFrame:
+        if name == "fixtures":
+            raise OSError("disk")
+        return real(self, name)
+
+    monkeypatch.setattr(DataStore, "read", boom)
+    assert _only_failure(_cand_lines(tmp_path, 1, "cand")).source == "fixtures"
+
+
+def test_unreadable_fixtures_do_not_fail_complete_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_gameweeks(tmp_path, checked=[1])
+    frame = _cand(1, _XI_CAND)
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _write_line(tmp_path, "cand", frame)
+    real = DataStore.read
+
+    def boom(self: DataStore, name: str) -> pl.DataFrame:
+        if name == "fixtures":
+            raise OSError("disk")
+        return real(self, name)
+
+    monkeypatch.setattr(DataStore, "read", boom)
+    assert _cand_rows(tmp_path, 1, "cand")["cand"].height == frame.height
+
+
+def test_malformed_fixtures_fail_line(tmp_path: Path) -> None:
+    _line_missing_player_1(tmp_path)
+    with pytest.raises(PostGwInputError) as exc:
+        line_gw_decisions(
+            tmp_path,
+            GWKey(_SEASON, 1),
+            line="cand",
+            outcomes=gw_outcomes(DataStore(tmp_path), GWKey(_SEASON, 1)),
+            fixtures=pl.DataFrame({"gw": [1]}),
+        )
+    assert exc.value.source == "fixtures"
 
 
 def _post(root: Path, ops: ProductionOps, **kw: object) -> Path:
