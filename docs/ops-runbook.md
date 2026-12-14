@@ -108,6 +108,14 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
 
+### API-Football refused the request (errors body)
+
+| | |
+|---|---|
+| **Means** | API-Football answered HTTP 200 with a non-empty `errors` field and no rows: the key's plan does not cover the season (a free key only reaches 2022–2024), the daily quota is used up, or the key is invalid. The run logs `::error::season=<s> api_football refused: …` with the API's message, writes no raw file, marks `status/api_football_unavailable.json` unavailable, and **fails** (ntfy via `notify-failure`). Before this check the body was saved as a capture and the status said `ok`. |
+| **Urgency** | **High** while it lasts: production runs without the injury feed. |
+| **Fix** | Read the message in the run log. Plan: upgrade the API-Sports plan (same key keeps working). Quota: wait for the daily reset. Key: replace the `API_FOOTBALL_KEY` secret. Then `gh workflow run api_football.yml`. |
+
 ### vaastav stale
 
 | | |
