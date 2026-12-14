@@ -525,6 +525,8 @@ def chip_points_gain(
 
     Raises:
         FreeHitMarketError: ``market`` lacks data the feasible gain needs.
+        FreeHitInfeasibleError: ``market`` given and no legal fifteen fits
+            its budget (only when the owned fifteen is itself illegal).
         ValueError: An owned player lacks a position or no valid XI exists.
     """
     squad = set(owned)
@@ -571,6 +573,8 @@ def deadline_chip_gain(
     Raises:
         FreeHitMarketError: ``feasible`` Free Hit without ``market``, or a
             market missing data (``feasible_free_hit_points``).
+        FreeHitInfeasibleError: ``feasible`` Free Hit and no legal fifteen
+            fits the budget (``feasible_free_hit_points``).
         ValueError: An owned player lacks a position or no valid XI exists.
     """
     pool = [key for key in week if key in positions]
