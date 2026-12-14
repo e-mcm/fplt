@@ -1,0 +1,81 @@
+# involvement_xg gives a player with no visible appearance row (new signing,
+# promoted club) a goal and assist rate of exactly 0. Treatment gives him his
+# position's rate (new_player_prior: position; ModelSpec
+# dc_layered_newplayer_prior_v1, #894). Owner decision 2026-12-14: this is a
+# model change, so it runs on the improvement track (superiority), not as a
+# bug-fix flip.
+name: new_player_prior_ab
+kind: config
+question: >
+  Does giving a no-history player his position's goal / assist rate instead
+  of 0 improve player-fixture RMSE over production on 2025-26?
+description: "involvement new_player_prior: zero → position on production. Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  slot: involvement
+  control_kind: involvement_xg
+  treatment_kind: involvement_xg
+  tables: [player_fixture_stats, players]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.involvement.params.new_player_prior: zero → position"
+  notes: >
+    Control dc_layered_lgbm_minutes_v3 (production). Treatment
+    dc_layered_newplayer_prior_v1 (involvement_xg_newplayer_v1): the same
+    stack with one param. The position rate reuses window, xg_blend and
+    use_understat; no dose was tuned. Replaces the proposal of the same name
+    (primary 2023-24, confirm 2024-25), which production cannot run: a
+    four-season training window from 2024-25 back reaches 2021-22, which has
+    no xG columns (F4 coverage floors). No PRODUCTION flip from this file.
+
+control: dc_layered_lgbm_minutes_v3
+treatment: dc_layered_newplayer_prior_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    2025-26 is the only past season production's declared sources cover, and
+    it is the standing holdout, so this spec uses protocol: confirm.
+    Development = 2025-26 GW1-19. Confirmation = 2025-26 GW20-32
+    (confirm_window; GW33 and GW37 are below the match_odds predict floor, so
+    the window stops at GW32; owner decision 2026-12-14). Disjoint. Sealed =
+    2026-27 finished GWs.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 32
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [mae_goal_share]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7), written before any run of either
+# arm on this window: superiority on player RMSE, the headline for a
+# mean-seeking forecast lever (eval-protocol 2.2). Default min_effect (0) and
+# alpha (0.05). keep = both the HAC and the bootstrap interval of the paired
+# per-GW RMSE difference lie above 0, on GW1-19 and again on GW20-32.
+gate:
+  metric: rmse
+
+report:
+  title: "Position prior for no-history players in involvement_xg (2025-26)"
