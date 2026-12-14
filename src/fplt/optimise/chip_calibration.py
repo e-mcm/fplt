@@ -149,6 +149,8 @@ def chip_gain_series(
             forecasts, or no forecast or cutoff for a deadline.
         FreeHitMarketError: ``feasible`` and a deadline has no market, or
             its market lacks a price, selling price, club or bank.
+        FreeHitInfeasibleError: ``feasible`` and a deadline has no legal
+            fifteen within its budget (``deadline_chip_gain``).
         ValueError: An owned player has no position that deadline.
     """
     part = decisions.filter(pl.col("season") == season)
