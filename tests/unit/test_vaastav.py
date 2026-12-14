@@ -17,8 +17,10 @@ from fplt.data.vaastav import (
     AmbiguousFixtureError,
     ClubChangeDeadlineError,
     ClubNotInFixtureError,
+    MissingElementCodeError,
     PlayerBeforeDebutError,
     _players,  # pyright: ignore[reportPrivateUsage]
+    _status,  # pyright: ignore[reportPrivateUsage]
     _transfers,  # pyright: ignore[reportPrivateUsage]
     check_clubs_in_fixtures,
     check_players_not_before_debut,
@@ -76,11 +78,11 @@ def _write_season(
     (season / "gws").mkdir(parents=True)
     pl.DataFrame(
         {
-            "id": [1],
-            "code": [100],
-            "element_type": [3],
-            "web_name": ["A"],
-            "team": [1],
+            "id": [1, 2],
+            "code": [100, 200],
+            "element_type": [3, 3],
+            "web_name": ["A", "B"],
+            "team": [1, 2],
         }
     ).write_csv(season / "players_raw.csv")
     pl.DataFrame(
@@ -146,7 +148,7 @@ def test_results_stay_hidden_until_after_kickoff(tmp_path: Path) -> None:
     assert view.table("player_fixture_stats").collect().is_empty()
     fixtures = view.latest("fixtures", by=["fixture_id"]).collect().sort("fixture_id")
     assert fixtures["team_h_score"].to_list() == [None, None]
-    assert store.read("players")["player_key"].sort().to_list() == [2, 100]
+    assert store.read("players")["player_key"].sort().to_list() == [100, 200]
     assert store.read("players")["source"].to_list() == ["vaastav", "vaastav"]
     assert store.read("players")["team_key"].sort().to_list() == [3, 7]
     assert store.read("teams")["team_key"].sort().to_list() == [3, 7]
@@ -177,10 +179,10 @@ def test_status_stages_per_gw_value_as_price(tmp_path: Path) -> None:
     assert status["penalties_order"].to_list() == [None, None]
     assert status["corners_and_indirect_freekicks_order"].to_list() == [None, None]
     assert status["direct_freekicks_order"].to_list() == [None, None]
-    assert status["price"].to_list() == [51, 45]
+    assert status["price"].to_list() == [45, 51]
     assert status["available_at"].to_list() == [
-        _KICKOFF_GW2 - timedelta(hours=2),
         _KICKOFF - timedelta(hours=2),
+        _KICKOFF_GW2 - timedelta(hours=2),
     ]
     players = store.read("players").sort("element_id")
     assert players["position"].to_list() == ["MID", "MID"]
@@ -198,8 +200,8 @@ def test_status_stages_per_gw_value_as_price(tmp_path: Path) -> None:
         .collect()
         .sort("player_key")
     )
-    assert later["price"].to_list() == [51, 45]
-    assert later["player_key"].to_list() == [2, 100]
+    assert later["player_key"].to_list() == [100, 200]
+    assert later["price"].to_list() == [45, 51]
 
 
 def _with_transfers(season: Path, *, double: bool = False) -> None:
@@ -227,7 +229,7 @@ def test_transfers_staged_at_each_gw_deadline(tmp_path: Path) -> None:
     import_season(store, season, "2021-22")
     rows = store.read("player_transfers").sort("gw")
     assert rows.height == 2  # the repeated DGW row collapses
-    assert rows["player_key"].to_list() == [100, 2]
+    assert rows["player_key"].to_list() == [100, 200]
     assert rows["transfers_in"].to_list() == [500, 20]
     assert rows["transfers_out"].to_list() == [100, 80]
     assert rows["transfers_balance"].to_list() == [400, -60]
@@ -416,11 +418,12 @@ def test_latin1_gameweek_file_and_missing_starts(tmp_path: Path) -> None:
         "Caf\xe9,1,1,True,1,70,5,FWD,2022-08-06T14:00:00Z\n"
     )
     (season / "gws" / "merged_gw.csv").write_bytes(text.encode("latin1"))
+    pl.DataFrame({"id": [1], "code": [900]}).write_csv(season / "players_raw.csv")
     store = DataStore(tmp_path / "store")
     import_season(store, season, "2022-23")
     players = store.read("players")
     assert players["web_name"].to_list() == ["Café"]
-    assert players["player_key"].to_list() == [1]
+    assert players["player_key"].to_list() == [900]
     stats = store.read("player_fixture_stats")
     assert stats["starts"].to_list() == [1]
     assert stats["fixture_id"].to_list() == [0]
@@ -443,6 +446,7 @@ def test_blank_team_uses_the_row_kickoff(tmp_path: Path) -> None:
             "kickoff_time": ["2023-08-12 11:30:00"],
         }
     ).write_csv(season / "gws" / "merged_gw.csv")
+    pl.DataFrame({"id": [4], "code": [400]}).write_csv(season / "players_raw.csv")
     pl.DataFrame(
         {
             "id": [None],
@@ -886,7 +890,9 @@ def test_club_change_without_a_deadline_raises() -> None:
     """A move needs a deadline (or kickoff) to stamp; never fall back to 1 July."""
     gw = pl.DataFrame({"element": [5, 5], "GW": [1, 2], "position": ["DEF", "DEF"]})
     with pytest.raises(ClubChangeDeadlineError, match="player 5 changes club in GW2"):
-        _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
+        _players(
+            gw, {5: 500}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {}
+        )
 
 
 def test_club_change_without_a_deadline_uses_the_row_kickoff() -> None:
@@ -897,7 +903,9 @@ def test_club_change_without_a_deadline_uses_the_row_kickoff() -> None:
             "kickoff_time": ["2025-08-16T14:00:00Z", "2025-08-23T14:00:00Z"],
         }
     )
-    staged = _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
+    staged = _players(
+        gw, {5: 500}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {}
+    )
     assert staged.sort("available_at")["available_at"][1] == datetime(
         2025, 8, 23, 12, 0, tzinfo=UTC
     )
@@ -980,8 +988,40 @@ def test_player_before_debut_fails_staging(tmp_path: Path) -> None:
     check_players_not_before_debut(leaked, stats, {1: deadlines[1]})
 
 
+def test_missing_element_code_is_not_used_as_player_key(tmp_path: Path) -> None:
+    """Regression: an element absent from players_raw used to keep its id."""
+    season = _write_season(tmp_path)
+    pl.DataFrame({"id": [1], "code": [100]}).write_csv(season / "players_raw.csv")
+    with pytest.raises(
+        MissingElementCodeError,
+        match=r"vaastav players 2021-22 GW2: element=2 has no code in players_raw",
+    ):
+        import_season(DataStore(tmp_path / "store"), season, "2021-22")
+
+
+def test_unparsed_gameweek_still_requires_a_player_code() -> None:
+    """A GW below 1 still refuses an element id standing in for ``player_key``."""
+    moment = datetime(2021, 7, 1, tzinfo=UTC)
+    gw = pl.DataFrame({"element": [9], "GW": [0], "value": [40]})
+    with pytest.raises(
+        MissingElementCodeError,
+        match=r"vaastav player_status 2021-22 GW0: element=9 has no code",
+    ):
+        _status(gw, {1: 100}, "2021-22", moment, {})
+    staged = _status(gw, {9: 900}, "2021-22", moment, {})
+    assert staged["player_key"].to_list() == [900]
+    assert staged["price"].to_list() == [0]
+
+
 def test_late_joiner_without_a_deadline_raises() -> None:
     """A debut needs a deadline (or kickoff) to stamp; never fall back to 1 July."""
     gw = pl.DataFrame({"element": [5, 6], "GW": [1, 2], "position": ["DEF", "DEF"]})
     with pytest.raises(ClubChangeDeadlineError, match="player 6 joins the game in GW2"):
-        _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
+        _players(
+            gw,
+            {5: 500, 6: 600},
+            [31, 43],
+            "2025-26",
+            datetime(2025, 7, 1, tzinfo=UTC),
+            {},
+        )

@@ -77,7 +77,7 @@ Non-goals (for now): mini-league rival modelling, real-time in-match updates. Ga
 
 - `season`: string, e.g. `"2026-27"`.
 - `gw`: int 1–38. `GWKey = (season, gw)`.
-- **FPL element `id` and team `id` change between seasons.** Use the element `code` and team `code` (stable across seasons) as the cross-season keys: `player_key`, `team_key`. Keep the season-specific `element_id` alongside for API joins.
+- **FPL element `id` and team `id` change between seasons.** Use the element `code` and team `code` (stable across seasons) as the cross-season keys: `player_key`, `team_key`. Keep the season-specific `element_id` alongside for API joins. Staging does not invent a key: `stage_event_live` raises `MissingPlayerCodeError` when a live element is absent from the staged `element_id → code` map, and vaastav raises `MissingElementCodeError` when `merged_gw` names an element absent from `players_raw`.
 - `fixture_id`: FPL fixture id, unique within a season; use `(season, fixture_id)` globally.
 - Predictions are made at **player–fixture** grain and aggregated to player–GW. This handles double and blank gameweeks naturally.
 
