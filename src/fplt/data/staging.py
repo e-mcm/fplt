@@ -25,6 +25,10 @@ class BootstrapTransfersError(ValueError):
     """A bootstrap snapshot with a next gameweek lacks crowd-transfer fields."""
 
 
+class EventLiveExplainError(ValueError):
+    """A double-gameweek ``explain`` breakdown does not add up to ``stats``."""
+
+
 def _utc(value: str | datetime) -> datetime:
     if isinstance(value, datetime):
         return value.astimezone(UTC)
@@ -68,55 +72,44 @@ def stage_event_live(
     element_to_player: dict[int, int],
     source: str = "fpl_api",
 ) -> pl.DataFrame:
-    """Stage per-player fixture stats from ``event/{gw}/live``."""
+    """Stage per-player fixture stats from ``event/{gw}/live``.
+
+    ``stats`` is the player's whole-gameweek total and ``explain`` has one
+    entry per fixture. With one fixture the row is ``stats``. In a double
+    gameweek each fixture row carries that fixture's share, and the rows sum
+    to ``stats``: ``minutes`` and ``total_points`` come from the fixture's
+    ``explain`` entry, and so does every stat it lists. ``explain`` lists a
+    stat only where it scored points, so whatever a stat has left over
+    (always the case for ``bps``, ICT, ``expected_*``, ``starts`` and the
+    defensive counts) is exact when the player played one of the fixtures and
+    is otherwise split by minutes share (see ``_split_by_minutes``).
+
+    Returns:
+        ``PlayerFixtureStatsSchema`` rows.
+
+    Raises:
+        EventLiveExplainError: A double-gameweek ``explain`` lacks minutes, or
+            its minutes / points / a listed stat do not add up to ``stats``.
+    """
     rows: list[dict[str, Any]] = []
     for element in payload.get("elements", []):
         element_id = int(element["id"])
         player_key = element_to_player.get(element_id, element_id)
-        stats = element.get("stats", {})
+        total = _live_row(element.get("stats", {}))
         explains = cast(list[dict[str, Any]], element.get("explain") or [])
-        fixture_ids = [int(item["fixture"]) for item in explains] or [0]
-        for fixture_id in fixture_ids:
+        if len(explains) > 1:
+            where = f"player_fixture_stats {season} gw={gw} element={element_id}"
+            shares = _split_fixtures(total, explains, where)
+        else:
+            shares = {int(item["fixture"]): total for item in explains} or {0: total}
+        for fixture_id, share in shares.items():
             rows.append(
                 {
                     "season": season,
                     "gw": gw,
                     "player_key": player_key,
                     "fixture_id": fixture_id,
-                    "minutes": int(stats.get("minutes", 0)),
-                    "total_points": int(stats.get("total_points", 0)),
-                    "goals_scored": int(stats.get("goals_scored", 0)),
-                    "assists": int(stats.get("assists", 0)),
-                    "clean_sheets": int(stats.get("clean_sheets", 0)),
-                    "goals_conceded": int(stats.get("goals_conceded", 0)),
-                    "saves": int(stats.get("saves", 0)),
-                    "bonus": int(stats.get("bonus", 0)),
-                    "yellow_cards": int(stats.get("yellow_cards", 0)),
-                    "red_cards": int(stats.get("red_cards", 0)),
-                    "own_goals": int(stats.get("own_goals", 0)),
-                    "penalties_saved": int(stats.get("penalties_saved", 0)),
-                    "penalties_missed": int(stats.get("penalties_missed", 0)),
-                    "starts": int(stats.get("starts", 0)),
-                    "influence": _stat_float(stats, "influence"),
-                    "creativity": _stat_float(stats, "creativity"),
-                    "threat": _stat_float(stats, "threat"),
-                    "bps": int(float(stats.get("bps") or 0)),
-                    "clearances_blocks_interceptions": int(
-                        stats.get("clearances_blocks_interceptions") or 0
-                    ),
-                    "tackles": int(stats.get("tackles") or 0),
-                    "recoveries": int(stats.get("recoveries") or 0),
-                    "defensive_contribution": int(
-                        stats.get("defensive_contribution") or 0
-                    ),
-                    "expected_goals": _optional_stat_float(stats, "expected_goals"),
-                    "expected_assists": _optional_stat_float(stats, "expected_assists"),
-                    "expected_goal_involvements": _optional_stat_float(
-                        stats, "expected_goal_involvements"
-                    ),
-                    "expected_goals_conceded": _optional_stat_float(
-                        stats, "expected_goals_conceded"
-                    ),
+                    **share,
                     "available_at": available_at.astimezone(UTC),
                     "source": source,
                 }
@@ -358,6 +351,138 @@ def _fixtures(
         pl.col("team_h_score").cast(pl.Int64),
         pl.col("team_a_score").cast(pl.Int64),
     )
+
+
+_LIVE_FLOATS = ("influence", "creativity", "threat")
+_LIVE_OPTIONAL = (
+    "expected_goals",
+    "expected_assists",
+    "expected_goal_involvements",
+    "expected_goals_conceded",
+)
+# At most one per fixture, so a leftover goes to the fixtures played longest.
+_LIVE_FLAGS = ("clean_sheets", "starts")
+
+
+def _live_row(stats: dict[str, Any]) -> dict[str, Any]:
+    """Parse one FPL live ``stats`` dict into the staged stat columns."""
+    return {
+        "minutes": int(stats.get("minutes", 0)),
+        "total_points": int(stats.get("total_points", 0)),
+        "goals_scored": int(stats.get("goals_scored", 0)),
+        "assists": int(stats.get("assists", 0)),
+        "clean_sheets": int(stats.get("clean_sheets", 0)),
+        "goals_conceded": int(stats.get("goals_conceded", 0)),
+        "saves": int(stats.get("saves", 0)),
+        "bonus": int(stats.get("bonus", 0)),
+        "yellow_cards": int(stats.get("yellow_cards", 0)),
+        "red_cards": int(stats.get("red_cards", 0)),
+        "own_goals": int(stats.get("own_goals", 0)),
+        "penalties_saved": int(stats.get("penalties_saved", 0)),
+        "penalties_missed": int(stats.get("penalties_missed", 0)),
+        "starts": int(stats.get("starts", 0)),
+        "influence": _stat_float(stats, "influence"),
+        "creativity": _stat_float(stats, "creativity"),
+        "threat": _stat_float(stats, "threat"),
+        "bps": int(float(stats.get("bps") or 0)),
+        "clearances_blocks_interceptions": int(
+            stats.get("clearances_blocks_interceptions") or 0
+        ),
+        "tackles": int(stats.get("tackles") or 0),
+        "recoveries": int(stats.get("recoveries") or 0),
+        "defensive_contribution": int(stats.get("defensive_contribution") or 0),
+        "expected_goals": _optional_stat_float(stats, "expected_goals"),
+        "expected_assists": _optional_stat_float(stats, "expected_assists"),
+        "expected_goal_involvements": _optional_stat_float(
+            stats, "expected_goal_involvements"
+        ),
+        "expected_goals_conceded": _optional_stat_float(
+            stats, "expected_goals_conceded"
+        ),
+    }
+
+
+def _split_fixtures(
+    total: dict[str, Any], explains: list[dict[str, Any]], where: str
+) -> dict[int, dict[str, Any]]:
+    """Split a double-gameweek ``stats`` total into one row per fixture.
+
+    Raises:
+        EventLiveExplainError: See ``stage_event_live``.
+    """
+    listed: dict[int, dict[str, int]] = {}
+    points: dict[int, int] = {}
+    for item in explains:
+        fixture_id = int(item["fixture"])
+        entries = cast(list[dict[str, Any]], item.get("stats") or [])
+        listed[fixture_id] = {str(e["identifier"]): int(e["value"]) for e in entries}
+        points[fixture_id] = sum(int(e["points"]) for e in entries)
+        if "minutes" not in listed[fixture_id]:
+            raise EventLiveExplainError(
+                f"{where}: explain for fixture {fixture_id} has no minutes"
+            )
+    minutes = {fixture_id: stats["minutes"] for fixture_id, stats in listed.items()}
+    for name, parts in (("minutes", minutes), ("total_points", points)):
+        if sum(parts.values()) != total[name]:
+            raise EventLiveExplainError(
+                f"{where}: explain {name} {parts} do not sum to {total[name]}"
+            )
+    rows: dict[int, dict[str, Any]] = {
+        fixture_id: {"minutes": minutes[fixture_id], "total_points": points[fixture_id]}
+        for fixture_id in listed
+    }
+    for name, value in total.items():
+        if name in ("minutes", "total_points"):
+            continue
+        if value is None or name in _LIVE_FLOATS or name in _LIVE_OPTIONAL:
+            played = sum(minutes.values())
+            for fixture_id in listed:
+                rows[fixture_id][name] = (
+                    value
+                    if value is None or not played
+                    else value * minutes[fixture_id] / played
+                )
+            continue
+        known = {fixture_id: listed[fixture_id].get(name, 0) for fixture_id in listed}
+        left = value - sum(known.values())
+        if name != "bps" and left < 0:
+            raise EventLiveExplainError(
+                f"{where}: explain {name} {known} exceed the total {value}"
+            )
+        extra = _split_by_minutes(left, minutes, known, flag=name in _LIVE_FLAGS)
+        for fixture_id in listed:
+            rows[fixture_id][name] = known[fixture_id] + extra[fixture_id]
+    return rows
+
+
+def _split_by_minutes(
+    left: int, minutes: dict[int, int], known: dict[int, int], *, flag: bool
+) -> dict[int, int]:
+    """Share an integer leftover across fixtures by minutes played.
+
+    The live payload does not say which fixture a leftover belongs to, so this
+    is exact only when one fixture has all the minutes. Otherwise it is an
+    approximation that keeps the gameweek total: a flag stat gives one to each
+    fixture not already holding it, longest played first; a count goes by
+    minutes share, largest remainder first. Ties go to the lower fixture id.
+    """
+    order = sorted(minutes, key=lambda fixture_id: (-minutes[fixture_id], fixture_id))
+    extra = dict.fromkeys(minutes, 0)
+    played = sum(minutes.values())
+    if flag or not played:
+        free = [f for f in order if not (flag and known[f])] or order
+        for index in range(abs(left)):
+            extra[free[index % len(free)]] += 1 if left > 0 else -1
+        return extra
+    sign = 1 if left >= 0 else -1
+    exact = {f: abs(left) * minutes[f] / played for f in minutes}
+    for fixture_id in minutes:
+        extra[fixture_id] = sign * int(exact[fixture_id])
+    short = abs(left) - sum(abs(v) for v in extra.values())
+    by_fraction = sorted(order, key=lambda f: -(exact[f] - int(exact[f])))
+    for fixture_id in by_fraction[:short]:
+        extra[fixture_id] += sign
+    return extra
 
 
 def _stat_float(stats: dict[str, Any], key: str) -> float:
