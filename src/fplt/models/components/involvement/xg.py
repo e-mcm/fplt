@@ -173,6 +173,7 @@ class InvolvementXg:
                 view,
                 history,
                 self._window,
+                self._shrinkage,
                 self._xg_blend,
                 use_understat=self._use_understat,
             )
@@ -297,7 +298,7 @@ def _xg_rates(
 
     ``use_understat=False`` skips the fallback without reading Understat.
     """
-    fpl_goal, fpl_assist = _fpl_native_xg_rates(history, window, shrinkage)
+    fpl_goal, fpl_assist, _ = _fpl_native_xg_rates(history, window, shrinkage)
     ust_goal, ust_assist = (
         _understat_xg_rates(view, history, window, shrinkage)
         if use_understat
@@ -310,10 +311,20 @@ def _xg_rates(
 
 def _fpl_native_xg_rates(
     history: pl.DataFrame, window: int, shrinkage: float
-) -> tuple[dict[int, float], dict[int, float]]:
-    keyed = _native_xg_rows(history, window)
-    if keyed is None:
-        return {}, {}
+) -> tuple[dict[int, float], dict[int, float], dict[str, tuple[float, float]]]:
+    """FPL-native xG / xA rates per player, and the position rates behind them."""
+    if history.is_empty() or "expected_goals" not in history.columns:
+        return {}, {}, {}
+    recent = latest_rows(history, window)
+    has_xg = pl.col("expected_goals").is_not_null()
+    has_xa = pl.col("expected_assists").is_not_null()
+    with_xg = recent.filter(has_xg | has_xa)
+    if with_xg.is_empty():
+        return {}, {}, {}
+    keyed = with_xg.with_columns(
+        pl.col("expected_goals").fill_null(0.0),
+        pl.col("expected_assists").fill_null(0.0),
+    )
     prior = _xg_position_rates(keyed, "expected_goals", "expected_assists")
     goal: dict[int, float] = {}
     assist: dict[int, float] = {}
@@ -332,23 +343,7 @@ def _fpl_native_xg_rates(
         assist[player] = shrunk_rate(
             float(row["xa"]), nineties, assist_prior, shrinkage
         )
-    return goal, assist
-
-
-def _native_xg_rows(history: pl.DataFrame, window: int) -> pl.DataFrame | None:
-    """Window rows carrying FPL-native xG or xA, nulls as 0; ``None`` if none."""
-    if history.is_empty() or "expected_goals" not in history.columns:
-        return None
-    recent = latest_rows(history, window)
-    has_xg = pl.col("expected_goals").is_not_null()
-    has_xa = pl.col("expected_assists").is_not_null()
-    with_xg = recent.filter(has_xg | has_xa)
-    if with_xg.is_empty():
-        return None
-    return with_xg.with_columns(
-        pl.col("expected_goals").fill_null(0.0),
-        pl.col("expected_assists").fill_null(0.0),
-    )
+    return goal, assist, prior
 
 
 def _understat_xg_rates(
@@ -420,6 +415,7 @@ def _position_priors(
     view: PITView,
     history: pl.DataFrame,
     window: int,
+    shrinkage: float,
     blend: float,
     *,
     use_understat: bool,
@@ -435,9 +431,7 @@ def _position_priors(
     understat = _understat_rows(view, history) if use_understat else None
     if understat is not None:
         xg = _xg_position_rates(understat, "xg", "xa")
-    native = _native_xg_rows(history, window)
-    if native is not None:
-        xg |= _xg_position_rates(native, "expected_goals", "expected_assists")
+    xg |= _fpl_native_xg_rates(history, window, shrinkage)[2]
     priors: dict[str, tuple[float, float]] = {}
     for position in sorted(set(fpl) | set(xg)):
         fpl_goal, fpl_assist = fpl.get(position, (None, None))
