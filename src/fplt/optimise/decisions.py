@@ -36,7 +36,10 @@ from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.models.spec_identity import load_model_id_aliases
-from fplt.optimise.actuals_guard import require_realised_points
+from fplt.optimise.actuals_guard import (
+    require_realised_points,
+    require_whole_gameweek_actuals,
+)
 from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
@@ -2308,6 +2311,10 @@ def actual_rows_from_ledger(
 
     Returns:
         ``gw``, ``player_key``, ``actual_pts``, ``actual_minutes``.
+
+    Raises:
+        PartialGameweekActualsError: A player-gameweek has realised points
+            for only some of its fixtures.
     """
     return _actual_rows(ledger, model_id, season)
 
@@ -2350,6 +2357,11 @@ def _actual_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.DataFra
     predicted it (``steps=2`` → two rows). Summing those raw rows doubles
     realised points. Deduplicate per fixture first, then sum across fixtures
     so double gameweeks still accumulate correctly.
+
+    Raises:
+        PartialGameweekActualsError: A player-gameweek has realised points
+            for only some of its fixtures, so the sum would not be its total
+            (``require_whole_gameweek_actuals``).
     """
     empty = pl.DataFrame(
         schema={
@@ -2371,6 +2383,7 @@ def _actual_rows(ledger: pl.DataFrame, model_id: str, season: str) -> pl.DataFra
         return empty
     # Same fixture appears once per predicting deadline; keep one copy.
     if "fixture_id" in scored.columns:
+        require_whole_gameweek_actuals(chosen, model_id=model_id, season=season)
         scored = scored.sort("as_of_gw", "horizon").unique(
             subset=["target_gw", "player_key", "fixture_id"],
             keep="last",
