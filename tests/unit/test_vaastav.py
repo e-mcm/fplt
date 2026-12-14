@@ -15,7 +15,11 @@ from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.data.vaastav import (
     AmbiguousFixtureError,
+    ClubChangeDeadlineError,
+    ClubNotInFixtureError,
+    _players,  # pyright: ignore[reportPrivateUsage]
     _transfers,  # pyright: ignore[reportPrivateUsage]
+    check_clubs_in_fixtures,
     import_available,
     import_season,
     is_complete_vaastav_capture,
@@ -103,7 +107,8 @@ def _write_season(
             "element": [1, 2],
             "fixture": [50, 51],
             "GW": [1, 2],
-            "was_home": [True, False],
+            # A is home for club 1 in fixture 50; B home for club 2 in 51.
+            "was_home": [True, True],
             "team": gw_team,
             "opponent_team": [2, 1],
             "minutes": [90, 10],
@@ -768,3 +773,129 @@ def test_conflicting_duplicate_merged_gw_rows_fail_the_grain(tmp_path: Path) -> 
     pl.concat([gw, conflicting]).write_csv(season / "gws" / "merged_gw.csv")
     with pytest.raises(SchemaError, match="not unique"):
         import_season(DataStore(tmp_path / "store"), season, "2021-22")
+
+
+def _mover_season(root: Path) -> Path:
+    """Four clubs, two GWs; player 5 moves from club 1 to club 2 after GW1.
+
+    His ``team`` label is the end-of-season club (2) on both rows, as in
+    vaastav; only the fixture and ``was_home`` say where he played in GW1.
+    """
+    season = root / "2025-26"
+    (season / "gws").mkdir(parents=True)
+    pl.DataFrame({"id": [5], "code": [500]}).write_csv(season / "players_raw.csv")
+    pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "code": [31, 43, 8, 14],
+            "name": ["P", "Q", "R", "S"],
+            "short_name": ["P", "Q", "R", "S"],
+        }
+    ).write_csv(season / "teams.csv")
+    kick1 = datetime(2025, 8, 16, 14, 0, tzinfo=UTC)
+    kick2 = datetime(2025, 8, 23, 14, 0, tzinfo=UTC)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    pl.DataFrame(
+        {
+            "id": [60, 63, 61, 62],
+            "event": [1, 1, 2, 2],
+            "team_h": [1, 2, 2, 1],
+            "team_a": [3, 4, 3, 4],
+            "kickoff_time": [kick1.strftime(stamp)] * 2 + [kick2.strftime(stamp)] * 2,
+            "finished": [True] * 4,
+            "team_h_score": [1, 0, 2, 1],
+            "team_a_score": [0, 0, 1, 1],
+        }
+    ).write_csv(season / "fixtures.csv")
+    pl.DataFrame(
+        {
+            "name": ["Mover", "Mover"],
+            "element": [5, 5],
+            "fixture": [60, 61],
+            "GW": [1, 2],
+            "was_home": [True, True],
+            "team": ["Q", "Q"],
+            "minutes": [90, 90],
+            "total_points": [6, 2],
+            "position": ["DEF", "DEF"],
+            "kickoff_time": [kick1.strftime(stamp), kick2.strftime(stamp)],
+        }
+    ).write_csv(season / "gws" / "merged_gw.csv")
+    return season
+
+
+def test_mid_season_mover_keeps_his_club_as_of_each_gameweek(tmp_path: Path) -> None:
+    """Regression (grain): every GW was mapped onto the end-of-season club.
+
+    Before the fix the GW1 forecast row was fixture 63 (club 2's), while he
+    played fixture 60 for club 1, so realised points never attached.
+    """
+    store = DataStore(tmp_path / "store")
+    import_season(store, _mover_season(tmp_path), "2025-26")
+    players = store.read("players").sort("available_at")
+    assert players["team_key"].to_list() == [31, 43]
+    gw2_deadline = datetime(2025, 8, 23, 12, 0, tzinfo=UTC)
+    assert players["available_at"].to_list() == [
+        datetime(2025, 7, 1, tzinfo=UTC),
+        gw2_deadline,
+    ]
+    data = PITData(store)
+    gw1, gw2 = GWKey("2025-26", 1), GWKey("2025-26", 2)
+    # At the GW1 deadline the move is unknown: both GWs use the old club.
+    early = player_fixtures(data.view(gw1), [gw1, gw2]).sort("gw")
+    assert early["fixture_id"].to_list() == [60, 62]
+    # Each GW's own deadline maps him onto the fixture he really played.
+    forecast = pl.concat(
+        [player_fixtures(data.view(key), [key]) for key in (gw1, gw2)]
+    ).select("gw", "player_key", "fixture_id")
+    stage_outcomes(store)
+    outcomes = store.read("player_fixture_outcomes")
+    attached = forecast.join(
+        outcomes.select("player_key", "fixture_id", "pts"),
+        on=["player_key", "fixture_id"],
+        how="left",
+        validate="1:1",
+    ).sort("gw")
+    assert attached["fixture_id"].to_list() == [60, 61]
+    assert attached["pts"].to_list() == [6, 2]
+
+
+def test_club_outside_the_fixture_fails_staging(tmp_path: Path) -> None:
+    """Kind guard: the end-of-season club at GW1 is not a side of fixture 60."""
+    store = DataStore(tmp_path / "store")
+    import_season(store, _mover_season(tmp_path), "2025-26")
+    stale = store.read("players").sort("available_at").tail(1)
+    stale = stale.with_columns(
+        pl.lit(datetime(2025, 7, 1, tzinfo=UTC)).alias("available_at")
+    )
+    deadlines = {
+        int(row["gw"]): row["deadline_time"]
+        for row in store.read("gameweeks").iter_rows(named=True)
+    }
+    with pytest.raises(
+        ClubNotInFixtureError, match=r"2025-26 GW1 player_key 500 club 43 fixture 60"
+    ):
+        check_clubs_in_fixtures(
+            stale, store.read("player_fixture_stats"), store.read("fixtures"), deadlines
+        )
+
+
+def test_club_change_without_a_deadline_raises() -> None:
+    """A move needs a deadline (or kickoff) to stamp; never fall back to 1 July."""
+    gw = pl.DataFrame({"element": [5, 5], "GW": [1, 2], "position": ["DEF", "DEF"]})
+    with pytest.raises(ClubChangeDeadlineError, match="player 5 changes club in GW2"):
+        _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
+
+
+def test_club_change_without_a_deadline_uses_the_row_kickoff() -> None:
+    gw = pl.DataFrame(
+        {
+            "element": [5, 5],
+            "GW": [1, 2],
+            "kickoff_time": ["2025-08-16T14:00:00Z", "2025-08-23T14:00:00Z"],
+        }
+    )
+    staged = _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
+    assert staged.sort("available_at")["available_at"][1] == datetime(
+        2025, 8, 23, 12, 0, tzinfo=UTC
+    )

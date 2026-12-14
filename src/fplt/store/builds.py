@@ -54,7 +54,10 @@ logger = logging.getLogger(__name__)
 #    or before 17:00 London at the previous collection.
 # 11: API-Football ``player_injuries.fixture_id`` mapped to the FPL fixture on
 #    season + ``team_key`` + match date (was always null; step 30).
-STAGING_VERSION = 11
+# 12: vaastav ``players`` carry the club as of each gameweek (one row per club
+#    spell; a move stamped at the first new-club GW's deadline), not the
+#    end-of-season club at 1 July.
+STAGING_VERSION = 12
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"

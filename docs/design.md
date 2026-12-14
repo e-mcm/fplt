@@ -279,6 +279,8 @@ Historical seasons (vaastav) are a pinned write-once raw source under `raw/vaast
 
 Vaastav lacks per-deadline status/news/`news_added`/chance/`penalties_order`/set-piece-order snapshots. Mark provenance (`source = "vaastav"`) and treat availability features for those seasons as degraded; component backtests of the minutes model should report results separately for snapshot-backed seasons (`make minutes-brier` / `fplt eval-components --minutes-only`, read `slice=source=fpl_api`). Fixture schedules are still staged at `season_start` so long-horizon planning works without inventing near-kickoff visibility. Per-gameweek prices are staged from vaastav `merged_gw.csv` `value` into `player_status.price` with `available_at` at that gameweek's deadline so historical transfer budgets bind. `penalties_order`, set-piece orders, both chance fields, and `news_added` are null for vaastav rows.
 
+Vaastav `players` carry the club **as of each gameweek**: one row per club spell. A player's club in a gameweek is the side of the fixture his `merged_gw` row names (`was_home`), not the row's `team` label (the end-of-season club for mid-season movers). The first spell is stamped at `season_start`; a move is stamped at the deadline of the first gameweek at the new club, so `PITView.latest("players", …)` at deadline w gives the club he plays for in gameweek w, like the per-capture rows of the live bootstrap path. `check_clubs_in_fixtures` fails staging (`ClubNotInFixtureError`) when the club a deadline view would serve is not a side of a fixture the player has stats for in that gameweek.
+
 After restaging fixtures with the season-start / snapshot stamps, an H=8 chip board can be re-run without flipping `DEFAULT_PLAN_HORIZON` (still 3):
 
 ```bash
