@@ -24,6 +24,7 @@ from fplt.optimise.actuals_guard import (
     MissingRealisedPointsError,
     require_realised_points,
 )
+from fplt.optimise.chip_calibration import run_chip_gate_calibration
 from fplt.optimise.decisions import read_decisions, run_decisions
 from fplt.settings import get_settings
 from tests.builders import CHIP_WORLD_SEASON
@@ -269,11 +270,21 @@ def _call_sim_season(root: Path) -> None:
     )
 
 
+def _call_chip_calibration(root: Path) -> None:
+    run_chip_gate_calibration(
+        root,
+        _WORLD_MODEL,
+        [CHIP_WORLD_SEASON],
+        root / "gate.yaml",
+        chip_rules_season=_RULES,
+    )
+
+
 @pytest.mark.usefixtures("_memo")
 @pytest.mark.parametrize(
     "call",
-    [_call_run_decisions, _call_sim_season],
-    ids=["run_decisions", "sim_season"],
+    [_call_run_decisions, _call_sim_season, _call_chip_calibration],
+    ids=["run_decisions", "sim_season", "chip_calibration"],
 )
 def test_replay_entry_points_refuse_a_missing_actual(
     tmp_path: Path, call: Callable[[Path], None]
