@@ -198,6 +198,8 @@ def free_hit_capture(
         FreeHitCaptureError: An eligible week has no forecasts, realised
             points or candidates, a squad player has no price, club or
             position, or a played Free Hit has no earlier ledger week.
+        FreeHitInfeasibleError: A permanent fifteen that is itself illegal
+            and no legal fifteen within its value (``feasible_free_hit_squad``).
         ValueError: Columns are missing, several seasons, or Free Hit played
             twice in a window or outside every window that grants it.
     """

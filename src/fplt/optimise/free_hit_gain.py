@@ -9,11 +9,19 @@ club cap, costing at most the bank plus the owned squad's selling value
 price), scored by its best XI. Squad rules come from ``fplt.optimise.squad``
 (the planner's), prices and bank from the deadline's candidates and squad.
 
-Solved exactly with HiGHS (``mip_rel_gap = 0``) after an exact cut: a
-player is left out of the XI (bench) when enough same-position players that
-cost no more and forecast no less (are cheaper) can always replace him
-(``_needed``). On synthetic 660-player pools this leaves about 170 XI and
-40 bench candidates; see ``docs/design.md`` §5.5.1 for timings.
+Solved exactly with HiGHS (``mip_rel_gap = 0``; ``highspy >= 1.16.1``,
+since 1.16.0's MIP presolve returned suboptimal optima and false
+infeasibility on small pools) after an exact cut: a player is left out of
+the XI (bench) when enough same-position players that cost no more and
+forecast no less (are cheaper) can always replace him (``_needed``). On
+synthetic 660-player pools this leaves about 170 XI and 40 bench
+candidates; see ``docs/design.md`` §5.5.1 for timings.
+
+A legal owned fifteen is always a candidate (it costs exactly its selling
+value), so the solve is then feasible and the gain is at least 0. Only an
+owned squad that is itself illegal (say four from one club after a
+transfer between clubs) with no legal fifteen in the pool can have none;
+that raises ``FreeHitInfeasibleError`` rather than returning a number.
 """
 
 from __future__ import annotations
@@ -63,6 +71,14 @@ class FreeHitSquad:
 
 class FreeHitMarketError(ValueError):
     """The feasible Free Hit gain lacks a price, selling price, club or bank."""
+
+
+class FreeHitInfeasibleError(ValueError):
+    """No legal Free Hit fifteen fits the budget, quotas and club cap."""
+
+
+class FreeHitSolveError(RuntimeError):
+    """HiGHS ended the Free Hit solve without an optimum or a proof of none."""
 
 
 @dataclass(frozen=True)
@@ -146,6 +162,8 @@ def feasible_free_hit_points(
 
     Raises:
         FreeHitMarketError: As ``feasible_free_hit_squad``.
+        FreeHitInfeasibleError: As ``feasible_free_hit_squad``.
+        FreeHitSolveError: As ``feasible_free_hit_squad``.
         ValueError: As ``feasible_free_hit_squad``.
     """
     return feasible_free_hit_squad(
@@ -181,7 +199,10 @@ def feasible_free_hit_squad(
         FreeHitMarketError: No bank or selling prices, an owned player
             without a selling price or club, or a pool player without a
             price or club.
-        ValueError: A player has no position, or no legal fifteen exists.
+        FreeHitInfeasibleError: No legal fifteen fits the budget (only
+            possible when the owned fifteen is itself illegal).
+        FreeHitSolveError: HiGHS stopped with another status.
+        ValueError: A player has no position.
     """
     if market.bank is None or market.selling is None:
         raise FreeHitMarketError(
@@ -237,8 +258,19 @@ def _needed(players: pl.DataFrame, *, bench: bool) -> np.ndarray:
     club is at the cap without ``i`` (at most ``_FULL_CLUBS`` clubs).
     Counting each replacement in ``i``'s own club once and each other club
     with one once, ``q + _FULL_CLUBS`` such units always leave a swap, so
-    ``i`` is not needed in that role. Both relations are strict orders, so
-    repeated swaps end in an optimal squad that uses only needed players.
+    ``i`` is not needed in that role.
+
+    Proof sketch: take an optimal squad with ``i`` in a role it is not
+    needed in. The other ``q - 1`` same-position members block at most
+    ``q - 1`` units; the other 14 players fill at most ``_FULL_CLUBS``
+    clubs to the cap, each blocking at most one other-club unit, and ``i``'s
+    own club has at most 2 others, so its units are never cap-blocked. One
+    unit is left: swap its ``j`` into ``i``'s role. Quotas, formation and
+    the cap hold, cost does not rise and XI xPts do not fall. Each swap
+    strictly lowers (squad cost, minus XI xPts, sum of bench keys) in
+    lexicographic order, so repeated swaps end in an optimal squad that
+    uses every player only in a role he is needed in. Checked against the
+    uncut MILP and a brute-force enumeration in ``test_free_hit_gain``.
     """
     needed = np.zeros(players.height, dtype=bool)
     positions = players["position"].to_numpy()
@@ -304,8 +336,14 @@ def _solve(players: pl.DataFrame, budget: int) -> FreeHitSquad:
     _weighted(solver, columns, prices, -solver.getInfinity(), float(budget))
     solver.setMaximize()
     solver.run()
-    if solver.getModelStatus() != highspy.HighsModelStatus.kOptimal:
-        raise ValueError("no legal Free Hit fifteen within the budget and club cap")
+    status = solver.getModelStatus()
+    if status == highspy.HighsModelStatus.kInfeasible:
+        raise FreeHitInfeasibleError(
+            f"no legal Free Hit fifteen within budget {budget}, the squad quotas "
+            "and the club cap"
+        )
+    if status != highspy.HighsModelStatus.kOptimal:
+        raise FreeHitSolveError(f"Free Hit solve ended with HiGHS status {status}")
     chosen = np.asarray(solver.getSolution().col_value) > 0.5
     keys = players["player_key"].to_numpy()[rows]
     return FreeHitSquad(
