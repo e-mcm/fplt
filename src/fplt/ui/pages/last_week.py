@@ -10,6 +10,7 @@ import streamlit as st
 from fplt.analysis.last_week import (
     LastWeekDetailPanel,
     LastWeekSeasonPanel,
+    decision_line_points,
     header_fields,
     ops_review_table,
     season_panel,
@@ -71,6 +72,10 @@ def render(store: DashboardStore | None = None) -> None:
     forecast_scores = _prior_forecast_scores(
         source, season=selection.season, through_gw=selection.gw
     )
+    line_points = decision_line_points(
+        source.load_table("line_comparison", run_id=selection.run_id),
+        gw=selection.gw,
+    )
 
     panel = season_panel(
         scorecards=scorecards,
@@ -79,6 +84,7 @@ def render(store: DashboardStore | None = None) -> None:
         forecast_scores=forecast_scores,
         season=selection.season,
         through_gw=selection.gw,
+        line_points=line_points,
     )
     _render_season(panel)
 
@@ -96,6 +102,7 @@ def render(store: DashboardStore | None = None) -> None:
         season=selection.season,
         gw=selection.gw,
         ops_rows=_ops_rows(source, season=selection.season, gw=selection.gw),
+        line_points=line_points,
     )
     _render_week(detail)
 
@@ -108,6 +115,8 @@ def _render_season(panel: LastWeekSeasonPanel) -> None:
     else:
         get_renderer("table")
         st.dataframe(panel.lines, hide_index=True)  # pyright: ignore[reportUnknownMemberType]
+
+    _render_line_points(panel.line_points, week=False)
 
     st.subheader("Forecast skill")
     if panel.skill.is_empty():
@@ -161,6 +170,8 @@ def _render_week(detail: LastWeekDetailPanel) -> None:
             detail.scorecard, hide_index=True
         )
 
+    _render_line_points(detail.line_points, week=True)
+
     st.subheader("Rank context")
     if detail.rank_context.is_empty():
         st.caption("No rank context.")
@@ -205,6 +216,46 @@ def _render_week(detail: LastWeekDetailPanel) -> None:
         st.dataframe(  # pyright: ignore[reportUnknownMemberType]
             detail.ops_review, hide_index=True
         )
+
+
+_SEASON_POINT_COLUMNS = [
+    "line",
+    "model_id",
+    "season_points",
+    "season_diff",
+    "season_points_ex_chips",
+    "season_diff_ex_chips",
+    "points",
+    "weekly_diff",
+    "chip",
+]
+_WEEK_POINT_COLUMNS = [
+    "line",
+    "model_id",
+    "points",
+    "weekly_diff",
+    "points_ex_chips",
+    "weekly_diff_ex_chips",
+    "chip",
+]
+
+
+def _render_line_points(frame: pl.DataFrame, *, week: bool) -> None:
+    """Show each decision line's squad points (season total, or this GW)."""
+    st.subheader("This week's squads" if week else "Decision line points")
+    view = frame
+    if week and not frame.is_empty():
+        view = frame.filter(pl.col("points").is_not_null())
+    if view.is_empty():
+        st.caption(
+            "No squad points for this gameweek."
+            if week
+            else "No decision-line points for this gameweek."
+        )
+        return
+    columns = _WEEK_POINT_COLUMNS if week else _SEASON_POINT_COLUMNS
+    get_renderer("table")
+    st.dataframe(view.select(columns), hide_index=True)  # pyright: ignore[reportUnknownMemberType]
 
 
 def _ops_rows(source: DashboardStore, *, season: str, gw: int) -> pl.DataFrame:

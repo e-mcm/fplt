@@ -20,6 +20,7 @@ from fplt.schemas.benchmark_projections import SOURCE_EP_NEXT, SOURCE_OPENFPL
 from fplt.schemas.last_week import (
     LAST_WEEK_BENCHMARKS_COLUMNS,
     LAST_WEEK_CATALOG_COLUMNS,
+    LAST_WEEK_LINE_POINTS_COLUMNS,
     LAST_WEEK_LINES_STD_COLUMNS,
     LAST_WEEK_PIT_HIST_COLUMNS,
     LAST_WEEK_RELIABILITY_COLUMNS,
@@ -27,6 +28,7 @@ from fplt.schemas.last_week import (
     LAST_WEEK_SKILL_COLUMNS,
     LastWeekBenchmarksSchema,
     LastWeekCatalogSchema,
+    LastWeekLinePointsSchema,
     LastWeekLinesStdSchema,
     LastWeekOpsReviewSchema,
     LastWeekPitHistSchema,
@@ -81,6 +83,7 @@ class LastWeekSeasonPanel:
     reliability: pl.DataFrame
     selection_bias: pl.DataFrame
     season_to_date: pl.DataFrame
+    line_points: pl.DataFrame
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ class LastWeekDetailPanel:
     rank_context: pl.DataFrame
     benchmarks: pl.DataFrame
     ops_review: pl.DataFrame
+    line_points: pl.DataFrame
 
 
 def post_gw_catalog(manifests: Sequence[RunManifest]) -> pl.DataFrame:
@@ -230,6 +234,119 @@ def lines_season_to_date(
                 validate="1:1",
             )
     return require_dataframe(LastWeekLinesStdSchema.validate(rolled))
+
+
+_LINE_POINTS_REQUIRED = (
+    "line",
+    "model_id",
+    "season",
+    "gw",
+    "chip_adjusted",
+    "chip",
+    "realised_points",
+    "weekly_diff",
+    "cumulative_diff",
+)
+
+
+def empty_line_points() -> pl.DataFrame:
+    """Return an empty ``LastWeekLinePointsSchema`` frame."""
+    return require_dataframe(
+        LastWeekLinePointsSchema.validate(
+            pl.DataFrame(schema=LAST_WEEK_LINE_POINTS_COLUMNS)
+        )
+    )
+
+
+def decision_line_points(line_comparison: pl.DataFrame, *, gw: int) -> pl.DataFrame:
+    """Shape shadow-squad points for the Last-week page.
+
+    One row per decision line (primary, challenger, other candidates, and the
+    manager's ``actual`` squad) with this gameweek's points and the season
+    total through ``gw``.
+
+    Args:
+        line_comparison: ``LineComparisonSchema`` rows from a post_gw run, or
+            an empty frame when that file is missing.
+        gw: Gameweek being shown. Season columns use rows with ``gw`` ≤ this.
+
+    Returns:
+        ``LastWeekLinePointsSchema``. ``points`` and ``weekly_diff`` are null
+        when the line scored earlier in the season but not in ``gw``.
+
+    Raises:
+        ValueError: Rows are present but a required column is missing, or a
+            line has ex-chips rows and no with-chips rows.
+    """
+    if line_comparison.is_empty():
+        return empty_line_points()
+    missing = [
+        name for name in _LINE_POINTS_REQUIRED if name not in line_comparison.columns
+    ]
+    if missing:
+        raise ValueError(
+            f"line_comparison missing columns {missing} for decision-line points "
+            f"through GW{gw}"
+        )
+    through = line_comparison.filter(pl.col("gw") <= gw)
+    if through.is_empty():
+        return empty_line_points()
+    rows: list[dict[str, object]] = []
+    for line in sorted(str(name) for name in through["line"].unique().to_list()):
+        part = through.filter(pl.col("line") == line)
+        played = part.filter(~pl.col("chip_adjusted")).sort("gw")
+        if played.is_empty():
+            raise ValueError(
+                f"line {line!r} has ex-chips rows but no with-chips rows through GW{gw}"
+            )
+        latest = played.row(-1, named=True)
+        this = played.filter(pl.col("gw") == gw)
+        ex = part.filter(pl.col("chip_adjusted")).sort("gw")
+        ex_this = ex.filter(pl.col("gw") == gw)
+        ex_latest = None if ex.is_empty() else ex.row(-1, named=True)
+        this_row = None if this.is_empty() else this.row(0, named=True)
+        ex_row = None if ex_this.is_empty() else ex_this.row(0, named=True)
+        rows.append(
+            {
+                "line": line,
+                "model_id": str(latest["model_id"]),
+                "season": str(latest["season"]),
+                "gw": gw,
+                "chip": None if this_row is None else _optional_text(this_row["chip"]),
+                "points": None
+                if this_row is None
+                else int(this_row["realised_points"]),
+                "points_ex_chips": (
+                    None if ex_row is None else int(ex_row["realised_points"])
+                ),
+                "weekly_diff": None
+                if this_row is None
+                else int(this_row["weekly_diff"]),
+                "weekly_diff_ex_chips": (
+                    None if ex_row is None else int(ex_row["weekly_diff"])
+                ),
+                "season_points": int(played["realised_points"].sum()),
+                "season_points_ex_chips": (
+                    None if ex.is_empty() else int(ex["realised_points"].sum())
+                ),
+                "season_diff": int(latest["cumulative_diff"]),
+                "season_diff_ex_chips": (
+                    None if ex_latest is None else int(ex_latest["cumulative_diff"])
+                ),
+            }
+        )
+    frame = pl.DataFrame(rows, schema=LAST_WEEK_LINE_POINTS_COLUMNS).sort(
+        ["points", "line"], descending=[True, False], nulls_last=True
+    )
+    return require_dataframe(LastWeekLinePointsSchema.validate(frame))
+
+
+def _optional_text(value: object) -> str | None:
+    """Return a chip name, or None when the cell is null or blank."""
+    if value is None:
+        return None
+    text = str(value)
+    return None if text == "" else text
 
 
 def skill_table(forecast_agg: pl.DataFrame, *, slice_name: str = "all") -> pl.DataFrame:
@@ -405,6 +522,7 @@ def season_panel(
     forecast_scores: pl.DataFrame,
     season: str,
     through_gw: int,
+    line_points: pl.DataFrame | None = None,
 ) -> LastWeekSeasonPanel:
     """Assemble every season-to-date panel for the Last-week page.
 
@@ -415,10 +533,17 @@ def season_panel(
         forecast_scores: Per-row scores (STD preferred) for reliability.
         season: Season key.
         through_gw: Inclusive GW of the selected analysis run.
+        line_points: ``LastWeekLinePointsSchema`` rows (primary, challenger,
+            and other decision lines). Empty when omitted.
 
     Returns:
         Shaped ``LastWeekSeasonPanel``.
     """
+    points = (
+        empty_line_points()
+        if line_points is None
+        else require_dataframe(LastWeekLinePointsSchema.validate(line_points))
+    )
     return LastWeekSeasonPanel(
         lines=lines_season_to_date(
             scorecards,
@@ -431,6 +556,7 @@ def season_panel(
         reliability=reliability_diagram(forecast_scores),
         selection_bias=selection_bias_table(forecast_agg),
         season_to_date=season_to_date,
+        line_points=points,
     )
 
 
@@ -445,6 +571,7 @@ def week_detail(
     season: str | None = None,
     gw: int | None = None,
     ops_rows: pl.DataFrame | None = None,
+    line_points: pl.DataFrame | None = None,
 ) -> LastWeekDetailPanel:
     """Assemble week-detail panels including #397 rank / bench / ops.
 
@@ -458,6 +585,8 @@ def week_detail(
         season: Season for benchmark filter (defaults from scorecard).
         gw: Gameweek for benchmark filter (defaults from scorecard).
         ops_rows: Optional pre-shaped ``LastWeekOpsReviewSchema`` rows.
+        line_points: ``LastWeekLinePointsSchema`` rows for this GW. Empty
+            when omitted.
 
     Returns:
         ``LastWeekDetailPanel``.
@@ -478,6 +607,11 @@ def week_detail(
         if season_key is not None and gw_key is not None
         else _empty_benchmarks()
     )
+    points = (
+        empty_line_points()
+        if line_points is None
+        else require_dataframe(LastWeekLinePointsSchema.validate(line_points))
+    )
     return LastWeekDetailPanel(
         scorecard=scorecard,
         attribution=attribution,
@@ -489,6 +623,7 @@ def week_detail(
             if ops_rows is not None
             else ops_review_table(applied=None, freshness=[], timings=[], alarms=[])
         ),
+        line_points=points,
     )
 
 

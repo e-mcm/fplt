@@ -7,6 +7,7 @@ import pytest
 
 from fplt.analysis.line_comparison import (
     compare_lines,
+    decision_line_points_clause,
     empty_line_comparison,
     pre_freehit_squad,
     score_ex_chips,
@@ -346,3 +347,29 @@ def test_score_line_weeks_model_id_guards() -> None:
         score_line_weeks(multi, line="x", model_id="missing")
     ok = score_line_weeks(multi, line="x", model_id="policy")
     assert ok.height == 1
+
+
+def test_points_clause_lists_every_line_including_one_behind() -> None:
+    """A squad behind the primary is still named (regression: best-line-only)."""
+    frame = pl.DataFrame(
+        {
+            "gw": [3, 3, 3, 3, 3],
+            "line": ["v4_h3", "challenger_h3", "ep_next_h3", "actual", "challenger_h3"],
+            "model_id": ["prod", "crowd", "ep", "actual", "crowd"],
+            "chip_adjusted": [False, False, False, False, True],
+            "realised_points": [61, 65, 50, 48, 99],
+            "weekly_diff": [0, 4, -11, -13, 40],
+            "chip": [None, "bboost", None, None, "bboost"],
+        }
+    )
+    assert decision_line_points_clause(frame, gw=3) == (
+        "lines: challenger_h3 (crowd) bboost 65 (+4), "
+        "v4_h3 (prod) 61, ep_next_h3 (ep) 50 (-11)"
+    )
+    assert decision_line_points_clause(None, gw=3) is None
+    assert decision_line_points_clause(frame.clear(), gw=3) is None
+    assert decision_line_points_clause(frame, gw=4) is None
+    primary = frame.filter(pl.col("line") == "v4_h3")
+    assert decision_line_points_clause(primary, gw=3) is None
+    with pytest.raises(ValueError, match="missing columns"):
+        decision_line_points_clause(frame.select("gw", "line"), gw=3)

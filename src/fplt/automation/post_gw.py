@@ -24,6 +24,7 @@ from polars.exceptions import PolarsError
 
 from fplt.analysis.line_comparison import (
     compare_lines,
+    decision_line_points_clause,
     empty_line_comparison,
     score_ex_chips,
     score_line_weeks,
@@ -1140,9 +1141,9 @@ def format_post_gw_ntfy(
         f"(exp {float(r['plan_ev']):.0f}, "
         f"{'-' if pmf is None else f'{float(pmf):.0%}'} PMF); plan season {std}"
     )
-    best = _best_line_ntfy(line_comparison, gw=int(r["gw"]))
-    if best is not None:
-        line += f"; {best}"
+    squads = decision_line_points_clause(line_comparison, gw=int(r["gw"]))
+    if squads is not None:
+        line += f"; {squads}"
     misses = biggest_misses if biggest_misses is not None else empty_biggest_misses()
     if not misses.is_empty():
         m = misses.row(0, named=True)
@@ -1196,8 +1197,25 @@ def _line_comparison(
     return compare_lines(weeks, primary_line=primary_line, through_gw=through_gw)
 
 
+def _line_season_points(
+    cmp: pl.DataFrame, *, line: str, gw: int, adjusted: bool
+) -> int:
+    """Sum one line's realised points through ``gw`` for one chip definition."""
+    part = cmp.filter(
+        (pl.col("line") == line)
+        & (pl.col("gw") <= gw)
+        & (pl.col("chip_adjusted") == adjusted)
+    )
+    if part.is_empty():
+        raise ValueError(
+            f"no line_comparison rows for line={line} season gw<={gw} "
+            f"chip_adjusted={adjusted}"
+        )
+    return int(part["realised_points"].sum())
+
+
 def _line_comparison_summary_lines(cmp: pl.DataFrame, *, gw: int) -> list[str]:
-    """Format with-chips / ex-chips weekly + cumulative diffs for ``gw``."""
+    """Format each line's points, model, and season total for ``gw``."""
     week = cmp.filter(pl.col("gw") == gw)
     if week.is_empty():
         return ["_No line comparison rows._"]
@@ -1212,11 +1230,15 @@ def _line_comparison_summary_lines(cmp: pl.DataFrame, *, gw: int) -> list[str]:
                 else f"[{float(lo):+.1f}, {float(hi):+.1f}]"
             )
             flag = " WC" if bool(r["wildcard_active"]) else ""
+            season_pts = _line_season_points(
+                cmp, line=str(r["line"]), gw=gw, adjusted=adjusted
+            )
             out.append(
-                f"- **{r['line']}** ({label}{flag}): "
+                f"- **{r['line']}** ({r['model_id']}, {label}{flag}): "
                 f"{int(r['realised_points'])} pts, "
-                f"Δ {int(r['weekly_diff']):+d} / "
-                f"STD {int(r['cumulative_diff']):+d} {ci}"
+                f"Δ {int(r['weekly_diff']):+d}; "
+                f"season {season_pts} "
+                f"(STD {int(r['cumulative_diff']):+d}) {ci}"
             )
     return out
 
@@ -1251,24 +1273,6 @@ def _actual_ntfy(
         )
     tail = f" ({', '.join(extras)})" if extras else ""
     return f"you {int(week['realised_points'][0])} pts{tail}"
-
-
-def _best_line_ntfy(line_comparison: pl.DataFrame | None, *, gw: int) -> str | None:
-    """Return ``best line X +N`` from with-chips weekly diffs, if any."""
-    if line_comparison is None or line_comparison.is_empty():
-        return None
-    week = line_comparison.filter(
-        (pl.col("gw") == gw)
-        & (~pl.col("chip_adjusted"))
-        & (pl.col("line") != ACTUAL_LINE)
-    )
-    if week.is_empty():
-        return None
-    # Skip the primary (diff 0) when a challenger is ahead.
-    best = week.sort("weekly_diff", descending=True).row(0, named=True)
-    if int(best["weekly_diff"]) <= 0:
-        return None
-    return f"best line {best['line']} {int(best['weekly_diff']):+d}"
 
 
 def _pointer_frame(

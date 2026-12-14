@@ -203,6 +203,43 @@ def _forecast_agg() -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
+def _line_comparison() -> pl.DataFrame:
+    def _row(
+        line: str,
+        model_id: str,
+        *,
+        points: int,
+        diff: int,
+        adjusted: bool,
+    ) -> dict[str, object]:
+        return {
+            "line": line,
+            "model_id": model_id,
+            "season": _SEASON,
+            "gw": 12,
+            "gw_kind": "normal",
+            "chip_adjusted": adjusted,
+            "chip": None,
+            "wildcard_active": False,
+            "realised_points": points,
+            "primary_points": 61,
+            "weekly_diff": 0 if adjusted else diff,
+            "cumulative_diff": 0 if adjusted else diff,
+            "ci_lo": None,
+            "ci_hi": None,
+            "n_gw": 1,
+        }
+
+    return pl.DataFrame(
+        [
+            _row("v4_h3", "prod", points=61, diff=0, adjusted=False),
+            _row("v4_h3", "prod", points=61, diff=0, adjusted=True),
+            _row("challenger_h3", "crowd", points=70, diff=9, adjusted=False),
+            _row("challenger_h3", "crowd", points=70, diff=9, adjusted=True),
+        ]
+    )
+
+
 def _seed(data_dir: Path) -> None:
     deadline = AsOfDeadline(season=_SEASON, gw=12, deadline_utc=_TS)
     with RunWriter(
@@ -231,6 +268,7 @@ def _seed(data_dir: Path) -> None:
         writer.write_parquet("biggest_misses.parquet", _misses())
         writer.write_parquet("forecast_scores.parquet", _forecast_scores())
         writer.write_parquet("forecast_score_agg.parquet", _forecast_agg())
+        writer.write_parquet("line_comparison.parquet", _line_comparison())
 
 
 def test_last_week_app_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,6 +292,8 @@ def test_last_week_app_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         assert any("this gameweek" in value for value in headers)
         sub = [str(item.value).lower() for item in app.subheader]
         assert any("lines" in value for value in sub)
+        assert any("decision line points" in value for value in sub)
+        assert any("this week's squads" in value for value in sub)
         assert any("forecast skill" in value for value in sub)
         assert any("pit" in value for value in sub)
         assert any("reliability" in value for value in sub)
@@ -264,6 +304,9 @@ def test_last_week_app_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         assert any("biggest misses" in value for value in sub)
         assert any("benchmarks" in value for value in sub)
         assert any("ops review" in value for value in sub)
+        shown = " ".join(str(item.value) for item in app.dataframe)
+        assert "challenger_h3" in shown
+        assert "crowd" in shown
         assert len(app.dataframe) >= 4
     finally:
         get_settings.cache_clear()
