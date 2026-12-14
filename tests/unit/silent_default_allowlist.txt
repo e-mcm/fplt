@@ -31,7 +31,7 @@ ops/idmap.py::_understat_roster_players or 1  # Understat team_id 0 when the ros
 # --- High: position or price made up for an unknown player --------------
 automation/post_gw.py::_climatology_from_store fill_null 3  # MID / 60 / 0 minutes for prior-season players absent from this season's meta; owner decision pending
 automation/post_gw.py::_player_meta fill_null 1  # price 60 (GBP 6.0m) when player_status has no row; feeds the climatology above
-backtest/forecast_scores.py::compute_forecast_scores or 5  # MID / 60 / 0 minutes / 0 goals / 0 assists for a scored row without them
+backtest/forecast_scores.py::compute_forecast_scores or 4  # 60 / 0 minutes / 0 goals / 0 assists for a scored row without them
 analysis/this_week.py::players_table fill_null 2  # UI label: club '?' and position MID for a predicted player without a players row
 analysis/this_week.py::player_fixture_named fill_null 2  # UI label: club '?' and position MID
 models/components/minutes/empirical_v2.py::_training_rows fill_null 3  # price 0.5 and rolling minutes 0.0 as model features for a player without them

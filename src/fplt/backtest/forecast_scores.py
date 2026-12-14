@@ -52,7 +52,12 @@ def _as_float(value: object, default: float = 0.0) -> float:
     return default
 
 
+class MissingPlayerMetaError(ValueError):
+    """A scored player-fixture has no row in the supplied player meta."""
+
+
 __all__ = [
+    "MissingPlayerMetaError",
     "aggregate_forecast_scores",
     "compute_forecast_scores",
     "empty_forecast_score_agg",
@@ -168,6 +173,11 @@ def compute_forecast_scores(
 
     ``meta`` supplies ``player_key``, ``position``, and ``price`` (tenths) when
     outcomes lack them. Blank GWs yield no rows; DGWs keep one row per fixture.
+
+    Raises:
+        MissingPlayerMetaError: A scored player-fixture has no position:
+            ``meta`` was given but has no row for the player. A made-up
+            position would score the row against the wrong climatology.
     """
     if points_pmf.is_empty() or outcomes.is_empty():
         return empty_forecast_scores()
@@ -206,7 +216,13 @@ def compute_forecast_scores(
             else pred
         )
         probs = _event_probs(p_row, derived)
-        position = str(row.get("position") or "MID")
+        if row.get("position") is None:
+            raise MissingPlayerMetaError(
+                f"forecast scores {key.season} GW{key.gw}: player_key={player_key} "
+                f"fixture_id={fixture_id} has an outcome and a forecast but no "
+                "position in the player meta (players)"
+            )
+        position = str(row["position"])
         band = str(row.get("price_band") or price_band(int(row.get("price") or 60)))
         p_60 = probs["p_ge60"]
         bucket = minutes_likely_bucket(p_60)
