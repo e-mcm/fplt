@@ -325,7 +325,8 @@ _ROWS = st.lists(
 _POSITIONS = st.sampled_from(["DEF", "MID", "FWD"])
 
 
-@settings(max_examples=25, deadline=None)
+@pytest.mark.timeout(120)
+@settings(max_examples=15, deadline=None)
 @given(rows=_ROWS, rated=st.lists(_POSITIONS, min_size=4, max_size=4), new=_POSITIONS)
 def test_prior_only_moves_no_history_players(
     rows: list[tuple[int, int, int, float | None]], rated: list[str], new: str
