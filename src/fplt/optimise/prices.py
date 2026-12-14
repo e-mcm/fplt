@@ -19,6 +19,10 @@ import polars as pl
 from fplt.optimise.state import OwnedPlayer, SquadState
 
 
+class MissingMarketPriceError(ValueError):
+    """An owned player has no as-of list price, so no selling price."""
+
+
 def fpl_selling_price(purchase_price: int, current_price: int) -> int:
     """Compute FPL selling price in tenths of a million.
 
@@ -51,30 +55,38 @@ def refresh_owned_selling_prices(
 ) -> list[OwnedPlayer]:
     """Recompute each owned selling price from purchase and market prices.
 
-    Players missing from ``market_price_by_key`` keep their current selling
-    price unchanged.
-
     Args:
         owned: Squad membership with sticky ``purchase_price``.
         market_price_by_key: ``player_key`` → as-of list price.
 
     Returns:
         A new owned list with updated ``selling_price`` values.
+
+    Raises:
+        MissingMarketPriceError: An owned player is missing from
+            ``market_price_by_key``. Keeping the old selling price would
+            budget a transfer on a stale credit.
     """
-    refreshed: list[OwnedPlayer] = []
-    for player in owned:
-        current = market_price_by_key.get(player.player_key)
-        if current is None:
-            refreshed.append(player)
-            continue
-        refreshed.append(
-            OwnedPlayer(
-                player_key=player.player_key,
-                purchase_price=player.purchase_price,
-                selling_price=fpl_selling_price(player.purchase_price, current),
-            )
+    missing = sorted(
+        player.player_key
+        for player in owned
+        if player.player_key not in market_price_by_key
+    )
+    if missing:
+        raise MissingMarketPriceError(
+            "owned players have no list price in the candidate pool "
+            f"(candidates / player_status): player_key={missing}"
         )
-    return refreshed
+    return [
+        OwnedPlayer(
+            player_key=player.player_key,
+            purchase_price=player.purchase_price,
+            selling_price=fpl_selling_price(
+                player.purchase_price, market_price_by_key[player.player_key]
+            ),
+        )
+        for player in owned
+    ]
 
 
 def apply_market_prices(
@@ -91,6 +103,9 @@ def apply_market_prices(
     Returns:
         ``state`` unchanged when nothing is owned; otherwise a copy whose
         ``owned`` selling prices follow ``fpl_selling_price``.
+
+    Raises:
+        MissingMarketPriceError: An owned player has no market price.
     """
     if not state.owned:
         return state
