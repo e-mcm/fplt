@@ -16,6 +16,7 @@ from fplt.backtest.decision_series import (
     simulate_arm_gw_nets,
 )
 from fplt.models.spec import ModelSpec
+from fplt.optimise.actuals_guard import MissingRealisedPointsError
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from tests.builders import nominal_window
 
@@ -185,6 +186,8 @@ def _patch_pipeline(
         def read(self, name: str) -> pl.DataFrame:
             if name == "fixtures":  # no fixtures: every horizon target is blank
                 return pl.DataFrame(schema={"season": pl.Utf8, "gw": pl.Int64})
+            if name == "player_fixture_stats":
+                return seen.get("stats", pl.DataFrame())
             return _outcomes([(1, 10, 1, 2, 90, 20), (2, 11, 1, 3, 90, 20)])
 
     monkeypatch.setattr(decision_series, "produce_ledger", fake_produce)
@@ -251,6 +254,27 @@ def test_simulate_arm_gw_nets_without_scored_actuals_is_empty(
     nets = simulate_arm_gw_nets(tmp_path, _spec(), "2024-25", 1, 2, 3)
     assert nets.is_empty()
     assert "sim" not in seen
+
+
+def test_simulate_arm_gw_nets_refuses_a_played_fixture_without_points(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression (``meaning``): player 2 played GW1 fixture 12, forecast 10.
+
+    The outcomes join finds nothing for him, so the arm's net points used to
+    be scored with his appearance as missing and no error.
+    """
+    stats = _outcomes([(1, 10, 1, 2, 90, 20), (1, 12, 2, 6, 90, 20)])
+    seen: dict[str, Any] = {"stats": stats}
+    _patch_pipeline(monkeypatch, tmp_path, seen)
+    with pytest.raises(
+        MissingRealisedPointsError, match=r"GW1: .*2 \(played fixture 12"
+    ):
+        simulate_arm_gw_nets(tmp_path, _spec(), "2024-25", 1, 2, 3)
+    assert "sim" not in seen
+    # The same appearance staged against the forecast fixture passes.
+    seen["stats"] = _outcomes([(1, 10, 1, 2, 90, 20), (2, 11, 1, 3, 90, 20)])
+    assert simulate_arm_gw_nets(tmp_path, _spec(), "2024-25", 1, 2, 3).height == 2
 
 
 def _event_ledger() -> pl.DataFrame:
