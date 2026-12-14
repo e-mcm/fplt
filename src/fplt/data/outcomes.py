@@ -46,6 +46,8 @@ def build_player_fixture_outcomes(store: DataStore) -> pl.DataFrame:
     Raises:
         OutcomeClubError: A row's club cannot be proven from ``players`` and
             ``fixtures``.
+        StagingInvariantError: A row has more than ``MAX_FIXTURE_MINUTES``
+            minutes.
     """
     checked = _checked_gameweeks(store)
     if checked.is_empty():

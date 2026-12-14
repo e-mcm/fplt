@@ -4,7 +4,7 @@ Checked where the rows are produced: ``stage_event_live``
 (``player_fixture_stats``) and ``build_player_fixture_outcomes``
 (``player_fixture_outcomes``). A broken invariant raises
 ``StagingInvariantError`` naming the table, season and gameweek; nothing is
-dropped or repaired. Design: ``docs/design.md`` §4.5.
+dropped or repaired. Design: ``docs/design.md`` §4.4.
 """
 
 from __future__ import annotations

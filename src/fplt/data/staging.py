@@ -100,8 +100,11 @@ def stage_event_live(
     Raises:
         MissingPlayerCodeError: ``element_id`` is not in ``element_to_player``.
             The element id is not stored as ``player_key``.
-        EventLiveExplainError: A double-gameweek ``explain`` lacks minutes, or
-            its minutes / points / a listed stat do not add up to ``stats``.
+        EventLiveExplainError: ``explain`` does not add up to ``stats``. A
+            double gameweek lacks minutes, or its minutes, points or a listed
+            stat disagree. A one-fixture breakdown's minutes or points disagree.
+        StagingInvariantError: The fixture rows do not sum to ``stats``, or a
+            row has more than ``MAX_FIXTURE_MINUTES`` minutes.
     """
     rows: list[dict[str, Any]] = []
     for element in payload.get("elements", []):
