@@ -16,7 +16,8 @@ is logged (WARNING) and the GW is still kept.
 
 Degradation: a GW whose payload is malformed or names a player missing from
 staged ``players`` is skipped with a log line; nothing here raises into the
-post_gw run.
+post_gw run. ``strict=True`` (the scoring anchor,
+``fplt.automation.scoring_anchor``) raises ``ActualLineError`` instead.
 """
 
 from __future__ import annotations
@@ -35,11 +36,15 @@ from fplt.utils.frames import require_dataframe
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ACTUAL_LINE", "actual_decisions"]
+__all__ = ["ACTUAL_LINE", "ActualLineError", "actual_decisions"]
 
 ACTUAL_LINE = "actual"
 _XI_SLOTS = 11
 _DEGRADE = (KeyError, TypeError, ValueError, PolarsError, SchemaError)
+
+
+class ActualLineError(ValueError):
+    """A gameweek's public picks could not be turned into decision rows."""
 
 
 def actual_decisions(
@@ -50,6 +55,7 @@ def actual_decisions(
     players: pl.DataFrame,
     outcomes: pl.DataFrame,
     xpts: pl.DataFrame | None = None,
+    strict: bool = False,
 ) -> pl.DataFrame | None:
     """Build the ``actual`` line's decision rows from public entry picks.
 
@@ -65,10 +71,15 @@ def actual_decisions(
             per player-GW (DGW fixtures summed).
         xpts: Optional ``gw`` / ``player_key`` / ``xpts`` (the primary line's
             official predictions summed per player-GW); missing players get 0.
+        strict: Raise on an unusable GW instead of skipping it with a log line.
 
     Returns:
         ``DecisionSchema`` rows (``model_id`` = ``actual``) plus ``bench_slot``
         for every usable GW in order, or ``None`` when no GW is usable.
+
+    Raises:
+        ActualLineError: ``strict`` and a GW's payload is malformed or names a
+            player missing from staged ``players`` (names season and GW).
     """
     by_element = {
         int(element): (int(key), str(position))
@@ -91,6 +102,10 @@ def actual_decisions(
                 xpts=None if xpts is None else xpts.filter(pl.col("gw") == gw),
             )
         except _DEGRADE as exc:
+            if strict:
+                raise ActualLineError(
+                    f"actual line {season} gw={gw}: {type(exc).__name__}: {exc}"
+                ) from exc
             logger.warning(
                 "post_gw actual: skipping gw=%s: %s: %s", gw, type(exc).__name__, exc
             )
