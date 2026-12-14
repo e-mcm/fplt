@@ -13,7 +13,10 @@ Fail loud (F7): a line's history starts at its first T-90m pointer of the
 season (a line added mid-season, and the GWs before live pointers began, have
 none). From there every data-checked GW must have a pointer, a readable plan
 with step-0 rows, outcomes and ``DecisionSchema``-valid rows; anything else
-raises ``PostGwInputError`` naming the line, season / GW and source. A GW
+raises ``PostGwInputError`` naming the line, season / GW and source. A squad
+player with no outcome row scores 0 only when his club has no fixture that
+GW (a blank); when it has one, the outcome is missing and
+``MissingLineOutcomesError`` names the players. A GW
 with a ``SlateFailedMarker`` and no pointer is not a gap: the T-90m slate
 failed for that line, so it made no decision that GW and the GW is skipped
 (``slate_failures`` lists them for ``PostGwResult``).
@@ -50,6 +53,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CandidateLines",
     "ForecastGroup",
+    "MissingLineOutcomesError",
     "PostGwInputError",
     "candidate_line_decisions",
     "gw_outcomes",
@@ -82,6 +86,30 @@ class PostGwInputError(RuntimeError):
         self.line = line
         self.key = key
         self.source = source
+
+
+class MissingLineOutcomesError(PostGwInputError):
+    """Squad players of a line have no outcome although their club played.
+
+    A ``PostGwInputError`` (source ``player_fixture_outcomes``), so per-line
+    isolation and the failed-job path treat it like any other broken input.
+    Before this error the players were scored 0 points / 0 minutes, which
+    reads as "did not play" and understates the line (bug kind ``meaning``).
+    """
+
+    def __init__(self, *, line: str, key: GWKey, player_keys: list[int]) -> None:
+        """Name the line, season / GW and the players without an outcome."""
+        super().__init__(
+            line=line,
+            key=key,
+            source="player_fixture_outcomes",
+            detail=(
+                f"{len(player_keys)} squad player(s) have no outcome row "
+                "although their club has a fixture this GW (not a blank): "
+                f"player_key {player_keys}"
+            ),
+        )
+        self.player_keys = player_keys
 
 
 @dataclass(frozen=True)
@@ -197,6 +225,7 @@ def line_decision_history(
         raise PostGwInputError(
             line=line, key=key, source="gameweeks", detail=_error_detail(exc)
         ) from exc
+    fixtures = _season_fixtures(store, key.season)
     live = [
         gw
         for gw in checked
@@ -229,10 +258,28 @@ def line_decision_history(
                 GWKey(key.season, gw),
                 line=line,
                 outcomes=outcomes,
+                fixtures=fixtures,
                 checkpoint=checkpoint,
             )
         )
     return pl.concat(frames)
+
+
+def _season_fixtures(store: DataStore, season: str) -> pl.DataFrame | None:
+    """Latest staged row per fixture of ``season``; ``None`` when unreadable.
+
+    Only consulted when a squad player has no outcome row, so a store without
+    fixtures fails there (``line_gw_decisions``), not for complete outcomes.
+    """
+    try:
+        return (
+            store.read("fixtures")
+            .filter(pl.col("season") == season)
+            .sort("available_at")
+            .unique(subset=["fixture_id"], keep="last")
+        )
+    except _READ_ERRORS:
+        return None
 
 
 def slate_failures(
@@ -281,9 +328,15 @@ def line_gw_decisions(
     *,
     line: str,
     outcomes: pl.DataFrame,
+    fixtures: pl.DataFrame | None = None,
     checkpoint: str = _CHECKPOINT,
 ) -> pl.DataFrame:
     """Return one line's played squad for ``key`` as ``DecisionSchema`` rows.
+
+    A squad player with no outcome row is scored 0 points / 0 minutes only
+    when his club (the plan row's ``team_key``) has no fixture in ``key.gw``:
+    a blank. When the club has a fixture the outcome is missing, and scoring
+    it as 0 would present missing data as "did not play".
 
     Args:
         data_dir: Local data root.
@@ -291,6 +344,9 @@ def line_gw_decisions(
         line: Official line name.
         outcomes: ``gw`` / ``player_key`` / ``actual_pts`` / ``actual_minutes``
             (one row per player-GW; DGW fixtures already summed).
+        fixtures: Staged ``fixtures`` rows of the season, one per fixture
+            (``FixturesSchema`` columns ``gw``, ``team_h_key``,
+            ``team_a_key``); read only when a squad player has no outcome.
         checkpoint: Official checkpoint label.
 
     Returns:
@@ -299,7 +355,11 @@ def line_gw_decisions(
     Raises:
         PostGwInputError: Source ``pointer`` (missing or unreadable),
             ``plan`` (unreadable or no step-0 rows), ``player_fixture_outcomes``
-            (no rows for the GW) or ``DecisionSchema`` (rows fail the schema).
+            (no rows for the GW), ``fixtures`` (a player has no outcome and
+            the GW has no fixture rows to tell a blank from a missing
+            outcome) or ``DecisionSchema`` (rows fail the schema).
+        MissingLineOutcomesError: A squad player has no outcome row and his
+            club has a fixture in the GW.
     """
 
     def fail(source: str, detail: str) -> PostGwInputError:
@@ -329,20 +389,78 @@ def line_gw_decisions(
     if actual.is_empty():
         raise fail("player_fixture_outcomes", "no outcome rows for this GW")
     try:
+        joined = step0.join(
+            actual.drop("gw"), on="player_key", how="left", validate="m:1"
+        )
+        _require_blank(
+            joined.filter(pl.col("actual_pts").is_null()), fixtures, key, line
+        )
         frame = (
-            step0.join(actual.drop("gw"), on="player_key", how="left", validate="m:1")
-            .with_columns(
+            # Every null left is a blank: the player's club had no fixture.
+            joined.with_columns(
                 pl.col("actual_pts").fill_null(0),
                 pl.col("actual_minutes").fill_null(0),
                 pl.col("as_of_season").alias("season"),
                 pl.col("target_gw").alias("gw"),
                 pl.lit(0).alias("free_transfers"),  # not stored on plans
-            )
-            .select(list(DecisionSchema.to_schema().columns))
+            ).select(list(DecisionSchema.to_schema().columns))
         )
         return require_dataframe(DecisionSchema.validate(frame))
     except _READ_ERRORS as exc:
         raise fail("DecisionSchema", _error_detail(exc)) from exc
+
+
+def _require_blank(
+    unscored: pl.DataFrame, fixtures: pl.DataFrame | None, key: GWKey, line: str
+) -> None:
+    """Raise unless every squad player without an outcome had a blank.
+
+    Args:
+        unscored: Step-0 plan rows (``player_key``, ``team_key``) with no
+            outcome row for ``key.gw``.
+        fixtures: One row per fixture of the season, or ``None``.
+        key: Gameweek scored.
+        line: Official line name (for the error).
+
+    Raises:
+        PostGwInputError: Source ``fixtures``: no usable fixture rows for
+            the GW.
+        MissingLineOutcomesError: A player's club has a fixture in the GW.
+    """
+    if unscored.is_empty():
+        return
+    keys = sorted(int(k) for k in unscored["player_key"])
+    try:
+        in_gw = (pl.DataFrame() if fixtures is None else fixtures).filter(
+            pl.col("gw") == key.gw
+        )
+        playing = {*in_gw["team_h_key"].to_list(), *in_gw["team_a_key"].to_list()}
+    except _READ_ERRORS as exc:
+        raise PostGwInputError(
+            line=line,
+            key=key,
+            source="fixtures",
+            detail=(
+                "a blank cannot be told from a missing outcome for player_key "
+                f"{keys}: {_error_detail(exc)}"
+            ),
+        ) from exc
+    if not playing:
+        raise PostGwInputError(
+            line=line,
+            key=key,
+            source="fixtures",
+            detail=(
+                "no fixture rows for this GW, so a blank cannot be told from "
+                f"a missing outcome for player_key {keys}"
+            ),
+        )
+    lost = sorted(
+        int(k)
+        for k in unscored.filter(pl.col("team_key").is_in(list(playing)))["player_key"]
+    )
+    if lost:
+        raise MissingLineOutcomesError(line=line, key=key, player_keys=lost)
 
 
 def gw_outcomes(store: DataStore, key: GWKey) -> pl.DataFrame:
