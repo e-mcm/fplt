@@ -17,9 +17,11 @@ from fplt.data.vaastav import (
     AmbiguousFixtureError,
     ClubChangeDeadlineError,
     ClubNotInFixtureError,
+    PlayerBeforeDebutError,
     _players,  # pyright: ignore[reportPrivateUsage]
     _transfers,  # pyright: ignore[reportPrivateUsage]
     check_clubs_in_fixtures,
+    check_players_not_before_debut,
     import_available,
     import_season,
     is_complete_vaastav_capture,
@@ -899,3 +901,87 @@ def test_club_change_without_a_deadline_uses_the_row_kickoff() -> None:
     assert staged.sort("available_at")["available_at"][1] == datetime(
         2025, 8, 23, 12, 0, tzinfo=UTC
     )
+
+
+def _late_joiner_season(root: Path) -> Path:
+    """The mover season plus player 6, who joins club 2 after GW1.
+
+    Player 5 is in the game from GW1. Player 6 has no GW1 row, as vaastav
+    gives a player rows only from the gameweek he was added to the game; his
+    GW2 row has zero minutes.
+    """
+    season = _mover_season(root)
+    pl.DataFrame({"id": [5, 6], "code": [500, 600]}).write_csv(
+        season / "players_raw.csv"
+    )
+    gw = pl.read_csv(season / "gws" / "merged_gw.csv")
+    joiner = gw.filter(pl.col("GW") == 2).with_columns(
+        pl.lit("Joiner").alias("name"),
+        pl.lit(6, dtype=pl.Int64).alias("element"),
+        pl.lit(0, dtype=pl.Int64).alias("minutes"),
+        pl.lit(0, dtype=pl.Int64).alias("total_points"),
+    )
+    pl.concat([gw, joiner]).write_csv(season / "gws" / "merged_gw.csv")
+    return season
+
+
+def _deadlines(store: DataStore) -> dict[int, datetime]:
+    return {
+        int(row["gw"]): row["deadline_time"]
+        for row in store.read("gameweeks").iter_rows(named=True)
+    }
+
+
+def test_late_joiner_is_not_visible_before_his_first_gameweek(tmp_path: Path) -> None:
+    """Regression (grain / PIT leak): every player was stamped at 1 July.
+
+    Before the fix player 6 was in the GW1 view, so GW1 and GW2 were forecast
+    for a player who was not in the game until GW2.
+    """
+    store = DataStore(tmp_path / "store")
+    import_season(store, _late_joiner_season(tmp_path), "2025-26")
+    first = (
+        store.read("players").group_by("player_key").agg(pl.col("available_at").min())
+    )
+    stamps = dict(zip(first["player_key"], first["available_at"], strict=True))
+    assert stamps == {
+        500: datetime(2025, 7, 1, tzinfo=UTC),
+        600: datetime(2025, 8, 23, 12, 0, tzinfo=UTC),
+    }
+    data = PITData(store)
+    gw1, gw2 = GWKey("2025-26", 1), GWKey("2025-26", 2)
+    early = player_fixtures(data.view(gw1), [gw1, gw2])
+    assert set(early["player_key"]) == {500}
+    # At his first gameweek's deadline he is forecast for the fixture he is in.
+    at_debut = player_fixtures(data.view(gw2), [gw2]).sort("player_key")
+    assert at_debut.select("player_key", "fixture_id").rows() == [(500, 61), (600, 61)]
+
+
+def test_player_before_debut_fails_staging(tmp_path: Path) -> None:
+    """Kind guard: a GW2 joiner stamped at 1 July is visible at the GW1 deadline."""
+    store = DataStore(tmp_path / "store")
+    import_season(store, _late_joiner_season(tmp_path), "2025-26")
+    stats, deadlines = store.read("player_fixture_stats"), _deadlines(store)
+    players = store.read("players")
+    check_players_not_before_debut(players, stats, deadlines)
+    leaked = players.with_columns(
+        pl.lit(datetime(2025, 7, 1, tzinfo=UTC)).alias("available_at")
+    )
+    with pytest.raises(
+        PlayerBeforeDebutError,
+        match=r"1 staged players .* season 2025-26 player_key 600 first in GW2 "
+        r"\(deadline 2025-08-23T12:00Z\) but available at 2025-07-01T00:00Z",
+    ):
+        check_players_not_before_debut(leaked, stats, deadlines)
+    # Nothing to compare, or no deadline for the debut gameweek: not checked.
+    check_players_not_before_debut(leaked.clear(), stats, deadlines)
+    check_players_not_before_debut(leaked, stats.clear(), deadlines)
+    check_players_not_before_debut(leaked, stats, {})
+    check_players_not_before_debut(leaked, stats, {1: deadlines[1]})
+
+
+def test_late_joiner_without_a_deadline_raises() -> None:
+    """A debut needs a deadline (or kickoff) to stamp; never fall back to 1 July."""
+    gw = pl.DataFrame({"element": [5, 6], "GW": [1, 2], "position": ["DEF", "DEF"]})
+    with pytest.raises(ClubChangeDeadlineError, match="player 6 joins the game in GW2"):
+        _players(gw, {}, [31, 43], "2025-26", datetime(2025, 7, 1, tzinfo=UTC), {})
