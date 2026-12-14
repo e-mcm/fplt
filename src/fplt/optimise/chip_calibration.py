@@ -46,6 +46,7 @@ from fplt.backtest.ledger import read_predictions
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.actuals_guard import require_realised_points
 from fplt.optimise.chip_gate import (
     GATED_CHIPS,
     LANDMARK_OF,
@@ -559,6 +560,9 @@ def run_chip_gate_calibration(
         KeyError: Unknown model spec.
         ChipGateCalibrationError: No forecasts or decisions for a season, or
             the fit cannot proceed (see ``fit_chip_hold_gate``).
+        MissingRealisedPointsError: The squad path is simulated and staged
+            stats show a forecast player played a gameweek the ledger has
+            no realised points for (``require_realised_points``).
     """
     if not seasons:
         raise ChipGateCalibrationError("pass at least one calibration season")
@@ -594,6 +598,15 @@ def run_chip_gate_calibration(
         if decisions_path is not None:
             decisions = _decisions_for(decisions_path, spec.model_id, season)
         else:
+            # The replay reads realised points; refuse an incomplete join
+            # as ``run_decisions`` does rather than replay on wrong actuals.
+            require_realised_points(
+                ledger,
+                store.read("player_fixture_stats"),
+                model_id=spec.model_id,
+                season=season,
+                gameweeks=gameweeks,
+            )
             draft = load_squad_state().model_copy(
                 update={"owned": [], "bank": 1000, "free_transfers": 1}
             )
