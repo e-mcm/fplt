@@ -325,6 +325,12 @@ def test_attach_omits_digest_when_nothing_was_predicted(tmp_path: Path) -> None:
         spec_label=_SPEC,
     )
     assert text == "# plan\n"
+    assert (
+        attach_recommendation_digest(
+            tmp_path, GWKey(_SEASON, _GW), "   ", spec_label=_SPEC
+        )
+        == ""
+    )
 
 
 def test_build_uses_newest_predict_and_deadline_labels(tmp_path: Path) -> None:
@@ -346,6 +352,121 @@ def test_build_uses_newest_predict_and_deadline_labels(tmp_path: Path) -> None:
     assert "Future" not in text
     assert "ARS (H) 1.8–0.6 WOL  Δ1.2" in text
     assert "ARS vs WOL (H) 48%" in text
+    prefixed = attach_recommendation_digest(
+        tmp_path, GWKey(_SEASON, _GW), "# plan", spec_label=_SPEC
+    )
+    assert prefixed.startswith("GW16 · ")
+    assert prefixed.endswith("\n\n# plan\n")
+    alone = attach_recommendation_digest(
+        tmp_path, GWKey(_SEASON, _GW), "  ", spec_label=_SPEC
+    )
+    assert alone.startswith("GW16 · ")
+    assert "# plan" not in alone
+
+
+def test_build_names_missing_predict_pieces(tmp_path: Path) -> None:
+    _write_predict(tmp_path, "2026-01-01", xpts=1.0, with_scoreline=False, gw=15)
+    with pytest.raises(RecommendationDigestError, match="no predict run"):
+        build_recommendation_digest(tmp_path, GWKey(_SEASON, _GW), spec_label=_SPEC)
+    _write_predict(tmp_path, "2026-01-02", xpts=1.0, with_scoreline=False)
+    parquet = (
+        tmp_path / "runs" / "run=2026-01-02" / "predictions" / "player_fixture.parquet"
+    )
+    parquet.unlink()
+    with pytest.raises(RecommendationDigestError, match="no player_fixture"):
+        build_recommendation_digest(tmp_path, GWKey(_SEASON, _GW), spec_label=_SPEC)
+
+
+def test_build_names_bad_staged_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_predict(tmp_path, "2026-01-02", xpts=1.0, with_scoreline=False)
+    key = GWKey(_SEASON, _GW)
+    with pytest.raises(RecommendationDigestError, match="staged players missing"):
+        build_recommendation_digest(tmp_path, key, spec_label=_SPEC)
+    path = tmp_path / "staged" / "players" / "part.parquet"
+    path.parent.mkdir(parents=True)
+    pl.DataFrame(
+        {"season": [_SEASON], "player_key": [1], "available_at": [_DEADLINE]}
+    ).write_parquet(path)
+    with pytest.raises(RecommendationDigestError, match="missing"):
+        build_recommendation_digest(tmp_path, key, spec_label=_SPEC)
+    pl.DataFrame(
+        {
+            "season": ["2024-25"],
+            "player_key": [1],
+            "web_name": ["Old"],
+            "position": ["GK"],
+            "available_at": [_DEADLINE],
+        }
+    ).write_parquet(path)
+    with pytest.raises(RecommendationDigestError, match="no players rows"):
+        build_recommendation_digest(tmp_path, key, spec_label=_SPEC)
+
+    def _bad_deadline(_data_dir: Path) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "run_type": ["predict"],
+                "spec_label": [_SPEC],
+                "as_of_season": [_SEASON],
+                "as_of_gw": [_GW],
+                "run_id": ["2026-01-02"],
+                "deadline_utc": ["not-a-time"],
+            }
+        )
+
+    monkeypatch.setattr(
+        "fplt.automation.recommendation_digest.scan_succeeded_runs",
+        _bad_deadline,
+    )
+    with pytest.raises(RecommendationDigestError, match="deadline_utc"):
+        build_recommendation_digest(tmp_path, key, spec_label=_SPEC)
+
+
+def test_format_rejects_broken_frames() -> None:
+    predictions = _predictions([(1, 1, 4.0, 0.2)])
+    with pytest.raises(RecommendationDigestError, match="predictions is missing"):
+        format_recommendation_digest(
+            predictions.drop("xpts"),
+            _players((1, "Raya", "GK")),
+            _teams(),
+            None,
+            season=_SEASON,
+            gw=_GW,
+            spec_label=_SPEC,
+        )
+    with pytest.raises(RecommendationDigestError, match="players is missing"):
+        format_recommendation_digest(
+            predictions,
+            pl.DataFrame({"web_name": ["Raya"]}),
+            _teams(),
+            None,
+            season=_SEASON,
+            gw=_GW,
+            spec_label=_SPEC,
+        )
+    with pytest.raises(RecommendationDigestError, match="duplicate player_key"):
+        _render(predictions, _players((1, "Raya", "GK"), (1, "Other", "GK")))
+
+
+def test_compose_without_auth_keeps_the_digest_newline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _bare(*_args: object, **_kwargs: object) -> str:
+        return "DIGEST"
+
+    monkeypatch.setattr(
+        "fplt.automation.ops_tick.attach_recommendation_digest",
+        _bare,
+    )
+    text = compose_recommendation(
+        tmp_path,
+        GWKey(_SEASON, _GW),
+        "# plan",
+        None,
+        spec_label=_SPEC,
+    )
+    assert text == "DIGEST\n"
 
 
 def test_compose_keeps_the_manual_apply_banner_first(
@@ -410,9 +531,10 @@ def _write_predict(
     xpts: float,
     with_scoreline: bool,
     spec: str = _SPEC,
+    gw: int = _GW,
 ) -> None:
-    deadline = AsOfDeadline(season=_SEASON, gw=_GW, deadline_utc=_DEADLINE)
-    predictions = _predictions([(1, 1, xpts, 0.2)])
+    deadline = AsOfDeadline(season=_SEASON, gw=gw, deadline_utc=_DEADLINE)
+    predictions = _predictions([(1, 1, xpts, 0.2)], gw=gw)
     with RunWriter(
         root,
         kind="official",
