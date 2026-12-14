@@ -21,6 +21,7 @@ from fplt.automation.post_gw import (
 from fplt.automation.production import OfficialLine, ProductionOps
 from fplt.backtest import forecast_scores as fs_mod
 from fplt.backtest.forecast_scores import (
+    MissingPlayerMetaError,
     aggregate_forecast_scores,
     compute_forecast_scores,
     empty_forecast_score_agg,
@@ -828,6 +829,44 @@ def test_attach_meta_defaults_and_prediction_aliases() -> None:
     )
     assert scores2["position"][0] == "MID"
     assert scores2["price_band"][0] == "mid"
+
+
+def test_scored_player_missing_from_meta_raises() -> None:
+    """Regression: a scored player absent from ``meta`` used to become a MID."""
+    outcomes = pl.DataFrame(
+        {
+            "season": [_SEASON, _SEASON],
+            "gw": [1, 1],
+            "player_key": [7, 9],
+            "fixture_id": [8, 8],
+            "pts": [3, 2],
+            "minutes": [45, 90],
+        }
+    )
+    meta = pl.DataFrame({"player_key": [9], "position": ["DEF"], "price": [50]})
+    with pytest.raises(
+        MissingPlayerMetaError,
+        match=rf"{_SEASON} GW1: player_key=7 fixture_id=8 .* no position",
+    ):
+        compute_forecast_scores(
+            model_id=_MODEL,
+            key=_KEY,
+            points_pmf=_long_pmf(7, 8, _delta(3)),
+            predictions=pl.DataFrame(),
+            outcomes=outcomes,
+            meta=meta,
+        )
+    # An unscored player (no PMF) missing from meta does not raise.
+    scores = compute_forecast_scores(
+        model_id=_MODEL,
+        key=_KEY,
+        points_pmf=_long_pmf(9, 8, _delta(2)),
+        predictions=pl.DataFrame(),
+        outcomes=outcomes,
+        meta=meta,
+    )
+    assert scores["player_key"].to_list() == [9]
+    assert scores["position"].to_list() == ["DEF"]
 
 
 def test_spearman_and_discrimination_edges() -> None:
