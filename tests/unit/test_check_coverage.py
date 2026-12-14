@@ -22,6 +22,7 @@ from fplt.data.coverage import (
     MissingDataError,
     _Reads,
     check_coverage,
+    fit_scopes,
     measure_coverage,
     predict_scopes,
     train_seasons,
@@ -318,6 +319,40 @@ def test_a_played_but_unchecked_gw_is_not_in_the_scope() -> None:
         r for r in world["player_fixture_stats"] if r["fixture_id"] not in (21, 22)
     ]
     check_coverage(_view(world), _spec(player_fixture_stats=_both(["minutes"])), "fit")
+
+
+def _replayed_season() -> dict[str, list[dict[str, Any]]]:
+    """The as-of season staged as a past season: every GW already checked."""
+    world = _world()
+    for row in world["gameweeks"]:
+        row["data_checked"] = True
+    return world
+
+
+def test_a_replayed_season_measures_only_gws_before_the_as_of_gw() -> None:
+    """Past-season staging marks all GWs checked; GW3+ had no results at GW3."""
+    world = _replayed_season()
+    world["player_fixture_stats"] = [
+        r for r in world["player_fixture_stats"] if r["fixture_id"] not in (31, 32)
+    ]
+    view = _view(world, as_of_gw=3)
+    spec = _spec(player_fixture_stats=_both(["minutes"]))
+    scopes = fit_scopes(view, [_SEASON])
+    assert [(s.season, s.gws) for s in scopes] == [(_SEASON, (1, 2))]
+    check_coverage(view, spec, "fit")
+    check_coverage(view, spec, "predict", _HORIZON)
+
+
+def test_a_replayed_season_still_fails_on_a_missing_earlier_gw() -> None:
+    """Kind guard: the as-of cut must not hide a gap in an earlier GW."""
+    world = _replayed_season()
+    world["player_fixture_stats"] = [
+        r for r in world["player_fixture_stats"] if r["fixture_id"] not in (21, 22)
+    ]
+    err = _raises(
+        _view(world, as_of_gw=3), _spec(player_fixture_stats=_both(["minutes"])), "fit"
+    )
+    assert (err.season, err.coverage) == (_SEASON, pytest.approx(1 / 2))
 
 
 def test_result_tables_are_skipped_before_any_finished_gw() -> None:
