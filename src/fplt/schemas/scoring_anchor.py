@@ -25,7 +25,8 @@ class ScoringAnchorSchema(pa.DataFrameModel):
     official_points: int = pa.Field(
         nullable=True,
         description="FPL's gameweek points net of the transfer cost, from the "
-        "entry history; null when the history has no row for the gameweek.",
+        "entry history; null when the history has no points or no transfer "
+        "cost for the gameweek.",
     )
     rescored_points: int = pa.Field(
         nullable=True,
