@@ -42,6 +42,7 @@ from fplt.backtest.ledger import read_predictions
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.actuals_guard import require_realised_points
 from fplt.optimise.attainable import (
     OraclePin,
     attainable_share,
@@ -743,6 +744,9 @@ def run_chip_arm_sim_season(
         ChipGateConfigError: The calibration lacks a chip-rules window.
         MissingForecastsError: The ledger has no forecasts for the spec's
             ``model_id`` at a non-blank deadline (before any solve).
+        MissingRealisedPointsError: A forecast player played a simulated
+            gameweek but has no ledger realised points for it (before any
+            solve).
     """
     if not arms:
         raise ValueError("arms must be non-empty")
@@ -793,6 +797,13 @@ def run_chip_arm_sim_season(
         raise ValueError(
             f"no ledger actuals for model_id={spec.model_id!r} season={season!r}"
         )
+    require_realised_points(
+        ledger,
+        store.read("player_fixture_stats"),
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
+    )
     week_actuals = actuals.filter(pl.col("gw").is_in(gameweeks))
     if week_actuals.is_empty():
         raise ValueError(
