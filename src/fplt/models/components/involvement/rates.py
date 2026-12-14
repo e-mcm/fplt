@@ -15,6 +15,13 @@ MissFallback = Literal["any_null", "unordered_teams"]
 POSITIONS = ("GK", "DEF", "MID", "FWD")
 
 
+class MissingInvolvementRateError(ValueError):
+    """A player who should have a goal / assist rate has none.
+
+    Raised instead of forecasting him to never score or assist.
+    """
+
+
 def appearance_history(view: PITView) -> pl.DataFrame:
     """Visible player-fixture stats joined to the player's position.
 

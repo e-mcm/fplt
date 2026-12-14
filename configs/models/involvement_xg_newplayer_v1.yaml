@@ -1,0 +1,24 @@
+# involvement_xg_v1 as production runs it (use_understat: false), plus
+# new_player_prior: position. A player with no visible appearance row (new
+# signing, promoted club) takes his position's blended per-90 goal / assist
+# rate instead of 0. The default "zero" forecast him to never score or assist:
+# 7,341 forecast rows in 2024-25 and 5,571 in 2025-26. Eval-only.
+name: involvement_xg_newplayer_v1
+kind: involvement_xg
+params:
+  window: 10
+  shrinkage: 5
+  penalty_bonus: 0.3
+  xg_blend: 0.7
+  use_understat: false
+  new_player_prior: position
+refit: every_gw
+seed: 0
+data_sources:
+  player_fixture_stats:
+    columns: [assists, expected_assists, expected_goals, goals_scored, gw, minutes, own_goals, penalties_missed]
+    train_coverage: 0.95
+  player_status:
+    columns: [corners_and_indirect_freekicks_order, direct_freekicks_order, penalties_order]
+    train_coverage: 0.95
+  players: {columns: [position, team_key], train_coverage: 0.95, predict_coverage: 0.95}

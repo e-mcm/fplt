@@ -23,6 +23,7 @@ from fplt.models.component_params import (
 from fplt.models.components.involvement.rates import (
     POSITIONS,
     MissFallback,
+    MissingInvolvementRateError,
     appearance_history,
     current_teams,
     latest_rows,
@@ -61,6 +62,15 @@ class InvolvementXg:
     free-kick takers (default off). After ``fit``, ``own_goal_weight`` and
     ``p_assist`` hold calibrated simulator knobs (defaults when history is
     empty).
+
+    ``new_player_prior`` sets the rate of an asked player with no visible
+    appearance row. ``"zero"`` (default) forecasts him to never score or
+    assist. ``"position"`` gives him his position's blended per-90 rate: the
+    shrinkage target, so exactly what a listed player with no minutes gets.
+    Penalty and set-piece bonuses are added on top. In that mode a player
+    whose position has no rate while other positions do, or who is not in
+    ``players``, raises ``MissingInvolvementRateError``. Before any minutes
+    are visible no position has a rate and the team still splits evenly.
     """
 
     can_read: ClassVar[frozenset[str]] = frozenset(
@@ -94,6 +104,7 @@ class InvolvementXg:
         self._use_set_piece_orders = params.use_set_piece_orders
         self._set_piece_bonus = params.set_piece_bonus
         self._use_understat = params.use_understat
+        self._position_prior = params.new_player_prior == "position"
         self.own_goal_weight = _DEFAULT_OWN_GOAL
         self.p_assist = _DEFAULT_P_ASSIST
         self.p_penalty = 0.0
@@ -102,6 +113,8 @@ class InvolvementXg:
         self._goal: dict[int, float] = {}
         self._assist: dict[int, float] = {}
         self._nineties: dict[int, float] = {}
+        self._rated: set[int] = set()
+        self._prior: dict[str, tuple[float, float]] = {}
 
     def fit(self, view: PITView) -> None:
         """Estimate blended rates and simulator knobs from ``view``."""
@@ -153,6 +166,20 @@ class InvolvementXg:
                 self._goal.setdefault(player, 0.0)
         if not history.is_empty():
             self.own_goal_weight, self.p_assist = _sim_params(history)
+        self._rated = players
+        self._prior = {}
+        if self._position_prior:
+            self._prior = _position_priors(
+                view,
+                history,
+                self._window,
+                self._shrinkage,
+                self._xg_blend,
+                use_understat=self._use_understat,
+            )
+            if not self._use_penalty_event:
+                for player in takers - players:
+                    self._goal[player] = self._goal.get(player, 0.0) + self._penalty
 
     def predict(self, view: PITView, player_fixtures: pl.DataFrame) -> pl.DataFrame:
         """Team-relative weights for each player-fixture.
@@ -167,6 +194,8 @@ class InvolvementXg:
         Raises:
             RuntimeError: ``fit`` has not been called.
             ValueError: ``player_fixtures`` lacks a required column.
+            MissingInvolvementRateError: ``new_player_prior: position`` and a
+                player with no history has no position rate to take.
         """
         if not self._fitted:
             raise RuntimeError("fit the involvement model before predicting")
@@ -183,15 +212,49 @@ class InvolvementXg:
             teams, on="player_key", how="left", validate="m:1"
         ).with_columns(pl.col("team_key").fill_null(-pl.col("player_key")))
         keys = frame["player_key"]
+        goal, assist = self._goal, self._assist
+        if self._position_prior:
+            goal, assist = self._rates_with_priors(view, keys.to_list())
         frame = frame.with_columns(
-            keys.replace_strict(self._goal, default=0.0).alias("goal_rate"),
-            keys.replace_strict(self._assist, default=0.0).alias("assist_rate"),
+            keys.replace_strict(goal, default=0.0).alias("goal_rate"),
+            keys.replace_strict(assist, default=0.0).alias("assist_rate"),
             keys.replace_strict(
                 self._nineties, default=0.0, return_dtype=pl.Float64
             ).alias("nineties"),
         )
         frame = team_weights(frame)
         return validated_involvement(frame.select(list(INVOLVEMENT_COLUMNS)))
+
+    def _rates_with_priors(
+        self, view: PITView, asked: list[int]
+    ) -> tuple[dict[int, float], dict[int, float]]:
+        """Fitted rates plus the position rate for asked players without one.
+
+        A player in ``_goal`` but not ``_rated`` holds only a taker bonus,
+        which is added to his position rate.
+        """
+        goal, assist = dict(self._goal), dict(self._assist)
+        unrated = sorted(set(asked) - self._rated)
+        if not unrated or not self._prior:
+            return goal, assist
+        positions = _current_positions(view)
+        missing = {
+            player: positions.get(player)
+            for player in unrated
+            if positions.get(player) not in self._prior
+        }
+        if missing:
+            raise MissingInvolvementRateError(
+                f"involvement {self.spec.name!r} at {view.as_of}: no position "
+                f"rate for {len(missing)} player(s) without history "
+                f"(player_key: position in players) {missing}; positions with "
+                f"a rate: {sorted(self._prior)}"
+            )
+        for player in unrated:
+            goal_prior, assist_prior = self._prior[str(positions[player])]
+            goal[player] = goal.get(player, 0.0) + goal_prior
+            assist[player] = assist_prior
+        return goal, assist
 
 
 def _fpl_rates(
@@ -235,7 +298,7 @@ def _xg_rates(
 
     ``use_understat=False`` skips the fallback without reading Understat.
     """
-    fpl_goal, fpl_assist = _fpl_native_xg_rates(history, window, shrinkage)
+    fpl_goal, fpl_assist, _ = _fpl_native_xg_rates(history, window, shrinkage)
     ust_goal, ust_assist = (
         _understat_xg_rates(view, history, window, shrinkage)
         if use_understat
@@ -248,15 +311,16 @@ def _xg_rates(
 
 def _fpl_native_xg_rates(
     history: pl.DataFrame, window: int, shrinkage: float
-) -> tuple[dict[int, float], dict[int, float]]:
+) -> tuple[dict[int, float], dict[int, float], dict[str, tuple[float, float]]]:
+    """FPL-native xG / xA rates per player, and the position rates behind them."""
     if history.is_empty() or "expected_goals" not in history.columns:
-        return {}, {}
+        return {}, {}, {}
     recent = latest_rows(history, window)
     has_xg = pl.col("expected_goals").is_not_null()
     has_xa = pl.col("expected_assists").is_not_null()
     with_xg = recent.filter(has_xg | has_xa)
     if with_xg.is_empty():
-        return {}, {}
+        return {}, {}, {}
     keyed = with_xg.with_columns(
         pl.col("expected_goals").fill_null(0.0),
         pl.col("expected_assists").fill_null(0.0),
@@ -279,45 +343,16 @@ def _fpl_native_xg_rates(
         assist[player] = shrunk_rate(
             float(row["xa"]), nineties, assist_prior, shrinkage
         )
-    return goal, assist
+    return goal, assist, prior
 
 
 def _understat_xg_rates(
     view: PITView, history: pl.DataFrame, window: int, shrinkage: float
 ) -> tuple[dict[int, float], dict[int, float]]:
-    """Understat xG/xA rates from the latest visible row per match entity.
-
-    A restaged or duplicated match row must not count twice (that would halve
-    the shrinkage and the window), so only the last ``available_at`` copy of
-    each ``_UNDERSTAT_MATCH_KEY`` is kept.
-    """
-    matches = (
-        view.latest("understat_player_matches", _UNDERSTAT_MATCH_KEY)
-        .filter(pl.col("player_key").is_not_null())
-        .sort(_UNDERSTAT_MATCH_KEY)
-        .collect()
-    )
-    if matches.is_empty():
+    """Understat xG/xA rates from the latest visible row per match entity."""
+    keyed = _understat_rows(view, history)
+    if keyed is None:
         return {}, {}
-    roster = (
-        history.select("player_key", "position")
-        if not history.is_empty()
-        else pl.DataFrame(schema={"player_key": pl.Int64(), "position": pl.Utf8()})
-    )
-    if roster.is_empty():
-        roster = (
-            view.latest("players", ["season", "player_key"])
-            .select("player_key", "position")
-            .collect()
-        )
-    positions = (
-        roster.sort("player_key")
-        .unique(subset=["player_key"], keep="last")
-        .select("player_key", "position")
-    )
-    keyed = matches.with_columns(pl.col("player_key").cast(pl.Int64)).join(
-        positions, on="player_key", how="left", validate="m:1"
-    )
     prior = _xg_position_rates(keyed, "xg", "xa")
     recent = _latest_matches(keyed, window)
     goal: dict[int, float] = {}
@@ -338,6 +373,86 @@ def _understat_xg_rates(
             float(row["xa"]), nineties, assist_prior, shrinkage
         )
     return goal, assist
+
+
+def _understat_rows(view: PITView, history: pl.DataFrame) -> pl.DataFrame | None:
+    """Visible Understat match rows with ``position``; ``None`` if none.
+
+    A restaged or duplicated match row must not count twice (that would halve
+    the shrinkage and the window), so only the last ``available_at`` copy of
+    each ``_UNDERSTAT_MATCH_KEY`` is kept.
+    """
+    matches = (
+        view.latest("understat_player_matches", _UNDERSTAT_MATCH_KEY)
+        .filter(pl.col("player_key").is_not_null())
+        .sort(_UNDERSTAT_MATCH_KEY)
+        .collect()
+    )
+    if matches.is_empty():
+        return None
+    roster = (
+        history.select("player_key", "position")
+        if not history.is_empty()
+        else pl.DataFrame(schema={"player_key": pl.Int64(), "position": pl.Utf8()})
+    )
+    if roster.is_empty():
+        roster = (
+            view.latest("players", ["season", "player_key"])
+            .select("player_key", "position")
+            .collect()
+        )
+    positions = (
+        roster.sort("player_key")
+        .unique(subset=["player_key"], keep="last")
+        .select("player_key", "position")
+    )
+    return matches.with_columns(pl.col("player_key").cast(pl.Int64)).join(
+        positions, on="player_key", how="left", validate="m:1"
+    )
+
+
+def _position_priors(
+    view: PITView,
+    history: pl.DataFrame,
+    window: int,
+    shrinkage: float,
+    blend: float,
+    *,
+    use_understat: bool,
+) -> dict[str, tuple[float, float]]:
+    """Blended per-90 (goal, assist) rate by position, for no-history players.
+
+    These are the rates the fitted players are shrunk toward: FPL goals and
+    assists by position, blended (``_blend_rate``) with the xG position rate,
+    FPL-native first and Understat for positions it lacks.
+    """
+    fpl = position_goal_assist_rates(history) if not history.is_empty() else {}
+    xg: dict[str, tuple[float, float]] = {}
+    understat = _understat_rows(view, history) if use_understat else None
+    if understat is not None:
+        xg = _xg_position_rates(understat, "xg", "xa")
+    xg |= _fpl_native_xg_rates(history, window, shrinkage)[2]
+    priors: dict[str, tuple[float, float]] = {}
+    for position in sorted(set(fpl) | set(xg)):
+        fpl_goal, fpl_assist = fpl.get(position, (None, None))
+        xg_goal, xg_assist = xg.get(position, (None, None))
+        priors[position] = (
+            _blend_rate(fpl_goal, xg_goal, blend),
+            _blend_rate(fpl_assist, xg_assist, blend),
+        )
+    return priors
+
+
+def _current_positions(view: PITView) -> dict[int, str | None]:
+    """Latest ``position`` per player at ``view``."""
+    roster = (
+        view.latest("players", ["season", "player_key"])
+        .select("player_key", "position", "available_at", "season")
+        .collect()
+        .sort(["available_at", "season"])
+        .unique(subset=["player_key"], keep="last")
+    )
+    return dict(zip(roster["player_key"], roster["position"], strict=True))
 
 
 def _xg_position_rates(

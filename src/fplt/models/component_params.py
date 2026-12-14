@@ -44,6 +44,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "use_set_piece_orders": False,
         "set_piece_bonus": 0.1,
         "use_understat": True,
+        "new_player_prior": "zero",
     },
     "involvement_xg_gamma": {
         "window": 10,
@@ -58,6 +59,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "rate_shape_scale": 1.0,
         "rate_min_shape": 1.0,
         "use_understat": True,
+        "new_player_prior": "zero",
     },
     "involvement_xg_v2": {
         "window": 10,
@@ -71,6 +73,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "set_piece_bonus": 0.1,
         "penalty_miss_fallback": "unordered_teams",
         "use_understat": True,
+        "new_player_prior": "zero",
     },
     "empirical_minutes": {
         "window": 5,
@@ -285,6 +288,12 @@ class InvolvementXgParams(BaseModel):
     never reads ``understat_player_matches`` (design §5.2, F6: production
     specs read only what the live build has). With that table empty, as it
     is in every curated build, the rates are the same either way.
+
+    ``new_player_prior`` sets the rate of a player with no visible appearance
+    row (a new signing, a promoted club's player). ``"zero"`` (default,
+    released behaviour) gives him 0 goals and assists per 90. ``"position"``
+    gives him his position's per-90 rate, the value ``shrinkage`` pulls every
+    player toward and so what a player with no minutes already gets.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -299,6 +308,7 @@ class InvolvementXgParams(BaseModel):
     use_set_piece_orders: bool = False
     set_piece_bonus: float = Field(default=0.1, ge=0.0)
     use_understat: bool = True
+    new_player_prior: Literal["zero", "position"] = "zero"
 
 
 class InvolvementXgGammaParams(InvolvementXgParams):
