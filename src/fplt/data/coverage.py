@@ -97,8 +97,11 @@ def fit_scopes(
 ) -> list[CoverageScope]:
     """Each season's finished GWs visible at the cutoff.
 
-    "Finished" means ``data_checked``: results are final only then (AGENTS.md
-    §6), so a GW played but not yet checked has no stats to measure. A season
+    "Finished" means ``data_checked`` and before the as-of GW: results are
+    final only once checked (AGENTS.md §6), so a GW played but not yet checked
+    has no stats to measure. The as-of condition matters for a past-season
+    replay, where staging marks every GW of the season checked at once: at GW
+    N only GW1..N-1 of that season had results at the deadline. A season
     with no finished GW is skipped (design §5.2), whether it has not started
     yet or is absent from the build. A season that has a schedule but lacks a
     declared source still measures 0 and raises (decision 4).
@@ -109,7 +112,11 @@ def fit_scopes(
     """
     if gameweeks is None:
         gameweeks = _gameweeks(view)
-    finished = gameweeks.filter(pl.col("data_checked"))
+    as_of = view.as_of
+    before_as_of = (pl.col("season") < as_of.season) | (
+        (pl.col("season") == as_of.season) & (pl.col("gw") < as_of.gw)
+    )
+    finished = gameweeks.filter(pl.col("data_checked") & before_as_of)
     scopes: list[CoverageScope] = []
     for season in seasons:
         gws = finished.filter(pl.col("season") == season)["gw"].sort().to_list()
