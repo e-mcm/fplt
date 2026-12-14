@@ -180,7 +180,7 @@ def test_unused_in_both_fixtures_keeps_a_bench_card() -> None:
     assert frame["yellow_cards"].to_list() == [0, 1]
     assert frame["total_points"].to_list() == [0, -1]
     assert frame["tackles"].to_list() == [1, 0]
-    assert frame["influence"].to_list() == [1.0, 1.0]
+    assert frame["influence"].to_list() == [1.0, 0.0]
 
 
 @pytest.mark.parametrize(

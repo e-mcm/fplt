@@ -18,6 +18,12 @@ from typing import Any, cast
 
 import polars as pl
 
+from fplt.data.invariants import (
+    StagingInvariantError,
+    check_fixture_minutes,
+    check_rows_sum_to_total,
+)
+
 _POSITION = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
 
 
@@ -25,8 +31,8 @@ class BootstrapTransfersError(ValueError):
     """A bootstrap snapshot with a next gameweek lacks crowd-transfer fields."""
 
 
-class EventLiveExplainError(ValueError):
-    """A double-gameweek ``explain`` breakdown does not add up to ``stats``."""
+class EventLiveExplainError(StagingInvariantError):
+    """An ``explain`` breakdown does not add up to the gameweek ``stats``."""
 
 
 class MissingPlayerCodeError(ValueError):
@@ -94,8 +100,11 @@ def stage_event_live(
     Raises:
         MissingPlayerCodeError: ``element_id`` is not in ``element_to_player``.
             The element id is not stored as ``player_key``.
-        EventLiveExplainError: A double-gameweek ``explain`` lacks minutes, or
-            its minutes / points / a listed stat do not add up to ``stats``.
+        EventLiveExplainError: ``explain`` does not add up to ``stats``. A
+            double gameweek lacks minutes, or its minutes, points or a listed
+            stat disagree. A one-fixture breakdown's minutes or points disagree.
+        StagingInvariantError: The fixture rows do not sum to ``stats``, or a
+            row has more than ``MAX_FIXTURE_MINUTES`` minutes.
     """
     rows: list[dict[str, Any]] = []
     for element in payload.get("elements", []):
@@ -109,11 +118,13 @@ def stage_event_live(
             ) from exc
         total = _live_row(element.get("stats", {}))
         explains = cast(list[dict[str, Any]], element.get("explain") or [])
+        where = f"player_fixture_stats {season} gw={gw} element={element_id}"
         if len(explains) > 1:
-            where = f"player_fixture_stats {season} gw={gw} element={element_id}"
             shares = _split_fixtures(total, explains, where)
         else:
+            _check_explain(total, explains, where)
             shares = {int(item["fixture"]): total for item in explains} or {0: total}
+        check_rows_sum_to_total(shares, total, where)
         for fixture_id, share in shares.items():
             rows.append(
                 {
@@ -130,9 +141,11 @@ def stage_event_live(
         from fplt.schemas.staged import POLARS_SCHEMAS
 
         return pl.DataFrame(schema=POLARS_SCHEMAS["player_fixture_stats"])
-    return pl.DataFrame(rows).with_columns(
+    frame = pl.DataFrame(rows).with_columns(
         pl.col("available_at").cast(pl.Datetime("us", "UTC"))
     )
+    check_fixture_minutes(frame, "player_fixture_stats")
+    return frame
 
 
 def _players(
@@ -414,6 +427,36 @@ def _live_row(stats: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _check_explain(
+    total: dict[str, Any], explains: list[dict[str, Any]], where: str
+) -> None:
+    """Raise unless a one-fixture ``explain`` agrees with ``stats``.
+
+    ``explain`` is FPL's own points breakdown, so it is an independent check
+    on the row: its points sum to ``total_points`` and its minutes equal
+    ``minutes``. An entry without a ``stats`` list has nothing to compare.
+
+    Raises:
+        EventLiveExplainError: Naming table, season, GW, element and values.
+    """
+    for item in explains:
+        entries = cast(list[dict[str, Any]], item.get("stats") or [])
+        if not entries:
+            continue
+        found = {
+            "total_points": sum(int(e["points"]) for e in entries),
+            "minutes": sum(
+                int(e["value"]) for e in entries if e["identifier"] == "minutes"
+            ),
+        }
+        for name, value in found.items():
+            if value != total[name]:
+                raise EventLiveExplainError(
+                    f"{where}: explain {name} {value} for fixture "
+                    f"{int(item['fixture'])} is not the stats {name} {total[name]}"
+                )
+
+
 def _split_fixtures(
     total: dict[str, Any], explains: list[dict[str, Any]], where: str
 ) -> dict[int, dict[str, Any]]:
@@ -447,12 +490,14 @@ def _split_fixtures(
         if name in ("minutes", "total_points"):
             continue
         if value is None or name in _LIVE_FLOATS or name in _LIVE_OPTIONAL:
+            # No minutes to weigh by: the lowest fixture id holds the value.
             played = sum(minutes.values())
+            weight = minutes if played else {min(listed): 1}
             for fixture_id in listed:
                 rows[fixture_id][name] = (
-                    value
-                    if value is None or not played
-                    else value * minutes[fixture_id] / played
+                    None
+                    if value is None
+                    else value * weight.get(fixture_id, 0) / (played or 1)
                 )
             continue
         known = {fixture_id: listed[fixture_id].get(name, 0) for fixture_id in listed}

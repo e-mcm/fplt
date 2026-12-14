@@ -12,6 +12,7 @@ import logging
 
 import polars as pl
 
+from fplt.data.invariants import check_fixture_minutes
 from fplt.data.store import DataStore
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.schemas.outcomes import FixtureOutcomesSchema, PlayerFixtureOutcomesSchema
@@ -45,6 +46,8 @@ def build_player_fixture_outcomes(store: DataStore) -> pl.DataFrame:
     Raises:
         OutcomeClubError: A row's club cannot be proven from ``players`` and
             ``fixtures``.
+        StagingInvariantError: A row has more than ``MAX_FIXTURE_MINUTES``
+            minutes.
     """
     checked = _checked_gameweeks(store)
     if checked.is_empty():
@@ -76,6 +79,7 @@ def build_player_fixture_outcomes(store: DataStore) -> pl.DataFrame:
         )
     )
     check_clubs_are_fixture_sides(frame, fixtures)
+    check_fixture_minutes(frame, "player_fixture_outcomes")
     checked_frame = PlayerFixtureOutcomesSchema.validate(frame)
     checked_frame = require_dataframe(checked_frame)
     return checked_frame
