@@ -42,56 +42,70 @@ def club_spells(players: pl.DataFrame) -> pl.DataFrame:
 
 
 def with_club_at_fixture(view: PITView, rows: pl.DataFrame) -> pl.DataFrame:
-    """Add ``team_key``: each row's club as of its fixture's kickoff.
+    """Add ``team_key``: each row's club in its fixture, null when not provable.
 
-    The club is the latest visible ``players`` spell that started at or
-    before the kickoff. Staging stamps a move at the deadline of the first
-    gameweek at the new club (vaastav) or at the capture that saw it (live),
-    both before that gameweek's kickoffs. When no spell starts by the kickoff
-    (history backfilled before the first capture, or a fixture without a
-    kickoff time) the player's earliest visible spell in that season is used:
-    it is the closest known club, and unlike the latest row it does not move
-    when he later changes club.
+    Same rule as the outcome table (``fplt.data.outcomes``, design §7.2), read
+    through the view. The club is the latest visible ``players`` spell that
+    started at or before the kickoff: staging stamps a move at the deadline
+    of the first gameweek at the new club (vaastav) or at the capture that
+    saw it (live), both before that gameweek's kickoffs. When that club is
+    not a side of the fixture (no ``players`` row that early, e.g. history
+    backfilled before the first capture, or a move staged late), the club is
+    still proven if exactly one side of the fixture is among the player's
+    visible clubs that season. Otherwise ``team_key`` is null: callers drop
+    the row or treat the side as unknown, never guess from the latest club.
 
     Args:
         view: PIT view exposing ``players`` (``team_key``) and ``fixtures``
-            (``kickoff_time``).
+            (``kickoff_time``, ``team_h_key``, ``team_a_key``).
         rows: Player-fixture rows with ``season``, ``player_key`` and
             ``fixture_id``; must not already carry ``team_key``.
 
     Returns:
-        ``rows`` in the same order with ``team_key`` added (null when the
-        player has no visible ``players`` row in that season).
+        ``rows`` in the same order with ``team_key`` added.
 
     Raises:
         ValueError: ``rows`` already has a ``team_key`` column.
     """
     if "team_key" in rows.columns:
         raise ValueError("with_club_at_fixture: rows already carry team_key")
-    spells = club_spells(view.table("players").collect())
-    kickoffs = (
+    spells = club_spells(view.table("players").collect()).rename({"team_key": "_club"})
+    clubs = spells.group_by(_PLAYER).agg(pl.col("_club").unique().alias("_clubs"))
+    sides = (
         view.latest("fixtures", _FIXTURE)
-        .select(*_FIXTURE, pl.col("kickoff_time").alias("_kickoff"))
+        .select(
+            *_FIXTURE,
+            pl.col("kickoff_time").alias("_kickoff"),
+            pl.col("team_h_key").alias("_home"),
+            pl.col("team_a_key").alias("_away"),
+        )
         .collect()
     )
-    first = spells.unique(subset=_PLAYER, keep="first", maintain_order=True).select(
-        *_PLAYER, pl.col("team_key").alias("_first_team")
-    )
-    keyed = rows.with_row_index("_row").join(
-        kickoffs, on=_FIXTURE, how="left", validate="m:1"
-    )
+    home, away = pl.col("_home"), pl.col("_away")
+    was_home = pl.col("_clubs").list.contains(home).fill_null(False)
+    was_away = pl.col("_clubs").list.contains(away).fill_null(False)
     return (
-        keyed.sort("_kickoff")
+        rows.with_row_index("_row")
+        .join(sides, on=_FIXTURE, how="left", validate="m:1")
+        .sort("_kickoff")
         .join_asof(
             spells,
             left_on="_kickoff",
             right_on="spell_from",
             by=_PLAYER,
             strategy="backward",
-            check_sortedness=False,
+            check_sortedness=False,  # both sides sorted on the time key above
         )
-        .join(first, on=_PLAYER, how="left", validate="m:1")
-        .with_columns(pl.coalesce("team_key", "_first_team").alias("team_key"))
+        .join(clubs, on=_PLAYER, how="left", validate="m:1")
+        .with_columns(
+            pl.when((pl.col("_club") == home) | (pl.col("_club") == away))
+            .then(pl.col("_club"))
+            .when(was_home & ~was_away)
+            .then(home)
+            .when(was_away & ~was_home)
+            .then(away)
+            .alias("team_key")
+        )
         .sort("_row")
-        .drop("_row", "_kickoff", "spell_from", "_first_team")
+        .drop("_row", "_kickoff", "_home", "_away", "_club", "_clubs", "spell_from")
     )

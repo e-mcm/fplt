@@ -88,7 +88,7 @@ def test_past_matches_get_the_club_of_their_own_kickoff(tmp_path: Path) -> None:
     ]
 
 
-def test_no_spell_before_kickoff_falls_back_to_the_earliest_spell(
+def test_no_spell_before_kickoff_takes_the_side_that_is_one_of_his_clubs(
     tmp_path: Path,
 ) -> None:
     store = build_squad_league(DataStore(tmp_path))
@@ -100,10 +100,18 @@ def test_no_spell_before_kickoff_falls_back_to_the_earliest_spell(
     )
     players.write_parquet(store.path("players"))
     view = PITData(store).view(SQUAD_AS_OF)
-    out = with_club_at_fixture(view, _mover_rows(view))
-    by_gw = dict(zip(out["gw"].to_list(), out["team_key"].to_list(), strict=True))
-    assert by_gw[1] == by_gw[2] == by_gw[4] == _OLD_CLUB
-    assert by_gw[5] == by_gw[6] == _NEW_CLUB
+    rows = _mover_rows(view)
+    sides = view.latest("fixtures", ["season", "fixture_id"]).collect()
+    out = with_club_at_fixture(view, rows).join(
+        sides, on=["season", "fixture_id"], how="left", validate="1:1"
+    )
+    for row in out.iter_rows(named=True):
+        both = {row["team_h_key"], row["team_a_key"]} == {_OLD_CLUB, _NEW_CLUB}
+        if row["gw"] in (1, 2):
+            # Old club against the new one cannot be proven; else the old club.
+            assert row["team_key"] == (None if both else _OLD_CLUB)
+        else:
+            assert row["team_key"] == (_OLD_CLUB if row["gw"] < 5 else _NEW_CLUB)
 
 
 def test_unknown_player_gets_null_and_existing_team_key_is_refused(

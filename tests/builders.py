@@ -753,9 +753,9 @@ def add_club_move(
     """Move a ``build_squad_league`` player to ``team_key`` from gameweek ``gw``.
 
     Stages a second ``players`` club spell stamped at ``gw``'s deadline, the
-    way vaastav staging stamps a mid-season move (design §4.5). His earlier
-    rows and stats are left alone, so matches before ``gw`` were played for
-    his old club.
+    way vaastav staging stamps a mid-season move (design §4.5), and moves his
+    stats rows from ``gw`` on to the new club's fixtures. Matches before
+    ``gw`` stay with his old club.
 
     Args:
         root: A store built by ``build_squad_league``.
@@ -774,6 +774,20 @@ def add_club_move(
             pl.lit(root.deadline(GWKey(SQUAD_SEASON, gw))).alias("available_at"),
         ),
     )
+    fixture_of = {
+        week: fixture_id
+        for fixture_id, week, home, away in _squad_schedule()
+        if team_key in (home, away)
+    }
+    moved = (pl.col("player_key") == player_key) & (pl.col("gw") >= gw)
+    stats = root.read("player_fixture_stats").with_columns(
+        pl.when(moved)
+        .then(pl.col("gw").replace_strict(fixture_of, return_dtype=pl.Int64))
+        .otherwise(pl.col("fixture_id"))
+        .alias("fixture_id")
+    )
+    # A rewrite of builder rows, not an append: the store has no update path.
+    stats.write_parquet(root.path("player_fixture_stats"))
     return root
 
 
