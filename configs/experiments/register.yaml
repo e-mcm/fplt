@@ -855,3 +855,37 @@ entries:
       2026-27 replay (T-6h): optimised plans the Free Hit for GW17, valued holds it.
 
       '
+- id: mover_history_fix
+  hypothesis: A past match must be read from the club the player was at then, not the club he is
+    at now.
+  status: keep
+  base: dc_layered_lgbm_minutes_v3
+  written:
+    date: '2026-12-14'
+    task: mover-history-fix
+    path: modelspec
+    verdict: keep
+    provisional: true
+    provisional_reason: 'Owner-approved bug-fix flip. No A/B was run: the owner judged on 2026-12-14
+      that a correctness fix of this size needs no experiment. The evidence is the regression tests
+      in #892 (context@2, with_club_at_fixture) and #899 (club_as_of_match on empirical_minutes_v2),
+      which fail on the old rows, not a runner verdict. The effect on forecast error is unmeasured.
+      Revisit on live post_gw forecast scores.'
+    control: dc_layered_lgbm_minutes_v3
+    treatment: dc_layered_lgbm_minutes_v4
+    windows:
+    - role: regression_tests
+      seasons:
+      - 2026-27
+      note: 'No evaluation window. Regression tests: tests/unit/test_club_spells.py (#892) and
+        tests/unit/test_minutes_club_as_of_match.py (#899); spec pins in
+        tests/unit/test_mover_history_specs.py.'
+    notes: 'Bug (kind meaning): history code joined the latest players row onto past appearances, so
+      a mid-season mover''s pre-move matches carried the new club''s home / away side, opponent strength,
+      rest days, games in the last 7 days and double-gameweek flag (one players row per club spell since
+      #880). Fixed behind context@2 (#892) and club_as_of_match (#899); production flipped to
+      dc_layered_lgbm_minutes_v4 and the challenger to dc_layered_lgbm_crowd_v3 (crowd v2 + the same
+      fix; crowd lever keep: crowd_transfers_ab). Not on the production path and not flipped:
+      bench_minutes (#899) and other_match_conditioned (#900).
+
+      '

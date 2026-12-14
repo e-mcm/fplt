@@ -8,7 +8,7 @@
 live: true
 #
 # Override without a PR via env (takes precedence over this file):
-#   FPLT_PRODUCTION_MODELS=dc_layered_lgbm_minutes_v3   # comma-separated
+#   FPLT_PRODUCTION_MODELS=dc_layered_lgbm_minutes_v4   # comma-separated
 #   FPLT_PLAN_HORIZON=3
 #
 # CLI / make plan still default to DEFAULT_PLAN_HORIZON in
@@ -37,6 +37,13 @@ live: true
 # inert on flagless history). Revert to dc_layered_lgbm_minutes_v2 only by an
 # explicit flip PR. Challenger: dc_layered_lgbm_crowd_v2 (crowd v1 + the same
 # gate fix; crowd lever keep: crowd_transfers_ab).
+# Club of a past match (2026-12-14): production is dc_layered_lgbm_minutes_v4 =
+# v3 reading each past appearance from the club the player was at then
+# (context@2 in the LightGBM heads, #892; the club-as-of-match rows of the base
+# minutes model, #899). v3 read a mid-season mover's pre-move matches from his new
+# club. Owner-approved bug-fix flip, no A/B run (provisional keep:
+# mover_history_fix). Revert to dc_layered_lgbm_minutes_v3 only by an explicit
+# flip PR. Challenger: dc_layered_lgbm_crowd_v3 (crowd v2 + the same fix).
 # Do not edit a released production ModelSpec in place — bump the versioned
 # YAML instead.
 #
@@ -58,7 +65,7 @@ live: true
 # Candidate additions do not change the primary → no promote-eval gate.
 
 models:
-  - dc_layered_lgbm_minutes_v3
+  - dc_layered_lgbm_minutes_v4
 plan_horizon: 3
 # Training-history guard (#285): fail ops-tick / catch_up when staged
 # history at the deadline has fewer completed prior seasons than this,
@@ -88,17 +95,19 @@ max_build_age_minutes: 30
 background_quiet_minutes: 45
 
 lines:
-  - {line: v4_h3, spec: dc_layered_lgbm_minutes_v3, horizon: 3, role: primary}
-  - {line: v4_h5, spec: dc_layered_lgbm_minutes_v3, horizon: 5, role: candidate, squad_mode: virtual}
-  - {line: v4_h7, spec: dc_layered_lgbm_minutes_v3, horizon: 7, role: candidate, squad_mode: virtual}
-  - {line: v4_h9, spec: dc_layered_lgbm_minutes_v3, horizon: 9, role: candidate, squad_mode: virtual}
+  - {line: v4_h3, spec: dc_layered_lgbm_minutes_v4, horizon: 3, role: primary}
+  - {line: v4_h5, spec: dc_layered_lgbm_minutes_v4, horizon: 5, role: candidate, squad_mode: virtual}
+  - {line: v4_h7, spec: dc_layered_lgbm_minutes_v4, horizon: 7, role: candidate, squad_mode: virtual}
+  - {line: v4_h9, spec: dc_layered_lgbm_minutes_v4, horizon: 9, role: candidate, squad_mode: virtual}
   # Baseline shadow decision line (#391 / weekly-lines §1.1): FPL ep_next
   # through our optimiser at h3. Virtual squad; chips independent per line.
   - {line: ep_next_h3, spec: ep_next_v1, horizon: 3, role: candidate, squad_mode: virtual}
   # Challenger slot (#391 / #453): dc_layered_lgbm_crowd_v1, owner-approved
   # 2026-12-05 (register crowd_transfers_ab keep). Scored on points beside the
   # primary; promoting it is a separate flip PR. At most 6 candidate lines.
-  - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v2, horizon: 3, role: candidate, squad_mode: virtual}
+  # Now dc_layered_lgbm_crowd_v3: v2 plus the club-of-a-past-match fix
+  # (register mover_history_fix, 2026-12-14).
+  - {line: challenger_h3, spec: dc_layered_lgbm_crowd_v3, horizon: 3, role: candidate, squad_mode: virtual}
   # Prediction-only weekly lines (#389 / weekly-lines §1.2). openfpl_h1,
   # dc_v3_h1, dc_v2_h1 and forecast_combine_h1 left with the F6 gate (step 30,
   # decision 2b): their specs declare sources no live build has.
@@ -113,7 +122,7 @@ pipeline:
       fplcache: false
       api_football_injuries: true
     capture_checkpoint: T-90m
-  model: dc_layered_lgbm_minutes_v3
+  model: dc_layered_lgbm_minutes_v4
   planner:
     horizon: 3
     decay: 0.9

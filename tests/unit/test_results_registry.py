@@ -55,6 +55,7 @@ def test_committed_registry_loads_and_links_audits() -> None:
         "dc_layered_v4_native_production",
         "minutes_gate_relative_ab",
         "chip_valued_live_ab",
+        "mover_history_fix",
     }
 
     # FDB-292 board stays drop; FDB-293 production keep is provisional on it.
