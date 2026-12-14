@@ -538,7 +538,16 @@ COLLAPSE_UNCHANGED_KEYS: dict[str, list[str]] = {
 # are what a live run sees.
 SOURCE_PRECEDENCE: dict[str, tuple[str, ...]] = {
     "player_transfers": ("fpl_api", "vaastav"),
+    "players": ("fpl_api", "vaastav"),
 }
+
+# ``SOURCE_PRECEDENCE`` tables whose entity lives through a season and so has
+# many versions (``players``: one row per capture or club spell). There the
+# preferred source wins from the entity's first preferred row onward, and a
+# less preferred row before it is kept: live FPL API captures of 2026-27 start
+# on 2026-11-19, and the vaastav club spells before that date are the only
+# record of who a player was at for GW1-10 (outcome clubs, design §7.2).
+SOURCE_PRECEDENCE_KEEPS_EARLIER: frozenset[str] = frozenset({"players"})
 
 # Nullable columns whose null is a value, not missing data (F4 coverage,
 # design §5.2). The coverage check leaves them out; a source whose declared

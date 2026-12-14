@@ -307,7 +307,7 @@ def test_player_fixture_named_view_labels_and_opp(tmp_path: Path) -> None:
                 "position": ["MID"],
                 "web_name": ["Saka"],
                 "available_at": [_TS],
-                "source": ["test"],
+                "source": ["fpl_api"],
             }
         ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
     )
@@ -431,7 +431,7 @@ def test_snapshot_collect_cutoff_and_missing(
                 "position": ["MID", "MID"],
                 "web_name": ["Early", "Late"],
                 "available_at": [early, late],
-                "source": ["test", "test"],
+                "source": ["fpl_api", "fpl_api"],
             }
         ).with_columns(pl.col("available_at").cast(pl.Datetime("us", "UTC"))),
     )

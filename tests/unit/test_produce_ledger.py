@@ -480,6 +480,7 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
                     "web_name": ["A", "B", "A"],
                     "position": ["MID", "MID", "MID"],
                     "available_at": [_START, _START, _PRIOR_RESULT.replace(day=1)],
+                    "source": [source] * 3,
                 }
             )
         ),
