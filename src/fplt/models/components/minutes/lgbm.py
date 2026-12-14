@@ -49,6 +49,7 @@ from fplt.models.components.minutes.isotonic import played_and_long, rescale_min
 # Shared with lgbm_direct's emit_probs heads so the booster settings, prior
 # fallback and training rows stay identical to the measured lgbm_probs_v2.
 from fplt.models.direct.lgbm import (
+    _club_as_of_match,  # pyright: ignore[reportPrivateUsage]
     _fit_binary_head,  # pyright: ignore[reportPrivateUsage]
     _predict_binary,  # pyright: ignore[reportPrivateUsage]
     _unique_appearances,  # pyright: ignore[reportPrivateUsage]
@@ -118,7 +119,10 @@ class LGBMMinutes:
         self._heads = {}
         self._memo_key, self._memo = None, {}
         train = training_frame(
-            view, unique=_unique_appearances(self._features), with_keys=self._crowd
+            view,
+            unique=_unique_appearances(self._features),
+            with_keys=self._crowd,
+            club_as_of_match=_club_as_of_match(self._features),
         )
         if self._crowd and not train.is_empty():
             train = attach_crowd(train, crowd_shares(view))

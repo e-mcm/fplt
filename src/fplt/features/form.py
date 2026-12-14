@@ -10,6 +10,7 @@ from __future__ import annotations
 import polars as pl
 
 from fplt.data.appearances import unique_appearances
+from fplt.data.club_spells import with_club_at_fixture
 from fplt.data.pit import PITView
 from fplt.features.registry import feature
 from fplt.models.universe import player_fixtures
@@ -247,6 +248,30 @@ def opponent_ratings(fixtures: pl.DataFrame) -> pl.DataFrame:
 )
 def context(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     """Position, home flag, price, and opponent id for each horizon fixture."""
+    return _context(view, horizon)
+
+
+@feature(
+    name="context",
+    version=2,
+    grain="player_fixture",
+    inputs=["players", "player_status", "fixtures"],
+    schema=ContextFeatureSchema,
+)
+def context_v2(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
+    """Context whose training rows use the club as of each past match.
+
+    Horizon rows equal v1: an upcoming fixture is played for the current
+    club. The version exists for the training side. A trainer listing
+    ``context@2`` builds ``training_frame(club_as_of_match=True)``, so a
+    mid-season mover's earlier matches get the home flag, opponent and
+    opponent strength of the club he played them for. v1 used his latest
+    club for every past row (bug kind ``meaning``).
+    """
+    return _context(view, horizon)
+
+
+def _context(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
     rows = _annotate_fixtures(view, player_fixtures(view, horizon))
     columns = [
         "player_key",
@@ -366,7 +391,11 @@ def opponent_strength(view: PITView, horizon: list[GWKey]) -> pl.DataFrame:
 
 
 def training_frame(
-    view: PITView, *, unique: bool = False, with_keys: bool = False
+    view: PITView,
+    *,
+    unique: bool = False,
+    with_keys: bool = False,
+    club_as_of_match: bool = False,
 ) -> pl.DataFrame:
     """One row per visible staged row. Rolling columns exclude that row.
 
@@ -376,6 +405,11 @@ def training_frame(
     rows. ``unique=True`` gives one row per appearance (``rolling_form@2``).
     ``with_keys`` also returns ``season``, ``gw`` and ``player_key`` so a
     trainer can join more features; the other columns and rows are unchanged.
+    ``club_as_of_match=False`` keeps v1: every past row takes the player's
+    latest club, so a mid-season mover's earlier matches get the wrong
+    ``was_home``, ``opponent_team`` and ``opp_strength_*``.
+    ``club_as_of_match=True`` uses the club at each match's kickoff
+    (``with_club_at_fixture``; pairs with ``context@2``).
     """
     stats = shifted_form(view.table("player_fixture_stats").collect(), unique=unique)
     keys = ["season", "gw", "player_key"] if with_keys else []
@@ -399,6 +433,9 @@ def training_frame(
         .select("season", "player_key", "team_key", "position")
         .collect()
     )
+    if club_as_of_match:
+        stats = with_club_at_fixture(view, stats)
+        players = players.drop("team_key")
     fixtures = view.latest("fixtures", by=["season", "fixture_id"]).collect()
     status = (
         view.latest("player_status", by=["season", "player_key"])

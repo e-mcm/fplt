@@ -747,6 +747,36 @@ def add_zero_minutes_player(
     return root
 
 
+def add_club_move(
+    root: DataStore, *, player_key: int, team_key: int, gw: int
+) -> DataStore:
+    """Move a ``build_squad_league`` player to ``team_key`` from gameweek ``gw``.
+
+    Stages a second ``players`` club spell stamped at ``gw``'s deadline, the
+    way vaastav staging stamps a mid-season move (design §4.5). His earlier
+    rows and stats are left alone, so matches before ``gw`` were played for
+    his old club.
+
+    Args:
+        root: A store built by ``build_squad_league``.
+        player_key: The mover.
+        team_key: His new club.
+        gw: First gameweek at the new club.
+
+    Returns:
+        ``root``, for chaining.
+    """
+    spell = root.read("players").filter(pl.col("player_key") == player_key).head(1)
+    root.write(
+        "players",
+        spell.with_columns(
+            pl.lit(team_key, dtype=pl.Int64).alias("team_key"),
+            pl.lit(root.deadline(GWKey(SQUAD_SEASON, gw))).alias("available_at"),
+        ),
+    )
+    return root
+
+
 def write_staged_unvalidated(
     root: DataStore, tables: Mapping[str, pl.DataFrame]
 ) -> DataStore:
