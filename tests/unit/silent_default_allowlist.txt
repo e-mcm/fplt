@@ -1,0 +1,102 @@
+# Silent defaults on identity / target columns in src/fplt that predate
+# tests/unit/test_silent_default_guard.py (rule and kinds in its docstring).
+#
+# THIS LIST MUST ONLY SHRINK. Never add an entry or raise a count: raise a
+# named error that says which table / season / GW / player is missing. When
+# you remove a default listed here, lower its count or delete the line.
+#
+# Format: <path relative to src/fplt>::<enclosing qualname> <kind> <count>  # <reason>
+# Every entry needs a reason. Sections are ordered by how risky the default
+# looks; the grouping is a reading aid, the test ignores it.
+
+# --- High: identity made up when a mapping or join misses ---------------
+data/outcomes.py::build_player_fixture_outcomes fill_null 1  # being fixed in parallel: club key 0 when the club join misses
+data/staging.py::stage_event_live get 7  # being fixed in parallel: element id used as player_key; live stats default to 0
+data/staging.py::_status get 1  # being fixed in parallel: now_cost 0 when the element has no price
+data/vaastav.py::_players get 1  # being fixed in parallel: element id used as player_key when the code map misses
+data/vaastav.py::_players or 1  # being fixed in parallel: position MID for a player without one
+data/vaastav.py::_stats get 1  # being fixed in parallel: element id used as player_key
+data/vaastav.py::_status get 2  # being fixed in parallel: element id used as player_key
+data/vaastav.py::_transfers get 1  # being fixed in parallel: element id used as player_key
+data/vaastav.py::_fixtures get 2  # being fixed in parallel: season team id used as team_key when the code map misses
+data/vaastav.py::_row_club get 1  # being fixed in parallel: season team id used as team_key
+data/vaastav.py::_status helper 2  # being fixed in parallel: GW 0 and price 0 for an unparsable cell
+data/vaastav.py::_move_stamp helper 1  # being fixed in parallel: GW 0 for an unparsable cell
+data/vaastav.py::_transfers helper 1  # being fixed in parallel: GW 0 for an unparsable cell
+data/vaastav.py::_FixtureIndex.lookup helper 1  # being fixed in parallel: fixture -1 for an unparsable cell
+models/components/involvement/xg.py::InvolvementXg.predict fill_null 1  # being fixed in parallel: clubless player gets a private club key
+models/components/involvement/shares.py::InvolvementShares.predict fill_null 1  # same private-club default as xg.py; fix once xg.py lands
+ops/idmap.py::_understat_roster_players or 1  # Understat team_id 0 when the roster row has none
+
+# --- High: position or price made up for an unknown player --------------
+automation/post_gw.py::_climatology_from_store fill_null 3  # MID / 60 / 0 minutes for prior-season players absent from this season's meta; owner decision pending
+automation/post_gw.py::_player_meta fill_null 1  # price 60 (GBP 6.0m) when player_status has no row; feeds the climatology above
+backtest/forecast_scores.py::compute_forecast_scores or 5  # MID / 60 / 0 minutes / 0 goals / 0 assists for a scored row without them
+analysis/this_week.py::players_table fill_null 2  # UI label: club '?' and position MID for a predicted player without a players row
+analysis/this_week.py::player_fixture_named fill_null 2  # UI label: club '?' and position MID
+models/components/minutes/empirical_v2.py::_training_rows fill_null 3  # price 0.5 and rolling minutes 0.0 as model features for a player without them
+models/components/minutes/empirical_v2.py::_predict_context fill_null 1  # price 0.5 as a model feature for a player without a price
+optimise/explain.py::_gameweek_plan_from_table replace_strict 1  # price 0 in the explain table for a planned player without a price
+
+# --- High: realised points or minutes missing, scored as zero -----------
+automation/post_gw_lines.py::line_gw_decisions fill_null 2  # being fixed in parallel
+automation/post_gw_actual.py::_gw_rows fill_null 2  # manager's real squad: missing realised row scored as 0 points, 0 minutes
+automation/post_gw_actual.py::_gw_rows or 1  # entry history without event_transfers_cost read as no hit
+analysis/line_comparison.py::_merge_actuals fill_null 2  # line player without a realised row scored as 0 points, 0 minutes
+analysis/line_comparison.py::score_line_weeks fill_null 1  # null minutes count as not played in the all-zero (unscored week) test
+optimise/decision_scoring.py::score_gameweek_decisions fill_null 1  # same all-zero (unscored week) test on null minutes
+optimise/attainable.py::_transfer_regret get 1  # bought player without realised minutes read as 0
+optimise/sanity.py::gw_points_ceiling fill_null 1  # null actual_pts lowers the sanity ceiling; documented in the docstring
+automation/biggest_misses.py::compute_biggest_misses fill_null 2  # no stats row read as 0 minutes / 0 team fixtures
+automation/biggest_misses.py::compute_biggest_misses or 3  # same defaults when building the report rows
+backtest/other_points_measurement.py::_collect_detail or 1  # null goals_scored read as 0
+backtest/other_points_measurement.py::_other_components or 1  # null own_goals read as 0
+models/components/other/match_conditioned.py::_match_history or 3  # null score or goals read as 0 in fit history
+backtest/decision_pool.py::decision_pool_keys fill_null 1  # no prior stats rows means 0 prior minutes (new player); modelling choice
+
+# --- Medium: unknown position falls back to a pooled bucket -------------
+models/components/minutes/empirical.py::EmpiricalMinutes.fit get 1  # position UNK for a player without one; pooled prior
+models/components/minutes/empirical.py::EmpiricalMinutes._mix get 2  # position UNK, then a (0, 0) rate for a position never fitted
+models/components/minutes/empirical_v2.py::EmpiricalMinutesV2.fit get 1  # position UNK for a player without one
+models/components/minutes/empirical_v2.py::EmpiricalMinutesV2.predict get 2  # position UNK, then a (0, 0) rate for a position never fitted
+models/components/minutes/empirical_v2.py::_predict_context replace_strict 1  # unknown position encodes as null, filled later
+models/components/minutes/empirical_v2.py::_long_vector get 2  # rolling minutes features 0.0 for a player without history
+models/components/minutes/empirical_v2.py::_start_vector get 1  # rolling minutes std 0.0 for a player without history
+models/components/minutes/bench.py::BenchMinutes._fit_bench_rates replace_strict 1  # position UNK for a player without one
+models/components/minutes/bench.py::BenchMinutes._fit_bench_rates get 1  # global bench rate for a position never fitted
+models/components/minutes/bench.py::BenchMinutes._sub_probability get 1  # global bench rate for a position never fitted
+models/components/other/player.py::OtherPlayerPriors.fit get 1  # position '' for a player without one
+models/components/other/player.py::OtherPlayerPriors._with_rate_defcon get 3  # position rate 0.0 / bucket minutes for a stratum never fitted
+models/components/other/defcon_rate.py::fit_player_rates get 1  # position rate 0.0 for a position never fitted
+models/components/other/match_conditioned.py::OtherMatchConditioned.match_delta get 1  # index -1 for an unknown position
+models/ensemble/combine.py::_weight_frame get 1  # equal weights for a position without fitted weights
+features/form.py::_position_enc replace_strict 1  # being fixed in parallel: unknown position encodes as null
+models/components/involvement/xg.py::_fpl_native_xg_rates fill_null 2  # being fixed in parallel: null expected_goals / expected_assists read as 0.0
+backtest/component_experiment.py::_minutes_detail_rows get 1  # position UNK in the measurement detail rows
+backtest/minutes_measurement.py::_collect_detail get 1  # position UNK in the measurement detail rows
+backtest/ledger.py::predictions_from_benchmarks fill_null 1  # position UNK in ledger rows for a benchmark player without one
+backtest/walk_forward.py::ledger_rows fill_null 1  # position UNK in ledger rows
+models/external/openfpl_samples.py::_fill_team_ranks get 2  # rank 0.0 for a club without a table row
+optimise/explain.py::build_decision_explain replace_strict 1  # owned player without a prediction shown with 0.0 xPts
+optimise/public_squad.py::public_squad_state or 1  # entry without started_event read as GW 1
+optimise/public_squad.py::replay_free_transfers or 1  # history row without event_transfers read as 0
+
+# --- Low: display order, labels and non-column names --------------------
+analysis/ep_next_divergence.py::format_ep_next_divergence or 1  # display: '-' for a missing position
+analysis/last_week.py::lines_season_to_date fill_null 1  # realised_ex_chips falls back to realised_points for rows written before the split
+analysis/this_week.py::plan_panel replace_strict 1  # display sort order; unknown position sorts last
+analysis/this_week.py::_fixture_detail_rows get 2  # display: minutes-model probability, else the prediction row's own value
+optimise/explain.py::format_forecast_board get 1  # display sort order; unknown position sorts last
+optimise/plan.py::_player_table get 1  # display sort order; unknown position sorts last
+optimise/realised.py::_score_parts get 2  # sort order; unknown position sorts last
+optimise/realised.py::_ordered_bench get 2  # sort order; unknown position sorts last
+optimise/scenarios.py::default_bench_slots replace_strict 1  # sort order; unknown position sorts last
+optimise/lineup.py::_annotate replace_strict 1  # bench slot is null for XI players by design
+optimise/lineup.py::reoptimize_plan_lineups replace_strict 1  # haul probability is null for players outside the haul map
+optimise/chip_windows.py::_ranked_doubles get 1  # captain xPts 0.0 for a GW without a captain row
+models/baselines/rolling_mean.py::RollingMeanPredictor.fit fill_null 1  # std of a single observation is null; 0.0 is the statistic
+data/outcomes.py::stage_outcomes get 2  # being fixed in parallel: table name as dict key, empty frame default
+automation/post_gw.py::bootstrap_payload_event_scores get 1  # event without id never matches the GW and is skipped
+automation/production.py::_ops_from_mapping get 4  # ops config knobs in minutes, not columns
+automation/bench.py::consolidate_fixture_phases get 1  # phase timer named points_pmf, not a column
+analysis/proposals_ui.py::_soft_parse_spec get 1  # spec key est_cost_minutes with its legacy alias
