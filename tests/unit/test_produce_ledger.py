@@ -471,13 +471,15 @@ def _store(root: Path, source: str = "fpl_api") -> DataStore:
             pl.DataFrame(
                 {
                     # Player 200 gives club 2 a squad (F4 players coverage).
-                    "season": [_TEST, _TEST],
-                    "player_key": [100, 200],
-                    "element_id": [10, 20],
-                    "team_key": [1, 2],
-                    "web_name": ["A", "B"],
-                    "position": ["MID", "MID"],
-                    "available_at": [_START, _START],
+                    # Player 100 also has a prior-season row: his prior-season
+                    # outcome needs a club (OutcomeClubError otherwise).
+                    "season": [_TEST, _TEST, _PRIOR],
+                    "player_key": [100, 200, 100],
+                    "element_id": [10, 20, 10],
+                    "team_key": [1, 2, 1],
+                    "web_name": ["A", "B", "A"],
+                    "position": ["MID", "MID", "MID"],
+                    "available_at": [_START, _START, _PRIOR_RESULT.replace(day=1)],
                 }
             )
         ),
