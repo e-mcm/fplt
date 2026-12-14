@@ -210,10 +210,11 @@ def _memo(monkeypatch: pytest.MonkeyPatch) -> None:
 def _world_missing_one_actual(root: Path, *, fixture_offset: int = 7) -> int:
     """Chip world with realised points, where one GW2 appearance has none.
 
-    Every forecast player-fixture gets staged outcomes (realised points). Staged stats show player 10
-    playing GW2 in fixture ``1002 + fixture_offset``; his forecast is for
-    fixture 1002 (``write_chip_world_predictions``: ``player_key * 100 +
-    gw``), so offset 0 is the clean world.
+    Every forecast player-fixture gets staged outcomes (realised points).
+    Staged stats show player 10 playing GW2 in fixture ``1002 +
+    fixture_offset``; his forecast is for fixture 1002
+    (``write_chip_world_predictions``: ``player_key * 100 + gw``), so offset
+    0 is the clean world.
     """
     copy_chip_world(root)
     forecast = (
