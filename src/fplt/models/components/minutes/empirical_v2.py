@@ -25,6 +25,7 @@ import numpy as np
 import polars as pl
 
 from fplt.data.appearances import unique_appearances
+from fplt.data.club_spells import with_club_at_fixture
 from fplt.data.pit import PITView
 from fplt.models.component_params import (
     EmpiricalMinutesV2Params,
@@ -142,6 +143,7 @@ class EmpiricalMinutesV2:
         self._play_gate_mode: PlayGateMode = params.play_gate_mode
         self._drop_stale_this_round = params.drop_stale_this_round
         self._all_competitions = params.use_competition_fixtures
+        self._club_as_of_match = params.club_as_of_match
         self._predicted_xi = params.predicted_xi
         self._xi_window_hours = params.predicted_xi_window_hours
         self._xi_strength = params.predicted_xi_strength
@@ -214,6 +216,7 @@ class EmpiricalMinutesV2:
             self._windows,
             order_by=self._training_order,
             all_competitions=self._all_competitions,
+            club_as_of_match=self._club_as_of_match,
         )
         if training.height > 0:
             start_x = np.column_stack(
@@ -575,6 +578,7 @@ def _training_rows(
     *,
     order_by: str = "available_at",
     all_competitions: bool = True,
+    club_as_of_match: bool = False,
 ) -> pl.DataFrame:
     """Shifted rolling features joined to fixture context for logistic fit.
 
@@ -582,6 +586,12 @@ def _training_rows(
     rolling mean) so injury zeros do not dilute the share. Return features
     are shifted so row *t* sees ``games_since_return`` / ``absence_length``
     from appearances strictly before *t*.
+
+    ``club_as_of_match=False`` keeps the released rows: ``team_key`` is the
+    player's latest club, so a mid-season mover's earlier matches take the
+    new club's home flag, rest, congestion and opponent. ``True`` uses the
+    club at each fixture's kickoff and drops a row whose club cannot be
+    proven (never the latest club).
     """
     empty = pl.DataFrame(
         schema={
@@ -644,6 +654,16 @@ def _training_rows(
         .select("season", "player_key", "team_key", "position")
         .collect()
     )
+    if club_as_of_match:
+        if "team_key" in rolled.columns:
+            rolled = rolled.drop("team_key")
+        # Unprovable club: drop the row. Filling from the latest club is the bug.
+        rolled = with_club_at_fixture(view, rolled).filter(
+            pl.col("team_key").is_not_null()
+        )
+        if rolled.is_empty():
+            return empty
+        players = players.drop("team_key")
     status = (
         view.latest("player_status", ["season", "player_key"])
         .select("season", "player_key", "price")
