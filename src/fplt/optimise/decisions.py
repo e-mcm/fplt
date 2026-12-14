@@ -36,6 +36,7 @@ from fplt.data.pit import PITData, PITView, horizon_gameweeks
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
 from fplt.models.spec_identity import load_model_id_aliases
+from fplt.optimise.actuals_guard import require_realised_points
 from fplt.optimise.chip_gate import (
     ChipGateConfigError,
     ChipHoldGate,
@@ -1688,6 +1689,10 @@ def run_decisions(
         DraftNoiseError: ``draft_seed`` with bad noise or ``from_gw`` > 1.
         MissingForecastsError: The ledger has no forecasts for the spec's
             ``model_id`` at a non-blank deadline (checked before any solve).
+        MissingRealisedPointsError: Staged stats show a forecast player
+            played a replayed gameweek, but the ledger has no realised points
+            for that appearance (``require_realised_points``, before any
+            solve).
     """
     spec = load_model_specs()[model_name]
     seeded = resolve_draft_noise(draft_seed, draft_noise)
@@ -1727,6 +1732,13 @@ def run_decisions(
         gameweeks=gameweeks,
         fixtures=fixtures,
         fixture_cutoffs=cutoffs,
+    )
+    require_realised_points(
+        ledger,
+        store.read("player_fixture_stats"),
+        model_id=spec.model_id,
+        season=season,
+        gameweeks=gameweeks,
     )
     # Chips-off keeps the historical model_id so existing boards stay stable.
     base_id = replay_base_model_id(

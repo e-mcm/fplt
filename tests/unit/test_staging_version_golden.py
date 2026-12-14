@@ -56,6 +56,9 @@ _GOLDEN: dict[int, str] = {
     # 11: API-Football injuries map fixture_id from staged FPL fixtures;
     # fixture bootstrap output unchanged, only the version moves.
     11: "b2860579ec40888bf13ebbb6bd3369fc6dc0b89ef6f36cc871a97ff673b7ea0c",
+    # 12: vaastav players carry the club as of each gameweek (club spells);
+    # fixture bootstrap output unchanged, only the version moves.
+    12: "aaa63cb96694dd7b6413f71c4257cbb3834f334658761694c476ccffd0804329",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
@@ -64,7 +67,7 @@ _GOLDEN: dict[int, str] = {
 # built it, and its parity check would have failed). Record only the current
 # version: the set is what the code stages now.
 _STAGED_TABLES: dict[int, frozenset[str]] = {
-    11: frozenset(
+    12: frozenset(
         {
             "competition_fixtures",
             "fixture_outcomes",

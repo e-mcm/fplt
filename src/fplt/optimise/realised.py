@@ -5,6 +5,13 @@ deducts transfer hits once per gameweek. When picks include ``bench_slot``
 (1–4 for the ordered bench), that order is used for autosubs; otherwise
 bench order is position then ``player_key``. Selling-price rises are out of
 scope: decision sims already freeze selling at purchase price.
+
+Null ``actual_minutes`` on a kept player means "no realised row" (his club
+had no fixture, or his data is missing). In a gameweek where any kept player
+has non-null minutes, that null counts as not played (0 minutes), so the
+player is auto-substituted and a captain passes the armband to the vice. Only
+when no kept player carries minutes (ledgers without minutes) does a null
+still assume the player appeared, because there is no way to tell.
 """
 
 from __future__ import annotations
@@ -56,7 +63,9 @@ def score_gameweek(
     Args:
         picks: Non-sold players for one GW with ``player_key``, ``position``,
             ``in_xi``, ``captain``, ``vice``, ``actual_pts``, and
-            ``actual_minutes``. Null points are 0; null minutes assume played.
+            ``actual_minutes``. Null points are 0. Null minutes mean not
+            played when any kept player has minutes that gameweek; when none
+            does (no minutes data at all) they assume played.
         hit: Transfer hit cost to subtract once (non-negative).
         chip: Active chip for the gameweek (``bboost``, ``3xc``, …). When
             omitted, uses a non-null ``chip`` column on ``picks`` if present.
@@ -180,7 +189,12 @@ def _score_parts(
     kept = picks.filter(~pl.col("sold")) if "sold" in picks.columns else picks
     if kept.filter(pl.col("in_xi")).is_empty():
         raise ValueError("picks need at least one in_xi player")
-    rows = [_pick_from_row(row) for row in kept.iter_rows(named=True)]
+    # A gameweek with any minutes data marks a null as "no realised row".
+    null_played = kept["actual_minutes"].null_count() == kept.height
+    rows = [
+        _pick_from_row(row, null_played=null_played)
+        for row in kept.iter_rows(named=True)
+    ]
     starters = sorted(
         (row for row in rows if row.in_xi),
         key=lambda row: (_POS_ORDER.get(row.position, 99), row.player_key),
@@ -483,9 +497,10 @@ def _ordered_bench(kept: pl.DataFrame, bench_rows: list[_Pick]) -> list[_Pick]:
     return sorted(bench_rows, key=lambda row: _as_int(slots[row.player_key]))
 
 
-def _pick_from_row(row: dict[str, object]) -> _Pick:
+def _pick_from_row(row: dict[str, object], *, null_played: bool) -> _Pick:
+    """Build one pick; a null minute is 1 (played) only when ``null_played``."""
     raw_minutes = row["actual_minutes"]
-    minutes = 0 if raw_minutes == 0 else _as_int(raw_minutes, default=1)
+    minutes = _as_int(raw_minutes, default=1 if null_played else 0)
     return _Pick(
         player_key=_as_int(row["player_key"]),
         position=str(row["position"]),

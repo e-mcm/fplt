@@ -223,8 +223,10 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
     if teams is not None:
         store.write("teams", _teams(teams, season, start))
     deadlines: dict[int, datetime] = {}
+    staged_fixtures = pl.DataFrame(schema=POLARS_SCHEMAS["fixtures"])
     if fixtures is not None:
-        store.write("fixtures", _fixtures(fixtures, team_code, season, start))
+        staged_fixtures = _fixtures(fixtures, team_code, season, start)
+        store.write("fixtures", staged_fixtures)
         gw_meta = _gameweeks(fixtures, season, start)
         store.write("gameweeks", gw_meta)
         deadlines = {
@@ -239,18 +241,23 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
     players = _read_optional(season_dir / "players_raw.csv")
     gameweeks = _drop_exact_duplicates(_read_gw(gw_path), season)
     code_by_element = _element_codes(players)
-    store.write(
-        "players",
-        _players(gameweeks, code_by_element, _team_lookup(teams), season, start),
+    index = _fixture_index(fixtures, season)
+    lookup = _team_lookup(teams)
+    clubs = [
+        _row_club(row, index, team_code, lookup)
+        for row in gameweeks.iter_rows(named=True)
+    ]
+    staged_players = _players(
+        gameweeks, code_by_element, clubs, season, start, deadlines
     )
+    stats = _stats(gameweeks, code_by_element, fixtures, season)
+    check_clubs_in_fixtures(staged_players, stats, staged_fixtures, deadlines)
+    store.write("players", staged_players)
     store.write(
         "player_status",
         _status(gameweeks, code_by_element, season, start, deadlines),
     )
-    store.write(
-        "player_fixture_stats",
-        _stats(gameweeks, code_by_element, fixtures, season),
-    )
+    store.write("player_fixture_stats", stats)
     store.write(
         "player_transfers",
         _transfers(gameweeks, code_by_element, season, deadlines),
@@ -411,33 +418,162 @@ def _optional_float(row: dict[str, Any], key: str) -> float | None:
         return None
 
 
+class ClubChangeDeadlineError(ValueError):
+    """A player changes club in a gameweek with no deadline to stamp it at."""
+
+
+class ClubNotInFixtureError(ValueError):
+    """A staged player's club at a gameweek is not a side of his fixture."""
+
+
+def _row_club(
+    row: dict[str, Any],
+    index: _FixtureIndex,
+    team_code: dict[int, int],
+    teams: dict[str, int],
+) -> int:
+    """Club of one ``merged_gw`` row: the side of its fixture it played on.
+
+    The fixture and ``was_home`` say which club the player turned out for in
+    that gameweek. A row whose fixture is not in ``fixtures.csv`` falls back
+    to its ``team`` label.
+    """
+    found = index.lookup(row)
+    if found is None:
+        return _team_key(row.get("team"), teams)
+    home, away = index.sides[found[0]]
+    side = home if bool(row.get("was_home")) else away
+    return team_code.get(side, side)
+
+
 def _players(
     gw: pl.DataFrame,
     codes: dict[int, int],
-    teams: dict[str, int],
+    clubs: list[int],
     season: str,
     start: datetime,
+    deadlines: dict[int, datetime],
 ) -> pl.DataFrame:
+    """Stage one ``players`` row per club spell (design §4.5).
+
+    ``clubs`` holds each ``gw`` row's club, in row order. The first spell is
+    stamped at ``start``. A mid-season move is stamped at the deadline of the
+    first gameweek at the new club, so a view at deadline w sees the club the
+    player plays for in gameweek w, and earlier views keep the old club.
+    Stamping every row at ``start`` with the end-of-season club mapped a
+    mover's early gameweeks onto his future club's fixtures (grain bug).
+
+    Raises:
+        ClubChangeDeadlineError: A move falls in a gameweek with neither a
+            staged deadline nor a row kickoff.
+    """
     if gw.is_empty():
         return pl.DataFrame(schema=POLARS_SCHEMAS["players"])
-    latest = gw.sort("GW").unique(subset=["element"], keep="last")
+    order = ["element", "GW", *(["kickoff_time"] if "kickoff_time" in gw else [])]
+    frame = gw.with_columns(pl.Series("_club", clubs, dtype=pl.Int64))
+    latest = frame.sort("GW").unique(subset=["element"], keep="last")
+    meta = {_as_int(row["element"]): row for row in latest.iter_rows(named=True)}
     rows: list[dict[str, Any]] = []
-    for row in latest.iter_rows(named=True):
+    current: dict[int, int] = {}
+    for row in frame.sort(order, maintain_order=True).iter_rows(named=True):
         element = _as_int(row["element"])
-        position = str(row.get("position") or "MID")
+        club = int(row["_club"])
+        if current.get(element) == club:
+            continue
+        stamp = start if element not in current else _move_stamp(row, deadlines)
+        current[element] = club
+        last = meta[element]
+        position = str(last.get("position") or "MID")
         rows.append(
             {
                 "season": season,
                 "player_key": codes.get(element, element),
                 "element_id": element,
-                "team_key": _team_key(row.get("team"), teams),
+                "team_key": club,
                 "position": position if position in _POSITIONS else "MID",
-                "web_name": str(row.get("name") or ""),
-                "available_at": start,
+                "web_name": str(last.get("name") or ""),
+                "available_at": stamp,
                 "source": "vaastav",
             }
         )
     return pl.DataFrame(rows).with_columns(pl.col("available_at").cast(_UTC))
+
+
+def _move_stamp(row: dict[str, Any], deadlines: dict[int, datetime]) -> datetime:
+    """Deadline of the gameweek a player first plays for his new club."""
+    gameweek = _as_int(row.get("GW"), 0)
+    deadline = deadlines.get(gameweek)
+    if deadline is not None:
+        return deadline
+    raw_kick = row.get("kickoff_time")
+    if raw_kick:
+        return _kickoff(raw_kick) - timedelta(hours=2)
+    raise ClubChangeDeadlineError(
+        f"vaastav player {row.get('element')} changes club in GW{gameweek}, "
+        "which has no staged deadline and no row kickoff"
+    )
+
+
+def check_clubs_in_fixtures(
+    players: pl.DataFrame,
+    stats: pl.DataFrame,
+    fixtures: pl.DataFrame,
+    deadlines: dict[int, datetime],
+) -> None:
+    """Raise unless each player's club at a gameweek is a side of his fixture.
+
+    Kind guard for the club-as-of-gameweek grain: the club a view at deadline
+    w serves (latest ``players`` row at or before it) must be home or away in
+    every fixture the player has stats for in gameweek w. Rows whose fixture
+    or gameweek deadline is not staged cannot be checked and are skipped.
+
+    Args:
+        players: Staged ``players`` rows (``PlayersSchema``) for one season.
+        stats: Staged ``player_fixture_stats`` rows for the same season.
+        fixtures: Staged ``fixtures`` rows (``FixturesSchema``).
+        deadlines: Gameweek → deadline for the season.
+
+    Raises:
+        ClubNotInFixtureError: Naming the season, GW, player and fixture.
+    """
+    if players.is_empty() or stats.is_empty() or not deadlines:
+        return
+    known = pl.DataFrame(
+        {"gw": list(deadlines), "_deadline": list(deadlines.values())},
+        schema={"gw": pl.Int64(), "_deadline": _UTC},
+    )
+    sides = fixtures.unique(subset=["season", "fixture_id"], keep="last").select(
+        "season", "fixture_id", "team_h_key", "team_a_key"
+    )
+    rows = (
+        stats.select("season", "gw", "player_key", "fixture_id")
+        .join(known, on="gw", how="inner", validate="m:1")
+        .join(sides, on=["season", "fixture_id"], how="inner", validate="m:1")
+        .sort("_deadline")
+        .join_asof(
+            players.select("season", "player_key", "team_key", "available_at").sort(
+                "available_at"
+            ),
+            left_on="_deadline",
+            right_on="available_at",
+            by=["season", "player_key"],
+            strategy="backward",
+            check_sortedness=False,  # both sides sorted on the time key above
+        )
+    )
+    bad = rows.filter(
+        (pl.col("team_key") != pl.col("team_h_key"))
+        & (pl.col("team_key") != pl.col("team_a_key"))
+    ).sort("gw", "player_key")
+    if bad.is_empty():
+        return
+    first = bad.row(0, named=True)
+    raise ClubNotInFixtureError(
+        f"{bad.height} staged player-fixture rows put the player at a club that "
+        f"is not in the fixture; first: season {first['season']} GW{first['gw']} "
+        f"player_key {first['player_key']} club {first['team_key']} fixture "
+        f"{first['fixture_id']} ({first['team_h_key']} v {first['team_a_key']})"
+    )
 
 
 def _teams(teams: pl.DataFrame, season: str, start: datetime) -> pl.DataFrame:
@@ -762,6 +898,7 @@ class _FixtureIndex:
     season: str
     by_id: dict[int, tuple[int, datetime]]
     by_team: dict[tuple[int, int, bool], list[tuple[int, datetime]]]
+    sides: dict[int, tuple[int, int]]
 
     def lookup(self, row: dict[str, Any]) -> tuple[int, datetime] | None:
         """Return ``(fixture_id, kickoff)`` for a ``merged_gw`` row, or ``None``.
@@ -787,7 +924,7 @@ class _FixtureIndex:
 
 
 def _fixture_index(fixtures: pl.DataFrame | None, season: str) -> _FixtureIndex:
-    index = _FixtureIndex(season=season, by_id={}, by_team={})
+    index = _FixtureIndex(season=season, by_id={}, by_team={}, sides={})
     if fixtures is None:
         return index
     for row in fixtures.iter_rows(named=True):
@@ -798,6 +935,7 @@ def _fixture_index(fixtures: pl.DataFrame | None, season: str) -> _FixtureIndex:
         fixture_id = _as_int(row["id"])
         found = (fixture_id, kickoff)
         index.by_id[fixture_id] = found
+        index.sides[fixture_id] = (int(row["team_h"]), int(row["team_a"]))
         index.by_team.setdefault((int(row["team_h"]), gw_id, True), []).append(found)
         index.by_team.setdefault((int(row["team_a"]), gw_id, False), []).append(found)
     return index
