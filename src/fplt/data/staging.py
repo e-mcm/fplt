@@ -29,6 +29,10 @@ class EventLiveExplainError(ValueError):
     """A double-gameweek ``explain`` breakdown does not add up to ``stats``."""
 
 
+class MissingPlayerCodeError(ValueError):
+    """A live element has no staged ``code`` to use as ``player_key``."""
+
+
 def _utc(value: str | datetime) -> datetime:
     if isinstance(value, datetime):
         return value.astimezone(UTC)
@@ -88,13 +92,21 @@ def stage_event_live(
         ``PlayerFixtureStatsSchema`` rows.
 
     Raises:
+        MissingPlayerCodeError: ``element_id`` is not in ``element_to_player``.
+            The element id is not stored as ``player_key``.
         EventLiveExplainError: A double-gameweek ``explain`` lacks minutes, or
             its minutes / points / a listed stat do not add up to ``stats``.
     """
     rows: list[dict[str, Any]] = []
     for element in payload.get("elements", []):
         element_id = int(element["id"])
-        player_key = element_to_player.get(element_id, element_id)
+        try:
+            player_key = element_to_player[element_id]
+        except KeyError as exc:
+            raise MissingPlayerCodeError(
+                f"player_fixture_stats {season} GW{gw}: element={element_id} has no "
+                "player_key in staged players (refusing to use the element id)"
+            ) from exc
         total = _live_row(element.get("stats", {}))
         explains = cast(list[dict[str, Any]], element.get("explain") or [])
         if len(explains) > 1:

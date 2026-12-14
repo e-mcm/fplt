@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 from fplt.data.staging import (
     EventLiveExplainError,
+    MissingPlayerCodeError,
     _split_by_minutes,
     stage_event_live,
 )
@@ -36,6 +37,18 @@ def _entry(identifier: str, value: int, points: int) -> dict[str, Any]:
 
 def _explain(fixture: int, *entries: dict[str, Any]) -> dict[str, Any]:
     return {"fixture": fixture, "stats": list(entries)}
+
+
+def test_unmapped_live_element_is_not_used_as_player_key() -> None:
+    """Regression: a live element missing from the code map used to keep its id."""
+    payload = {
+        "elements": [{"id": 10, "stats": {"minutes": 1}, "explain": [{"fixture": 1}]}]
+    }
+    with pytest.raises(
+        MissingPlayerCodeError,
+        match=r"player_fixture_stats 2024-25 GW3: element=10 has no player_key",
+    ):
+        stage_event_live(payload, "2024-25", 3, _WHEN, {11: 110})
 
 
 def _stage(stats: dict[str, Any], explain: list[dict[str, Any]]) -> pl.DataFrame:

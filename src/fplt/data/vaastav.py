@@ -431,6 +431,28 @@ class ClubNotInFixtureError(ValueError):
     """A staged player's club at a gameweek is not a side of his fixture."""
 
 
+class MissingElementCodeError(ValueError):
+    """A vaastav element id has no ``code`` to use as ``player_key``."""
+
+
+def _player_key(
+    codes: dict[int, int], element: int, *, season: str, table: str, gw: int
+) -> int:
+    """Map ``element`` onto ``player_key`` via ``players_raw``.
+
+    Raises:
+        MissingElementCodeError: Naming the table, season, GW and element.
+            The element id is not stored as ``player_key``.
+    """
+    try:
+        return codes[element]
+    except KeyError as exc:
+        raise MissingElementCodeError(
+            f"vaastav {table} {season} GW{gw}: element={element} has no code in "
+            "players_raw (refusing to use the element id as player_key)"
+        ) from exc
+
+
 def _row_club(
     row: dict[str, Any],
     index: _FixtureIndex,
@@ -505,7 +527,13 @@ def _players(
         rows.append(
             {
                 "season": season,
-                "player_key": codes.get(element, element),
+                "player_key": _player_key(
+                    codes,
+                    element,
+                    season=season,
+                    table="players",
+                    gw=_as_int(row["GW"]),
+                ),
                 "element_id": element,
                 "team_key": club,
                 "position": position if position in _POSITIONS else "MID",
@@ -780,7 +808,13 @@ def _status(
             rows.append(
                 _status_row(
                     season,
-                    codes.get(element, element),
+                    _player_key(
+                        codes,
+                        element,
+                        season=season,
+                        table="player_status",
+                        gw=gameweek,
+                    ),
                     price=0,
                     available_at=start,
                 )
@@ -798,7 +832,13 @@ def _status(
         rows.append(
             _status_row(
                 season,
-                codes.get(element, element),
+                _player_key(
+                    codes,
+                    element,
+                    season=season,
+                    table="player_status",
+                    gw=gameweek,
+                ),
                 price=price,
                 available_at=available,
             )
@@ -848,7 +888,13 @@ def _transfers(
             {
                 "season": season,
                 "gw": gameweek,
-                "player_key": codes.get(element, element),
+                "player_key": _player_key(
+                    codes,
+                    element,
+                    season=season,
+                    table="player_transfers",
+                    gw=gameweek,
+                ),
                 "transfers_in": _as_int(row.get("transfers_in")),
                 "transfers_out": _as_int(row.get("transfers_out")),
                 "transfers_balance": _as_int(row.get("transfers_balance")),
@@ -907,7 +953,13 @@ def _stats(
             {
                 "season": season,
                 "gw": _as_int(row.get("GW")),
-                "player_key": codes.get(element, element),
+                "player_key": _player_key(
+                    codes,
+                    element,
+                    season=season,
+                    table="player_fixture_stats",
+                    gw=_as_int(row.get("GW")),
+                ),
                 "fixture_id": fixture_id,
                 "minutes": minutes,
                 "total_points": _as_int(row.get("total_points")),

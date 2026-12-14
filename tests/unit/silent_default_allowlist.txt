@@ -10,14 +10,9 @@
 # looks; the grouping is a reading aid, the test ignores it.
 
 # --- High: identity made up when a mapping or join misses ---------------
-data/staging.py::stage_event_live get 1  # being fixed in parallel: element id used as player_key
 data/staging.py::_live_row get 6  # being fixed in parallel: live stats default to 0 (moved here from stage_event_live by #888)
 data/staging.py::_status get 1  # being fixed in parallel: now_cost 0 when the element has no price
-data/vaastav.py::_players get 1  # being fixed in parallel: element id used as player_key when the code map misses
 data/vaastav.py::_players or 1  # being fixed in parallel: position MID for a player without one
-data/vaastav.py::_stats get 1  # being fixed in parallel: element id used as player_key
-data/vaastav.py::_status get 2  # being fixed in parallel: element id used as player_key
-data/vaastav.py::_transfers get 1  # being fixed in parallel: element id used as player_key
 data/vaastav.py::_fixtures get 2  # being fixed in parallel: season team id used as team_key when the code map misses
 data/vaastav.py::_row_club get 1  # being fixed in parallel: season team id used as team_key
 data/vaastav.py::_status helper 2  # being fixed in parallel: GW 0 and price 0 for an unparsable cell
