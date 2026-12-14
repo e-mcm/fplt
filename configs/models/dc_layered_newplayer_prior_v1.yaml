@@ -1,0 +1,12 @@
+# dc_layered_lgbm_minutes_v3 with one lever: the involvement slot gives a
+# player with no visible appearance row his position's goal / assist rate
+# (new_player_prior: position) instead of 0. See involvement_xg_newplayer_v1.
+# Eval-only fork; no PRODUCTION flip from this file alone.
+name: dc_layered_newplayer_prior_v1
+extends: dc_layered_lgbm_minutes_v3
+overrides:
+  components:
+    involvement:
+      name: involvement_xg_newplayer_v1
+      params:
+        new_player_prior: position

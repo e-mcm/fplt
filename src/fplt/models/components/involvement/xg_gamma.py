@@ -117,7 +117,9 @@ class InvolvementXgGamma(InvolvementXg):
 
         Returns:
             A frame matching ``InvolvementRateShapeSchema``. Players without
-            a fitted rate get ``rate_min_shape`` (their weight is 0 anyway).
+            a fitted rate get ``rate_min_shape``: their weight is 0, or
+            under ``new_player_prior: position`` a position rate with no
+            evidence behind it, which takes the widest multiplier.
 
         Raises:
             RuntimeError: ``fit`` has not been called.
