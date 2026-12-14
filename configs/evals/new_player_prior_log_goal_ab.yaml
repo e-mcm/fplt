@@ -1,0 +1,92 @@
+# Re-run of new_player_prior_ab with the gate on goal log-loss instead of
+# RMSE (owner decision 2026-12-14). Same arms, same windows. The gate was
+# chosen after the first run's development-window numbers were seen; the
+# disclosure is on the gate block below.
+name: new_player_prior_log_goal_ab
+kind: config
+question: >
+  Does giving a no-history player his position's goal / assist rate instead
+  of 0 improve the goal log-loss over production on 2025-26, without making
+  player-fixture RMSE worse?
+description: "involvement new_player_prior: zero → position on production. Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  slot: involvement
+  control_kind: involvement_xg
+  treatment_kind: involvement_xg
+  tables: [player_fixture_stats, players]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.involvement.params.new_player_prior: zero → position"
+  notes: >
+    Control dc_layered_lgbm_minutes_v3 (production). Treatment
+    dc_layered_newplayer_prior_v1 (involvement_xg_newplayer_v1): the same
+    stack with one param. The position rate reuses window, xg_blend and
+    use_understat; no dose was tuned. Same arms and windows as
+    new_player_prior_ab, which gated on RMSE and reverted at stage 1; only
+    the gate differs (see the disclosure on the gate block). No PRODUCTION
+    flip from this file.
+
+control: dc_layered_lgbm_minutes_v3
+treatment: dc_layered_newplayer_prior_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    2025-26 is the only past season production's declared sources cover, and
+    it is the standing holdout, so this spec uses protocol: confirm.
+    Development = 2025-26 GW1-19. Confirmation = 2025-26 GW20-32
+    (confirm_window; GW33 and GW37 are below the match_odds predict floor, so
+    the window stops at GW32; owner decision 2026-12-14). Disjoint. Sealed =
+    2026-27 finished GWs.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 32
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [mae_goal_share]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7), second registration for this lever.
+# DISCLOSURE: this gate was chosen AFTER seeing the development-window
+# (GW1-19) numbers of new_player_prior_ab (exp_20261214T132655Z_06d82a):
+# squared-error (RMSE gate screen) paired effect +0.000235 (p = 0.47), goal
+# log-loss 0.1298 -> 0.1102.
+# So a pass on GW1-19 is not independent evidence. The treatment had not
+# been played on the confirmation window (GW20-32) when this was written, so
+# no paired number from it had been seen; it is the test that counts. The owner asked for this re-run on 2026-12-14.
+# Gate metric: log_goal, the target an involvement lever moves
+# (eval-protocol 2.7). Default min_effect (0) and alpha (0.05). Guardrail:
+# player RMSE must not worsen by more than 0.005 (the loop.yaml RMSE margin).
+# keep = both the HAC and the bootstrap interval of the paired per-GW
+# log_goal difference lie above 0 and the RMSE guardrail passes, on GW1-19
+# and again on GW20-32.
+gate:
+  metric: log_goal
+  guardrails:
+    - metric: rmse
+      max_worsening: 0.005
+
+report:
+  title: "Position prior for no-history players, goal log-loss gate (2025-26)"
