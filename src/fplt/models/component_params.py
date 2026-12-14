@@ -192,6 +192,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "defcon_bucket_minutes": None,
         "defcon_minutes_source": "fixed",
         "match_shrinkage": 20.0,
+        "club_as_of_match": False,
     },
     "other_priors": {},
     "dixon_coles": {
@@ -471,9 +472,16 @@ class OtherPlayerParams(BaseModel):
 
 
 class OtherMatchConditionedParams(OtherPlayerParams):
-    """Params for ``other_match_conditioned`` (includes other_player fields)."""
+    """Params for ``other_match_conditioned`` (includes other_player fields).
+
+    ``club_as_of_match`` (default false, the released rows) reads ``team_goals``
+    from the player's latest club. True uses the club at that fixture's
+    kickoff (``with_club_at_fixture``) and drops a row whose club cannot be
+    proven, never the latest club.
+    """
 
     match_shrinkage: float = Field(default=20.0, ge=0.0)
+    club_as_of_match: bool = False
 
 
 class OtherPriorsParams(BaseModel):

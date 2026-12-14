@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 import polars as pl
 
+from fplt.data.club_spells import with_club_at_fixture
 from fplt.data.pit import PITView
 from fplt.models.component_params import (
     OtherMatchConditionedParams,
@@ -49,7 +50,9 @@ class OtherMatchConditioned:
         params = parse_component_params(OtherMatchConditionedParams, spec.params)
         self._match_shrinkage = params.match_shrinkage
         self._use_defensive = params.use_defensive_contribution
-        base_params = params.model_dump(exclude={"match_shrinkage"})
+        self._club_as_of_match = params.club_as_of_match
+        # The wrapped other_player spec must not see this component's params.
+        base_params = params.model_dump(exclude={"match_shrinkage", "club_as_of_match"})
         self._base = OtherPlayerPriors(
             ModelSpec(
                 name=f"{spec.name}__base",
@@ -73,7 +76,11 @@ class OtherMatchConditioned:
         self._delta_goals[:] = 0.0
         self._delta_cs[:] = 0.0
         self._delta_scored[:] = 0.0
-        history = _match_history(view, use_defensive=self._use_defensive)
+        history = _match_history(
+            view,
+            use_defensive=self._use_defensive,
+            club_as_of_match=self._club_as_of_match,
+        )
         if history.is_empty():
             return
         residuals: list[_Residual] = []
@@ -264,8 +271,16 @@ def _factor_deltas(
     return weight * centered
 
 
-def _match_history(view: PITView, *, use_defensive: bool) -> pl.DataFrame:
-    """Played appearances with actual other and match context."""
+def _match_history(
+    view: PITView, *, use_defensive: bool, club_as_of_match: bool = False
+) -> pl.DataFrame:
+    """Played appearances with actual other and match context.
+
+    ``club_as_of_match=False`` keeps the released rows: ``team_key`` is the
+    player's latest club, so a mid-season mover's earlier matches take the
+    new club's ``team_goals``. ``True`` uses the club at each fixture's
+    kickoff and drops a row whose club cannot be proven.
+    """
     stats = view.latest(
         "player_fixture_stats", ["season", "player_key", "fixture_id"]
     ).collect()
@@ -302,6 +317,16 @@ def _match_history(view: PITView, *, use_defensive: bool) -> pl.DataFrame:
     )
     if fixtures.is_empty():
         return empty
+    if club_as_of_match:
+        if "team_key" in stats.columns:
+            stats = stats.drop("team_key")
+        # Unprovable club: drop the row. Filling from the latest club is the bug.
+        stats = with_club_at_fixture(view, stats).filter(
+            pl.col("team_key").is_not_null()
+        )
+        if stats.is_empty():
+            return empty
+        roster = roster.drop("team_key")
     history = (
         stats.join(roster, on=["season", "player_key"], how="inner", validate="m:1")
         .join(fixtures, on=["season", "fixture_id"], how="inner", validate="m:1")
