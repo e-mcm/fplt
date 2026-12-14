@@ -19,7 +19,12 @@ import polars as pl
 
 from fplt.data.appearances import unique_appearances
 
-__all__ = ["MissingRealisedPointsError", "require_realised_points"]
+__all__ = [
+    "MissingRealisedPointsError",
+    "PartialGameweekActualsError",
+    "require_realised_points",
+    "require_whole_gameweek_actuals",
+]
 
 _SHOWN_PLAYERS = 5
 
@@ -154,4 +159,110 @@ def require_realised_points(
         ],
         total=missing.select("gw", "player_key").unique().height,
         n_gameweeks=missing["gw"].n_unique(),
+    )
+
+
+class PartialGameweekActualsError(ValueError):
+    """A player-gameweek has realised points for only some of its fixtures.
+
+    Summing the scored fixtures would present part of a double gameweek as
+    the gameweek total (bug kind ``grain``).
+    """
+
+    def __init__(
+        self,
+        *,
+        model_id: str,
+        season: str,
+        gameweek: int,
+        players: Sequence[tuple[int, Sequence[int]]],
+        total: int,
+    ) -> None:
+        """Name the season, gameweek, players and their unscored fixtures.
+
+        Args:
+            model_id: Ledger model id the realised points were read under.
+            season: Season read.
+            gameweek: First gameweek with an affected player.
+            players: ``(player_key, unscored fixture ids)`` in ``gameweek``,
+                sorted; the first few are named.
+            total: Affected player-gameweeks over the season.
+        """
+        shown = ", ".join(
+            f"{key} (no points for fixture {'/'.join(str(f) for f in fixtures)})"
+            for key, fixtures in players[:_SHOWN_PLAYERS]
+        )
+        more = (
+            f" and {len(players) - _SHOWN_PLAYERS} more"
+            if len(players) > _SHOWN_PLAYERS
+            else ""
+        )
+        super().__init__(
+            f"season {season} GW{gameweek}: {len(players)} player-gameweeks have "
+            "realised points for only some of the fixtures forecast at the "
+            f"latest deadline in the prediction ledger for model_id={model_id!r}: "
+            f"player_key {shown}{more}. Over the season {total} player-gameweeks "
+            "are affected; their sum would present part of a double gameweek "
+            "as its total. Likely cause: outcomes are not final for the "
+            "gameweek, or a forecast fixture was not played in it; fix the "
+            "staged data and regenerate the forecasts"
+        )
+        self.model_id = model_id
+        self.season = season
+        self.gameweek = gameweek
+        self.player_keys = [key for key, _ in players]
+        self.total = total
+
+
+def require_whole_gameweek_actuals(
+    rows: pl.DataFrame, *, model_id: str, season: str
+) -> None:
+    """Refuse a player-gameweek whose fixtures are only partly scored.
+
+    Per player and target gameweek, the fixtures are those forecast at the
+    latest ``as_of_gw`` that forecast it (the freshest fixture list, so a
+    fixture that an earlier deadline still placed in the gameweek is not
+    counted). They must all have ``actual_pts`` or none. All null is a
+    gameweek with no realised row (the scorer's "not played"); a mix is a
+    partial double gameweek.
+
+    Args:
+        rows: ``LedgerSchema`` rows of one model and target season, with
+            ``fixture_id``.
+        model_id: Ledger model id (for the error).
+        season: Target season (for the error).
+
+    Raises:
+        PartialGameweekActualsError: At least one player-gameweek has both
+            scored and unscored fixtures.
+    """
+    keys = ["target_gw", "player_key"]
+    partial = (
+        rows.filter(pl.col("as_of_gw") == pl.col("as_of_gw").max().over(keys))
+        .unique(subset=[*keys, "fixture_id"])
+        .group_by(keys)
+        .agg(
+            pl.col("actual_pts").is_not_null().any().alias("any_scored"),
+            pl.col("fixture_id")
+            .filter(pl.col("actual_pts").is_null())
+            .sort()
+            .alias("unscored"),
+        )
+        .filter(pl.col("any_scored") & (pl.col("unscored").list.len() > 0))
+        .sort(keys)
+    )
+    if partial.is_empty():
+        return
+    first = int(partial["target_gw"][0])
+    raise PartialGameweekActualsError(
+        model_id=model_id,
+        season=season,
+        gameweek=first,
+        players=[
+            (int(key), [int(f) for f in fixtures])
+            for key, fixtures in partial.filter(pl.col("target_gw") == first)
+            .select("player_key", "unscored")
+            .iter_rows()
+        ],
+        total=partial.height,
     )

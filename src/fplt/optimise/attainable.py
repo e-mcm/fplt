@@ -33,6 +33,7 @@ from fplt.data.appearances import unique_appearances
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
 from fplt.models.spec import load_model_specs
+from fplt.optimise.actuals_guard import require_whole_gameweek_actuals
 from fplt.optimise.chip_timing import chip_grant_regret, spanned_windows
 from fplt.optimise.chip_windows import (
     ChipArm,
@@ -1098,6 +1099,7 @@ def _actual_rows_for_oracle(
     if scored.is_empty():
         return empty
     if "fixture_id" in scored.columns:
+        require_whole_gameweek_actuals(chosen, model_id=model_id, season=season)
         scored = scored.sort("as_of_gw", "horizon").unique(
             subset=["target_gw", "player_key", "fixture_id"],
             keep="last",
