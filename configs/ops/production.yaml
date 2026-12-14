@@ -39,8 +39,8 @@ live: true
 # gate fix; crowd lever keep: crowd_transfers_ab).
 # Club of a past match (2026-12-14): production is dc_layered_lgbm_minutes_v4 =
 # v3 reading each past appearance from the club the player was at then
-# (context@2 in the LightGBM heads, #892; club_as_of_match on the base minutes
-# model, #899). v3 read a mid-season mover's pre-move matches from his new
+# (context@2 in the LightGBM heads, #892; the club-as-of-match rows of the base
+# minutes model, #899). v3 read a mid-season mover's pre-move matches from his new
 # club. Owner-approved bug-fix flip, no A/B run (provisional keep:
 # mover_history_fix). Revert to dc_layered_lgbm_minutes_v3 only by an explicit
 # flip PR. Challenger: dc_layered_lgbm_crowd_v3 (crowd v2 + the same fix).

@@ -115,6 +115,13 @@ def test_fit_passes_club_as_of_match_into_the_goal_deltas(tmp_path: Path) -> Non
     assert not np.allclose(goals(moved, club_as_of_match=False), stayed_goals)
 
 
+# The only specs that set the flag: new names minted by the owner-approved
+# flip (register mover_history_fix). Every released spec stays without it.
+_FIX_SPECS = frozenset(
+    {"dc_layered_lgbm_minutes_v4.yaml", "dc_layered_lgbm_crowd_v3.yaml"}
+)
+
+
 def test_existing_match_specs_stay_byte_identical() -> None:
     """Released YAML does not mention the flag, and locked hashes do not move."""
     root = Path(__file__).resolve().parents[2]
@@ -123,6 +130,8 @@ def test_existing_match_specs_stay_byte_identical() -> None:
         *sorted((root / "configs/models").glob("*.yaml")),
     ]
     for path in watched:
+        if path.name in _FIX_SPECS:
+            continue
         assert b"club_as_of_match" not in path.read_bytes(), path.name
     resolved = resolve_component_params("other_match_conditioned", {})
     assert resolved["club_as_of_match"] is False

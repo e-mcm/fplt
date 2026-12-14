@@ -294,7 +294,8 @@ def test_fork_is_production_with_one_lever_and_production_does_not_use_it() -> N
     ops = load_production_ops(environ={})
     live = set(ops.models) | {line.spec for line in ops.lines}
     assert not live & {_NEW, _FORK}
-    base, fork = specs[ops.models[0]], specs[_FORK]
+    # The fork extends the spec that was production when it was written (v3).
+    base, fork = specs["dc_layered_lgbm_minutes_v3"], specs[_FORK]
     assert spec_hash(fork.components["involvement"]) == spec_hash(specs[_NEW])
     params = dict(fork.components["involvement"].params)
     assert params.pop("new_player_prior") == "position"
