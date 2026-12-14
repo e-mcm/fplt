@@ -252,6 +252,7 @@ def import_season(store: DataStore, season_dir: Path, season: str) -> None:
     )
     stats = _stats(gameweeks, code_by_element, fixtures, season)
     check_clubs_in_fixtures(staged_players, stats, staged_fixtures, deadlines)
+    check_players_not_before_debut(staged_players, stats, deadlines)
     store.write("players", staged_players)
     store.write(
         "player_status",
@@ -419,7 +420,11 @@ def _optional_float(row: dict[str, Any], key: str) -> float | None:
 
 
 class ClubChangeDeadlineError(ValueError):
-    """A player changes club in a gameweek with no deadline to stamp it at."""
+    """A player joins or changes club in a gameweek with no deadline to stamp."""
+
+
+class PlayerBeforeDebutError(ValueError):
+    """A staged player is visible before the first gameweek the source has him."""
 
 
 class ClubNotInFixtureError(ValueError):
@@ -456,16 +461,26 @@ def _players(
 ) -> pl.DataFrame:
     """Stage one ``players`` row per club spell (design §4.5).
 
-    ``clubs`` holds each ``gw`` row's club, in row order. The first spell is
-    stamped at ``start``. A mid-season move is stamped at the deadline of the
-    first gameweek at the new club, so a view at deadline w sees the club the
-    player plays for in gameweek w, and earlier views keep the old club.
-    Stamping every row at ``start`` with the end-of-season club mapped a
-    mover's early gameweeks onto his future club's fixtures (grain bug).
+    ``clubs`` holds each ``gw`` row's club, in row order. A mid-season move
+    is stamped at the deadline of the first gameweek at the new club, so a
+    view at deadline w sees the club the player plays for in gameweek w, and
+    earlier views keep the old club. Stamping every row at ``start`` with the
+    end-of-season club mapped a mover's early gameweeks onto his future
+    club's fixtures (grain bug).
+
+    The first spell follows the same rule. ``merged_gw`` has a row for every
+    player in the game in a gameweek, played or not, so a player's first row
+    is the first gameweek he was in the game. A player in the season's
+    opening gameweek (the lowest ``GW`` in the file) is stamped at ``start``:
+    he was listed pre-season, zero minutes or not. Anyone whose first row is
+    later (a late-August or January signing, an academy call-up) is stamped
+    at that gameweek's deadline, the earliest point the source shows him.
+    Stamping him at ``start`` put him in forecasts for gameweeks before he
+    was in the game (grain / PIT leak).
 
     Raises:
-        ClubChangeDeadlineError: A move falls in a gameweek with neither a
-            staged deadline nor a row kickoff.
+        ClubChangeDeadlineError: A debut or move falls in a gameweek with
+            neither a staged deadline nor a row kickoff.
     """
     if gw.is_empty():
         return pl.DataFrame(schema=POLARS_SCHEMAS["players"])
@@ -473,6 +488,7 @@ def _players(
     frame = gw.with_columns(pl.Series("_club", clubs, dtype=pl.Int64))
     latest = frame.sort("GW").unique(subset=["element"], keep="last")
     meta = {_as_int(row["element"]): row for row in latest.iter_rows(named=True)}
+    opening = _as_int(frame["GW"].min())
     rows: list[dict[str, Any]] = []
     current: dict[int, int] = {}
     for row in frame.sort(order, maintain_order=True).iter_rows(named=True):
@@ -480,7 +496,9 @@ def _players(
         club = int(row["_club"])
         if current.get(element) == club:
             continue
-        stamp = start if element not in current else _move_stamp(row, deadlines)
+        listed = element not in current and _as_int(row["GW"]) == opening
+        what = "changes club" if element in current else "joins the game"
+        stamp = start if listed else _move_stamp(row, deadlines, what)
         current[element] = club
         last = meta[element]
         position = str(last.get("position") or "MID")
@@ -499,8 +517,10 @@ def _players(
     return pl.DataFrame(rows).with_columns(pl.col("available_at").cast(_UTC))
 
 
-def _move_stamp(row: dict[str, Any], deadlines: dict[int, datetime]) -> datetime:
-    """Deadline of the gameweek a player first plays for his new club."""
+def _move_stamp(
+    row: dict[str, Any], deadlines: dict[int, datetime], what: str
+) -> datetime:
+    """Deadline of the gameweek a player is first at a club (debut or move)."""
     gameweek = _as_int(row.get("GW"), 0)
     deadline = deadlines.get(gameweek)
     if deadline is not None:
@@ -509,7 +529,7 @@ def _move_stamp(row: dict[str, Any], deadlines: dict[int, datetime]) -> datetime
     if raw_kick:
         return _kickoff(raw_kick) - timedelta(hours=2)
     raise ClubChangeDeadlineError(
-        f"vaastav player {row.get('element')} changes club in GW{gameweek}, "
+        f"vaastav player {row.get('element')} {what} in GW{gameweek}, "
         "which has no staged deadline and no row kickoff"
     )
 
@@ -573,6 +593,56 @@ def check_clubs_in_fixtures(
         f"is not in the fixture; first: season {first['season']} GW{first['gw']} "
         f"player_key {first['player_key']} club {first['team_key']} fixture "
         f"{first['fixture_id']} ({first['team_h_key']} v {first['team_a_key']})"
+    )
+
+
+def check_players_not_before_debut(
+    players: pl.DataFrame, stats: pl.DataFrame, deadlines: dict[int, datetime]
+) -> None:
+    """Raise if a player is visible before the first gameweek he has a row in.
+
+    Kind guard for the player-debut grain: a player whose first
+    ``player_fixture_stats`` gameweek is after the season's first may have no
+    ``players`` row available before that gameweek's deadline. Players in the
+    season's first gameweek are listed pre-season and are not checked, nor is
+    a debut gameweek with no staged deadline.
+
+    Args:
+        players: Staged ``players`` rows (``PlayersSchema``) for one season.
+        stats: Staged ``player_fixture_stats`` rows for the same season.
+        deadlines: Gameweek → deadline for the season.
+
+    Raises:
+        PlayerBeforeDebutError: Naming the season, player and debut GW.
+    """
+    if players.is_empty() or stats.is_empty() or not deadlines:
+        return
+    known = pl.DataFrame(
+        {"_debut": list(deadlines), "_deadline": list(deadlines.values())},
+        schema={"_debut": pl.Int64(), "_deadline": _UTC},
+    )
+    debut = stats.group_by("season", "player_key").agg(
+        pl.col("gw").min().alias("_debut")
+    )
+    first = players.group_by("season", "player_key").agg(
+        pl.col("available_at").min().alias("_first")
+    )
+    bad = (
+        debut.filter(pl.col("_debut") > stats["gw"].min())
+        .join(known, on="_debut", how="inner", validate="m:1")
+        .join(first, on=["season", "player_key"], how="inner", validate="1:1")
+        .filter(pl.col("_first") < pl.col("_deadline"))
+        .sort("_debut", "player_key")
+    )
+    if bad.is_empty():
+        return
+    row = bad.row(0, named=True)
+    raise PlayerBeforeDebutError(
+        f"{bad.height} staged players are available before the deadline of the "
+        f"first gameweek the source has them in; first: season {row['season']} "
+        f"player_key {row['player_key']} first in GW{row['_debut']} (deadline "
+        f"{row['_deadline']:%Y-%m-%dT%H:%MZ}) but available at "
+        f"{row['_first']:%Y-%m-%dT%H:%MZ}"
     )
 
 
