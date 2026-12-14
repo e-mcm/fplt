@@ -104,6 +104,8 @@ def chip_terminal_values(
         ChipGateConfigError: The gate has no quantiles for a grant's window.
         FreeHitMarketError: A ``feasible`` gate needs ``free_hit_market``
             data it lacks.
+        FreeHitInfeasibleError: A ``feasible`` gate and no legal fifteen
+            fits a week's budget (``deadline_chip_gain``).
         ValueError: ``horizon`` is empty, or an owned player lacks a
             position (``deadline_chip_gain``).
     """

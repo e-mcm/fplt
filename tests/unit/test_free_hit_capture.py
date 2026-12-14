@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 import pytest
 
+from fplt.data.store import DataStore
+from fplt.optimise.actuals_guard import MissingRealisedPointsError
 from fplt.optimise.chip_report import format_chip_report, run_chip_report
 from fplt.optimise.free_hit_capture import (
     FreeHitCaptureError,
@@ -380,6 +383,42 @@ def test_from_data_reads_forecasts_actuals_and_prices(
         tmp_path, decisions.clear(), rules, season=CHIP_WORLD_SEASON
     )
     assert empty.is_empty()
+
+
+def test_from_data_refuses_a_played_fixture_without_points(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (``meaning``): FWD 14 played GW3 fixture 9, forecast 1430.
+
+    The capture used to score his GW3 as not played and return a gain.
+    """
+    decisions = _data_dir(tmp_path, monkeypatch)
+    rules = ChipRules.for_season(CHIP_WORLD_SEASON)
+
+    def stage(fixture_id: int) -> None:
+        DataStore(tmp_path).write(
+            "player_fixture_stats",
+            pl.DataFrame(
+                {
+                    "season": [CHIP_WORLD_SEASON],
+                    "gw": [3],
+                    "player_key": [14],
+                    "fixture_id": [fixture_id],
+                    "minutes": [90],
+                    "total_points": [2],
+                    "source": ["test"],
+                    "available_at": [
+                        datetime(2026, 1, fixture_id % 28 + 1, tzinfo=UTC)
+                    ],
+                }
+            ),
+        )
+
+    stage(9)
+    with pytest.raises(
+        MissingRealisedPointsError, match=r"GW3: .*14 \(played fixture 9\)"
+    ):
+        free_hit_capture_from_data(tmp_path, decisions, rules, season=CHIP_WORLD_SEASON)
 
 
 def test_chip_report_free_hit_capture_is_opt_in(
