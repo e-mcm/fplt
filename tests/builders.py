@@ -946,7 +946,7 @@ def stage_chip_world(root: Path) -> None:
                     "position": row["position"],
                     "web_name": f"p{row['player_key']}",
                     "available_at": _CHIP_WORLD_WHEN,
-                    "source": "test",
+                    "source": "fpl_api",
                 }
                 for row in pool
             ]

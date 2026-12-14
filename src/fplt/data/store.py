@@ -13,6 +13,7 @@ from fplt.schemas.staged import (
     COLLAPSE_UNCHANGED_KEYS,
     POLARS_SCHEMAS,
     SOURCE_PRECEDENCE,
+    SOURCE_PRECEDENCE_KEEPS_EARLIER,
     STAGED_SCHEMAS,
     TABLE_KEYS,
     entity_key,
@@ -116,6 +117,7 @@ def prefer_sources(
     sources: Sequence[str],
     *,
     table: str,
+    keep_earlier: bool = False,
 ) -> pl.DataFrame:
     """Keep, per entity, only the rows of its most preferred ``source``.
 
@@ -123,10 +125,15 @@ def prefer_sources(
     on which source was staged first (incremental and full curate agree).
 
     Args:
-        frame: Staged rows with ``entity_keys`` and ``source``.
+        frame: Staged rows with ``entity_keys``, ``source`` and (with
+            ``keep_earlier``) ``available_at``.
         entity_keys: Columns naming one entity (e.g. one player and GW).
         sources: Sources in preference order, most preferred first.
         table: Staged table name, for the error message.
+        keep_earlier: Keep a less preferred source's rows that are earlier
+            than the entity's first row from every source preferred to it
+            (``SOURCE_PRECEDENCE_KEEPS_EARLIER``). The preferred source then
+            wins from its first row onward, and the history before it stays.
 
     Returns:
         ``frame`` without the rows another, preferred source also staged.
@@ -143,11 +150,23 @@ def prefer_sources(
         list(sources), list(range(len(sources))), return_dtype=pl.Int64
     )
     keys = list(entity_keys)
-    return (
-        frame.with_columns(rank.alias("_rank"))
-        .filter(pl.col("_rank") == pl.col("_rank").min().over(keys))
-        .drop("_rank")
-    )
+    ranked = frame.with_columns(rank.alias("_rank"))
+    if not keep_earlier:
+        return ranked.filter(pl.col("_rank") == pl.col("_rank").min().over(keys)).drop(
+            "_rank"
+        )
+    for preferred in range(len(sources) - 1):
+        # A dropped row is always less preferred than ``preferred``, so the
+        # first rows of the sources checked later are not affected.
+        first = (
+            pl.col("available_at").filter(pl.col("_rank") == preferred).min().over(keys)
+        )
+        ranked = ranked.filter(
+            (pl.col("_rank") <= preferred)
+            | first.is_null()
+            | (pl.col("available_at") < first)
+        )
+    return ranked.drop("_rank")
 
 
 class DataStore:
@@ -166,7 +185,8 @@ class DataStore:
         ``frame`` itself must be unique on the table's grain (``TABLE_KEYS``,
         the schema's ``Config.unique``); a key already stored is replaced by
         the new row. Tables in ``SOURCE_PRECEDENCE`` then keep only the
-        preferred source's rows per entity. Tables in
+        preferred source's rows per entity (from its first row onward for
+        tables in ``SOURCE_PRECEDENCE_KEEPS_EARLIER``). Tables in
         ``COLLAPSE_UNCHANGED_KEYS`` also drop restaged copies whose values
         match the previous copy of the same entity (D2).
 
@@ -196,7 +216,13 @@ class DataStore:
                 rows = pl.concat([existing, rows], how="vertical_relaxed")
             rows = rows.unique(subset=keys, keep="last").sort(keys)
             if sources is not None:
-                rows = prefer_sources(rows, entity_key(name), sources, table=name)
+                rows = prefer_sources(
+                    rows,
+                    entity_key(name),
+                    sources,
+                    table=name,
+                    keep_earlier=name in SOURCE_PRECEDENCE_KEEPS_EARLIER,
+                )
             if entity is not None:
                 rows = collapse_unchanged(rows, entity).sort(keys)
             return rows

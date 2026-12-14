@@ -460,7 +460,7 @@ def test_run_post_gw_writes_forecast_scores(tmp_path: Path) -> None:
                     "position": "MID",
                     "web_name": "Test",
                     "available_at": _TS,
-                    "source": "test",
+                    "source": "fpl_api",
                 }
             ]
         ),
@@ -1011,7 +1011,7 @@ def test_post_gw_forecast_helpers_edge_paths(tmp_path: Path) -> None:
                     "position": "MID",
                     "web_name": "A",
                     "available_at": _TS,
-                    "source": "test",
+                    "source": "fpl_api",
                 }
             ]
         ),

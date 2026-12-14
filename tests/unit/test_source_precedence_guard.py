@@ -33,7 +33,6 @@ _NO_PRECEDENCE_YET = frozenset(
         "gameweeks",
         "player_fixture_stats",
         "player_status",
-        "players",
         "teams",
     }
 )
