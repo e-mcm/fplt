@@ -37,7 +37,6 @@ optimise/explain.py::_gameweek_plan_from_table replace_strict 1  # price 0 in th
 automation/post_gw_lines.py::line_gw_decisions fill_null 2  # being fixed in parallel
 automation/post_gw_actual.py::_gw_rows fill_null 2  # manager's real squad: missing realised row scored as 0 points, 0 minutes
 automation/post_gw_actual.py::_gw_rows or 1  # entry history without event_transfers_cost read as no hit
-automation/scoring_anchor.py::_official_points or 1  # same read as above; merged (#890) while the guard (#882) was in CI
 analysis/line_comparison.py::_merge_actuals fill_null 2  # line player without a realised row scored as 0 points, 0 minutes
 analysis/line_comparison.py::score_line_weeks fill_null 1  # null minutes count as not played in the all-zero (unscored week) test
 optimise/decision_scoring.py::score_gameweek_decisions fill_null 1  # same all-zero (unscored week) test on null minutes

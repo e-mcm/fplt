@@ -2347,6 +2347,9 @@ def main(argv: list[str] | None = None) -> None:
     from fplt.cli_players import add_players_parser
 
     add_players_parser(sub, log_flags)
+    from fplt.cli_scoring_anchor import add_scoring_anchor_parser
+
+    add_scoring_anchor_parser(sub, log_flags)
     sql = sub.add_parser(
         "sql",
         parents=[log_flags],
@@ -2581,6 +2584,12 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "sql":
         logger.info("fplt sql")
         _sql(args)
+        return
+    if args.command == "scoring-anchor":
+        from fplt.cli_scoring_anchor import run_scoring_anchor_cli
+
+        logger.info("fplt scoring-anchor")
+        run_scoring_anchor_cli(args)
         return
     if args.command == "players":
         from fplt.cli_players import run_players_cli

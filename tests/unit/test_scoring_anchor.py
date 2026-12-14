@@ -110,6 +110,8 @@ def test_every_unscored_team_gameweek_is_a_row_with_its_reason() -> None:
         _entry(2, history=_history((13, None, 0))),
         _entry(3, history={"current": ["bad", {"event": 12, "points": 5}]}),
         _entry(4, picks={}),
+        # Points without a transfer cost: unscored, never read as "no hit".
+        _entry(8, history={"current": [{"event": 13, "points": 38}]}),
         _entry(5, picks={13: unknown}),
         _entry(6, picks={13: benched}),
         _entry(7, picks={13: _picks(), 14: _picks()}, history=_history((14, 38, 4))),
@@ -123,22 +125,23 @@ def test_every_unscored_team_gameweek_is_a_row_with_its_reason() -> None:
             outcomes=_outcomes(),
         )
     table = err.value.table
-    assert table.height == 14  # nothing skipped
+    assert table.height == 16  # nothing skipped
     assert set(table["status"]) == {"unscored"}
-    assert table["rescored_points"].null_count() == 14
+    assert table["rescored_points"].null_count() == 16
     reasons = {
         (row["entry_id"], row["gw"]): row["reason"]
         for row in table.iter_rows(named=True)
     }
-    no_history = "entry history has no points for the gameweek"
+    no_history = "entry history has no points and transfer cost for the gameweek"
     assert reasons[(1, 13)] == reasons[(2, 13)] == reasons[(3, 13)] == no_history
     assert reasons[(7, 13)] == no_history
+    assert reasons[(8, 13)] == no_history
     assert reasons[(4, 13)] == "no picks payload for the gameweek"
     assert "gw=13" in reasons[(5, 13)]
     assert "element 999 not in staged players" in reasons[(5, 13)]
     assert reasons[(6, 13)]  # score_gameweek refuses a squad with no XI
     assert reasons[(7, 14)] == "no staged outcomes for the gameweek"
-    assert "14 of 14 team-gameweeks" in str(err.value)
+    assert "16 of 16 team-gameweeks" in str(err.value)
     assert "gw=13 entry=1 unscored: entry history has no points" in str(err.value)
 
 

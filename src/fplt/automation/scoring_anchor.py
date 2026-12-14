@@ -168,7 +168,9 @@ def _row(
         "reason": None,
     }
     if official is None:
-        return row | {"reason": "entry history has no points for the gameweek"}
+        return row | {
+            "reason": "entry history has no points and transfer cost for the gameweek"
+        }
     if payload is None:
         return row | {"reason": "no picks payload for the gameweek"}
     if not staged:
@@ -202,6 +204,9 @@ def _official_points(history: Mapping[str, Any], gw: int) -> int | None:
     current = history.get("current")
     for item in cast(list[Any], current) if isinstance(current, list) else []:
         event = cast(dict[str, Any], item) if isinstance(item, dict) else {}
-        if event.get("event") == gw and event.get("points") is not None:
-            return int(event["points"]) - int(event.get("event_transfers_cost") or 0)
+        if event.get("event") != gw:
+            continue
+        points, cost = event.get("points"), event.get("event_transfers_cost")
+        # No default for a missing transfer cost: the row is unscored instead.
+        return None if points is None or cost is None else int(points) - int(cost)
     return None
