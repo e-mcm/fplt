@@ -6,6 +6,7 @@ import polars as pl
 import pytest
 
 from fplt.optimise.prices import (
+    MissingMarketPriceError,
     apply_market_prices,
     fpl_selling_price,
     market_prices_from_candidates,
@@ -56,9 +57,31 @@ def test_refresh_owned_applies_sell_on() -> None:
     assert refreshed[2].selling_price == 60
 
 
-def test_refresh_keeps_missing_market_rows() -> None:
-    owned = [OwnedPlayer(player_key=9, purchase_price=40, selling_price=42)]
-    assert refresh_owned_selling_prices(owned, {}) == owned
+def test_refresh_raises_for_owned_player_without_market_price() -> None:
+    # Regression: a missing list price used to keep the stale selling price.
+    owned = [
+        OwnedPlayer(player_key=9, purchase_price=40, selling_price=42),
+        OwnedPlayer(player_key=3, purchase_price=50, selling_price=50),
+        OwnedPlayer(player_key=5, purchase_price=60, selling_price=60),
+    ]
+    with pytest.raises(MissingMarketPriceError, match=r"player_key=\[3, 9\]"):
+        refresh_owned_selling_prices(owned, {5: 61})
+
+
+def test_apply_market_prices_raises_for_owned_player_without_price() -> None:
+    state = SquadState(
+        bank=0,
+        free_transfers=1,
+        ft_bank_cap=2,
+        owned=[OwnedPlayer(player_key=1, purchase_price=50, selling_price=50)],
+    )
+    with pytest.raises(MissingMarketPriceError, match="candidates / player_status"):
+        apply_market_prices(state, {2: 54})
+
+
+def test_apply_market_prices_skips_empty_squad() -> None:
+    state = SquadState(bank=1000, free_transfers=1, ft_bank_cap=2, owned=[])
+    assert apply_market_prices(state, {}) is state
 
 
 def test_apply_market_prices_updates_squad_state() -> None:
