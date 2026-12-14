@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -23,6 +24,8 @@ from fplt.data.coverage import (
     _Reads,
     check_coverage,
     fit_scopes,
+    load_coverage_waivers,
+    match_odds_predict_skip_seasons,
     measure_coverage,
     predict_scopes,
     train_seasons,
@@ -180,10 +183,15 @@ class _Source:
         return _CUTOFF
 
 
-def _view(world: dict[str, list[dict[str, Any]]], as_of_gw: int = 3) -> PITView:
+def _view(
+    world: dict[str, list[dict[str, Any]]],
+    as_of_gw: int = 3,
+    *,
+    season: str = _SEASON,
+) -> PITView:
     tables = {name: _frame(name, rows) for name, rows in world.items()}
     return PITView(
-        as_of=GWKey(_SEASON, as_of_gw), cutoff=_CUTOFF, _source=_Source(tables)
+        as_of=GWKey(season, as_of_gw), cutoff=_CUTOFF, _source=_Source(tables)
     )
 
 
@@ -632,3 +640,95 @@ def test_reads_collect_a_column_subset_from_the_cached_frame(
     just_position = reads.season("players", _PAST, ["position"])
     assert len(collects) == 4
     assert just_position["position"].to_list() == with_position["position"].to_list()
+
+
+def _as_season(
+    world: dict[str, list[dict[str, Any]]], season: str
+) -> dict[str, list[dict[str, Any]]]:
+    """Copy ``world`` with ``_SEASON`` rows relabelled to ``season``."""
+    return {
+        name: [
+            {**row, "season": season} if row.get("season") == _SEASON else dict(row)
+            for row in rows
+        ]
+        for name, rows in world.items()
+    }
+
+
+def test_match_odds_predict_floor_is_waived_for_2026_27(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Owner decision 2026-12-14: 2026-27 has no deadline-visible odds."""
+    assert "2026-27" in match_odds_predict_skip_seasons()
+    world = _as_season(_world(), "2026-27")
+    world["match_odds"] = []
+    spec = _spec(match_odds=DataSource(columns=["home_odds"], predict_coverage=0.9))
+    with caplog.at_level("WARNING"):
+        check_coverage(
+            _view(world, season="2026-27"),
+            spec,
+            "predict",
+            [GWKey("2026-27", 3)],
+        )
+    assert "match_odds predict floor waived" in caplog.text
+    assert "2026-27" in caplog.text
+
+
+def test_match_odds_predict_floor_returns_when_the_waiver_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "fplt.data.coverage.match_odds_predict_skip_seasons",
+        lambda: frozenset(),
+    )
+    world = _as_season(_world(), "2026-27")
+    world["match_odds"] = []
+    spec = _spec(match_odds=DataSource(columns=["home_odds"], predict_coverage=0.9))
+    with pytest.raises(MissingDataError) as caught:
+        check_coverage(
+            _view(world, season="2026-27"),
+            spec,
+            "predict",
+            [GWKey("2026-27", 3)],
+        )
+    assert (caught.value.table, caught.value.season, caught.value.gw) == (
+        "match_odds",
+        "2026-27",
+        3,
+    )
+
+
+def test_odds_waiver_does_not_cover_fit_or_other_tables() -> None:
+    world = _as_season(_world(), "2026-27")
+    world["match_odds"] = []
+    fit_spec = _spec(
+        match_odds=DataSource(
+            columns=["home_odds"], train_coverage=0.9, predict_coverage=0.9
+        )
+    )
+    err = _raises(_view(world, season="2026-27"), fit_spec, "fit")
+    assert (err.table, err.season, err.gw) == ("match_odds", "2026-27", None)
+
+    world["players"] = [row for row in world["players"] if row["season"] != "2026-27"]
+    predict_spec = _spec(
+        players=DataSource(columns=["team_key"], predict_coverage=0.95),
+        match_odds=DataSource(columns=["home_odds"], predict_coverage=0.9),
+    )
+    with pytest.raises(MissingDataError) as caught:
+        check_coverage(
+            _view(world, season="2026-27"),
+            predict_spec,
+            "predict",
+            [GWKey("2026-27", 3)],
+        )
+    assert caught.value.table == "players"
+
+
+def test_coverage_waivers_reject_a_missing_or_non_mapping_file(tmp_path: Path) -> None:
+    missing = tmp_path / "nope.yaml"
+    with pytest.raises(FileNotFoundError, match="coverage waivers not found"):
+        load_coverage_waivers(str(missing))
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("- not-a-mapping\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must contain a mapping"):
+        load_coverage_waivers(str(bad))
