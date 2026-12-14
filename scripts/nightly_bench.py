@@ -211,9 +211,11 @@ def _exp_component_bench_payload(data_dir: Path) -> dict[str, float]:
     """Minutes A/B wall time on builder data (toolkit §2.4)."""
     from fplt.backtest.component_experiment import run_component_experiment_bench
     from fplt.data.store import DataStore
-    from tests.builders import build_league
+    from tests.builders import add_declared_sources, build_league
 
-    build_league(DataStore(data_dir))
+    # The base spec declares side sources (competition_fixtures, …) under the
+    # F4 coverage check; a bare league has none, so stage them as tests do.
+    add_declared_sources(build_league(DataStore(data_dir)))
     return run_component_experiment_bench(data_dir)
 
 
