@@ -142,7 +142,9 @@ def _gw_rows(
                 bench_slot=slot - _XI_SLOTS if slot > _XI_SLOTS else None,
             )
         )
-    for element in sold:
+    # A wildcard / free hit week can log the same player sold twice (bought
+    # back and sold again before the deadline): one sold row per player.
+    for element in dict.fromkeys(sold):
         if element in held or element not in by_element:
             continue
         player_key, position = by_element[element]
