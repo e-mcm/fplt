@@ -318,8 +318,7 @@ def _match_history(
     if fixtures.is_empty():
         return empty
     if club_as_of_match:
-        if "team_key" in stats.columns:
-            stats = stats.drop("team_key")
+        # The store schema has no team_key; the helper attaches the club.
         # Unprovable club: drop the row. Filling from the latest club is the bug.
         stats = with_club_at_fixture(view, stats).filter(
             pl.col("team_key").is_not_null()

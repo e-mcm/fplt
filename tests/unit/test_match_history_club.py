@@ -77,6 +77,19 @@ def test_pre_move_history_does_not_change_when_a_later_move_is_added(
     )
 
 
+def test_unprovable_club_drops_the_history(tmp_path: Path) -> None:
+    """A player with no visible club contributes no match-history rows."""
+    store = build_squad_league(DataStore(tmp_path))
+    stats = store.read("player_fixture_stats").with_columns(
+        pl.lit(999_999, dtype=pl.Int64).alias("player_key")
+    )
+    stats.write_parquet(store.path("player_fixture_stats"))
+    view = PITData(store).view(SQUAD_AS_OF)
+    out = _match_history(view, use_defensive=False, club_as_of_match=True)
+    assert out.is_empty()
+    assert "team_goals" in out.columns
+
+
 def test_fit_passes_club_as_of_match_into_the_goal_deltas(tmp_path: Path) -> None:
     """The component flag, not only the helper, keeps the pre-move offsets."""
     stayed, moved = _views(tmp_path)
