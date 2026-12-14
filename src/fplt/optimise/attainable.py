@@ -914,7 +914,9 @@ def _transfer_regret(
                 "vice": bool(row["vice"]),
                 "sold": bool(row["sold"]),
                 "actual_pts": None if row["sold"] else actual_by.get(key, 0),
-                "actual_minutes": None if row["sold"] else minutes_by.get(key, 0),
+                "actual_minutes": (
+                    None if row["sold"] or not minutes_by else minutes_by.get(key, 0)
+                ),
             }
         )
     best_net = score_gameweek(pl.DataFrame(rows), hit=float(plan.hits[0]))
@@ -983,8 +985,17 @@ def _attach_market_fields(part: pl.DataFrame, market: pl.DataFrame) -> pl.DataFr
 def _actual_maps(
     part: pl.DataFrame, market: pl.DataFrame
 ) -> tuple[dict[int, int], dict[int, int]]:
+    """Realised points and minutes per player for one gameweek.
+
+    Minutes follow the realised scorer's per-gameweek rule
+    (``fplt.optimise.realised``): when any player of the gameweek has
+    minutes, a null means not played (0). When none has, the minutes map is
+    empty and the caller leaves minutes null, so the scorer assumes
+    everyone appeared, as it does for the policy's own rows.
+    """
     actual_by: dict[int, int] = {}
     minutes_by: dict[int, int] = {}
+    any_minutes = False
     for frame in (market, part):
         if "actual_pts" not in frame.columns:
             continue
@@ -992,8 +1003,9 @@ def _actual_maps(
             actual_by[int(key)] = 0 if pts is None else int(pts)
         if "actual_minutes" in frame.columns:
             for key, mins in frame.select("player_key", "actual_minutes").iter_rows():
+                any_minutes = any_minutes or mins is not None
                 minutes_by[int(key)] = 0 if mins is None else int(mins)
-    return actual_by, minutes_by
+    return actual_by, minutes_by if any_minutes else {}
 
 
 def _pre_transfer_state(
