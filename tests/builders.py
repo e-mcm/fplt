@@ -747,6 +747,50 @@ def add_zero_minutes_player(
     return root
 
 
+def add_club_move(
+    root: DataStore, *, player_key: int, team_key: int, gw: int
+) -> DataStore:
+    """Move a ``build_squad_league`` player to ``team_key`` from gameweek ``gw``.
+
+    Stages a second ``players`` club spell stamped at ``gw``'s deadline, the
+    way vaastav staging stamps a mid-season move (design §4.5), and moves his
+    stats rows from ``gw`` on to the new club's fixtures. Matches before
+    ``gw`` stay with his old club.
+
+    Args:
+        root: A store built by ``build_squad_league``.
+        player_key: The mover.
+        team_key: His new club.
+        gw: First gameweek at the new club.
+
+    Returns:
+        ``root``, for chaining.
+    """
+    spell = root.read("players").filter(pl.col("player_key") == player_key).head(1)
+    root.write(
+        "players",
+        spell.with_columns(
+            pl.lit(team_key, dtype=pl.Int64).alias("team_key"),
+            pl.lit(root.deadline(GWKey(SQUAD_SEASON, gw))).alias("available_at"),
+        ),
+    )
+    fixture_of = {
+        week: fixture_id
+        for fixture_id, week, home, away in _squad_schedule()
+        if team_key in (home, away)
+    }
+    moved = (pl.col("player_key") == player_key) & (pl.col("gw") >= gw)
+    stats = root.read("player_fixture_stats").with_columns(
+        pl.when(moved)
+        .then(pl.col("gw").replace_strict(fixture_of, return_dtype=pl.Int64))
+        .otherwise(pl.col("fixture_id"))
+        .alias("fixture_id")
+    )
+    # A rewrite of builder rows, not an append: the store has no update path.
+    stats.write_parquet(root.path("player_fixture_stats"))
+    return root
+
+
 def write_staged_unvalidated(
     root: DataStore, tables: Mapping[str, pl.DataFrame]
 ) -> DataStore:

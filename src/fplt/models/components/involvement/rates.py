@@ -16,7 +16,14 @@ POSITIONS = ("GK", "DEF", "MID", "FWD")
 
 
 def appearance_history(view: PITView) -> pl.DataFrame:
-    """Visible player-fixture stats joined to position and team."""
+    """Visible player-fixture stats joined to the player's position.
+
+    No club is attached: the latest ``players`` row is the player's club now,
+    not at each past match (a mid-season mover's earlier matches were for
+    another club), and no involvement rate reads it. ``predict`` takes the
+    current club from ``current_teams``. Code that needs the club of a past
+    match uses ``fplt.data.club_spells.with_club_at_fixture``.
+    """
     stats = view.latest(
         "player_fixture_stats", ["season", "player_key", "fixture_id"]
     ).collect()
@@ -24,7 +31,7 @@ def appearance_history(view: PITView) -> pl.DataFrame:
         return stats
     roster = (
         view.latest("players", ["season", "player_key"])
-        .select("season", "player_key", "position", "team_key")
+        .select("season", "player_key", "position")
         .collect()
     )
     return stats.join(

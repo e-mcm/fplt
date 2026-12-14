@@ -71,7 +71,11 @@ class LGBMDirectPredictor:
         When ``spec.train_window.time_decay`` is set, rows are weighted by
         ``exp(-λ × days_before_cutoff)`` via ``calendar_sample_weights``.
         """
-        train = training_frame(view, unique=_unique_appearances(self._features))
+        train = training_frame(
+            view,
+            unique=_unique_appearances(self._features),
+            club_as_of_match=_club_as_of_match(self._features),
+        )
         if train.height < 2:
             self._booster = None
             for name in _PROB_HEADS:
@@ -313,14 +317,27 @@ def _predict_binary(
     return np.clip(raw, 0.0, 1.0)
 
 
+def _club_as_of_match(features: list[str]) -> bool:
+    """Train on the club as of each past match when the spec lists ``context@2+``.
+
+    ``context@1`` trainers keep the released rows (latest club for every past
+    match), so their forecasts do not change.
+    """
+    return _at_least(features, "context", 2)
+
+
 def _unique_appearances(features: list[str]) -> bool:
     """Train on one row per appearance when inference uses ``rolling_form@2+``.
 
     Training rows must match the inference feature version: v1 rolled over
     snapshot copies, v2 collapses them (#609).
     """
+    return _at_least(features, "rolling_form", 2)
+
+
+def _at_least(features: list[str], feature: str, minimum: int) -> bool:
     for ident in features:
         name, _, version = ident.partition("@")
-        if name == "rolling_form" and version.isdigit() and int(version) >= 2:
+        if name == feature and version.isdigit() and int(version) >= minimum:
             return True
     return False
