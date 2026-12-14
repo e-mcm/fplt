@@ -1,0 +1,10 @@
+# Temporary F4 waivers (owner decision 2026-12-14).
+#
+# 2026-27 will not have deadline-visible match odds (no fixtures.csv lines).
+# The predict floor on match_odds is skipped for the seasons listed here so
+# ops-tick can fit and predict. The score model keeps its own clean-sheet
+# probabilities and logs the existing "no usable match_odds" warning.
+# Other seasons, the fit floor, and every other table are unchanged.
+# Delete a season from this list when its odds exist.
+match_odds_predict_skip_seasons:
+  - "2026-27"

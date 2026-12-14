@@ -8,11 +8,16 @@ raises ``MissingDataError`` below the floor. It reads the schedule
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import polars as pl
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
 from fplt.data.pit import PITView
 from fplt.schemas.coverage import CoverageUniverse
@@ -21,6 +26,12 @@ from fplt.types import GWKey
 
 if TYPE_CHECKING:  # pragma: no cover - import for annotations only
     from fplt.models.spec import ModelSpec
+
+logger = logging.getLogger(__name__)
+
+_WAIVER_PATH = (
+    Path(__file__).resolve().parents[3] / "configs" / "ops" / "coverage_waivers.yaml"
+)
 
 
 class MissingDataError(RuntimeError):
@@ -58,6 +69,50 @@ class MissingDataError(RuntimeError):
         self.gw = gw
         self.coverage = coverage
         self.required = required
+
+
+class CoverageWaivers(BaseModel):
+    """Seasons excused from one F4 floor (``configs/ops/coverage_waivers.yaml``).
+
+    ``match_odds_predict_skip_seasons`` skips the predict-time ``match_odds``
+    floor only. Fit, other tables, and seasons not listed still raise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    match_odds_predict_skip_seasons: list[str] = Field(default_factory=list)
+
+
+def coverage_waivers_path() -> Path:
+    """Return the repo path of ``configs/ops/coverage_waivers.yaml``."""
+    return _WAIVER_PATH
+
+
+@lru_cache(maxsize=1)
+def load_coverage_waivers(path: str | None = None) -> CoverageWaivers:
+    """Load the F4 waiver file.
+
+    Args:
+        path: Override path. ``None`` reads the repo file. Cached for the
+            default path only.
+
+    Raises:
+        FileNotFoundError: The file is missing.
+        ValueError: The file is not a mapping.
+        pydantic.ValidationError: A field is invalid.
+    """
+    source = coverage_waivers_path() if path is None else Path(path)
+    if not source.is_file():
+        raise FileNotFoundError(f"coverage waivers not found: {source}")
+    loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{source.name} must contain a mapping")
+    return CoverageWaivers.model_validate(cast(dict[str, Any], loaded))
+
+
+def match_odds_predict_skip_seasons() -> frozenset[str]:
+    """Seasons whose ``match_odds`` predict floor is waived."""
+    return frozenset(load_coverage_waivers().match_odds_predict_skip_seasons)
 
 
 Phase = Literal["fit", "predict"]
@@ -317,7 +372,20 @@ def check_coverage(
             if phase == "fit"
             else predict_scopes(view, gws, universe, gameweeks=reads.gameweeks())
         )
+        waived: frozenset[str] = (
+            match_odds_predict_skip_seasons()
+            if phase == "predict" and table == "match_odds"
+            else frozenset()
+        )
         for scope in scopes:
+            if scope.season in waived:
+                logger.warning(
+                    "coverage: match_odds predict floor waived for %s GW%s "
+                    "(configs/ops/coverage_waivers.yaml; no deadline-visible odds)",
+                    scope.season,
+                    scope.report_gw,
+                )
+                continue
             measured = _measure(reads, table, source.columns, scope)
             for column, value in measured.items():
                 if value < floor:
