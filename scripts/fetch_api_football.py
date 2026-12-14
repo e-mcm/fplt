@@ -222,6 +222,33 @@ def load_competitions(path: Path | None = None) -> list[tuple[int, str]]:
     return out
 
 
+class ApiFootballErrorResponse(ValueError):
+    """API-Football answered HTTP 200 with a non-empty ``errors`` field.
+
+    API-Sports reports plan limits (e.g. a free key asking for the current
+    season), quota exhaustion and bad keys this way, with ``response: []``.
+    Saving that body as a capture would look like a healthy, empty source.
+    """
+
+
+def check_api_errors(payload: dict[str, Any], endpoint: str) -> None:
+    """Raise when an API-Football body carries ``errors``.
+
+    Args:
+        payload: Decoded JSON body.
+        endpoint: Endpoint name for the message (``injuries`` / ``fixtures``).
+
+    Raises:
+        ApiFootballErrorResponse: ``errors`` is a non-empty list or dict.
+    """
+    errors = payload.get("errors")
+    if errors:
+        params = payload.get("parameters")
+        raise ApiFootballErrorResponse(
+            f"/{endpoint} {params} returned errors: {errors}"
+        )
+
+
 def fetch_injuries(
     client: httpx.Client,
     *,
@@ -237,7 +264,9 @@ def fetch_injuries(
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("/injuries must return a JSON object")
-    return cast(dict[str, Any], payload)
+    body = cast(dict[str, Any], payload)
+    check_api_errors(body, "injuries")
+    return body
 
 
 def fetch_fixtures(
@@ -255,7 +284,9 @@ def fetch_fixtures(
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("/fixtures must return a JSON object")
-    return cast(dict[str, Any], payload)
+    body = cast(dict[str, Any], payload)
+    check_api_errors(body, "fixtures")
+    return body
 
 
 @dataclass(frozen=True)
@@ -468,6 +499,20 @@ def main(argv: list[str] | None = None) -> int:
                     print(
                         f"season={season} fixtures={name} league={league_id} {status}"
                     )
+        except ApiFootballErrorResponse as exc:
+            # Not transient: a plan / quota / key problem the owner must fix.
+            # Fail this run (ntfy via notify-failure) instead of counting it
+            # towards the unavailable threshold, and write no raw file.
+            health.record_capture_outcome(
+                source="api_football",
+                status_dir=args.status_dir,
+                available=False,
+                reason=str(exc),
+                threshold=threshold,
+                now=moment,
+            )
+            print(f"::error::season={season} api_football refused: {exc}")
+            return 1
         except (httpx.HTTPError, ValueError, json.JSONDecodeError) as exc:
             outcome = health.record_capture_outcome(
                 source="api_football",

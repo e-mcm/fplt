@@ -211,3 +211,107 @@ def test_capture_fixtures_writes_from_mock_http(tmp_path: Path) -> None:
     assert result.path == fixtures_path(tmp_path, season, 2, moment)
     assert result.path is not None
     assert result.path.exists()
+
+
+# Body API-Sports returned for a free key asking for 2026-27 (2026-12-14).
+_PLAN_ERROR = {
+    "get": "injuries",
+    "parameters": {"league": "39", "season": "2026"},
+    "errors": {
+        "plan": "Free plans do not have access to this season, try from 2022 to 2024."
+    },
+    "results": 0,
+    "paging": {"current": 1, "total": 1},
+    "response": [],
+}
+
+
+@pytest.mark.parametrize("errors", [_PLAN_ERROR["errors"], ["bad key"]])
+def test_check_api_errors_raises_on_dict_or_list(errors: object) -> None:
+    from scripts.fetch_api_football import ApiFootballErrorResponse, check_api_errors
+
+    with pytest.raises(ApiFootballErrorResponse, match="/injuries .*returned errors"):
+        check_api_errors({**_PLAN_ERROR, "errors": errors}, "injuries")
+
+
+@pytest.mark.parametrize("errors", [[], {}, None])
+def test_check_api_errors_passes_empty_errors(errors: object) -> None:
+    from scripts.fetch_api_football import check_api_errors
+
+    check_api_errors({"errors": errors, "response": [{"x": 1}]}, "fixtures")
+
+
+@pytest.mark.parametrize("kind", ["injuries", "fixtures"])
+def test_capture_writes_nothing_on_error_body(tmp_path: Path, kind: str) -> None:
+    """Regression: a plan-error body was written as a capture and looked ok."""
+    from scripts.fetch_api_football import ApiFootballErrorResponse
+
+    moment = datetime(2026, 12, 14, 13, 52, tzinfo=UTC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_PLAN_ERROR)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+
+        def run() -> object:
+            if kind == "injuries":
+                return capture(
+                    client, tmp_path, "2026-27", now=moment, min_interval_hours=0.0
+                )
+            return capture_fixtures(
+                client, tmp_path, "2026-27", 45, now=moment, min_interval_hours=0.0
+            )
+
+        with pytest.raises(ApiFootballErrorResponse, match="Free plans"):
+            run()
+    assert not list(tmp_path.rglob("*.json.gz"))
+
+
+def test_main_error_body_fails_run_and_marks_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Regression: a free-plan key ran green with status ok and no data."""
+    from scripts import fetch_api_football as mod
+
+    monkeypatch.setenv("FPLT_API_FOOTBALL_KEY", "test-key")
+    output = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_PLAN_ERROR)
+
+    real_client = httpx.Client
+
+    def fake_client(*args: object, **kwargs: object) -> httpx.Client:
+        kwargs = dict(kwargs)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(mod.httpx, "Client", fake_client)
+    status_dir = tmp_path / "status"
+    raw = tmp_path / "raw"
+    code = mod.main(
+        [
+            "--out",
+            str(raw),
+            "--season",
+            "2026-27",
+            "--status-dir",
+            str(status_dir),
+            "--unavailable-threshold",
+            "3",
+            "--min-interval-hours",
+            "0",
+        ]
+    )
+    assert code == 1  # first run fails, not after 3
+    assert "::error::season=2026-27 api_football refused" in capsys.readouterr().out
+    state = json.loads(
+        (status_dir / "api_football_unavailable.json").read_text(encoding="utf-8")
+    )
+    assert state["available"] is False
+    assert "Free plans" in state["last_reason"]
+    assert "source_ok=false" in output.read_text(encoding="utf-8")
+    assert not list(raw.rglob("*.json.gz"))
