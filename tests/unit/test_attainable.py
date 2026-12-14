@@ -698,7 +698,12 @@ def test_actual_maps_and_team_key_expr() -> None:
     pts, mins = mod._actual_maps(part, market)
     assert pts[1] == 0
     assert pts[2] == 7
-    assert mins[1] == 0
+    # No minutes anywhere in the gameweek: no map, so nulls stay "played".
+    assert mins == {}
+    with_minutes = market.with_columns(pl.lit(90).alias("actual_minutes"))
+    _, mins = mod._actual_maps(part, with_minutes)
+    # Any minutes in the gameweek: a null means not played.
+    assert mins == {1: 0, 2: 90}
     frame = pl.DataFrame({"player_key": [1001, 2002]})
     expr = mod._team_key_expr(frame)
     out = frame.select(expr)
@@ -1085,3 +1090,42 @@ def test_actuals_from_staged_counts_each_appearance_once() -> None:
     got = actuals_from_staged(_Store(stats), "2024-25")
     assert got["actual_pts"].to_list() == [8]
     assert got["actual_minutes"].to_list() == [120]
+
+
+def test_transfer_regret_without_minutes_data_matches_everyone_played() -> None:
+    """Regression (``meaning``): a ledger with no minutes scored the oracle at 0'.
+
+    The policy's own rows were scored with null minutes read as "played",
+    but the hindsight action's rows got 0 minutes, so its captain lost the
+    armband and the regret was understated. With no minutes data at all the
+    regret must equal the one where everybody played.
+    """
+    from fplt.optimise import attainable as mod
+
+    played = _decision_gw(xi_pts=[2, 3, 4, 9, 1, 1, 1, 1, 1, 1, 2], captain_index=0)
+    no_minutes = played.with_columns(
+        pl.lit(None, dtype=pl.Int64).alias("actual_minutes")
+    )
+    expected = mod._transfer_regret(played, hit=0.0, free_transfers=1, market=played)
+    assert expected > 0
+    assert (
+        mod._transfer_regret(no_minutes, hit=0.0, free_transfers=1, market=no_minutes)
+        == expected
+    )
+
+
+def test_transfer_regret_null_minutes_are_not_played_when_others_have_minutes() -> None:
+    """A 9-point row with null minutes cannot be captained by the oracle."""
+    from fplt.optimise import attainable as mod
+
+    played = _decision_gw(xi_pts=[2, 3, 4, 9, 1, 1, 1, 1, 1, 1, 2], captain_index=0)
+    top = int(played.sort("actual_pts", descending=True)["player_key"][0])
+    one_null = played.with_columns(
+        pl.when(pl.col("player_key") == top)
+        .then(None)
+        .otherwise(pl.col("actual_minutes"))
+        .alias("actual_minutes")
+    )
+    full = mod._transfer_regret(played, hit=0.0, free_transfers=1, market=played)
+    partial = mod._transfer_regret(one_null, hit=0.0, free_transfers=1, market=one_null)
+    assert partial < full
