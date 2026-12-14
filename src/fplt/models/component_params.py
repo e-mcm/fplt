@@ -101,6 +101,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "play_gate_mode": "absolute",
         "drop_stale_this_round": False,
         "use_competition_fixtures": True,
+        "club_as_of_match": False,
     },
     "empirical_minutes_v3": {
         "windows": [3, 5, 10],
@@ -123,6 +124,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "play_gate_mode": "absolute",
         "drop_stale_this_round": False,
         "use_competition_fixtures": True,
+        "club_as_of_match": False,
     },
     "bench_minutes": {
         "windows": [3, 5, 10],
@@ -149,6 +151,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "team_sub_window": 10,
         "sub_budget_strength": 0.5,
         "use_competition_fixtures": True,
+        "club_as_of_match": False,
     },
     "isotonic_minutes": {
         "calibration_seasons": 1,
@@ -347,6 +350,12 @@ class EmpiricalMinutesV2Params(BaseModel):
     kickoffs only and never reads ``competition_fixtures`` (design §5.2, F6).
     With that table empty, as it is in every curated build, the features are
     the same either way.
+
+    ``club_as_of_match`` (default false, the released rows) joins each past
+    appearance to the player's latest club. True uses the club at that
+    fixture's kickoff (``with_club_at_fixture``) for the logistic context
+    rows and, on ``bench_minutes``, for the team bench budgets. A row whose
+    club cannot be proven is dropped, never filled from the latest club.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -371,6 +380,7 @@ class EmpiricalMinutesV2Params(BaseModel):
     play_gate_mode: Literal["absolute", "relative"] = "absolute"
     drop_stale_this_round: bool = False
     use_competition_fixtures: bool = True
+    club_as_of_match: bool = False
 
 
 class BenchMinutesParams(EmpiricalMinutesV2Params):

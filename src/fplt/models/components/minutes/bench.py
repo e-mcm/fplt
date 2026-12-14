@@ -32,6 +32,7 @@ from typing import ClassVar, cast
 import numpy as np
 import polars as pl
 
+from fplt.data.club_spells import with_club_at_fixture
 from fplt.data.pit import PITView
 from fplt.models.component_params import (
     BenchMinutesParams,
@@ -48,9 +49,10 @@ _FALLBACK_TEAM_SUBS = 4.0
 class BenchMinutes(EmpiricalMinutesV2):
     """``empirical_minutes_v2`` with P(sub | not start) modelled explicitly.
 
-    See the module docstring. All v2 params apply unchanged; the extra
-    params are ``bench_window``, ``bench_shrinkage``, ``team_sub_window`` and
-    ``sub_budget_strength``.
+    See the module docstring. All v2 params apply unchanged, including
+    ``club_as_of_match`` (default false; true counts cameos for the club at
+    that match). The extra params are ``bench_window``, ``bench_shrinkage``,
+    ``team_sub_window`` and ``sub_budget_strength``.
     """
 
     can_read: ClassVar[frozenset[str]] = EmpiricalMinutesV2.can_read
@@ -128,16 +130,30 @@ class BenchMinutes(EmpiricalMinutesV2):
             ) / (n + k)
 
     def _fit_team_budgets(self, view: PITView, available: pl.DataFrame) -> None:
-        teams = (
-            view.latest("players", ["season", "player_key"])
-            .select("season", "player_key", "team_key")
-            .collect()
-        )
-        per_match = (
-            available.join(
+        """Count cameos per team-match.
+
+        ``club_as_of_match=False`` (released) joins the latest ``players``
+        club, so a mover's earlier cameos land in his new club's budget.
+        ``True`` uses the club at each fixture and drops a row whose club
+        cannot be proven.
+        """
+        if self._club_as_of_match:
+            if "team_key" in available.columns:
+                available = available.drop("team_key")
+            labelled = with_club_at_fixture(view, available).filter(
+                pl.col("team_key").is_not_null()
+            )
+        else:
+            teams = (
+                view.latest("players", ["season", "player_key"])
+                .select("season", "player_key", "team_key")
+                .collect()
+            )
+            labelled = available.join(
                 teams, on=["season", "player_key"], how="inner", validate="m:1"
             )
-            .with_columns(
+        per_match = (
+            labelled.with_columns(
                 ((pl.col("starts") == 0) & (pl.col("minutes") > 0))
                 .cast(pl.Float64)
                 .alias("_sub")
