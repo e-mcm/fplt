@@ -290,7 +290,7 @@ def _view(root: Path, *, element_ids: list[int]):
                 "position": ("GK", "DEF", "MID", "FWD")[index % 4],
                 "web_name": f"p{element}",
                 "available_at": _WHEN,
-                "source": "test",
+                "source": "fpl_api",
             }
         )
         status.append(

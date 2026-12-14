@@ -1378,7 +1378,7 @@ def _stage(
                 "position": row["position"],
                 "web_name": f"p{key}",
                 "available_at": _WHEN,
-                "source": "test",
+                "source": "fpl_api",
             }
         )
         status.append(

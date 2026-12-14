@@ -96,7 +96,7 @@ def _seed_staged(data_dir: Path) -> str:
                     "position": ["MID"],
                     "web_name": ["Saka"],
                     "available_at": [_TS],
-                    "source": ["test"],
+                    "source": ["fpl_api"],
                 }
             )
         ),

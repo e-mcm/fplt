@@ -568,7 +568,7 @@ def _league(root: Path) -> DataStore:
                     "position": position,
                     "web_name": f"p{player}",
                     "available_at": _WHEN,
-                    "source": "test",
+                    "source": "fpl_api",
                 }
             )
             status.append(
