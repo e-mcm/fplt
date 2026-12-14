@@ -57,6 +57,8 @@ class FpltSourceScan:
         results_hits: ``(path relative to src/fplt, function)`` mixing
             ``finished`` and ``data_checked``.
         join_counts: Unvalidated polars joins per ``(rel, qualname)``.
+        silent_default_counts: Silent defaults on identity or target columns
+            per ``(rel, qualname, kind)``.
         gw_hits: ``(rel, function)`` with a raw gameweek-window expansion.
         print_calls: ``(rel, lineno)`` of every ``print(`` call, in walk order.
         notify_sites: Notify call sites, sorted by path. Excludes ``notify.py``.
@@ -67,6 +69,7 @@ class FpltSourceScan:
     parquet_hits: tuple[tuple[Path, str], ...]
     results_hits: frozenset[tuple[str, str]]
     join_counts: dict[tuple[str, str], int]
+    silent_default_counts: dict[tuple[str, str, str], int]
     gw_hits: frozenset[tuple[str, str]]
     print_calls: tuple[tuple[str, int], ...]
     notify_sites: tuple[NotifySite, ...]
@@ -105,6 +108,10 @@ def _noop_node(_node: ast.AST) -> bool:
     return False
 
 
+def _no_defaults(_node: ast.AST) -> list[tuple[ast.AST, str]]:
+    return []
+
+
 def parquet_function_names(tree: ast.AST) -> list[str]:
     """Return functions that read and rewrite the same parquet variable.
 
@@ -121,9 +128,11 @@ def parquet_function_names(tree: ast.AST) -> list[str]:
         is_gw_range=_noop_call,
         is_gw_offset=_noop_node,
         is_finished_or_checked=_noop_node,
+        silent_defaults=_no_defaults,
         parquet=parquet,
         results=set(),
         joins={},
+        defaults={},
         gw=set(),
         prints=[],
         notify=[],
@@ -141,9 +150,11 @@ def _scan_tree(
     is_gw_range: Callable[[ast.Call], bool],
     is_gw_offset: Callable[[ast.AST], bool],
     is_finished_or_checked: Callable[[ast.AST], bool],
+    silent_defaults: Callable[[ast.AST], list[tuple[ast.AST, str]]],
     parquet: list[tuple[Path, str]],
     results: set[tuple[str, str]],
     joins: dict[tuple[str, str], int],
+    defaults: dict[tuple[str, str, str], int],
     gw: set[tuple[str, str]],
     prints: list[tuple[str, int]],
     notify: list[NotifySite],
@@ -154,6 +165,7 @@ def _scan_tree(
     func_stack: list[str] = []
     call_names: set[str | None] = set()
     saw_notify = False
+    seen_defaults: set[int] = set()
     # (name, reads, writes). Sets are filled as the body is walked; preorder.
     parquet_funcs: list[tuple[str, set[str], set[str]]] = []
 
@@ -187,6 +199,11 @@ def _scan_tree(
                 walk(child, skip_results, reads, writes)
             scope.pop()
             return
+        for flagged, kind in silent_defaults(node):
+            if id(flagged) not in seen_defaults:
+                seen_defaults.add(id(flagged))
+                key = (rel, ".".join(scope) or "<module>", kind)
+                defaults[key] = defaults.get(key, 0) + 1
         if isinstance(node, ast.Call):
             if reads is not None and writes is not None:
                 _note_parquet(node, reads, writes)
@@ -233,10 +250,12 @@ def scan_fplt() -> FpltSourceScan:
     )
     from tests.unit.test_join_validate_guard import _needs_validate
     from tests.unit.test_results_final_guard import _is_finished_or_checked
+    from tests.unit.test_silent_default_guard import _silent_defaults
 
     parquet: list[tuple[Path, str]] = []
     results: set[tuple[str, str]] = set()
     joins: dict[tuple[str, str], int] = {}
+    defaults: dict[tuple[str, str, str], int] = {}
     gw: set[tuple[str, str]] = set()
     prints: list[tuple[str, int]] = []
     notify: list[NotifySite] = []
@@ -254,9 +273,11 @@ def scan_fplt() -> FpltSourceScan:
             is_gw_range=_is_gw_range,
             is_gw_offset=_is_gw_offset_expansion,
             is_finished_or_checked=_is_finished_or_checked,
+            silent_defaults=_silent_defaults,
             parquet=parquet,
             results=results,
             joins=joins,
+            defaults=defaults,
             gw=gw,
             prints=prints,
             notify=notify,
@@ -267,6 +288,7 @@ def scan_fplt() -> FpltSourceScan:
         parquet_hits=tuple(parquet),
         results_hits=frozenset(results),
         join_counts=joins,
+        silent_default_counts=defaults,
         gw_hits=frozenset(gw),
         print_calls=tuple(prints),
         notify_sites=tuple(notify),

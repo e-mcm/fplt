@@ -24,6 +24,7 @@ These are non-negotiable. A PR that breaks one of these is wrong even if tests p
 - Every DataFrame crossing a module boundary (function argument or return in a public function) must have a `pandera.polars` `DataFrameModel` in `src/fplt/schemas/`. Validate at boundaries: when producing a staged/feature/prediction/plan table.
 - Add the schema **before** the function that produces the table.
 - Polars joins pass `validate=` (`"m:1"`, `"1:1"`, `"1:m"`, `"m:m"`), guarded by `tests/unit/test_join_validate_guard.py`. Its allowlist only shrinks.
+- No silent default on an identity or target column (`player_key`, `team_key`, `fixture_id`, `gw`, `position`, element / team ids; points, minutes, goals, assists, price): no `fill_null`, `replace_strict(default=)`, `.get(key, default)`, `or <constant>` or coercion-helper default. Raise a named error instead. Guarded by `tests/unit/test_silent_default_guard.py`. Its allowlist only shrinks.
 - Raw data under `data/raw/` is write-once. Never modify or delete raw files in code.
 ### Models
 - Top-level predictors implement `PointsPredictor` (`src/fplt/models/contracts.py`). Components implement the relevant component protocol. Do not invent parallel interfaces.
