@@ -911,9 +911,13 @@ def run_pending_post_gw(
         _hydrate_checked(data_dir, store, remote)
     results: list[PostGwResult] = []
     skipped: list[NoDecisionsError] = []
+    prod = load_production_ops() if ops is None else ops
     pending = pending_post_gw(
-        data_dir, store, build, ops=ops, prod_tag=prod_tag, remote_by_fp=remote_by_fp
+        data_dir, store, build, ops=prod, prod_tag=prod_tag, remote_by_fp=remote_by_fp
     )
+    # A fingerprint change (spec flip, analysis version) re-scores every
+    # checked GW. Only the latest one is news; earlier weeks stay quiet.
+    latest = _latest_checked_gw(store, prod)
     context = GwContext()
     if fpl is not None and pending:
         cfg = settings if settings is not None else get_settings()
@@ -930,10 +934,10 @@ def run_pending_post_gw(
                     key,
                     build=build,
                     fp=fp,
-                    ops=ops,
+                    ops=prod,
                     prod_tag=prod_tag,
                     settings=settings,
-                    notify=notify,
+                    notify=notify and latest is not None and key.gw == latest,
                     decisions=decisions,
                     line_decisions=line_decisions,
                     post=post,
@@ -979,6 +983,24 @@ def run_pending_post_gw(
             format_gw_ranges([exc.key for exc in skipped]),
         )
     return results
+
+
+def _latest_checked_gw(store: DataStore, ops: ProductionOps) -> int | None:
+    """Latest data-checked GW at or after ``catch_up_from_gw``, or ``None``."""
+    season = current_season(store)
+    if season is None:
+        return None
+    frame = store.read("gameweeks").filter(
+        pl.col("data_checked")
+        & (pl.col("season") == season)
+        & (pl.col("gw") >= ops.catch_up_from_gw)
+    )
+    if frame.is_empty():
+        return None
+    raw = frame.get_column("gw").max()
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw
 
 
 def _hydrate_checked(data_dir: Path, store: DataStore, remote: Remote) -> None:
@@ -1186,15 +1208,36 @@ def _line_comparison(
             part = frame.filter(pl.col("gw") <= through_gw)
             if part.is_empty():
                 continue
+            # A refit stores a new model_id on later plan rows. The season is
+            # one series, labelled with the model that decided this GW (the
+            # same rule as ``_pointer_frame``). Two models on that GW itself
+            # still raises.
+            labelled = _label_line_series(part, through_gw)
             frames.append(
                 score_line_weeks(
-                    part,
+                    labelled,
                     line=name,
+                    model_id=str(labelled["model_id"][0]),
                     n_fixtures_by_gw=n_fixtures_by_gw,
                 )
             )
         weeks = pl.concat(frames, how="diagonal_relaxed")
     return compare_lines(weeks, primary_line=primary_line, through_gw=through_gw)
+
+
+def _label_line_series(decisions: pl.DataFrame, through_gw: int) -> pl.DataFrame:
+    """Relabel ``decisions`` with the single model that decided ``through_gw``.
+
+    Raises:
+        ValueError: That GW (or the whole frame, when it has no row there)
+            contains more than one ``model_id``.
+    """
+    week = decisions.filter(pl.col("gw") == through_gw)
+    source = week if not week.is_empty() else decisions
+    models = source["model_id"].unique().to_list()
+    if len(models) != 1:
+        raise ValueError("multiple models present; pass model_id=")
+    return decisions.with_columns(pl.lit(str(models[0])).alias("model_id"))
 
 
 def _line_season_points(

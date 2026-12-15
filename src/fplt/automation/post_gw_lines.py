@@ -9,17 +9,24 @@ the squad the line "played". This module joins them with realised
 ``player_fixture_outcomes`` into ``DecisionSchema`` rows so
 ``fplt.analysis.line_comparison`` can score them (with chips and ex-chips).
 
-Fail loud (F7): a line's history starts at its first T-90m pointer of the
-season (a line added mid-season, and the GWs before live pointers began, have
-none). From there every data-checked GW must have a pointer, a readable plan
-with step-0 rows, outcomes and ``DecisionSchema``-valid rows; anything else
-raises ``PostGwInputError`` naming the line, season / GW and source. A squad
-player with no outcome row scores 0 only when his club has no fixture that
-GW (a blank); when it has one, the outcome is missing and
-``MissingLineOutcomesError`` names the players. A GW
-with a ``SlateFailedMarker`` and no pointer is not a gap: the T-90m slate
-failed for that line, so it made no decision that GW and the GW is skipped
-(``slate_failures`` lists them for ``PostGwResult``).
+Fail loud (F7): a line's history starts at its first official plan pointer of
+the season (a line added mid-season, and the GWs before live pointers began,
+have none). From there every data-checked GW must have a pointer, a readable
+plan with step-0 rows, outcomes and ``DecisionSchema``-valid rows; anything
+else raises ``PostGwInputError`` naming the line, season / GW and source. A
+squad player with no outcome row scores 0 only when his club has no fixture
+that GW (a blank); when it has one, the outcome is missing and
+``MissingLineOutcomesError`` names the players. A GW with a
+``SlateFailedMarker`` and no pointer is not a gap: the T-90m slate failed for
+that line, so it made no decision that GW and the GW is skipped
+(``slate_failures`` lists them for ``PostGwResult``). When the T-90m
+checkpoint recorded nothing for any line (the slate job died before writing
+a pointer or a marker, and after the deadline it is not retried), the line's
+latest earlier plan checkpoint (``T-30m``, then ``T-6h``, then ``T-24h``) is
+the decision that was published. A candidate with none of those is skipped
+for that GW (a virtual line must not fail the weekly report). The primary
+still raises: its missing pointer, with no earlier plan, is a gap. A T-90m
+pointer or marker for any line keeps the strict rule for every line.
 ``candidate_line_decisions`` keeps per-line isolation (one bad line never
 hides another line's rows) and returns the failures, so post_gw still writes
 the other lines and then fails the job.
@@ -42,7 +49,7 @@ from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
 from fplt.schemas.manifests import SlateFailedMarker
 from fplt.schemas.plan import DecisionSchema
-from fplt.store.official import pointer_path, slate_failed_path
+from fplt.store.official import official_checkpoint_dir, pointer_path, slate_failed_path
 from fplt.store.plan_runs import PLAN_TABLE
 from fplt.store.runs import run_dir
 from fplt.types import GWKey
@@ -59,12 +66,16 @@ __all__ = [
     "gw_outcomes",
     "line_decision_history",
     "line_gw_decisions",
+    "PLAN_FALLBACK_CHECKPOINTS",
     "pointer_predict_id",
     "slate_failures",
     "split_forecast_lines",
 ]
 
 _CHECKPOINT = "T-90m"
+# Newest decision first. Used when the T-90m slate wrote nothing for the GW
+# (the job died before a pointer or a marker, and the deadline has passed).
+PLAN_FALLBACK_CHECKPOINTS = ("T-30m", "T-6h", "T-24h")
 # Errors from reading a pointer / plan or validating rows; re-raised as
 # ``PostGwInputError`` so the failing line, GW and source are named.
 _READ_ERRORS = (OSError, KeyError, ValueError, TypeError, PolarsError, SchemaError)
@@ -166,6 +177,7 @@ def candidate_line_decisions(
                 store=store,
                 outcomes=outcomes,
                 checkpoint=checkpoint,
+                strict=False,
             )
         except PostGwInputError as exc:
             logger.exception("%s", exc)
@@ -184,6 +196,7 @@ def line_decision_history(
     store: DataStore | None = None,
     outcomes: pl.DataFrame | None = None,
     checkpoint: str = _CHECKPOINT,
+    strict: bool = True,
 ) -> pl.DataFrame | None:
     """Season-to-date ``DecisionSchema`` rows for one line, from its pointers.
 
@@ -195,12 +208,18 @@ def line_decision_history(
             ``outcomes`` is ``None``); defaults to one on ``data_dir``.
         outcomes: Optional pre-summed outcomes (see ``line_gw_decisions``).
         checkpoint: Official checkpoint whose pointers are read.
+        strict: When True (the primary line), a started line whose T-90m
+            slate wrote nothing and which has no earlier plan pointer raises.
+            When False (a candidate), that GW is skipped: a virtual line must
+            not fail the weekly report when the slate never ran.
 
     Returns:
         Rows for every data-checked GW from the line's first pointer through
         ``key.gw``, or ``None`` when the line has no pointer yet this season.
         Blank GWs have no ``gameweeks`` row, so they are never expected; a GW
         with a slate-failed marker and no pointer has no decision (skipped).
+        A GW whose T-90m slate wrote nothing is read from
+        ``PLAN_FALLBACK_CHECKPOINTS`` when one of those pointers exists.
 
     Raises:
         PostGwInputError: ``gameweeks`` is unreadable, or a checked GW from the
@@ -226,32 +245,32 @@ def line_decision_history(
             line=line, key=key, source="gameweeks", detail=_error_detail(exc)
         ) from exc
     fixtures = _season_fixtures(store, key.season)
-    live = [
-        gw
-        for gw in checked
-        if pointer_path(
-            data_dir, season=key.season, gw=gw, line=line, checkpoint=checkpoint
-        ).is_file()
-    ]
-    if not live:
-        logger.info("post_gw lines: no pointer yet line=%s gw<=%s", line, key.gw)
-        return None
+    started = False
     frames: list[pl.DataFrame] = []
     for gw in checked:
-        if gw < live[0]:
-            continue
-        marker = slate_failed_path(
-            data_dir, season=key.season, gw=gw, line=line, checkpoint=checkpoint
+        chosen = _resolve_checkpoint(
+            data_dir,
+            key.season,
+            gw,
+            line,
+            checkpoint=checkpoint,
+            required=started,
+            strict=strict,
         )
-        if gw not in live and marker.is_file():
+        if chosen is None:
+            if started:
+                _log_no_decision(data_dir, key.season, gw, line, checkpoint)
+            continue
+        if chosen != checkpoint:
             logger.info(
-                "post_gw lines: no decision line=%s season=%s gw=%s "
-                "(T-90m slate failed)",
+                "post_gw lines: line=%s season=%s gw=%s using checkpoint=%s "
+                "(T-90m slate wrote nothing)",
                 line,
                 key.season,
                 gw,
+                chosen,
             )
-            continue
+        started = True
         frames.append(
             line_gw_decisions(
                 data_dir,
@@ -259,10 +278,97 @@ def line_decision_history(
                 line=line,
                 outcomes=outcomes,
                 fixtures=fixtures,
-                checkpoint=checkpoint,
+                checkpoint=chosen,
             )
         )
+    if not frames:
+        logger.info("post_gw lines: no pointer yet line=%s gw<=%s", line, key.gw)
+        return None
     return pl.concat(frames)
+
+
+def _t90_recorded(data_dir: Path, season: str, gw: int) -> bool:
+    """True when this GW's T-90m dir has any line pointer or slate-failed marker."""
+    base = official_checkpoint_dir(
+        data_dir, season=season, gw=gw, checkpoint=_CHECKPOINT
+    )
+    if not base.is_dir():
+        return False
+    return any(base.glob("line=*.json")) or any(base.glob("slate_failed=*.json"))
+
+
+def _resolve_checkpoint(
+    data_dir: Path,
+    season: str,
+    gw: int,
+    line: str,
+    *,
+    checkpoint: str,
+    required: bool,
+    strict: bool,
+) -> str | None:
+    """Return the checkpoint whose pointer is this line's decision for ``gw``.
+
+    ``None`` means the GW is not a decision: before the line's first pointer,
+    a slate-failed marker, or a T-90m slate that wrote nothing and left this
+    line with no earlier plan. Once the line has started, a GW whose T-90m
+    checkpoint recorded some other line (a pointer or a marker) and has
+    neither for this line raises ``PostGwInputError``.
+    """
+    path = pointer_path(
+        data_dir, season=season, gw=gw, line=line, checkpoint=checkpoint
+    )
+    if path.is_file():
+        return checkpoint
+    if slate_failed_path(
+        data_dir, season=season, gw=gw, line=line, checkpoint=checkpoint
+    ).is_file():
+        return None
+    if checkpoint == _CHECKPOINT and not _t90_recorded(data_dir, season, gw):
+        for earlier in PLAN_FALLBACK_CHECKPOINTS:
+            if pointer_path(
+                data_dir, season=season, gw=gw, line=line, checkpoint=earlier
+            ).is_file():
+                return earlier
+        if required and strict:
+            raise PostGwInputError(
+                line=line,
+                key=GWKey(season, gw),
+                source="pointer",
+                detail=f"no pointer at {path}",
+            )
+        return None
+    if required:
+        raise PostGwInputError(
+            line=line,
+            key=GWKey(season, gw),
+            source="pointer",
+            detail=f"no pointer at {path}",
+        )
+    return None
+
+
+def _log_no_decision(
+    data_dir: Path, season: str, gw: int, line: str, checkpoint: str
+) -> None:
+    marker = slate_failed_path(
+        data_dir, season=season, gw=gw, line=line, checkpoint=checkpoint
+    )
+    if marker.is_file():
+        logger.info(
+            "post_gw lines: no decision line=%s season=%s gw=%s (T-90m slate failed)",
+            line,
+            season,
+            gw,
+        )
+        return
+    logger.info(
+        "post_gw lines: no decision line=%s season=%s gw=%s "
+        "(T-90m slate wrote nothing and no earlier plan)",
+        line,
+        season,
+        gw,
+    )
 
 
 def _season_fixtures(store: DataStore, season: str) -> pl.DataFrame | None:

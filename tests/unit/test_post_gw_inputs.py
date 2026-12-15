@@ -133,13 +133,14 @@ def test_hydrate_pulls_requested_pointers_and_missing_runs(tmp_path: Path) -> No
     run_dir(data, "l1").mkdir(parents=True)  # already cached locally
 
     pulled = hydrate_official_history(data, remote, season=_SEASON, gws=[2, 1, 1])
-    assert pulled == ["p1", "l2"]
+    # T-6h is pulled too: a missed T-90m falls back to it. GW3 is not requested.
+    assert pulled == ["p1", "l2", "skip"]
     official = data / "official" / f"season={_SEASON}"
     assert (official / "gw=1/checkpoint=T-90m/line=primary.json").is_file()
-    assert not (official / "gw=2/checkpoint=T-6h").exists()
+    assert (official / "gw=2/checkpoint=T-6h/line=primary.json").is_file()
     assert not (official / "gw=3").exists()
     assert (run_dir(data, "p1") / "_SUCCESS").is_file()
-    assert not run_dir(data, "skip").exists()
+    assert (run_dir(data, "skip") / "_SUCCESS").is_file()
     # Second call: everything is local, nothing more is pulled.
     assert hydrate_official_history(data, remote, season=_SEASON, gws=[1, 2]) == []
     assert hydrate_official_history(data, remote, season=_SEASON, gws=[]) == []
