@@ -15,6 +15,7 @@ from fplt.automation.post_gw_lines import (
     PostGwInputError,
     candidate_line_decisions,
     gw_outcomes,
+    line_decision_history,
     line_gw_decisions,
     slate_failures,
 )
@@ -575,6 +576,191 @@ def test_slate_failed_gw_is_no_decision_not_a_gap(tmp_path: Path) -> None:
     assert [(m.line, m.gw, m.missing_tables) for m in markers] == [
         ("cand", 2, ["match_odds"])
     ]
+
+
+def test_plan_checkpoint_marker_resolves_the_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (workflow): T-6h ``line=*.json`` is a marker, not a pointer.
+
+    GW15 2026-27 fell back to T-6h and then failed with ``KeyError: plan_run_id``.
+    The marker records that a plan existed. The plan is the newest succeeded
+    one for the line that finished before the marker was written.
+    """
+    from datetime import UTC, datetime
+
+    _write_gameweeks(tmp_path, checked=[2])
+    frame = _cand(2, _XI_CAND, chip="bboost")
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _write_line(tmp_path, "primary", frame, checkpoint="T-6h")
+    written = datetime(2024, 9, 2, tzinfo=UTC)
+    pointer_path(
+        tmp_path, season=_SEASON, gw=2, line="primary", checkpoint="T-6h"
+    ).write_text(
+        json.dumps(
+            {
+                "checkpoint": "T-6h",
+                "line": "primary",
+                "kind": "plan_checkpoint",
+                "written_at": written.isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    catalog = pl.DataFrame(
+        [
+            {
+                "run_id": "plan-primary-2-T-6h",
+                "run_type": "plan",
+                "status": "succeeded",
+                "spec_label": "rolling_mean_v1",
+                "line": "primary",
+                "as_of_season": _SEASON,
+                "as_of_gw": 2,
+                "plan_horizon": 3,
+                "horizon": 3,
+                "finished_at": datetime(2024, 9, 1, tzinfo=UTC),
+                "parent_run_id": "predict-1",
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        "fplt.automation.post_gw_lines._plan_catalog", lambda _data_dir: catalog
+    )
+    monkeypatch.setattr("fplt.automation.post_gw_lines.load_production_ops", _ops)
+    history = line_decision_history(tmp_path, GWKey(_SEASON, 2), line="primary")
+    assert history is not None
+    assert history["gw"].unique().to_list() == [2]
+    assert history["chip"].to_list() == ["bboost"] * 15
+
+
+def _marker_file(root: Path, line: str = "primary") -> Path:
+    path = pointer_path(root, season=_SEASON, gw=2, line=line, checkpoint="T-6h")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "checkpoint": "T-6h",
+                "line": line,
+                "kind": "plan_checkpoint",
+                "written_at": "2024-09-02T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_plan_marker_rejects_a_non_object_and_a_wrong_line(tmp_path: Path) -> None:
+    from fplt.automation.post_gw_lines import _plan_run_id
+
+    blob = tmp_path / "line.json"
+    blob.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a JSON object"):
+        _plan_run_id(tmp_path, blob, GWKey(_SEASON, 2), "primary")
+    path = _marker_file(tmp_path, "other")
+    with pytest.raises(ValueError, match="line=other"):
+        _plan_run_id(tmp_path, path, GWKey(_SEASON, 2), "primary")
+
+
+def test_plan_marker_names_an_unknown_line_and_a_missing_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation.post_gw_lines import _plan_run_id
+
+    path = _marker_file(tmp_path)
+    cand_only = _ops().model_copy(
+        update={
+            "lines": [
+                OfficialLine(
+                    line="cand", spec="rolling_mean_v1", horizon=3, role="candidate"
+                )
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "fplt.automation.post_gw_lines.load_production_ops", lambda: cand_only
+    )
+    with pytest.raises(ValueError, match="not in configs/ops/production.yaml"):
+        _plan_run_id(tmp_path, path, GWKey(_SEASON, 2), "primary")
+    monkeypatch.setattr("fplt.automation.post_gw_lines.load_production_ops", _ops)
+    monkeypatch.setattr(
+        "fplt.automation.post_gw_lines._plan_catalog",
+        lambda _data_dir: pl.DataFrame(
+            schema={
+                "run_type": pl.Utf8(),
+                "status": pl.Utf8(),
+                "line": pl.Utf8(),
+                "spec_label": pl.Utf8(),
+                "as_of_season": pl.Utf8(),
+                "as_of_gw": pl.Int64(),
+                "plan_horizon": pl.Int64(),
+                "horizon": pl.Int64(),
+                "parent_run_id": pl.Utf8(),
+                "finished_at": pl.Datetime(time_zone="UTC"),
+                "run_id": pl.Utf8(),
+            }
+        ),
+    )
+    with pytest.raises(ValueError, match="cannot resolve T-6h"):
+        _plan_run_id(tmp_path, path, GWKey(_SEASON, 2), "primary")
+
+
+def test_plan_catalog_unions_local_rows_with_the_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation.post_gw_lines import _plan_catalog
+    from fplt.store.catalog import empty_runs_catalog
+
+    local = pl.DataFrame({"run_id": ["local"]})
+    remote = pl.DataFrame({"run_id": ["remote"]})
+    monkeypatch.setattr("fplt.store.catalog.read_runs_catalog", lambda _d: local)
+    monkeypatch.setattr(
+        "fplt.automation.plan_index.fetch_remote_plan_catalog", lambda: remote
+    )
+    assert _plan_catalog(tmp_path)["run_id"].to_list() == ["remote", "local"]
+    monkeypatch.setattr(
+        "fplt.store.catalog.read_runs_catalog", lambda _d: empty_runs_catalog()
+    )
+    assert _plan_catalog(tmp_path)["run_id"].to_list() == ["remote"]
+    monkeypatch.setattr("fplt.store.catalog.read_runs_catalog", lambda _d: local)
+    monkeypatch.setattr(
+        "fplt.automation.plan_index.fetch_remote_plan_catalog",
+        lambda: empty_runs_catalog(),
+    )
+    assert _plan_catalog(tmp_path)["run_id"].to_list() == ["local"]
+
+
+def test_missing_plan_is_pulled_and_a_miss_on_every_bucket_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fplt.automation.post_gw_lines import _ensure_plan_local
+    from fplt.data.remote import Remote, RemoteError
+
+    lab = Remote(target="lab", kind="lab", env={})
+    data = Remote(target="data", kind="data", env={})
+    monkeypatch.setattr(
+        "fplt.automation.plan_index.plan_index_remotes", lambda: [lab, data]
+    )
+
+    def pull(remote: Remote, _prefix: str, dest: Path) -> list[Path]:
+        if remote.kind == "lab":
+            raise RemoteError("not in lab")
+        table = dest / "plans" / "plan.parquet"
+        table.parent.mkdir(parents=True, exist_ok=True)
+        table.write_bytes(b"plan")
+        return [table]
+
+    monkeypatch.setattr("fplt.data.remote.pull", pull)
+    _ensure_plan_local(tmp_path, "r_plan")
+    assert (tmp_path / "runs" / "run=r_plan" / "plans" / "plan.parquet").is_file()
+
+    monkeypatch.setattr(
+        "fplt.data.remote.pull",
+        lambda *_a, **_k: (_ for _ in ()).throw(RemoteError("gone")),
+    )
+    with pytest.raises(ValueError, match="was not found"):
+        _ensure_plan_local(tmp_path, "r_missing")
 
 
 def test_missed_t90_uses_earlier_plan_checkpoint(tmp_path: Path) -> None:
