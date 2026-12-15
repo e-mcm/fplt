@@ -23,7 +23,10 @@ that line, so it made no decision that GW and the GW is skipped
 checkpoint recorded nothing for any line (the slate job died before writing
 a pointer or a marker, and after the deadline it is not retried), the line's
 latest earlier plan checkpoint (``T-30m``, then ``T-6h``, then ``T-24h``) is
-the decision that was published. A candidate with none of those is skipped
+the decision that was published. Those files are plan-checkpoint markers:
+they record that a plan existed and name no run, so the plan is the newest
+succeeded one for that line that finished before the marker was written.
+A candidate with none of those is skipped
 for that GW (a virtual line must not fail the weekly report). The primary
 still raises: its missing pointer, with no earlier plan, is a gap. A T-90m
 pointer or marker for any line keeps the strict rule for every line.
@@ -39,15 +42,16 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import polars as pl
 from pandera.errors import SchemaError
 from polars.exceptions import PolarsError
 
-from fplt.automation.production import ProductionOps
+from fplt.automation.production import ProductionOps, load_production_ops
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
-from fplt.schemas.manifests import SlateFailedMarker
+from fplt.schemas.manifests import PlanCheckpointMarker, SlateFailedMarker
 from fplt.schemas.plan import DecisionSchema
 from fplt.store.official import official_checkpoint_dir, pointer_path, slate_failed_path
 from fplt.store.plan_runs import PLAN_TABLE
@@ -428,6 +432,94 @@ def slate_failures(
     return tuple(sorted(out, key=lambda m: (m.gw, m.line)))
 
 
+def _plan_run_id(data_dir: Path, path: Path, key: GWKey, line: str) -> str:
+    """Return the plan run a pointer or plan-checkpoint marker stands for.
+
+    T−90m files are ``OfficialPointer``s (``plan_run_id`` set). T−24h / T−6h /
+    T−30m files are ``PlanCheckpointMarker``s and name no run; the plan is
+    resolved from the run catalog the same way ``fplt data pull --official``
+    does, then pulled if it is not already local.
+
+    Raises:
+        ValueError: The file is neither a pointer nor a marker, the line is
+            unknown, or no plan finished before the marker.
+    """
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError(f"pointer at {path} is not a JSON object")
+    raw = cast(dict[str, object], loaded)
+    plan_id = raw.get("plan_run_id")
+    if isinstance(plan_id, str) and plan_id:
+        return plan_id
+    marker = PlanCheckpointMarker.model_validate(raw)
+    if marker.line != line:
+        raise ValueError(
+            f"plan-checkpoint marker at {path} is for line={marker.line}, not {line}"
+        )
+    entry = next(
+        (item for item in load_production_ops().lines if item.line == line), None
+    )
+    if entry is None:
+        raise ValueError(f"line={line} is not in configs/ops/production.yaml")
+    from fplt.store.pull_official import OfficialPullError, resolve_marker_pointer
+
+    try:
+        pointer = resolve_marker_pointer(
+            _plan_catalog(data_dir),
+            marker,
+            season=key.season,
+            gw=key.gw,
+            spec=entry.spec,
+            horizon=entry.horizon,
+            role=entry.role,
+            squad_mode=entry.squad_mode,
+        )
+    except OfficialPullError as exc:
+        raise ValueError(str(exc)) from exc
+    _ensure_plan_local(data_dir, pointer.plan_run_id)
+    return pointer.plan_run_id
+
+
+def _plan_catalog(data_dir: Path) -> pl.DataFrame:
+    """Local runs catalog, plus the remote catalogs when a bucket is configured."""
+    from fplt.automation.plan_index import fetch_remote_plan_catalog
+    from fplt.store.catalog import read_runs_catalog
+
+    local = read_runs_catalog(data_dir)
+    remote = fetch_remote_plan_catalog()
+    if local.is_empty():
+        return remote
+    if remote.is_empty():
+        return local
+    return pl.concat([remote, local], how="diagonal_relaxed")
+
+
+def _ensure_plan_local(data_dir: Path, run_id: str) -> None:
+    """Pull ``run_id`` from the lab then data bucket when its plan table is absent."""
+    local = run_dir(data_dir, run_id)
+    if (local / PLAN_TABLE).is_file():
+        return
+    from fplt.automation.plan_index import plan_index_remotes
+    from fplt.data.remote import RemoteError, pull
+
+    for remote in plan_index_remotes():
+        try:
+            pull(remote, f"runs/run={run_id}", local)
+        except RemoteError as exc:
+            logger.info(
+                "post_gw lines: plan %s not pulled from %s (%s)",
+                run_id,
+                remote.target,
+                exc,
+            )
+            continue
+        if (local / PLAN_TABLE).is_file():
+            return
+    raise ValueError(
+        f"plan run {run_id} is not local and was not found in the lab or data bucket"
+    )
+
+
 def line_gw_decisions(
     data_dir: Path,
     key: GWKey,
@@ -477,7 +569,7 @@ def line_gw_decisions(
     if not path.is_file():
         raise fail("pointer", f"no pointer at {path}")
     try:
-        plan_id = str(json.loads(path.read_text(encoding="utf-8"))["plan_run_id"])
+        plan_id = _plan_run_id(data_dir, path, key, line)
     except _READ_ERRORS as exc:
         raise fail("pointer", _error_detail(exc)) from exc
     try:

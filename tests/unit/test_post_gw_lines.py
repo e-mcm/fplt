@@ -15,6 +15,7 @@ from fplt.automation.post_gw_lines import (
     PostGwInputError,
     candidate_line_decisions,
     gw_outcomes,
+    line_decision_history,
     line_gw_decisions,
     slate_failures,
 )
@@ -575,6 +576,62 @@ def test_slate_failed_gw_is_no_decision_not_a_gap(tmp_path: Path) -> None:
     assert [(m.line, m.gw, m.missing_tables) for m in markers] == [
         ("cand", 2, ["match_odds"])
     ]
+
+
+def test_plan_checkpoint_marker_resolves_the_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (workflow): T-6h ``line=*.json`` is a marker, not a pointer.
+
+    GW15 2026-27 fell back to T-6h and then failed with ``KeyError: plan_run_id``.
+    The marker records that a plan existed. The plan is the newest succeeded
+    one for the line that finished before the marker was written.
+    """
+    from datetime import UTC, datetime
+
+    _write_gameweeks(tmp_path, checked=[2])
+    frame = _cand(2, _XI_CAND, chip="bboost")
+    _write_outcomes(tmp_path, [frame], dgw=False)
+    _write_line(tmp_path, "primary", frame, checkpoint="T-6h")
+    written = datetime(2024, 9, 2, tzinfo=UTC)
+    pointer_path(
+        tmp_path, season=_SEASON, gw=2, line="primary", checkpoint="T-6h"
+    ).write_text(
+        json.dumps(
+            {
+                "checkpoint": "T-6h",
+                "line": "primary",
+                "kind": "plan_checkpoint",
+                "written_at": written.isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    catalog = pl.DataFrame(
+        [
+            {
+                "run_id": "plan-primary-2-T-6h",
+                "run_type": "plan",
+                "status": "succeeded",
+                "spec_label": "rolling_mean_v1",
+                "line": "primary",
+                "as_of_season": _SEASON,
+                "as_of_gw": 2,
+                "plan_horizon": 3,
+                "horizon": 3,
+                "finished_at": datetime(2024, 9, 1, tzinfo=UTC),
+                "parent_run_id": "predict-1",
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        "fplt.automation.post_gw_lines._plan_catalog", lambda _data_dir: catalog
+    )
+    monkeypatch.setattr("fplt.automation.post_gw_lines.load_production_ops", _ops)
+    history = line_decision_history(tmp_path, GWKey(_SEASON, 2), line="primary")
+    assert history is not None
+    assert history["gw"].unique().to_list() == [2]
+    assert history["chip"].to_list() == ["bboost"] * 15
 
 
 def test_missed_t90_uses_earlier_plan_checkpoint(tmp_path: Path) -> None:
