@@ -1,11 +1,13 @@
-"""Hydrate official T-90m pointers and the runs they name for post_gw (#441).
+"""Hydrate official pointers and the runs they name for post_gw (#441).
 
 post_gw reads each checked GW's T-90m pointers (primary and candidate
 decisions, official predictions / PMFs, and its own fingerprint) plus the
-predict and plan runs they name. The ops-tick GHA cache keeps ``runs/`` but not
-``official/``, so without this step a tick sees no pointers, finds no
-decisions for the primary model, and never writes the brief the experiment
-loop reads.
+predict and plan runs they name. It also pulls the earlier plan checkpoints
+(``T-30m``, ``T-6h``, ``T-24h``): when the T-90m slate died before writing
+anything, those pointers are the decision that was published. The ops-tick
+GHA cache keeps ``runs/`` but not ``official/``, so without this step a tick
+sees no pointers, finds no decisions for the primary model, and never writes
+the brief the experiment loop reads.
 
 Pulls are read-only and degrade: a failed pull is logged and skipped, and
 post_gw then behaves as before for that GW.
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from fplt.automation.post_gw_lines import PLAN_FALLBACK_CHECKPOINTS
 from fplt.data.fpl_client import FPLAPIError, FPLClient
 from fplt.data.overall_rank import OverallRankSnapshot, fetch_overall_rank_snapshot
 from fplt.data.remote import Remote, RemoteError, pull
@@ -49,7 +52,8 @@ def hydrate_official_history(
 ) -> list[str]:
     """Pull ``checkpoint`` pointers for ``gws`` and any runs missing locally.
 
-    One filtered pull copies the pointer files for every GW; then each run a
+    One filtered pull copies the pointer files for every GW, including the
+    earlier plan checkpoints a missed T-90m falls back to; then each run a
     pointer names is pulled only when its local folder is absent (the GHA
     cache usually holds it already).
 
@@ -66,14 +70,20 @@ def hydrate_official_history(
     if not gws:
         return []
     dest = data_dir / "official" / f"season={season}"
-    include = [f"gw={gw}/checkpoint={checkpoint}/**" for gw in sorted(set(gws))]
+    checkpoints = (
+        checkpoint,
+        *[c for c in PLAN_FALLBACK_CHECKPOINTS if c != checkpoint],
+    )
+    include = [
+        f"gw={gw}/checkpoint={cp}/**" for gw in sorted(set(gws)) for cp in checkpoints
+    ]
     try:
         pull(remote, f"official/season={season}", dest, include=include)
     except RemoteError as exc:
         logger.warning("post_gw inputs: official pull failed (%s); skipping", exc)
         return []
     pulled: list[str] = []
-    for run_id in _pointer_run_ids(data_dir, season, gws, checkpoint):
+    for run_id in _pointer_run_ids(data_dir, season, gws, checkpoints):
         local = run_dir(data_dir, run_id)
         if local.is_dir():
             continue
@@ -93,28 +103,40 @@ def hydrate_official_history(
 
 
 def _pointer_run_ids(
-    data_dir: Path, season: str, gws: Sequence[int], checkpoint: str
+    data_dir: Path, season: str, gws: Sequence[int], checkpoints: Sequence[str]
 ) -> list[str]:
     """Distinct run ids named by the line pointers of ``gws``, in GW order."""
     seen: dict[str, None] = {}
     for gw in sorted(set(gws)):
-        base = official_checkpoint_dir(
-            data_dir, season=season, gw=gw, checkpoint=checkpoint
-        )
-        for path in sorted(base.glob("line=*.json")):
-            try:
-                raw: object = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                logger.warning("post_gw inputs: unreadable %s (%s)", path, exc)
-                continue
-            if not isinstance(raw, dict):
-                continue
-            pointer = cast(dict[str, object], raw)
-            for key in _RUN_KEYS:
-                value = pointer.get(key)
-                if isinstance(value, str) and value:
-                    seen.setdefault(value, None)
+        for checkpoint in checkpoints:
+            seen = _pointer_ids_at(data_dir, season, gw, checkpoint, seen)
     return list(seen)
+
+
+def _pointer_ids_at(
+    data_dir: Path,
+    season: str,
+    gw: int,
+    checkpoint: str,
+    seen: dict[str, None],
+) -> dict[str, None]:
+    base = official_checkpoint_dir(
+        data_dir, season=season, gw=gw, checkpoint=checkpoint
+    )
+    for path in sorted(base.glob("line=*.json")):
+        try:
+            raw: object = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("post_gw inputs: unreadable %s (%s)", path, exc)
+            continue
+        if not isinstance(raw, dict):
+            continue
+        pointer = cast(dict[str, object], raw)
+        for key in _RUN_KEYS:
+            value = pointer.get(key)
+            if isinstance(value, str) and value:
+                seen.setdefault(value, None)
+    return seen
 
 
 @dataclass(frozen=True)

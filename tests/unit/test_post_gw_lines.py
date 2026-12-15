@@ -106,11 +106,17 @@ def _write_outcomes(root: Path, decisions: list[pl.DataFrame], *, dgw: bool) -> 
 
 
 def _write_line(
-    root: Path, line: str, frame: pl.DataFrame, *, with_plan: bool = True
+    root: Path,
+    line: str,
+    frame: pl.DataFrame,
+    *,
+    with_plan: bool = True,
+    checkpoint: str = "T-90m",
 ) -> None:
-    """Write a plan run + T-90m pointer for ``line`` at ``frame``'s GW."""
+    """Write a plan run + pointer for ``line`` at ``frame``'s GW."""
     gw = int(frame["gw"][0])
-    run_id = f"plan-{line}-{gw}"
+    suffix = "" if checkpoint == "T-90m" else f"-{checkpoint}"
+    run_id = f"plan-{line}-{gw}{suffix}"
     plan = frame.select(
         "model_id",
         pl.col("season").alias("as_of_season"),
@@ -133,7 +139,7 @@ def _write_line(
         path = run_dir(root, run_id) / PLAN_TABLE
         path.parent.mkdir(parents=True, exist_ok=True)
         plan.write_parquet(path)
-    ptr = pointer_path(root, season=_SEASON, gw=gw, line=line)
+    ptr = pointer_path(root, season=_SEASON, gw=gw, line=line, checkpoint=checkpoint)
     ptr.parent.mkdir(parents=True, exist_ok=True)
     ptr.write_text(
         json.dumps({"plan_run_id": run_id, "predict_run_id": "p"}), encoding="utf-8"
@@ -569,6 +575,50 @@ def test_slate_failed_gw_is_no_decision_not_a_gap(tmp_path: Path) -> None:
     assert [(m.line, m.gw, m.missing_tables) for m in markers] == [
         ("cand", 2, ["match_odds"])
     ]
+
+
+def test_missed_t90_uses_earlier_plan_checkpoint(tmp_path: Path) -> None:
+    """Regression (workflow): a T-90m slate that dies before writing anything.
+
+    GW15 2026-27's slate raised on match_odds coverage and the deadline then
+    passed, so no T-90m pointer will ever appear. The T-6h plan is the
+    decision that was published; post_gw must score it instead of failing
+    every later tick.
+    """
+    _write_gameweeks(tmp_path, checked=[1, 2])
+    early = _cand(1, _XI_CAND)
+    late = _cand(2, _XI_CAND, chip="bboost")
+    _write_outcomes(tmp_path, [early, late], dgw=False)
+    _write_line(tmp_path, "cand", early)
+    _write_line(tmp_path, "cand", late, checkpoint="T-6h")
+    rows = _cand_rows(tmp_path, 2, "cand")["cand"]
+    assert rows["gw"].unique().sort().to_list() == [1, 2]
+    assert rows.filter(pl.col("gw") == 2)["chip"].to_list() == ["bboost"] * 15
+
+
+def test_missed_t90_with_no_earlier_plan_is_skipped(tmp_path: Path) -> None:
+    """A line with no plan at all for that GW is 'no decision', not a failure.
+
+    Nothing was recorded under T-90m, so this is not a lost pointer.
+    """
+    _write_gameweeks(tmp_path, checked=[1, 2])
+    frame = _cand(1, _XI_CAND)
+    _write_outcomes(tmp_path, [frame, _cand(2, _XI_CAND)], dgw=False)
+    _write_line(tmp_path, "cand", frame)
+    rows = _cand_rows(tmp_path, 2, "cand")["cand"]
+    assert rows["gw"].unique().to_list() == [1]
+
+
+def test_t6h_does_not_hide_a_lost_t90_pointer(tmp_path: Path) -> None:
+    """Another line's T-90m pointer means this line's gap is still a failure."""
+    _write_gameweeks(tmp_path, checked=[1, 2])
+    cand = [_cand(g, _XI_CAND) for g in (1, 2)]
+    _write_outcomes(tmp_path, cand, dgw=False)
+    _write_line(tmp_path, "cand", cand[0])
+    _write_line(tmp_path, "cand", cand[1], checkpoint="T-6h")
+    _write_line(tmp_path, "other", cand[1])
+    err = _only_failure(_cand_lines(tmp_path, 2, "cand"))
+    assert (err.line, err.key.gw, err.source) == ("cand", 2, "pointer")
 
 
 def test_slate_failed_marker_for_another_line_does_not_cover_gap(

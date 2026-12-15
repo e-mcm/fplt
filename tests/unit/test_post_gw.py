@@ -756,6 +756,59 @@ def test_freehit_ex_chips_incomplete_ledger_null(tmp_path: Path) -> None:
     assert score["realised_ex_chips"][0] is None
 
 
+def test_pending_notifies_only_the_latest_checked_gw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (workflow): a spec flip re-scored GW13 and ntfy'd it.
+
+    GW15 had just been checked. The GW13 alert was a backfill of an old week,
+    not the week that finished. Only the latest checked GW is notified.
+    """
+    from fplt.automation.post_gw import PostGwResult, run_pending_post_gw
+
+    store = _write_gameweeks(tmp_path, checked=[1, 2])
+    seen: list[tuple[int, bool]] = []
+
+    def _fake(_data_dir: Path, key: GWKey, **kwargs: object) -> PostGwResult:
+        seen.append((key.gw, bool(kwargs["notify"])))
+        return PostGwResult(key=key, run_id=None, fp="x", skipped=True, notified=False)
+
+    monkeypatch.setattr("fplt.automation.post_gw.run_post_gw", _fake)
+    run_pending_post_gw(tmp_path, store, _build(), ops=_ops(), notify=True, push=False)
+    assert seen == [(1, False), (2, True)]
+
+
+def test_line_comparison_relabels_a_refit_to_one_series() -> None:
+    """Regression (meaning): GW14 post_gw died on ``multiple models present``.
+
+    A refit writes a new model_id onto the next plan. The season is still one
+    series, labelled with the model that decided the GW being scored.
+    """
+    primary = pl.concat(
+        [
+            _decisions_for(gw=gw).with_columns(pl.lit("new").alias("model_id"))
+            for gw in (1, 2)
+        ]
+    )
+    cand = pl.concat(
+        [
+            _decisions_for(gw=1).with_columns(pl.lit("old").alias("model_id")),
+            _decisions_for(gw=2).with_columns(pl.lit("new").alias("model_id")),
+        ]
+    )
+    out = post_gw_mod._line_comparison(
+        primary_line="primary",
+        primary_decisions=primary,
+        primary_model_id="new",
+        line_decisions={"cand": cand},
+        through_gw=2,
+        n_fixtures_by_gw=None,
+    )
+    cand_rows = out.filter((pl.col("line") == "cand") & ~pl.col("chip_adjusted"))
+    assert cand_rows["gw"].sort().to_list() == [1, 2]
+    assert set(cand_rows["model_id"].to_list()) == {"new"}
+
+
 def test_run_pending_swallows_value_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
