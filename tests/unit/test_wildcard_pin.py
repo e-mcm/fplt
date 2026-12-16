@@ -44,6 +44,7 @@ from tests.builders import (
     stage_chip_world,
     write_chip_world_predictions,
 )
+from tests.squad_builder import copy_chip_world
 
 _MODEL = "rolling_mean_v1"
 _RULES = ChipRules.for_season("2025-26")
@@ -375,7 +376,15 @@ def test_no_pin_never_touches_windows(tmp_path: Path) -> None:
 
 
 def _gate() -> ChipHoldGate:
-    pair = {"normal": [0.0] * 3, "landmark": [0.0] * 3}
+    """Hold BB / TC / FH so the pin is the only chip the gated arm can play.
+
+    A zero gate treats every gain as worth taking, and the gated MILP then
+    spends the solve proving which symmetric chip week is optimal. This test
+    only checks the Wildcard pin, which is a hard constraint. A threshold no
+    squad gain reaches keeps the other chips held.
+    """
+    # Same "no gain reaches" level as the gated-arm hold test.
+    pair = {"normal": [1000.0] * 3, "landmark": [1000.0] * 3}
     return ChipHoldGate.model_validate(
         {
             "provenance": {"placeholder": False},
@@ -389,11 +398,10 @@ def _gate() -> ChipHoldGate:
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(240)
+@pytest.mark.timeout(60)
 def test_board_plays_every_arm_wildcard_in_the_pinned_week(tmp_path: Path) -> None:
     """Every chip arm plays its Wildcard exactly in GW5; ``off`` plays none."""
-    stage_chip_world(tmp_path)
-    write_chip_world_predictions(tmp_path, _MODEL)
+    copy_chip_world(tmp_path)
     gate_path = write_chip_hold_gate(_gate(), tmp_path / "gate.yaml")
     arms = ("off", "rule_based", "optimised", "gated")
     board = run_chip_decision_board(

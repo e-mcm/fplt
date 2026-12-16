@@ -240,9 +240,10 @@ def _simulate(
     gate: ChipHoldGate | None,
     force_play: bool = True,
     first_gw: int = 5,
+    last_gw: int = 19,
 ) -> dict[int, str | None]:
-    """Play GW``first_gw``-19 at horizon 3 with flat forecasts; chip per GW."""
-    weeks = list(range(first_gw, 20))
+    """Play GW``first_gw``–``last_gw`` at horizon 3; chip played per GW."""
+    weeks = list(range(first_gw, last_gw + 1))
     frame = simulate_decisions(
         pl.concat(_candidates().with_columns(pl.lit(gw).alias("gw")) for gw in weeks),
         pl.concat(
@@ -277,20 +278,22 @@ def _played(chips: dict[int, str | None]) -> list[tuple[int, str]]:
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(120)
 def test_valued_arm_holds_bench_boost_until_the_window_last_weeks() -> None:
     """Flat weeks: the optimised arm plays at the first step; valued holds.
 
     Each deadline compares the bench gain 8 now with ``0.81 * 14`` held
-    (decay 0.9, H=3), so it holds until GW17, whose horizon ends the half
-    (held value 0) and plays there; with force-play packing the scheduler
-    forces it onto the half's last week instead.
+    (decay 0.9, H=3), so valued holds while the half still extends past the
+    horizon and plays at GW17, whose horizon ends the half (held value 0).
+    Force-play packing then puts it on the half's last week. The slice is
+    those decision weeks: held value only falls as the window runs out
+    (``test_value_never_falls_with_more_weeks_left``), so an earlier deadline
+    holds at least as hard.
     """
-    assert _played(_simulate("optimised", gate=None)) == [(5, "bboost")]
-    assert _played(_simulate("valued", gate=_gate(), force_play=False)) == [
-        (17, "bboost")
-    ]
-    assert _played(_simulate("valued", gate=_gate())) == [(19, "bboost")]
+    assert _played(_simulate("optimised", gate=None, last_gw=7)) == [(5, "bboost")]
+    assert _played(
+        _simulate("valued", gate=_gate(), force_play=False, first_gw=16)
+    ) == [(17, "bboost")]
+    assert _played(_simulate("valued", gate=_gate(), first_gw=16)) == [(19, "bboost")]
 
 
 def test_valued_arm_needs_a_gate_and_weekly_windows() -> None:
