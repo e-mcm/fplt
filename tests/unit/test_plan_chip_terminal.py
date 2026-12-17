@@ -223,6 +223,8 @@ def test_raising_the_value_never_plays_the_chip_more_or_earlier(
         terminal={_TC_FIRST: low + 0.5},
         scale=(1.0, 1.0, 2.0),
         reuse=False,
+        # The property is which weeks play the chip. The XI re-opt does not.
+        lineup_reopt=False,
     )
     second = _solve(
         gameweeks=[5, 6, 7],
@@ -231,6 +233,7 @@ def test_raising_the_value_never_plays_the_chip_more_or_earlier(
         terminal={_TC_FIRST: low + bump + 0.5},
         scale=(1.0, 1.0, 2.0),
         reuse=False,
+        lineup_reopt=False,
     )
     assert second.chips.count("3xc") <= first.chips.count("3xc")
     if "3xc" in second.chips:
@@ -247,6 +250,7 @@ def _solve(
     scale: tuple[float, ...] | None = None,
     chip_windows: ChipUseWindows | None = None,
     reuse: bool = True,
+    lineup_reopt: bool = True,
 ) -> GameweekPlan:
     pool = _pool()
     factors = scale if scale is not None else (1.0,) * len(gameweeks)
@@ -273,6 +277,7 @@ def _solve(
         chip_windows=chip_windows,
         chip_terminal_values=terminal,
         highs_options=_EXACT,
+        lineup_reopt=lineup_reopt,
     )
 
 
