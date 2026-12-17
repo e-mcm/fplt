@@ -415,6 +415,8 @@ def test_board_plays_every_arm_wildcard_in_the_pinned_week(tmp_path: Path) -> No
         chip_rules_season="2025-26",
         chip_hold_gate_path=gate_path,
         pin_wildcard=[5],
+        # The pin is a chip constraint. The post-MILP XI re-opt does not move it.
+        lineup_reopt=False,
     )
     base = decisions_mod.load_model_specs()[_MODEL].model_id
     pinned = pinned_wildcard_model_id(base, [5])

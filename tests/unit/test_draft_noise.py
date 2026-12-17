@@ -43,11 +43,8 @@ from fplt.optimise.draft_noise import (
 from fplt.optimise.plan import GameweekPlan
 from fplt.optimise.state import OwnedPlayer, load_squad_state
 from fplt.settings import get_settings
-from tests.builders import (
-    CHIP_WORLD_SEASON,
-    stage_chip_world,
-    write_chip_world_predictions,
-)
+from tests.builders import CHIP_WORLD_SEASON, stage_chip_world
+from tests.squad_builder import copy_chip_world
 
 _MODEL = "rolling_mean_v1"
 _REPO = Path(__file__).resolve().parents[2]
@@ -62,8 +59,7 @@ def _base_id() -> str:
 
 
 def _world(root: Path) -> Path:
-    stage_chip_world(root)
-    write_chip_world_predictions(root, _MODEL)
+    copy_chip_world(root)
     return root
 
 
