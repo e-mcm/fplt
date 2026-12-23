@@ -117,12 +117,16 @@ def coarsen_steps(
 
 
 def _forced_gameweeks(chip_windows: ChipUseWindows | None) -> frozenset[int]:
-    """Union of all forced chip gameweeks, or empty when hooks are absent."""
+    """Union of forced and ``must_use`` chip gameweeks (empty without hooks).
+
+    A ``must_use`` week may be where the MILP plays the chip, so it is kept
+    out of coarsening like a forced week (TC needs a captain there).
+    """
     if chip_windows is None:
         return frozenset()
     weeks: set[int] = set()
     forced: Mapping[ChipName, frozenset[int]] = chip_windows.forced
-    for gws in forced.values():
+    for gws in (*forced.values(), *chip_windows.must_use.values()):
         weeks.update(int(gw) for gw in gws)
     return frozenset(weeks)
 

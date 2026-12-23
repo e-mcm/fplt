@@ -340,6 +340,44 @@ def test_force_play_packs_multiple_chips_before_window_end() -> None:
     assert set(windows.forced) <= {"freehit", "bboost", "3xc"}
 
 
+def test_free_hit_expiring_in_horizon_is_must_use_not_pinned_last_week() -> None:
+    """Regression (bug:calc): live GW17 2026-27, FH left, half ends GW19, H=3.
+
+    No blanks, so the Free Hit heuristic scored GW17-19 equally and packing
+    pinned it on GW19, the last week, while its points gain was highest in
+    GW17. Every remaining week is in the horizon, so the MILP now chooses.
+    """
+    windows = schedule_chip_windows(
+        _fixtures_ordinary_through(19),
+        season="2024-25",
+        rules=ChipRules.for_season("2025-26"),
+        as_of_gw=17,
+        short_horizon=3,
+        inventory=ChipInventory(
+            remaining={"wildcard": 0, "freehit": 1, "bboost": 0, "3xc": 0},
+            played=[],
+        ),
+        gameweeks=[17, 18, 19],
+    )
+    assert windows.forced == {}
+    assert windows.must_use == {"freehit": frozenset({17, 18, 19})}
+    assert all(windows.allows("freehit", gw) for gw in (17, 18, 19))
+    assert not windows.no_chip & {17, 18, 19}
+
+
+def test_must_use_replaces_an_option_value_force_for_the_same_chip() -> None:
+    """A unique-best option-value week no longer pins a chip packing frees."""
+    weeks = [17, 18, 19]
+    windows = windows_from_opportunities(
+        _opps({"bboost": [5.0, 1.0, 1.0]}, weeks),
+        as_of_gw=17,
+        short_horizon=3,
+        rules=_FIRST,
+    )
+    assert windows.forced == {}
+    assert windows.must_use == {"bboost": frozenset(weeks)}
+
+
 def test_no_force_play_skips_half_window_packing() -> None:
     """``force_play=False`` leaves remaining chips unforced at the half end."""
     fixtures = _fixtures_ordinary_through(19)
@@ -643,17 +681,29 @@ def test_force_play_packs_free_hit_on_best_remaining_week(short_horizon: int) ->
     """Regression (bug:calc): live GW14, BB + FH left, half ends GW19.
 
     Packing only ever looked at the last two weeks, forcing FH onto GW18
-    (score 3.8, the worst week) instead of GW17 (8.1, the best).
+    (score 3.8, the worst week) instead of GW17 (8.1, the best). With every
+    remaining week inside these horizons no week is pinned now (must_use);
+    the packing search itself still puts FH on GW17.
     """
+    opps = _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS)
     windows = windows_from_opportunities(
-        _opps({"bboost": [0.0] * 6, "freehit": _LIVE_FH}, _LIVE_WEEKS),
+        opps,
         as_of_gw=14,
         short_horizon=short_horizon,
         rules=_FIRST,
     )
-    assert windows.forced == {
-        "freehit": frozenset({17}),
-        "bboost": frozenset({19}),
+    assert windows.forced == {}
+    assert windows.must_use == {
+        "freehit": frozenset(_LIVE_WEEKS),
+        "bboost": frozenset(_LIVE_WEEKS),
+    }
+    score_at = {(row.chip, row.gameweek): row.score for row in opps}
+    packed = _best_packing(
+        _grants(("bboost", "freehit")), _LIVE_WEEKS, score_at, frozenset()
+    )
+    assert packed == {
+        ChipGrant(name="freehit", window="first"): 17,
+        ChipGrant(name="bboost", window="first"): 19,
     }
 
 
@@ -704,7 +754,8 @@ def test_gated_run_still_packs_a_window_holding_only_wildcard() -> None:
         rules=_FIRST,
         thresholds=_hold_all(("bboost", "freehit"), _LIVE_WEEKS),
     )
-    assert windows.forced == {"wildcard": frozenset({19})}
+    assert windows.forced == {}
+    assert windows.must_use == {"wildcard": frozenset(_LIVE_WEEKS)}
 
 
 def test_no_force_play_leaves_scarce_gated_window_unforced() -> None:

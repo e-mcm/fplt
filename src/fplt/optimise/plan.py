@@ -1049,6 +1049,47 @@ def _chips(
                     f"cannot force {chip} in gw {gameweek}: not playable under rules"
                 )
             _equal(solver, [cols[step]], [1.0], 1.0)
+    _apply_must_use(solver, chip_cols, chip_windows, gameweeks, priced)
+
+
+def _apply_must_use(
+    solver: highspy.Highs,
+    chip_cols: tuple[tuple[ChipName, list[int]], ...],
+    chip_windows: ChipUseWindows,
+    gameweeks: Sequence[int],
+    priced: set[int],
+) -> None:
+    """Play each ``must_use`` chip exactly once on one of its horizon weeks.
+
+    Raises:
+        ValueError: A ``must_use`` week is not a horizon gameweek (the
+            constraint would silently cover only part of the window).
+    """
+    for chip, cols in chip_cols:
+        weeks = chip_windows.must_use.get(chip)
+        if not weeks:
+            continue
+        missing = sorted(set(weeks) - set(gameweeks))
+        if missing:
+            raise ValueError(
+                f"must_use {chip} weeks {missing} are outside the horizon "
+                f"{list(gameweeks)}"
+            )
+        steps = [
+            step
+            for step, gameweek in enumerate(gameweeks)
+            if gameweek in weeks
+            and not (chip in {"wildcard", "freehit"} and step not in priced)
+        ]
+        if not steps:
+            _log.warning(
+                "skipping must_use %s in gw %s: only the initial draft step, "
+                "where wildcard / freehit cannot be played",
+                chip,
+                sorted(weeks),
+            )
+            continue
+        _equal(solver, [cols[step] for step in steps], [1.0] * len(steps), 1.0)
 
 
 def _gate_score(

@@ -42,7 +42,11 @@ class ChipUseWindows(BaseModel):
     ``allowed`` restricts where a chip may fire when the key is present (an
     empty frozenset forbids it entirely). Missing keys leave that chip
     unrestricted beyond ``ChipRules``. ``forced`` requires the chip binary on
-    at matching horizon steps. ``no_chip`` forbids every chip that week.
+    at matching horizon steps. ``must_use`` requires the chip exactly once on
+    one of its weeks and leaves the week to the MILP (force-play packing uses
+    it when every remaining week of a half lies inside the horizon, so a tie
+    in the scheduler's heuristic scores never picks the week). ``no_chip``
+    forbids every chip that week.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -53,10 +57,29 @@ class ChipUseWindows(BaseModel):
     forced: dict[ChipName, frozenset[int]] = Field(
         default_factory=lambda: dict[ChipName, frozenset[int]]()
     )
+    must_use: dict[ChipName, frozenset[int]] = Field(
+        default_factory=lambda: dict[ChipName, frozenset[int]]()
+    )
     no_chip: frozenset[int] = Field(default_factory=lambda: frozenset[int]())
 
     @model_validator(mode="after")
     def _consistent(self) -> ChipUseWindows:
+        for chip, weeks in self.must_use.items():
+            if not weeks:
+                raise ValueError(f"must_use weeks for {chip!r} must not be empty")
+            if chip in self.forced:
+                raise ValueError(f"{chip!r} cannot be both forced and must_use")
+            allowed = self.allowed.get(chip)
+            if allowed is not None and not weeks <= allowed:
+                raise ValueError(
+                    f"must_use weeks for {chip!r} must be a subset of allowed"
+                )
+            overlap = weeks & self.no_chip
+            if overlap:
+                raise ValueError(
+                    f"must_use weeks for {chip!r} collide with no_chip: "
+                    f"{sorted(overlap)}"
+                )
         for chip, weeks in self.forced.items():
             allowed = self.allowed.get(chip)
             if allowed is not None and not weeks <= allowed:
@@ -68,7 +91,12 @@ class ChipUseWindows(BaseModel):
                 raise ValueError(
                     f"forced weeks for {chip!r} collide with no_chip: {sorted(overlap)}"
                 )
-        for weeks in (*self.allowed.values(), *self.forced.values(), self.no_chip):
+        for weeks in (
+            *self.allowed.values(),
+            *self.forced.values(),
+            *self.must_use.values(),
+            self.no_chip,
+        ):
             for gameweek in weeks:
                 if gameweek < 1 or gameweek > 38:
                     raise ValueError(f"gameweek must be in 1..38, got {gameweek}")
@@ -111,7 +139,10 @@ def format_chip_use_windows(windows: ChipUseWindows) -> str:
     no_chip = (
         ",".join(str(gw) for gw in sorted(windows.no_chip)) if windows.no_chip else "-"
     )
-    return f"allowed={allowed} forced={forced} no_chip={no_chip}"
+    line = f"allowed={allowed} forced={forced} no_chip={no_chip}"
+    if windows.must_use:
+        line += f" must_use={_format_chip_weeks(windows.must_use)}"
+    return line
 
 
 def chip_use_windows_payload(windows: ChipUseWindows) -> dict[str, object]:
@@ -122,9 +153,9 @@ def chip_use_windows_payload(windows: ChipUseWindows) -> dict[str, object]:
 
     Returns:
         ``allowed`` / ``forced`` maps of chip → sorted gameweeks, plus
-        ``no_chip`` as a sorted list.
+        ``no_chip`` as a sorted list, plus ``must_use`` (same shape) when set.
     """
-    return {
+    payload: dict[str, object] = {
         "allowed": {
             chip: sorted(weeks) for chip, weeks in sorted(windows.allowed.items())
         },
@@ -133,6 +164,11 @@ def chip_use_windows_payload(windows: ChipUseWindows) -> dict[str, object]:
         },
         "no_chip": sorted(windows.no_chip),
     }
+    if windows.must_use:
+        payload["must_use"] = {
+            chip: sorted(weeks) for chip, weeks in sorted(windows.must_use.items())
+        }
+    return payload
 
 
 def empty_chip_windows() -> ChipUseWindows:

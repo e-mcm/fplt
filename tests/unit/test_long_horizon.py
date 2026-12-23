@@ -170,6 +170,15 @@ def test_coarsen_steps_skips_forced_chip_gameweeks() -> None:
     )
 
 
+def test_coarsen_steps_skips_must_use_chip_gameweeks() -> None:
+    """A must_use week may hold the chip, so it keeps its armbands too."""
+    windows = ChipUseWindows(must_use={"3xc": frozenset({16, 17})})
+    gameweeks = [10, 11, 12, 13, 14, 15, 16, 17]
+    assert coarsen_steps(8, 3, gameweeks=gameweeks, chip_windows=windows) == frozenset(
+        {3, 4, 5}
+    )
+
+
 def test_far_step_coarsening_keeps_week1_actions_at_h6() -> None:
     """H=6 with captain/vice dropped from step 3 still matches week-1 actions.
 
