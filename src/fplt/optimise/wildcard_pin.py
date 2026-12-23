@@ -117,7 +117,8 @@ def apply_wildcard_pin(
     week (no pin, pin already past, or Wildcard spent) allow no Wildcard.
 
     The pin wins collisions: another chip forced on a pinned week loses that
-    force (logged at WARNING; it may then expire unused), and the week leaves
+    force (logged at WARNING; it may then expire unused), a ``must_use``
+    chip loses the pinned weeks from its set (WARNING), and the week leaves
     ``no_chip``. Every other hook is passed through unchanged.
 
     Args:
@@ -152,9 +153,23 @@ def apply_wildcard_pin(
             forced[chip] = weeks - live
     if live:
         forced["wildcard"] = live
+    must_use: dict[ChipName, frozenset[int]] = {}
+    for chip, weeks in windows.must_use.items():
+        if chip == "wildcard":
+            continue
+        if weeks & live:
+            logger.warning(
+                "wildcard pin takes must_use %s week(s) GW%s (deadline GW%s)",
+                chip,
+                sorted(weeks & live),
+                as_of_gw,
+            )
+        if weeks - live:
+            must_use[chip] = weeks - live
     return ChipUseWindows(
         allowed={**windows.allowed, "wildcard": live},
         forced=forced,
+        must_use=must_use,
         no_chip=windows.no_chip - live,
     )
 

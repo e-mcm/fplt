@@ -29,6 +29,9 @@ equal scores the chips land on the last weeks as before. Mid-window
 deadlines stay optional under the option-value cut; packing triggers when
 the window's ``stop_event`` falls inside the short horizon, or when
 remaining chips are at least as many as remaining gameweeks in the window.
+In the first case, with more weeks than chips, no week is pinned: each chip
+goes into ``ChipUseWindows.must_use`` (once over every remaining week) and
+the MILP picks the week.
 With the points hold gate on, a window that still holds a gated chip packs
 only in the second case: until then the gate decides, so the planning
 horizon does not change which week a chip is played. Chips already spent
@@ -568,6 +571,7 @@ def windows_from_opportunities(
 
     allowed: dict[ChipName, set[int]] = {}
     forced_candidates: dict[ChipName, int] = {}
+    must_use: dict[ChipName, frozenset[int]] = {}
     # Option-value cut is per ChipGrant: second-half doubles must not empty the
     # first-half allow-list (and vice versa).
     for grant, rows in by_grant.items():
@@ -614,6 +618,7 @@ def windows_from_opportunities(
             by_grant=by_grant,
             allowed=allowed,
             forced_candidates=forced_candidates,
+            must_use=must_use,
             as_of_gw=as_of_gw,
             near_end=near_end,
             gated_grants=frozenset(thresholds or ()),
@@ -643,6 +648,7 @@ def windows_from_opportunities(
     return ChipUseWindows(
         allowed={chip: frozenset(weeks) for chip, weeks in allowed.items()},
         forced={chip: frozenset({gw}) for chip, gw in forced.items()},
+        must_use=must_use,
         no_chip=frozenset(no_chip),
     )
 
@@ -653,6 +659,7 @@ def _apply_force_play_packing(
     by_grant: Mapping[ChipGrant, Sequence[ChipOpportunity]],
     allowed: dict[ChipName, set[int]],
     forced_candidates: dict[ChipName, int],
+    must_use: dict[ChipName, frozenset[int]],
     as_of_gw: int,
     near_end: int,
     gated_grants: AbstractSet[ChipGrant],
@@ -672,7 +679,10 @@ def _apply_force_play_packing(
     window, chosen by ``_best_packing`` (``points_grants`` are scored in
     expected points). Assignments overwrite option-value forces for the
     same chip; per-GW collisions are resolved later by
-    ``_resolve_forced_collisions``.
+    ``_resolve_forced_collisions``. When the window's ``stop_event`` is inside
+    the horizon and remaining weeks outnumber chips, no week is pinned: each
+    chip goes into ``must_use`` with every remaining week, so the MILP plays
+    it once on the week its own objective prefers.
     """
     for window in rules.windows:
         if as_of_gw > window.stop_event:
@@ -703,6 +713,16 @@ def _apply_force_play_packing(
             for row in by_grant.get(grant, ())
             if row.rank == RANK_LANDMARK
         )
+        if stop_in_horizon and not scarce:
+            # Every remaining week is inside the horizon, so the MILP can see
+            # them all: require each chip once and let it pick the week. A
+            # pinned week came from heuristic scores that tie in a half with
+            # no landmarks, which put a Free Hit on the last week (bug:calc).
+            for grant in grants_left:
+                forced_candidates.pop(grant.name, None)
+                must_use[grant.name] = frozenset(eligible)
+                allowed.setdefault(grant.name, set()).update(eligible)
+            continue
         plan = _best_packing(
             grants_left, eligible, score_at, points_grants, landmarks=landmarks
         )

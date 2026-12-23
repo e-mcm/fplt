@@ -142,6 +142,22 @@ def test_apply_pin_wins_collisions(caplog: pytest.LogCaptureFixture) -> None:
     assert "displaces forced 3xc in GW[6]" in caplog.text
 
 
+def test_apply_pin_trims_must_use_weeks(caplog: pytest.LogCaptureFixture) -> None:
+    windows = ChipUseWindows(
+        must_use={
+            "freehit": frozenset({5, 6, 7}),
+            "bboost": frozenset({6}),
+            "wildcard": frozenset({5, 6}),
+        },
+    )
+    with caplog.at_level(logging.WARNING, logger="fplt.optimise.wildcard_pin"):
+        out = _apply(windows, (6,))
+    assert out.must_use == {"freehit": frozenset({5, 7})}
+    assert out.forced == {"wildcard": frozenset({6})}
+    assert "takes must_use freehit week(s) GW[6]" in caplog.text
+    assert "takes must_use bboost week(s) GW[6]" in caplog.text
+
+
 def test_apply_lifts_no_chip_and_keeps_gated_empty_sets() -> None:
     windows = ChipUseWindows(
         allowed={"wildcard": frozenset({3}), "bboost": frozenset()},

@@ -79,6 +79,36 @@ def test_format_and_payload_chip_use_windows() -> None:
     assert payload["no_chip"] == [12]
 
 
+def test_must_use_validation() -> None:
+    with pytest.raises(ValidationError, match="must not be empty"):
+        ChipUseWindows(must_use={"freehit": frozenset()})
+    with pytest.raises(ValidationError, match="both forced and must_use"):
+        ChipUseWindows(
+            forced={"freehit": frozenset({19})},
+            must_use={"freehit": frozenset({17, 18, 19})},
+        )
+    with pytest.raises(ValidationError, match="must_use weeks .* subset"):
+        ChipUseWindows(
+            allowed={"freehit": frozenset({17})},
+            must_use={"freehit": frozenset({17, 18})},
+        )
+    with pytest.raises(ValidationError, match="must_use weeks .* no_chip"):
+        ChipUseWindows(
+            must_use={"freehit": frozenset({17, 18})}, no_chip=frozenset({18})
+        )
+    with pytest.raises(ValidationError, match="1..38"):
+        ChipUseWindows(must_use={"freehit": frozenset({39})})
+
+
+def test_format_and_payload_show_must_use_only_when_set() -> None:
+    plain = ChipUseWindows(forced={"bboost": frozenset({8})})
+    assert "must_use" not in format_chip_use_windows(plain)
+    assert "must_use" not in chip_use_windows_payload(plain)
+    windows = ChipUseWindows(must_use={"freehit": frozenset({19, 17, 18})})
+    assert format_chip_use_windows(windows).endswith(" must_use=freehit:[17,18,19]")
+    assert chip_use_windows_payload(windows)["must_use"] == {"freehit": [17, 18, 19]}
+
+
 def test_chip_windows_ledger_round_trip(tmp_path: Path) -> None:
     windows = ChipUseWindows(
         allowed={"bboost": frozenset({5, 19})},

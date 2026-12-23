@@ -519,6 +519,102 @@ def test_forced_transfer_chip_on_initial_draft_step_is_skipped(
     assert f"skipping forced {chip} on the initial draft step (gw 3)" in caplog.text
 
 
+@pytest.mark.parametrize("spike_step", [0, 2])
+def test_must_use_free_hit_lands_on_the_week_the_milp_prefers(spike_step: int) -> None:
+    """Regression (bug:calc): live GW17 2026-27, Free Hit expiring after GW19.
+
+    Force-play pinned the Free Hit on GW19 (heuristic tie, last week wins)
+    although its gain was biggest in GW17. ``must_use`` asks for one Free
+    Hit somewhere in GW17-19 and the MILP picks the week with the gain.
+    """
+    pool, owned, bank = _owned_squad()
+    keys = {player.player_key for player in owned}
+    rows = [
+        {
+            "player_key": key,
+            "step": step,
+            "xpts": 10.0 if step == spike_step and key not in keys else float(xpts),
+        }
+        for key, xpts in pool.select("player_key", "xpts").iter_rows()
+        for step in (0, 1, 2)
+    ]
+    weeks = frozenset({17, 18, 19})
+    plan = plan_squad(
+        pool.drop("xpts"),
+        pl.DataFrame(rows),
+        _state(bank=bank, owned=owned, chips=_inventory(freehit=1)),
+        initial=False,
+        horizon=3,
+        season="2025-26",
+        gameweeks=[17, 18, 19],
+        chip_windows=ChipUseWindows(
+            allowed={"freehit": weeks}, must_use={"freehit": weeks}
+        ),
+    )
+    expected: list[str | None] = [None, None, None]
+    expected[spike_step] = "freehit"
+    assert plan.chips == tuple(expected)
+
+
+def test_must_use_plays_the_chip_once_even_without_gain() -> None:
+    """A must_use chip is played exactly once although nothing rewards it."""
+    pool = _pool()
+    rows = [
+        {"player_key": key, "step": step, "xpts": 0.0}
+        for key in pool["player_key"].to_list()
+        for step in (0, 1)
+    ]
+    weeks = frozenset({5, 6})
+    plan = plan_squad(
+        pool.drop("xpts"),
+        pl.DataFrame(rows),
+        _state(chips=_inventory(bboost=1)),
+        initial=True,
+        horizon=2,
+        season="2025-26",
+        gameweeks=[5, 6],
+        chip_windows=ChipUseWindows(must_use={"bboost": weeks}),
+    )
+    assert plan.chips.count("bboost") == 1
+
+
+def test_must_use_week_outside_the_horizon_raises() -> None:
+    pool = _pool()
+    points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
+    with pytest.raises(ValueError, match=r"must_use bboost weeks \[6\] are outside"):
+        plan_squad(
+            pool.drop("xpts"),
+            points,
+            _state(chips=_inventory(bboost=1)),
+            initial=True,
+            horizon=1,
+            season="2025-26",
+            gameweeks=[5],
+            chip_windows=ChipUseWindows(must_use={"bboost": frozenset({5, 6})}),
+        )
+
+
+def test_must_use_free_hit_only_on_the_draft_step_is_skipped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """FPL allows no Free Hit on a draft, so a draft-only must_use is skipped."""
+    pool = _pool()
+    points = pool.select("player_key", pl.lit(0).alias("step"), "xpts")
+    with caplog.at_level("WARNING", logger="fplt.optimise.plan"):
+        plan = plan_squad(
+            pool.drop("xpts"),
+            points,
+            _state(chips=_inventory(freehit=1)),
+            initial=True,
+            horizon=1,
+            season="2025-26",
+            gameweeks=[3],
+            chip_windows=ChipUseWindows(must_use={"freehit": frozenset({3})}),
+        )
+    assert plan.chips == (None,)
+    assert "skipping must_use freehit in gw [3]" in caplog.text
+
+
 def _captain_xpts(plan) -> float:
     return float(plan.picks.filter(pl.col("captain"))["xpts"][0])
 
