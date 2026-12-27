@@ -46,6 +46,7 @@ from fplt.backtest.measure import (
 from fplt.backtest.metrics import event_score_rows
 from fplt.backtest.minutes_measurement import brier_score, log_score
 from fplt.backtest.produce_ledger import uv_lock_sha256
+from fplt.backtest.walk_forward import allowed_seasons
 from fplt.data.outcomes import build_player_fixture_outcomes
 from fplt.data.pit import PITData, PITView, staged_as_ofs
 from fplt.data.pit_digest import pit_inputs_digest
@@ -533,7 +534,7 @@ def run_component_experiment(
     with timing_session() as session:
         with timed_phase("exp_component"):
             for as_of in as_ofs:
-                view = pit.view(as_of)
+                full_view = pit.view(as_of)
                 if score_only:
                     for arm in resolved_arms:
                         with timed_phase(f"arm/{arm.label}"):
@@ -541,7 +542,7 @@ def run_component_experiment(
                                 _score_only_arm(
                                     data_dir,
                                     arm=arm,
-                                    view=view,
+                                    view=train_window_view(full_view, arm.model),
                                     as_of=as_of,
                                     store=store,
                                     lockfile_hash=lock_hash,
@@ -551,6 +552,7 @@ def run_component_experiment(
                             )
                     continue
                 control_spec = resolved_arms[0].model
+                view = train_window_view(full_view, control_spec)
                 with timed_phase(f"arm/{CONTROL_ARM}"), timed_phase("fit"):
                     control_fitted = _fit_layered_cached(
                         data_dir,
@@ -573,6 +575,7 @@ def run_component_experiment(
                     )
                 for arm in resolved_arms[1:]:
                     reuse = reusable_slots(control_spec, arm.model)
+                    view = train_window_view(full_view, arm.model)
                     with timed_phase(f"arm/{arm.label}"), timed_phase("fit"):
                         arm_fitted = _fit_layered_cached(
                             data_dir,
@@ -945,6 +948,24 @@ def layered_model(spec: ModelSpec) -> CompositePredictor:
             f"{spec.kind!r}"
         )
     return model
+
+
+def train_window_view(view: PITView, spec: ModelSpec) -> PITView:
+    """Limit ``view`` to the seasons ``spec`` trains on, as ``walk_forward`` does.
+
+    Stage 1 fits and predicts through this view, so it screens the model that
+    stage 2 and the backtests play, and stage 2 finds stage 1's cached fits
+    (the cache key digests the rows a view shows).
+
+    Args:
+        view: Point-in-time view at one deadline.
+        spec: Top-level arm spec; its ``train_window`` decides.
+
+    Returns:
+        The view without seasons outside ``spec.train_window``.
+    """
+    seasons = allowed_seasons(view.as_of, spec.train_window.seasons_back)
+    return view.within_seasons(seasons)
 
 
 def _fit_layered_cached(

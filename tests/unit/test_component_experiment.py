@@ -35,6 +35,7 @@ from fplt.backtest.component_experiment import (
     run_component_experiment_bench,
 )
 from fplt.backtest.measure import empty_measure_metrics
+from fplt.backtest.walk_forward import walk_forward
 from fplt.cli import _exp, main
 from fplt.data.pit import PITData
 from fplt.data.store import DataStore
@@ -1239,3 +1240,82 @@ def test_cached_fit_keys_on_visible_content_not_build(tmp_path: Path) -> None:
     assert fit_counts() == (slots, 0)
     _pre_deadline_capture(store)
     assert fit_counts() == (0, slots)
+
+
+def _add_schedule_only_season(store: DataStore, season: str) -> None:
+    """One checked GW of ``season``: schedule and score, no player tables."""
+    start = datetime(int(season[:4]), 8, 1, tzinfo=UTC)
+    deadline = start.replace(day=12, hour=17)
+    checked = {"season": [season], "gw": [1], "source": ["fpl_api"]}
+    store.write(
+        "gameweeks",
+        pl.DataFrame(
+            {
+                **checked,
+                "deadline_time": [deadline],
+                "finished": [True],
+                "data_checked": [True],
+                "available_at": [deadline.replace(day=15)],
+            }
+        ),
+    )
+    store.write(
+        "fixtures",
+        pl.DataFrame(
+            {
+                **checked,
+                "fixture_id": [1],
+                "team_h_key": [3],
+                "team_a_key": [7],
+                "kickoff_time": [deadline.replace(day=13)],
+                "team_h_score": [4],
+                "team_a_score": [0],
+                "finished": [True],
+                "available_at": [deadline.replace(day=14)],
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize("score_only", [False, True])
+@pytest.mark.parametrize("old_season", ["2022-23", "2020-21"])
+def test_stage1_fits_the_model_walk_forward_fits(
+    tmp_path: Path, old_season: str, score_only: bool
+) -> None:
+    """Stage 1 trains on ``train_window``, so walk-forward hits all its fits.
+
+    Regression (GW16 experiments): stage 1 fitted on every visible season. With
+    a two-season control on 2024-25, a season inside the components' own
+    four-season default failed the coverage check (2022-23 here); an older one
+    (2020-21) was trained on silently.
+    """
+    data_dir = _league(tmp_path)
+    _add_schedule_only_season(DataStore(data_dir), old_season)
+    base = "dc_layered_lgbm_minutes_v4_tw2"
+    result = run_component_experiment(
+        data_dir,
+        base=base,
+        component="score",
+        arms=[{"model.components.score.params.xi": 0.01}],
+        window="2024-25:1-1",
+        code_sha=_SHA,
+        lockfile_hash=_LOCK,
+        build_id="build_test",
+        experiment_id="exp_20261227T000000Z_window",
+        n_sims_override=40,
+        host="test",
+        submitted_by="test",
+        score_only=score_only,
+    )
+    assert result.cache.misses["score"] == 2
+    spec = load_model_specs()[base]
+    assert spec.train_window.seasons_back == 2
+    model = cached_fit_predictor(
+        spec.model_copy(update={"params": {**spec.params, "n_sims": 40}}),
+        data_dir=data_dir,
+        address=FitCacheAddress(lockfile_hash=_LOCK),
+    )
+    assert model is not None
+    walk_forward(model, PITData(DataStore(data_dir)), [GWKey("2024-25", 1)], steps=1)
+    fitted = {"score"} if score_only else set(LAYERED_COMPONENT_SLOTS)
+    assert {slot for slot, n in model.cache.hits.items() if n} == fitted

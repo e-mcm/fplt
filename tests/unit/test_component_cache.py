@@ -158,6 +158,16 @@ def test_reusable_slots_skips_changed_minutes() -> None:
     assert reusable_slots(control, control) == frozenset(LAYERED_COMPONENT_SLOTS)
 
 
+def test_reusable_slots_needs_the_same_training_seasons() -> None:
+    """Equal component specs fitted on other seasons are different fits."""
+    control = _layered_small()
+    window = control.train_window.model_copy(update={"seasons_back": 1})
+    arm = control.model_copy(update={"train_window": window})
+    assert component_hashes_for_spec(arm) == component_hashes_for_spec(control)
+    assert reusable_slots(control, arm) == frozenset()
+    assert reusable_slots(arm, arm) == frozenset(LAYERED_COMPONENT_SLOTS)
+
+
 def test_cache_round_trip_and_fit_or_load(tmp_path: Path) -> None:
     """save/load and fit_or_load_component hit after the first miss."""
     control = _layered_small()
