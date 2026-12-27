@@ -544,3 +544,5 @@ class ExperimentVerdict(BaseModel):
     holdout_touches: int | None = None
     stopped_at: str | None = None
     reason: str | None = None
+    # ``stage/metric`` stage 1 screened on; absent on older verdicts.
+    screen_metric: str | None = None

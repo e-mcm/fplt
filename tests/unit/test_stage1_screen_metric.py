@@ -29,6 +29,7 @@ from fplt.backtest.exp_run import (
     _screened_label,
     apply_screen_guardrails,
     changed_slots,
+    decide_and_summarise,
     gate_screen_metric,
     run_experiment,
     screen_candidates_for,
@@ -40,6 +41,7 @@ from fplt.backtest.exp_run import (
     stage1_scores_from_arm_metrics,
 )
 from fplt.backtest.metrics import event_score_rows, overall_summary
+from fplt.loop.exp_report import build_report
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.schemas.component_eval import COMPONENT_EVAL_COLUMNS
 from fplt.schemas.experiment_results import ArmMetricsByGwSchema, ArmMetricsSchema
@@ -600,7 +602,10 @@ def _write_pen_eval(folder: Path, name: str, screen_metric: str | None) -> None:
 def test_exp_run_involvement_lever_screens_on_goal_log_loss(
     tmp_path: Path, declared: str | None, expected: str
 ) -> None:
-    """Regression (#612): the penalty evals screened on prediction/mean_rps."""
+    """Regression (#612): the penalty evals screened on prediction/mean_rps.
+
+    The verdict and the phone summary must name the metric the run screened on.
+    """
     data_dir = builder_league_copy(tmp_path / "data")
     evals = tmp_path / "evals"
     evals.mkdir()
@@ -623,6 +628,10 @@ def test_exp_run_involvement_lever_screens_on_goal_log_loss(
         (pl.col("stage") == stage) & (pl.col("metric") == metric)
     )
     assert set(rows["arm"]) == {"control", "treatment"}
+    outcome = decide_and_summarise(data_dir, result)
+    assert outcome is not None
+    assert outcome.verdict.screen_metric == expected
+    assert build_report(data_dir, result.experiment_id).primary == expected
 
 
 # --- stage-1 screen guardrails (B2b) ----------------------------------------

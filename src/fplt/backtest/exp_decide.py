@@ -230,6 +230,7 @@ def decide_experiment(
     stage1_stop_reason: str | None = None,
     gate_scorer: GateScorer | None = None,
     stage1_skip_reason: str | None = None,
+    screen_metric: str | None = None,
 ) -> ExpDecision:
     """Run stage 2 + holdout for survivors and write the verdict artefacts.
 
@@ -255,6 +256,8 @@ def decide_experiment(
             the screen sends every arm to stage 2, which decides under the
             unchanged rule. The verdict ``reason`` and a ``gates`` entry
             (``stage1`` / ``skipped``) record why.
+        screen_metric: ``stage/metric`` stage 1 screened on, recorded in the
+            verdict so reports never have to work it out again.
 
     Returns:
         ``ExpDecision``; ``verdict.json`` and (when arms were scored)
@@ -280,6 +283,7 @@ def decide_experiment(
         cfg,
         underpowered,
         stage1_skip_reason,
+        screen_metric,
     )
     if stage1_stop_reason is not None:
         return _finish(ctx, "inconclusive", "stage1", stage1_stop_reason)
@@ -445,6 +449,7 @@ class _Ctx:
     loop: LoopConfig
     underpowered: str | None = None
     stage1_skip: str | None = None
+    screen_metric: str | None = None
 
 
 def _finish(
@@ -502,6 +507,7 @@ def _finish(
             "holdout_touches": count,
             "stopped_at": stopped,
             "reason": reason,
+            "screen_metric": ctx.screen_metric,
         },
     )
     if gates:

@@ -1545,6 +1545,7 @@ def decide_and_summarise(
         stage1_stop_reason=result.screen_stop_reason,
         gate_scorer=producer,
         stage1_skip_reason=result.stage1_skip_reason,
+        screen_metric=result.screen_metric,
     )
     if producer is not None:
         hits = sum(producer.cache_stats.hits.values())

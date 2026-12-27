@@ -21,7 +21,7 @@ import json
 import logging
 import math
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,8 +30,11 @@ import polars as pl
 from pydantic import ValidationError
 
 from fplt.backtest.decision_engine import load_frozen_decision
+from fplt.backtest.exp_decide import frozen_eval_gate
 from fplt.backtest.exp_run import (
+    STAGE1_METRIC_CANDIDATES,
     ScreenMetric,
+    screen_candidates_with_gate,
     screen_metric_from_gates,
     stage1_metric_key,
 )
@@ -127,14 +130,36 @@ def _declared_screen_metric(manifest: ExperimentManifest) -> ScreenMetric | None
 def _primary_key(
     arm_metrics: pl.DataFrame | None,
     screen_metric: ScreenMetric | None = None,
+    candidates: Sequence[ScreenMetric] | None = None,
 ) -> str | None:
-    """Stage-1 metric key: declared gate first, else the shared candidate order."""
+    """Stage-1 metric key: declared gate first, else the candidate order."""
     if arm_metrics is None:
         if screen_metric is not None:
             stage, metric = screen_metric
             return f"{stage}/{metric}"
         return None
-    return stage1_metric_key(arm_metrics, screen_metric)
+    return stage1_metric_key(arm_metrics, screen_metric, candidates)
+
+
+def _screened_key(
+    arm_metrics: pl.DataFrame | None,
+    manifest: ExperimentManifest,
+    verdict: ExperimentVerdict | None,
+) -> str | None:
+    """Stage-1 metric key the run recorded in its verdict.
+
+    Verdicts from before ``screen_metric`` was recorded fall back to the frozen
+    DecisionSpec's stage-1 gate, then to the shared candidates with the screen a
+    frozen EvalSpec ``gate:`` implies first, as ``fplt exp run`` orders them.
+    """
+    if verdict is not None and verdict.screen_metric is not None:
+        return verdict.screen_metric
+    try:
+        gate = frozen_eval_gate(manifest)
+    except (ValueError, TypeError):
+        gate = None
+    candidates = screen_candidates_with_gate(STAGE1_METRIC_CANDIDATES, gate)
+    return _primary_key(arm_metrics, _declared_screen_metric(manifest), candidates)
 
 
 def _arm_values(arm_metrics: pl.DataFrame | None) -> dict[str, dict[str, float]]:
@@ -276,7 +301,7 @@ def build_report(
     except (OSError, ValueError):
         missing.append("verdict.json")
     values = _arm_values(arm_metrics)
-    primary = _primary_key(arm_metrics, _declared_screen_metric(manifest))
+    primary = _screened_key(arm_metrics, manifest, verdict)
     screen_rows = (
         {r["arm"]: r for r in screen.iter_rows(named=True)}
         if screen is not None
