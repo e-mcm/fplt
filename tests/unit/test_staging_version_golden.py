@@ -65,6 +65,9 @@ _GOLDEN: dict[int, str] = {
     # 14: event_live double gameweeks stage each fixture's own stats; the
     # single-fixture golden output is unchanged, only the version moves.
     14: "07a30b3b1d90ac7cff8ea735ac9d123ed8ca4e894de66043e2ab118945fe2627",
+    # 15: curate stages The Odds API captures into ``match_odds``; fixture
+    # bootstrap output unchanged, only the version moves.
+    15: "19c37e65f95b37751e11cea4c67f9ca2798f73cd9dff00bcd33e9ed5bfac0c1c",
 }
 
 # The staged table set each STAGING_VERSION covers. A new staged table needs a
@@ -73,7 +76,7 @@ _GOLDEN: dict[int, str] = {
 # built it, and its parity check would have failed). Record only the current
 # version: the set is what the code stages now.
 _STAGED_TABLES: dict[int, frozenset[str]] = {
-    14: frozenset(
+    15: frozenset(
         {
             "competition_fixtures",
             "fixture_outcomes",

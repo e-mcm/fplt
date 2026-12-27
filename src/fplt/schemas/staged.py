@@ -308,7 +308,9 @@ class PlayerTransfersSchema(pa.DataFrameModel):
 class MatchOddsSchema(pa.DataFrameModel):
     """Bookmaker 1X2 (+ O/U 2.5) for one EPL match.
 
-    Sourced from football-data.co.uk E0 CSVs. ``odds_kind`` discriminates:
+    Sourced from football-data.co.uk (``source=football_data``) and, for
+    upcoming fixtures only, The Odds API (``source=the_odds_api``,
+    ``prematch_captured`` rows, bookmaker means). ``odds_kind`` discriminates:
 
     - ``closing_proxy``: closing lines with ``available_at = kickoff``. Pre-KO
       proxy, **not** FPL deadline PIT.
@@ -316,7 +318,8 @@ class MatchOddsSchema(pa.DataFrameModel):
       at the conservative football-data collection estimate (Fri/Tue 17:00
       London). Use the deadline coverage gate before board use.
     - ``prematch_captured``: the same non-closing columns from
-      ``fixtures.csv`` (upcoming matches), with ``available_at`` = capture
+      ``fixtures.csv``, or a The Odds API capture (upcoming matches), with
+      ``available_at`` = capture
       time. One row per capture whose line changed (unchanged recaptures
       collapse at write), so ``PITView.latest`` sees the last line before
       the deadline.

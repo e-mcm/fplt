@@ -45,6 +45,7 @@ from fplt.data.raw import ingest_raw, iter_snapshots
 from fplt.data.remote import Remote, RemoteObject, lsf, lsjson, pull, push_replace
 from fplt.data.snapshots import RawSource, fetch_raw
 from fplt.data.store import DataStore
+from fplt.data.the_odds_api import ingest_the_odds_api, load_odds_api_team_names
 from fplt.data.understat import default_id_maps_path, ingest_understat, load_id_maps
 from fplt.data.vaastav import import_available
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer
@@ -207,7 +208,7 @@ def pointer_for_build(
 #: capture) is never listed object by object: only its top-level
 #: ``captured_at=`` directories are (see ``_list_live_raw``), so a new capture
 #: still reaches the incremental build and weekly ``--full`` parity holds (#345).
-_SEASONED_LIVE_SOURCES = ("fpl_api", "football_data", "understat")
+_SEASONED_LIVE_SOURCES = ("fpl_api", "football_data", "understat", "the_odds_api")
 _UNSEASONED_LIVE_SOURCES = ("api_football", "touchline", "fpl_review")
 
 
@@ -430,6 +431,7 @@ def pull_capture_dirs(
 _RAW_SOURCES = (
     "fpl_api",
     "football_data",
+    "the_odds_api",
     "understat",
     "api_football",
     "touchline",
@@ -495,7 +497,7 @@ def _log_source_counts(
 def _side_ingest(
     store: DataStore, raw_root: Path, *, until: datetime | None = None
 ) -> tuple[str, ...]:
-    """Stage vaastav / understat / api-football / touchline / football-data.
+    """Stage vaastav / understat / api-football / touchline / odds sources.
 
     ``until`` bounds the vaastav capture choice, Touchline ``captured_at``
     stamps and the football_data ``captured_at`` day (a day counts when it
@@ -504,10 +506,11 @@ def _side_ingest(
     after fpl_api so element / team ids map to keys and each capture links to
     the fixtures visible then (before this, curate listed and pulled
     ``raw/touchline`` but never staged it, so builds had no
-    ``predicted_lineups``). football_data runs last so its ``fixture_id`` join
-    sees fixtures staged by vaastav and fpl_api.
+    ``predicted_lineups``). The Odds API and football_data run last so their
+    ``fixture_id`` joins see fixtures staged by vaastav and fpl_api.
 
-    A football_data file naming an unmapped team, or a Touchline file that
+    An odds file (football_data or the_odds_api) naming an unmapped team, or
+    a Touchline file that
     fails to parse, is skipped, not fatal: that table degrades and every other
     table still builds.
 
@@ -524,6 +527,10 @@ def _side_ingest(
         store, raw_root, until=until, skipped=bad_lineups
     )
     logger.info("curate: staged predicted_lineups from %d raw file(s)", lineup_files)
+    api_skipped: list[tuple[Path, str]] = []
+    ingest_the_odds_api(
+        store, raw_root, load_odds_api_team_names(), until=until, skipped=api_skipped
+    )
     fd_teams = load_team_names(football_data_team_map_path())
     skipped: list[tuple[Path, str]] = []
     ingest_football_data(store, raw_root, fd_teams, until=until, skipped=skipped)
@@ -538,13 +545,13 @@ def _side_ingest(
             "; ".join(lineups_degraded),
         )
     odds_degraded = tuple(
-        f"football_data: unmapped team {team!r} in "
-        f"{path.relative_to(raw_root).as_posix()}"
-        for path, team in skipped
+        f"{source}: unmapped team {team!r} in {path.relative_to(raw_root).as_posix()}"
+        for source, files in (("the_odds_api", api_skipped), ("football_data", skipped))
+        for path, team in files
     )
     if odds_degraded:
         logger.error(
-            "curate: skipped %d football_data file(s); match_odds degraded: %s",
+            "curate: skipped %d odds file(s); match_odds degraded: %s",
             len(odds_degraded),
             "; ".join(odds_degraded),
         )

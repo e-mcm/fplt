@@ -1,0 +1,28 @@
+# The Odds API ``home_team`` / ``away_team`` → FPL team_key (team code).
+#
+# Spellings copied from the first live capture (2026-12-27, 2026-27 clubs).
+# A promoted club with a new spelling raises OddsApiUnknownTeamError at staging
+# (curate degrades match_odds and names the team): add it here, same codes as
+# configs/football_data/team_names.yaml. Never map to season-local ids.
+
+teams:
+  Arsenal: 3
+  Aston Villa: 7
+  Bournemouth: 91
+  Brentford: 94
+  Brighton and Hove Albion: 36
+  Chelsea: 8
+  Coventry City: 9
+  Crystal Palace: 31
+  Everton: 11
+  Fulham: 54
+  Hull City: 88
+  Ipswich Town: 40
+  Leeds United: 2
+  Liverpool: 14
+  Manchester City: 43
+  Manchester United: 1
+  Newcastle United: 4
+  Nottingham Forest: 17
+  Sunderland: 56
+  Tottenham Hotspur: 6
