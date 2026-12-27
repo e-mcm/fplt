@@ -1,0 +1,85 @@
+# GW16 brief gap minutes.component_share.FWD.mid (#917). The simulator forces 11
+# players per team to 60+ minutes in every draw. About 10.3 do, in every season
+# from 2022-23 to 2026-27. The step helped the older minutes model (log_60
+# 0.349 -> 0.338 on 2024-25) but worsens the LightGBM one on every stored run.
+name: hard_starters_lgbm_ab
+kind: config
+question: >
+  With LightGBM minutes, does dropping the step that forces 11 players per team
+  to 60+ minutes (hard_starters), or aiming it at 10, improve player-fixture
+  RMSE over production's 11?
+description: "Hard-XI draw off, or target 10, on LightGBM minutes. Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  tables: [player_fixture_stats, players]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "params.hard_starters: true → false (dose arm: params.target_starters: 11 → 10)"
+  notes: >
+    Control dc_layered_lgbm_minutes_v4_tw2: production
+    dc_layered_lgbm_minutes_v4 with two training seasons instead of four, which
+    is what lets 2023-24 and 2024-25 pass the declared-source floors
+    (eval-protocol 2.9).
+    Treatment turns the step off; the dose arm keeps it and aims at 10.
+    On the older minutes model turning it off made squared error worse
+    (minutes_bench_ab, -0.043, 38 GWs), so the points effect is open.
+    No PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v4_tw2
+treatment:
+  base: dc_layered_lgbm_minutes_v4_tw2
+  patch:
+    params.hard_starters: false
+dose_arms:
+  - base: dc_layered_lgbm_minutes_v4_tw2
+    patch:
+      params.target_starters: 10
+
+window:
+  seasons: ["2023-24", "2024-25"]
+  from_gw: 1
+  to_gw: 17
+  seasons_back: 2
+  modes: [walk_forward]
+  note: >
+    Development = 2023-24 + 2024-25 GW1-17 (34 GWs; GW18 of both seasons is
+    below the match_odds predict floor). Confirmation = 2025-26 GW1-32
+    (confirm_window; GW33 and GW37 are below the same floor). Disjoint.
+    Sealed = 2026-27.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 1
+  to_gw: 32
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [brier_60]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7), written before any run of these arms.
+# DISCLOSURE: the 60+ log-loss effect is already known from stored runs (2022-23,
+# 2025-26 GW1-19, live GW14 / GW16), and p_60 calibration was read on 2024-25. So
+# the gate is RMSE, which has not been seen for these arms on any window.
+# No guardrails: a guardrail needs a paired power estimate, which needs a
+# registered treatment with its own backtest. A keep here is a candidate only;
+# the written call still needs player RMSE and the slot metrics (2.2).
+gate:
+  metric: rmse
+
+report:
+  title: "Hard-XI draw on LightGBM minutes (2023-24, 2024-25; confirm 2025-26)"

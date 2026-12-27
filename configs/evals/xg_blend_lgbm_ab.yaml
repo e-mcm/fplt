@@ -1,0 +1,87 @@
+# GW16 brief gap involvement.component_share.FWD.mid (#917). Since 2023-24
+# forwards get 2.1 to 2.8 FPL assists per xA each season and midfielders 1.3 to
+# 1.4, so a rate that is 70% xA gives forwards too few of their team's assists.
+name: xg_blend_lgbm_ab
+kind: config
+question: >
+  Does putting more weight on FPL goals and assists (xg_blend 0.5 or 0.3
+  instead of 0.7) improve assist log-loss?
+description: "involvement xg_blend: 0.7 → 0.5 or 0.3 on LightGBM minutes. Opt-in."
+
+change:
+  lever: hyperparam
+  orientation: opt_in
+  slot: involvement
+  control_kind: involvement_xg
+  treatment_kind: involvement_xg
+  tables: [player_fixture_stats, players]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.involvement.params.xg_blend: 0.7 → 0.5 (dose arm: 0.3)"
+  notes: >
+    Control dc_layered_lgbm_minutes_v4_tw2: production
+    dc_layered_lgbm_minutes_v4 with two training seasons instead of four, which
+    is what lets 2023-24 and 2024-25 pass the declared-source floors
+    (eval-protocol 2.9).
+    Treatment sets the weight on xG / xA to 0.5; the dose arm to 0.3.
+    One knob drives both rates, so goal log-loss may get worse: read log_goal
+    next to the gate before any written call.
+    No PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v4_tw2
+treatment:
+  base: dc_layered_lgbm_minutes_v4_tw2
+  patch:
+    components.involvement.params.xg_blend: 0.5
+dose_arms:
+  - base: dc_layered_lgbm_minutes_v4_tw2
+    patch:
+      components.involvement.params.xg_blend: 0.3
+
+window:
+  seasons: ["2023-24", "2024-25"]
+  from_gw: 1
+  to_gw: 17
+  seasons_back: 2
+  modes: [walk_forward]
+  note: >
+    Development = 2023-24 + 2024-25 GW1-17 (34 GWs; GW18 of both seasons is
+    below the match_odds predict floor). Confirmation = 2025-26 GW1-32
+    (confirm_window; GW33 and GW37 are below the same floor). Disjoint.
+    Sealed = 2026-27.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 1
+  to_gw: 32
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [mae_goal_share]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7), written before any run of these arms.
+# DISCLOSURE: the idea comes from 2024-25 forecasts (forwards priced 5.5-7.9m who
+# played 60+ minutes: 8% forecast, 14% realised) and from season totals of
+# assists per xA, 2025-26 included. No xg_blend arm has been scored on any of
+# these windows with this model.
+# No guardrails: a guardrail needs a paired power estimate, which needs a
+# registered treatment with its own backtest. A keep here is a candidate only;
+# the written call still needs player RMSE and the slot metrics (2.2).
+gate:
+  metric: log_assist
+
+report:
+  title: "xG / FPL blend on LightGBM minutes (2023-24, 2024-25; confirm 2025-26)"

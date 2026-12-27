@@ -73,6 +73,9 @@ fails when this page is stale.
 | `2026-27-gw13-other-bps-bonus` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml` | — | — | — |
 | `2026-27-gw13-other-match-conditioned` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml` | — | — | — |
 | `2026-27-gw13-other-window` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-window.yaml` | — | — | — |
+| `hard_starters_lgbm_ab` | **proposed** | `hard_starters_lgbm_ab` | — | — | — |
+| `penalty_bonus_lgbm_ab` | **proposed** | `penalty_bonus_lgbm_ab` | — | — | — |
+| `xg_blend_lgbm_ab` | **proposed** | `xg_blend_lgbm_ab` | — | — | — |
 | `crowd_transfers_ab` | **keep** | `crowd_transfers_ab` | exp_20261205T090306Z_49c344 | — | — |
 | `minutes_gate_relative_ab` | **keep** | `minutes_gate_relative_ab` | — | — | — |
 
