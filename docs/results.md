@@ -76,6 +76,7 @@ fails when this page is stale.
 | `hard_starters_lgbm_ab` | **proposed** | `hard_starters_lgbm_ab` | — | — | — |
 | `penalty_bonus_lgbm_ab` | **proposed** | `penalty_bonus_lgbm_ab` | — | — | — |
 | `xg_blend_lgbm_ab` | **proposed** | `xg_blend_lgbm_ab` | — | — | — |
+| `match_other_lgbm_ab` | **proposed** | `match_other_lgbm_ab` | — | — | — |
 | `crowd_transfers_ab` | **keep** | `crowd_transfers_ab` | exp_20261205T090306Z_49c344 | — | — |
 | `minutes_gate_relative_ab` | **keep** | `minutes_gate_relative_ab` | — | — | — |
 
