@@ -41,6 +41,8 @@ _MZ_TARGETS: dict[str, float] = {
 }
 _CALIBRATION_METRICS: frozenset[str] = frozenset({*_PIT_TARGETS, *_MZ_TARGETS})
 _ORACLE_COMPONENTS = ("minutes", "scoreline", "involvement", "other")
+# Primary line's weekly decision scores (``WeeklyDecisionScoreSchema``).
+WEEKLY_DECISIONS_FILE = "weekly_decisions.parquet"
 # Miss reasons that point at the minutes component.
 _MINUTES_REASONS = frozenset({"benched", "injury", "subbed_early", "minutes_undercall"})
 
@@ -58,6 +60,7 @@ def build_brief(
     line_comparison: pl.DataFrame | None = None,
     line_forecast_score_agg: pl.DataFrame | None = None,
     line_point_score_agg: pl.DataFrame | None = None,
+    weekly_decisions: pl.DataFrame | None = None,
     prior_attempts: Mapping[str, Sequence[str]] | None = None,
 ) -> LoopBrief:
     """Rank season-to-date gaps into a validated ``LoopBrief``.
@@ -77,6 +80,8 @@ def build_brief(
             ``line_gap`` rows labelled by ``model_id``.
         line_point_score_agg: ``ForecastPointAggSchema`` (shadow / PMF-less
             lines, #496); per-GW ``mean_bias`` gives a CI across GWs.
+        weekly_decisions: ``WeeklyDecisionScoreSchema`` rows of the primary
+            line; hindsight regret per GW gives ``planner_losses``.
         prior_attempts: Optional ``gap_id → idea_id`` register hits.
 
     Returns:
@@ -109,18 +114,20 @@ def build_brief(
         )
     )
 
-    for i, gap in enumerate(candidates):
-        prior = list(attempts.get(gap.gap_id, ()))
-        if prior != gap.prior_attempts:
-            candidates[i] = gap.model_copy(update={"prior_attempts": prior})
+    losses = _planner_losses(weekly_decisions, season=season, through_gw=gw)
+    for entries in (candidates, losses):
+        for i, gap in enumerate(entries):
+            prior = list(attempts.get(gap.gap_id, ()))
+            if prior != gap.prior_attempts:
+                entries[i] = gap.model_copy(update={"prior_attempts": prior})
 
-    ranked = _rank_gaps(candidates, top_n=cfg.top_n)
     return LoopBrief(
         schema_version=BRIEF_SCHEMA_VERSION,
         season=season,
         gw=gw,
         run_id=run_id,
-        gaps=ranked,
+        gaps=_rank_gaps(candidates, top_n=cfg.top_n),
+        planner_losses=_rank_gaps(losses, top_n=cfg.top_n),
     )
 
 
@@ -135,17 +142,16 @@ def format_brief_md(brief: LoopBrief) -> str:
     ]
     if not brief.gaps:
         lines.append("_No gaps with evidence and a CI._")
-        lines.append("")
-        return "\n".join(lines)
-    lines.extend(
-        [
-            (
-                "| rank | gap_id | kind | component | approx_ev | "
-                "effect | share | CI | n |"
-            ),
-            "|---:|---|---|---|---:|---:|---:|---|---:|",
-        ]
-    )
+    else:
+        lines.extend(
+            [
+                (
+                    "| rank | gap_id | kind | component | approx_ev | "
+                    "effect | share | CI | n |"
+                ),
+                "|---:|---|---|---|---:|---:|---:|---|---:|",
+            ]
+        )
     for gap in brief.gaps:
         ev = gap.evidence
         ci = f"[{ev.ci_lo:.4g}, {ev.ci_hi:.4g}]"
@@ -155,7 +161,30 @@ def format_brief_md(brief: LoopBrief) -> str:
             f"{gap.oracle_share:.4g} | {ci} | {ev.n} |"
         )
     lines.append("")
+    if brief.planner_losses:
+        lines.extend(_planner_losses_md(brief.planner_losses))
     return "\n".join(lines)
+
+
+def _planner_losses_md(losses: Sequence[BriefGap]) -> list[str]:
+    lines = [
+        "## Planner losses (hindsight)",
+        "",
+        "Points per GW the primary line's own squad left behind, season to date. "
+        "Hindsight includes luck, so these are an upper bound and are not ranked "
+        "against the gaps above.",
+        "",
+        "| gap_id | points lost per GW | CI | GWs |",
+        "|---|---:|---|---:|",
+    ]
+    for loss in losses:
+        ev = loss.evidence
+        lines.append(
+            f"| `{loss.gap_id}` | {ev.statistic:.4g} | "
+            f"[{ev.ci_lo:.4g}, {ev.ci_hi:.4g}] | {ev.n} |"
+        )
+    lines.append("")
+    return lines
 
 
 def write_brief(
@@ -246,6 +275,7 @@ def run_loop_brief(
         line_comparison=_read_parquet(root / "line_comparison.parquet"),
         line_forecast_score_agg=_read_parquet(root / "line_forecast_score_agg.parquet"),
         line_point_score_agg=_read_parquet(root / "line_point_score_agg.parquet"),
+        weekly_decisions=_read_parquet(root / WEEKLY_DECISIONS_FILE),
     )
     write_brief(root, brief)
     logger.info(
@@ -390,6 +420,9 @@ def _component_share_gaps(
         position = str(row["position"])
         band = str(row["price_band"])
         gain = float(row["gain"])
+        if gain <= 0.0:
+            # The oracle swap scored no better: nothing to win back here.
+            continue
         gap = _make_gap(
             gap_id=f"{component}.component_share.{position}.{band}",
             kind="component_share",
@@ -406,7 +439,7 @@ def _component_share_gaps(
                 "metric": metric,
             },
             oracle_share=_share_for(shares, component),
-            effect_size=abs(gain),
+            effect_size=gain,
         )
         if gap is not None:
             out.append(gap)
@@ -579,6 +612,11 @@ def _line_gap_rows(
     shares: Mapping[str, float],
     through_gw: int,
 ) -> list[BriefGap]:
+    """Decision lines whose season-to-date lead over the primary is clear.
+
+    ``cumulative_diff`` is line minus primary, so only an interval entirely
+    above zero is a planner gap; below zero the primary is the better line.
+    """
     del shares
     if comparison is None or comparison.is_empty():
         return []
@@ -594,11 +632,11 @@ def _line_gap_rows(
     out: list[BriefGap] = []
     for row in latest.iter_rows(named=True):
         ci_lo, ci_hi = float(row["ci_lo"]), float(row["ci_hi"])
-        if not _ci_excludes(ci_lo, ci_hi, 0.0):
+        value = float(row["cumulative_diff"])
+        if ci_lo <= 0.0 or value <= 0.0:
             continue
         line = str(row["line"])
         chip = "ex_chips" if bool(row["chip_adjusted"]) else "chips"
-        value = float(row["cumulative_diff"])
         gap = _make_gap(
             gap_id=f"planner.line_gap.{line}.{chip}",
             kind="line_gap",
@@ -614,7 +652,51 @@ def _line_gap_rows(
                 "gw": int(row["gw"]),
             },
             oracle_share=1.0,
-            effect_size=abs(value),
+            effect_size=value,
+        )
+        if gap is not None:
+            out.append(gap)
+    return out
+
+
+def _planner_losses(
+    weekly: pl.DataFrame | None, *, season: str, through_gw: int
+) -> list[BriefGap]:
+    """Mean hindsight points lost per GW, split into captain and line-up.
+
+    ``regret`` is captaincy plus XI/bench regret on the owned fifteen, so the
+    line-up part is the remainder. Transfers are absent: the weekly score has
+    no transfer market, and a zero would read as "no loss". The interval is a
+    normal approximation over GWs (at least two), floored at zero because
+    regret cannot be negative.
+    """
+    if weekly is None or weekly.is_empty():
+        return []
+    part = weekly.filter(
+        (pl.col("season") == season) & (pl.col("gw") <= through_gw)
+    ).sort("gw")
+    if part.height < 2:
+        return []
+    captaincy = part["captaincy_regret"].to_numpy().astype(np.float64)
+    lineup = part["regret"].to_numpy().astype(np.float64) - captaincy
+    out: list[BriefGap] = []
+    for name, lost in (("captaincy", captaincy), ("lineup", lineup)):
+        mean = float(np.mean(lost))
+        if mean <= 0.0:
+            continue
+        half = 1.96 * float(np.std(lost, ddof=1) / math.sqrt(lost.size))
+        gap = _make_gap(
+            gap_id=f"planner.decision_regret.{name}",
+            kind="decision_regret",
+            component="planner",
+            statistic=mean,
+            ci_lo=max(0.0, mean - half),
+            ci_hi=mean + half,
+            n=int(lost.size),
+            table="weekly_decisions",
+            row_keys={"decision": name, "gws": part["gw"].to_list()},
+            oracle_share=1.0,
+            effect_size=mean,
         )
         if gap is not None:
             out.append(gap)
@@ -737,6 +819,7 @@ def _line_point_bias_gaps(
 
 
 __all__ = [
+    "WEEKLY_DECISIONS_FILE",
     "build_brief",
     "format_brief_md",
     "run_loop_brief",

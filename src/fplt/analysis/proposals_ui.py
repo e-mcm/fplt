@@ -61,7 +61,7 @@ def proposals_panel_frame(
     rows: list[dict[str, Any]] = []
     seen_gaps: set[str] = set()
     for brief in briefs:
-        for gap in brief.gaps:
+        for gap in brief.citable:
             seen_gaps.add(gap.gap_id)
             matches = by_gap.get(gap.gap_id, [])
             if not matches:

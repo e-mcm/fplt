@@ -71,7 +71,7 @@ from fplt.data.overall_rank import OverallRankSnapshot, load_latest_overall_rank
 from fplt.data.raw import iter_snapshots, read_json
 from fplt.data.remote import Remote
 from fplt.data.store import DataStore
-from fplt.loop.brief import build_brief, write_brief
+from fplt.loop.brief import WEEKLY_DECISIONS_FILE, build_brief, write_brief
 from fplt.loop.context import write_post_gw_context
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import spec_hash
@@ -171,7 +171,8 @@ _PURPOSE = "post_gw"
 # only). 2: chip-aware plan EV, RPSS ratio of means, distinct fixtures, live
 # FPL context, named misses. 3: the manager's actual team as line ``actual``.
 # 4: predictable_at_T90 needs contradicting T-90m info; ``minutes_undercall``.
-POST_GW_ANALYSIS_VERSION = 4
+# 5: ``weekly_decisions`` table; the brief drops strengths and lists planner losses.
+POST_GW_ANALYSIS_VERSION = 5
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run
@@ -616,6 +617,7 @@ def run_post_gw(
         writer.write_parquet("scorecard.parquet", scorecard)
         writer.write_parquet("attribution.parquet", attribution)
         writer.write_parquet("season_to_date.parquet", std)
+        writer.write_parquet(WEEKLY_DECISIONS_FILE, history)
         writer.write_parquet("biggest_misses.parquet", misses)
         writer.write_parquet("forecast_scores.parquet", forecast_scores)
         writer.write_parquet("forecast_score_agg.parquet", forecast_agg)
@@ -645,6 +647,7 @@ def run_post_gw(
             forecast_score_agg=forecast_agg,
             biggest_misses=misses,
             line_comparison=line_cmp,
+            weekly_decisions=history,
         )
         write_brief(writer.path, brief, writer=writer)
         # B4: the proposer's context pack, beside the brief. Non-fatal.

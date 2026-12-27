@@ -260,7 +260,7 @@ def validate_proposal(
                 )
             )
     else:
-        known = {gap.gap_id for gap in brief.gaps}
+        known = {gap.gap_id for gap in brief.citable}
         missing = [gid for gid in proposal.gap_ids if gid not in known]
         if missing:
             issues.append(
