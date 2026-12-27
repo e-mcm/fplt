@@ -163,6 +163,21 @@ def test_valid_proposal_passes(tmp_path: Path) -> None:
     assert len(result.pipeline_hashes) == 1
 
 
+def test_planner_loss_is_a_citable_gap(tmp_path: Path) -> None:
+    """A planner proposal may cite a hindsight loss, which is not a ranked gap."""
+    gap_id = "planner.decision_regret.lineup"
+    brief = LoopBrief(season="2025-26", gw=13, planner_losses=_brief(gap_id).gaps)
+    register = _empty_register(tmp_path)
+    cited = _validate(_payload(gap_ids=[gap_id]), register_path=register, brief=brief)
+    assert not [i for i in cited.issues if i.rule == "gap_ids"]
+    unknown = _validate(
+        _payload(gap_ids=["planner.decision_regret.nope"]),
+        register_path=register,
+        brief=brief,
+    )
+    assert [i for i in unknown.issues if i.rule == "gap_ids"]
+
+
 def test_reject_patch_does_not_resolve(tmp_path: Path) -> None:
     """Unknown patch path fails patch_resolves."""
     result = _validate(

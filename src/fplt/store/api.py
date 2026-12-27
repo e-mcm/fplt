@@ -75,6 +75,7 @@ _LOAD_TABLES: dict[str, str] = {
     "scorecard": "scorecard.parquet",
     "attribution": "attribution.parquet",
     "season_to_date": "season_to_date.parquet",
+    "weekly_decisions": "weekly_decisions.parquet",
     "biggest_misses": "biggest_misses.parquet",
     "forecast_scores": "forecast_scores.parquet",
     "forecast_score_agg": "forecast_score_agg.parquet",

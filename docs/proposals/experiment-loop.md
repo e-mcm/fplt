@@ -45,7 +45,7 @@ Design rules:
 | Field | Example |
 |---|---|
 | `gap_id` | `minutes.calibration.def.price_lt_5` |
-| `kind` | `component_share` · `calibration` · `signal` · `predictable_misses` · `line_gap` · `selection_bias` |
+| `kind` | `component_share` · `calibration` · `signal` · `predictable_misses` · `line_gap` · `selection_bias` · `decision_regret` (planner losses only) |
 | `component` | `minutes` / `scoreline` / `involvement` / `other` / `planner` |
 | `evidence` | statistic, CI, n, q-value, link to the table rows |
 | `season_to_date` | true (the brief ranks on season to date; the week is context only) |
@@ -58,8 +58,12 @@ Sources, all already built:
 - **signal screen** hits with q < 0.1 (#402);
 - **calibration** failures: PIT, coverage, reliability, Mincer–Zarnowitz slices whose CI excludes the target (#395);
 - clusters of **predictable-at-T−90m misses** (#394);
-- **line gaps** (#392);
+- **line gaps** (#392): decision lines clearly *ahead* of the primary. A line behind it is a strength, not a gap;
 - **selection-conditional bias** (#395).
+
+**Only deficiencies are gaps.** Oracle gains, line leads and planner losses count in one direction only. From brief schema version 2, `LoopBrief` rejects one whose statistic favours production.
+
+**Planner losses** (`planner_losses`, a separate section of the brief): mean points per GW that the best captain (`planner.decision_regret.captaincy`) and the best XI (`planner.decision_regret.lineup`) from the primary line's own fifteen would have added, season to date, from the run's `weekly_decisions.parquet`. Needs at least two GWs. Hindsight includes luck, so the losses are an upper bound and are never ranked against the gaps, but a proposal may cite their `gap_id`s. Transfers are left out: the post-GW score has no transfer market, so its transfer regret is not a measurement.
 
 ## 3. Proposal (agent)
 

@@ -40,7 +40,9 @@ PR. Do not change library code, scoring rules, production lines, or data.
 - Every proposal is a **PipelineSpec patch**: scalar override, component swap,
   or sweep grid. Ideas that need new code become a normal issue/PR first; only
   propose once that code is on `main`.
-- Each `gap_id` must appear in this GW's brief.
+- Each `gap_id` must appear in this GW's brief, in the ranked gaps or under
+  "Planner losses (hindsight)". Planner losses include luck: treat them as a
+  pointer to a lever (`planner.*`, `policy.*`), not as the effect to expect.
 - One PR referencing the proposal issue (`Refs #<issue>`). Do not stack unrelated
   work.
 - Before opening the PR, run `fplt loop ideas check <spec>` for every new spec.
