@@ -503,8 +503,10 @@ def test_zero_gain_attribution_falls_back_to_equal_shares() -> None:
         gw=10,
         config=_cfg(),
         error_attribution=rows,
+        signal_screen=_signal_rows(),
     )
-    assert brief.gaps
+    # A zero gain is no gap itself; the fallback shows on the signal's weight.
+    assert {g.kind for g in brief.gaps} == {"signal"}
     assert all(g.oracle_share == pytest.approx(0.25) for g in brief.gaps)
 
 

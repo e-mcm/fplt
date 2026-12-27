@@ -390,6 +390,9 @@ def _component_share_gaps(
         position = str(row["position"])
         band = str(row["price_band"])
         gain = float(row["gain"])
+        if gain <= 0.0:
+            # The oracle swap scored no better: nothing to win back here.
+            continue
         gap = _make_gap(
             gap_id=f"{component}.component_share.{position}.{band}",
             kind="component_share",
@@ -406,7 +409,7 @@ def _component_share_gaps(
                 "metric": metric,
             },
             oracle_share=_share_for(shares, component),
-            effect_size=abs(gain),
+            effect_size=gain,
         )
         if gap is not None:
             out.append(gap)
@@ -579,6 +582,11 @@ def _line_gap_rows(
     shares: Mapping[str, float],
     through_gw: int,
 ) -> list[BriefGap]:
+    """Decision lines whose season-to-date lead over the primary is clear.
+
+    ``cumulative_diff`` is line minus primary, so only an interval entirely
+    above zero is a planner gap; below zero the primary is the better line.
+    """
     del shares
     if comparison is None or comparison.is_empty():
         return []
@@ -594,11 +602,11 @@ def _line_gap_rows(
     out: list[BriefGap] = []
     for row in latest.iter_rows(named=True):
         ci_lo, ci_hi = float(row["ci_lo"]), float(row["ci_hi"])
-        if not _ci_excludes(ci_lo, ci_hi, 0.0):
+        value = float(row["cumulative_diff"])
+        if ci_lo <= 0.0 or value <= 0.0:
             continue
         line = str(row["line"])
         chip = "ex_chips" if bool(row["chip_adjusted"]) else "chips"
-        value = float(row["cumulative_diff"])
         gap = _make_gap(
             gap_id=f"planner.line_gap.{line}.{chip}",
             kind="line_gap",
@@ -614,7 +622,7 @@ def _line_gap_rows(
                 "gw": int(row["gw"]),
             },
             oracle_share=1.0,
-            effect_size=abs(value),
+            effect_size=value,
         )
         if gap is not None:
             out.append(gap)

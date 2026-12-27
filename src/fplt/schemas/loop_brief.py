@@ -6,7 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-BRIEF_SCHEMA_VERSION = 1
+# 2: one-sided gaps must be in production's disfavour (``LoopBrief`` checks it).
+BRIEF_SCHEMA_VERSION = 2
 
 GapKind = Literal[
     "component_share",
@@ -72,9 +73,26 @@ class BriefGap(BaseModel):
     ci_width: float = Field(ge=0.0)
     rank: int = Field(ge=1)
 
+    @property
+    def one_sided(self) -> bool:
+        """Whether only a positive statistic is a deficiency.
+
+        An oracle gain or a decision line's lead over the primary is a gap in
+        one direction only. Bias, calibration and signal gaps (including the
+        ``other`` line gaps, which are calibration) are failures either way.
+        """
+        return self.kind == "component_share" or (
+            self.kind == "line_gap" and self.component == "planner"
+        )
+
 
 class LoopBrief(BaseModel):
-    """Deterministic weekly brief written into a ``purpose=post_gw`` run."""
+    """Deterministic weekly brief written into a ``purpose=post_gw`` run.
+
+    From schema version 2 a one-sided gap must have a positive statistic, so a
+    result that favours production cannot be listed as a gap. Version 1 briefs
+    are write-once and still load.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -83,6 +101,18 @@ class LoopBrief(BaseModel):
     gw: int = Field(ge=1, le=38)
     run_id: str | None = None
     gaps: list[BriefGap] = Field(default_factory=lambda: [])
+
+    @model_validator(mode="after")
+    def _gaps_are_deficiencies(self) -> LoopBrief:
+        if self.schema_version < 2:
+            return self
+        for gap in self.gaps:
+            if gap.one_sided and gap.evidence.statistic <= 0.0:
+                raise ValueError(
+                    f"{gap.gap_id}: statistic {gap.evidence.statistic} favours "
+                    "production, so it is not a gap"
+                )
+        return self
 
 
 __all__ = [
