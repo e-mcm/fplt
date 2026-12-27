@@ -193,6 +193,7 @@ LEGACY_GET_DEFAULTS: dict[str, dict[str, Any]] = {
         "defcon_minutes_source": "fixed",
         "match_shrinkage": 20.0,
         "club_as_of_match": False,
+        "centre_offsets": False,
     },
     "other_priors": {},
     "dixon_coles": {
@@ -478,10 +479,17 @@ class OtherMatchConditionedParams(OtherPlayerParams):
     from the player's latest club. True uses the club at that fixture's
     kickoff (``with_club_at_fixture``) and drops a row whose club cannot be
     proven, never the latest club.
+
+    ``centre_offsets`` (default false, the released behaviour) adds the match
+    offsets as fitted: they average to zero over a position, not over a player.
+    True subtracts each player's mean offset over the sims of a minutes bucket,
+    so his expected other points stay the ``other_player`` baseline and only
+    their spread depends on the match (``fplt.models.simulation``).
     """
 
     match_shrinkage: float = Field(default=20.0, ge=0.0)
     club_as_of_match: bool = False
+    centre_offsets: bool = False
 
 
 class OtherPriorsParams(BaseModel):

@@ -47,6 +47,48 @@ class MatchOtherOffsets(Protocol):
         ...
 
 
+def centres_offsets(match_other: MatchOtherOffsets) -> bool:
+    """Return whether the offsets must average to zero for each player.
+
+    Duck-typed like ``match_conditioned``: an offsets object without the
+    attribute (an artifact saved before it existed) keeps the raw offsets.
+    """
+    return bool(getattr(match_other, "centre_offsets", False))
+
+
+def centre_on_baseline(
+    other_points: np.ndarray, delta: np.ndarray, minutes: np.ndarray
+) -> np.ndarray:
+    """Shift each bucket mean by minus the player's mean offset in that bucket.
+
+    Adding ``delta`` to the result keeps every player's mean other points, per
+    minutes bucket, at ``other_points``. The raw offsets are centred on a
+    position, so a frequent scorer would get his goal bonus twice: once in his
+    baseline and once from the offset.
+
+    Args:
+        other_points: Minutes-bucket means, shape ``(P, 3)``.
+        delta: Match offsets per sim, shape ``(P, n)``.
+        minutes: Drawn minutes, shape ``(P, n)``.
+
+    Returns:
+        New ``(P, 3)`` means. A bucket no sim falls in is unchanged.
+    """
+    bucket = _minutes_bucket(minutes)
+    shifted = np.array(other_points, dtype=np.float64, copy=True)
+    for column in range(shifted.shape[1]):
+        inside = bucket == column
+        count = inside.sum(axis=1)
+        total = np.where(inside, delta, 0.0).sum(axis=1)
+        shifted[:, column] -= total / np.maximum(count, 1)
+    return shifted
+
+
+def _minutes_bucket(minutes: np.ndarray) -> np.ndarray:
+    """Other-points bucket per draw: 0 for unused, 1 for 1-59, 2 for 60+."""
+    return np.where(minutes <= 0, 0, np.where(minutes < _BUCKET_EDGES[1], 1, 2))
+
+
 @dataclass(frozen=True)
 class SideAllocateUniforms:
     """Injected U(0,1) draws for one side's goal / assist loop.
@@ -494,17 +536,21 @@ def _points(
     else:
         exposure = np.where(minutes > 0, minutes / 90.0, 0.0)
     conceded = conceded_value[:, None] * (opponent // every) * exposure
-    bucket = np.where(minutes <= 0, 0, np.where(minutes < _BUCKET_EDGES[1], 1, 2))
-    other_mean = np.take_along_axis(other_points, bucket, axis=1)
-    if match_other is not None:
+    bucket = _minutes_bucket(minutes)
+    if match_other is None:
+        other_mean = np.take_along_axis(other_points, bucket, axis=1)
+    else:
         team_goals = np.where(sides[:, None] == "home", home[None, :], away[None, :])
-        other_mean = other_mean + match_other.match_delta(
+        delta = match_other.match_delta(
             positions=positions,
             minutes=minutes,
             team_goals=team_goals,
             clean_sheet=clean_sheet,
             player_goals=goals,
         )
+        if centres_offsets(match_other):
+            other_points = centre_on_baseline(other_points, delta, minutes)
+        other_mean = np.take_along_axis(other_points, bucket, axis=1) + delta
     if sample_other:
         other = _draw_other(other_mean, rng, uniforms=other_uniforms)
     else:
