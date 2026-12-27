@@ -1,6 +1,7 @@
 """Keep → challenger mint PR (model review B4 step 5).
 
-A ``keep`` verdict on an EvalSpec whose treatment is a patched arm
+A ``keep`` verdict on an EvalSpec whose winning arm (the verdict's
+``selected_arm``: the treatment or a dose arm) is a patched arm
 (``{base, patch}``, B3c), or on a loop proposal's winning arm (a
 ``PipelineSpec`` patch, ``fplt.loop.proposal_run``), leaves the winner with
 no ModelSpec file and no registry-lock entry, so nothing can run it live.
@@ -22,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from fplt.backtest.eval_spec import EvalSpec
 from fplt.loop.challenger import PRODUCTION_RELPATH, build_challenger_line_yaml
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import behaviour_hash, load_registry_lock, spec_hash
@@ -43,7 +45,6 @@ class KeepMintPlan:
     arm: str
     base: str
     name: str
-    proposal: bool = False
 
     @property
     def branch(self) -> str:
@@ -53,8 +54,7 @@ class KeepMintPlan:
     @property
     def mint_command(self) -> str:
         """The ``fplt spec mint`` call the challenger job runs."""
-        arm = f" --arm '{self.arm}'" if self.proposal else ""
-        return f"fplt spec mint {self.eval_name}{arm} --name {self.name}"
+        return f"fplt spec mint {self.eval_name} --arm '{self.arm}' --name {self.name}"
 
 
 def minted_challenger_name(patch: SpecPatch) -> str:
@@ -149,6 +149,23 @@ def _registered_as(patch: SpecPatch, specs: dict[str, ModelSpec]) -> str | None:
     return by_hash.get(digest)
 
 
+def _eval_winner(spec: EvalSpec, arm: str | None) -> str:
+    """Return the ModelSpec or patch name of an EvalSpec's winning arm.
+
+    Raises:
+        ValueError: ``arm`` cannot be promoted (control, a baseline, unknown),
+            or it is ``None`` and there is more than one candidate.
+    """
+    candidates = [spec.treatment, *spec.dose_arms]
+    if arm is None and len(candidates) > 1:
+        raise ValueError(f"the verdict names no winning arm (one of {candidates})")
+    if arm is None or arm == "treatment":
+        return spec.treatment
+    if arm not in candidates:
+        raise ValueError(f"arm {arm!r} is not a candidate arm (one of {candidates})")
+    return arm
+
+
 def plan_keep_mint(
     spec_ref: str,
     experiment_id: str,
@@ -164,16 +181,16 @@ def plan_keep_mint(
         spec_ref: Spec stem or path the experiment ran (EvalSpec or proposal).
         experiment_id: Experiment id the PR cites.
         overall: Verdict label (``keep`` / ``revert`` / ...), ``None`` if absent.
-        arm: Winning proposal arm label (verdict ``selected_arm``); ignored
-            for an EvalSpec, whose treatment is the arm.
+        arm: Winning arm label (verdict ``selected_arm``). ``None`` picks the
+            only candidate arm.
         evals_dir: Override ``configs/evals`` for a stem.
         proposals_dir: Override ``configs/experiments/proposals`` for a stem.
 
     Returns:
         A ``KeepMintPlan``, or the reason no PR is opened: the verdict is not
-        ``keep``, the spec is neither an EvalSpec nor a proposal, the
-        proposal arm does not map onto a ModelSpec patch, or the arm is
-        already registered.
+        ``keep``, the spec is neither an EvalSpec nor a proposal, the winning
+        arm is ambiguous or not a candidate, a proposal arm does not map onto
+        a ModelSpec patch, or the arm is already registered.
     """
     from fplt.loop.proposal_run import is_proposal_ref
     from fplt.store.experiment_submit import load_eval_ref
@@ -197,19 +214,22 @@ def plan_keep_mint(
             arm=label,
             base=proposal_patch.base,
             name=minted_challenger_name(proposal_patch),
-            proposal=True,
         )
     try:
         spec = load_eval_ref(spec_ref, evals_dir=evals_dir)
     except (FileNotFoundError, ValueError, KeyError, yaml.YAMLError):
         return f"{spec_ref} is neither an EvalSpec nor a proposal"
-    patch = spec.patched_arms.get(spec.treatment)
+    try:
+        winner = _eval_winner(spec, arm)
+    except ValueError as exc:
+        return f"EvalSpec arm cannot be minted: {exc}"
+    patch = spec.patched_arms.get(winner)
     if patch is None:
-        return f"treatment {spec.treatment} is already a registered ModelSpec"
+        return f"arm {winner} is already a registered ModelSpec"
     return KeepMintPlan(
         experiment_id=experiment_id,
         eval_name=spec.name,
-        arm=spec.treatment,
+        arm=winner,
         base=patch.base,
         name=minted_challenger_name(patch),
     )
@@ -229,7 +249,7 @@ def keep_mint_pr_body(plan: KeepMintPlan) -> str:
     line = build_challenger_line_yaml(plan.name)
     return (
         f"Experiment `{plan.experiment_id}` (`{plan.eval_name}`) returned "
-        f"**keep** for its treatment `{plan.arm}`, a patched arm of "
+        f"**keep** for its arm `{plan.arm}`, a patched arm of "
         f"`{plan.base}`. This PR mints it as the registered ModelSpec "
         f"`{plan.name}` with `{plan.mint_command}`: one new "
         f"`configs/models/{plan.name}.yaml` (an "

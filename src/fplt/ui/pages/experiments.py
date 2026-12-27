@@ -320,6 +320,7 @@ def _render_approve_challenger(snap: ExperimentSnapshot) -> None:
             prod_path.read_text(encoding="utf-8"),
             screen=snap.screen,
             verdict=snap.verdict.overall,
+            selected_arm=snap.verdict.selected_arm,
         )
     except ValueError as exc:
         st.error(f"Cannot build challenger PR: {exc}")

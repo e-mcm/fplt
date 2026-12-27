@@ -33,6 +33,7 @@ from fplt.store.experiments import experiment_dir
 _REPO = Path(__file__).resolve().parents[2]
 _PATH = "components.involvement.params.penalty_bonus"
 _PATCH = SpecPatch(base="dc_layered_v4", patch={_PATH: 0.05})
+_DOSE = SpecPatch(base="dc_layered_v4", patch={_PATH: 0.1})
 _EXAMPLE = _REPO / "configs" / "evals" / "example_config_dc_v1_vs_v2.yaml"
 _PROPOSAL = _REPO / "configs/experiments/proposals/score-protocol-dc-twoscale.yaml"
 _BLEND = "model.components.minutes.params.logistic_blend"
@@ -120,7 +121,7 @@ def test_unknown_specs_are_skipped(tmp_path: Path) -> None:
 def test_registered_treatment_needs_no_mint() -> None:
     assert (
         plan_keep_mint(str(_EXAMPLE), "exp_1", "keep")
-        == "treatment dc_layered_v2 is already a registered ModelSpec"
+        == "arm dc_layered_v2 is already a registered ModelSpec"
     )
 
 
@@ -139,6 +140,56 @@ def test_patched_treatment_plans_a_mint_by_path_or_stem(tmp_path: Path) -> None:
     assert expected.branch == "challenger/exp_1"
 
 
+def _dosed_eval(evals: Path) -> Path:
+    """``_patched_eval`` plus a patched and a registered dose arm."""
+    path = _patched_eval(evals)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["dose_arms"] = [
+        {"base": _DOSE.base, "patch": {_PATH: 0.1}},
+        "dc_layered_v2",
+    ]
+    raw["baselines"] = ["dc_layered_v1"]
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("selected", "winner"),
+    [("treatment", _PATCH), (_PATCH.name, _PATCH), (_DOSE.name, _DOSE)],
+)
+def test_eval_keep_mints_the_winning_arm(
+    tmp_path: Path, selected: str, winner: SpecPatch
+) -> None:
+    """Regression: ``penalty_bonus_lgbm_ab`` kept a dose arm, minted the other."""
+    plan = plan_keep_mint(
+        str(_dosed_eval(tmp_path / "evals")), "exp_1", "keep", arm=selected
+    )
+    assert isinstance(plan, KeepMintPlan)
+    assert (plan.arm, plan.name) == (winner.name, minted_challenger_name(winner))
+    assert f"--arm '{winner.name}'" in plan.mint_command
+    assert f"**keep** for its arm `{winner.name}`" in keep_mint_pr_body(plan)
+
+
+@pytest.mark.parametrize(
+    ("selected", "reason"),
+    [
+        (None, "names no winning arm"),
+        ("control", "arm 'control' is not a candidate arm"),
+        ("dc_layered_v1", "arm 'dc_layered_v1' is not a candidate arm"),
+        ("dc_layered_v2", "arm dc_layered_v2 is already a registered ModelSpec"),
+    ],
+)
+def test_eval_keep_without_a_mintable_winner_skips(
+    tmp_path: Path, selected: str | None, reason: str
+) -> None:
+    """Never guess: no winner, a non-candidate or a registered spec mints nothing."""
+    plan = plan_keep_mint(
+        str(_dosed_eval(tmp_path / "evals")), "exp_1", "keep", arm=selected
+    )
+    assert isinstance(plan, str)
+    assert reason in plan
+
+
 def test_pr_title_and_body_never_edit_production() -> None:
     plan = KeepMintPlan(
         experiment_id="exp_1",
@@ -151,7 +202,9 @@ def test_pr_title_and_body_never_edit_production() -> None:
         "Mint dc_layered_v4_kabc12345 from keep experiment exp_1"
     )
     body = keep_mint_pr_body(plan)
-    assert "fplt spec mint pen005_ab --name dc_layered_v4_kabc12345" in body
+    assert (
+        f"fplt spec mint pen005_ab --arm '{_PATCH.name}' --name dc_layered_v4_kabc12345"
+    ) in body
     assert "does **not** touch `configs/ops/production.yaml`" in body
     assert (
         "  - {line: challenger_h3, spec: dc_layered_v4_kabc12345, horizon: 3, "
@@ -241,7 +294,6 @@ def test_patched_proposal_arm_keep_plans_a_deterministic_mint(tmp_path: Path) ->
         arm=_BLEND_ARM,
         base="dc_layered_v4",
         name=minted_challenger_name(_BLEND_PATCH),
-        proposal=True,
     )
     assert plan_keep_mint(str(path), "exp_1", "keep") == expected
     assert plan_keep_mint(str(path), "exp_1", "keep", arm=_BLEND_ARM) == expected
