@@ -227,6 +227,8 @@ def reusable_slots(
 
     A slot is reusable when its own ``spec_hash`` matches the control and every
     upstream slot is also reusable (so upstream hashes in the cache key match).
+    Nothing is reusable when the two train on different seasons: component
+    hashes do not cover the top-level ``train_window``.
 
     Args:
         control: Control (base) layered model.
@@ -236,6 +238,8 @@ def reusable_slots(
     Returns:
         Slot names the arm may inject via ``CompositePredictor.fit(precomputed=…)``.
     """
+    if control.train_window.seasons_back != arm.train_window.seasons_back:
+        return frozenset()
     control_hashes = component_hashes_for_spec(control)
     arm_hashes = component_hashes_for_spec(arm)
     deps = LAYERED_COMPONENT_UPSTREAM if graph is None else graph
