@@ -1,0 +1,11 @@
+# Production dc_layered_lgbm_minutes_v4 fitted on two seasons instead of four.
+# Eval-only control, never a production or challenger candidate: v4's four
+# training seasons fail the declared-source floors (eval-protocol 2.9) on every
+# season before 2025-26, because 2021-22 has no expected_goals / expected_assists.
+# Two seasons pass on 2023-24 and 2024-25 GW1-17 and on 2025-26 GW1-32.
+# Used by hard_starters_lgbm_ab, penalty_bonus_lgbm_ab and xg_blend_lgbm_ab.
+name: dc_layered_lgbm_minutes_v4_tw2
+extends: dc_layered_lgbm_minutes_v4
+overrides:
+  train_window:
+    seasons_back: 2

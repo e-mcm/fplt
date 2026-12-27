@@ -743,6 +743,30 @@ entries:
   spec: configs/experiments/proposals/2026-27-gw13-other-window.yaml
   status: proposed
   base: production
+- id: hard_starters_lgbm_ab
+  hypothesis: With LightGBM minutes, dropping the step that forces 11 players per team to 60+ minutes,
+    or aiming it at 10, improves player-fixture RMSE. About 10.3 players per team really reach 60.
+  gap_ids:
+  - minutes.component_share.FWD.mid
+  spec: hard_starters_lgbm_ab
+  status: proposed
+  base: dc_layered_lgbm_minutes_v4_tw2
+- id: penalty_bonus_lgbm_ab
+  hypothesis: FPL goals and xG already include penalties, so a penalty-taker bonus of 0 or 0.1 instead
+    of 0.3 improves goal log-loss on the LightGBM-minutes model.
+  gap_ids:
+  - involvement.component_share.MID.premium
+  spec: penalty_bonus_lgbm_ab
+  status: proposed
+  base: dc_layered_lgbm_minutes_v4_tw2
+- id: xg_blend_lgbm_ab
+  hypothesis: Forwards get about twice the FPL assists their xA implies, so more weight on FPL goals
+    and assists (xg_blend 0.5 or 0.3 instead of 0.7) improves assist log-loss.
+  gap_ids:
+  - involvement.component_share.FWD.mid
+  spec: xg_blend_lgbm_ab
+  status: proposed
+  base: dc_layered_lgbm_minutes_v4_tw2
 - id: crowd_transfers_ab
   hypothesis: Does adding crowd_transfers@1 (ownership share and net transfers into the gameweek, from
     player_transfers) to production's LightGBM minutes heads improve player-fixture RMSE without
