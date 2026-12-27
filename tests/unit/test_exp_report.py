@@ -36,7 +36,7 @@ _TS = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)
 _EXP = "exp_1"
 
 
-def _setup(data: Path, arms: list[str]) -> None:
+def _setup(data: Path, arms: list[str], gates: dict[str, Any] | None = None) -> None:
     manifest = ExperimentManifest(
         experiment_id=_EXP,
         flavour="comparison",
@@ -61,6 +61,7 @@ def _setup(data: Path, arms: list[str]) -> None:
         submitted_at=_TS,
         stage1_n_sims=2000,
         production_n_sims=10000,
+        gates=gates or {},
     )
     write_experiment_manifest(data, manifest)
 
@@ -334,6 +335,50 @@ def test_declared_metric_survives_missing_arm_metrics(tmp_path: Path) -> None:
         "components/scoreline_logloss"
     )
     assert exp_report._primary_key(None) is None
+
+
+def _top_level_lever(data: Path, gates: dict[str, Any] | None) -> None:
+    """A lever the minutes component cannot see, screened on player RMSE."""
+    _setup(data, ["control", "treatment"], gates)
+    write_experiment_results(
+        data,
+        _EXP,
+        arm_metrics=_metrics(
+            {
+                "control": {"components/brier_60": 0.0968, "prediction/mse_mean": 3.94},
+                "treatment": {
+                    "components/brier_60": 0.0968,
+                    "prediction/mse_mean": 3.91,
+                },
+            }
+        ),
+        screen=_screen([_CTRL, _fail("treatment", 0.03, 0.2, 0.2)]),
+    )
+
+
+def test_frozen_eval_gate_names_the_stage1_metric(tmp_path: Path) -> None:
+    """Regression: ``hard_starters_lgbm_ab`` screened on mse, shown as brier_60."""
+    _top_level_lever(tmp_path, {"gate": {"metric": "rmse"}})
+    text = render_text(build_report(tmp_path, _EXP))
+    assert "stage-1 metric prediction/mse_mean" in text
+    assert "3.9100  -0.0300" in text
+    assert "components/brier_60 d:" in text  # still listed as an other metric
+
+
+def test_recorded_screen_metric_wins_over_every_fallback(tmp_path: Path) -> None:
+    """The verdict says what stage 1 screened on; nothing is worked out again."""
+    _top_level_lever(tmp_path, {"gate": {"metric": "brier_60"}})
+    _verdict(tmp_path, "revert", screen_metric="prediction/mse_mean")
+    assert build_report(tmp_path, _EXP).primary == "prediction/mse_mean"
+
+
+@pytest.mark.parametrize("gates", [None, {"gate": {"metric": "no_such_metric"}}])
+def test_no_usable_eval_gate_keeps_candidate_fallback(
+    tmp_path: Path, gates: dict[str, Any] | None
+) -> None:
+    """An older verdict with no gate, or an unreadable one, still renders."""
+    _top_level_lever(tmp_path, gates)
+    assert build_report(tmp_path, _EXP).primary == "components/brier_60"
 
 
 def test_unreadable_decision_gates_fall_back_to_candidates(tmp_path: Path) -> None:
