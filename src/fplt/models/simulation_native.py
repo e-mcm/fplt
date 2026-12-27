@@ -17,7 +17,12 @@ from typing import Any, Literal, overload
 import numpy as np
 import polars as pl
 
-from fplt.models.simulation import MatchOtherOffsets, MatchSimulation
+from fplt.models.simulation import (
+    MatchOtherOffsets,
+    MatchSimulation,
+    centre_on_baseline,
+    centres_offsets,
+)
 from fplt.scoring.rules import Rules
 
 McBackend = Literal["python", "native"]
@@ -208,6 +213,9 @@ def simulate_match_native(
         own_goal_weight / p_assist / cs_red_void_prob / conceded_mode /
             sample_other: Same knobs as ``simulate_match``.
         match_other: Optional match-conditioned tables (duck-typed deltas).
+            With ``centre_offsets`` the kernel runs twice on ``kernel_seed``:
+            the first pass only supplies the goals and clean sheets that each
+            player's mean offset is taken over.
         return_samples: When true, materialise ``(P, n)`` sample planes for
             scenario / joint export. Default false — normal predict uses the
             K5 summary arrays already returned by the kernel.
@@ -261,19 +269,33 @@ def simulate_match_native(
         "kernel_seed": int(kernel_seed) & ((1 << 63) - 1),
         "return_samples": return_samples,
     }
-    call_kw.update(_match_other_tables(match_other))
 
-    out = fplt_mc.simulate_fixture(
-        home,
-        away,
-        side_u8,
-        pos_u8,
-        played,
-        goal_weight,
-        assist_weight,
-        other,
-        **call_kw,
-    )
+    def run(other_means: np.ndarray, **overrides: Any) -> dict[str, Any]:
+        return fplt_mc.simulate_fixture(
+            home,
+            away,
+            side_u8,
+            pos_u8,
+            played,
+            goal_weight,
+            assist_weight,
+            other_means,
+            **{**call_kw, **overrides},
+        )
+
+    if match_other is not None and centres_offsets(match_other):
+        # Goals and clean sheets have their own Philox streams, so this pass
+        # draws the same ones as the scored pass below.
+        events = run(other, sample_other=False, return_samples=True)
+        delta = match_other.match_delta(
+            positions=positions,
+            minutes=played,
+            team_goals=np.where(sides[:, None] == "home", home[None, :], away[None, :]),
+            clean_sheet=np.asarray(events["clean_sheets"], dtype=np.bool_),
+            player_goals=np.asarray(events["goals"], dtype=np.int64),
+        )
+        other = np.ascontiguousarray(centre_on_baseline(other, delta, played))
+    out = run(other, **_match_other_tables(match_other))
     if not return_samples:
         return FixtureSummary(
             player_key=keys,

@@ -37,7 +37,9 @@ class OtherMatchConditioned:
 
     ``predict`` returns the minutes-bucket baseline (``OtherPointsSchema``).
     ``match_delta`` supplies additive offsets once the simulator has drawn
-    team goals, clean sheets, and player goals.
+    team goals, clean sheets, and player goals. With ``centre_offsets`` the
+    simulator removes each player's mean offset, because his baseline already
+    holds the bonus his own goals earned.
     """
 
     can_read: ClassVar[frozenset[str]] = OtherPlayerPriors.can_read
@@ -51,8 +53,11 @@ class OtherMatchConditioned:
         self._match_shrinkage = params.match_shrinkage
         self._use_defensive = params.use_defensive_contribution
         self._club_as_of_match = params.club_as_of_match
+        self.centre_offsets = params.centre_offsets
         # The wrapped other_player spec must not see this component's params.
-        base_params = params.model_dump(exclude={"match_shrinkage", "club_as_of_match"})
+        base_params = params.model_dump(
+            exclude={"match_shrinkage", "club_as_of_match", "centre_offsets"}
+        )
         self._base = OtherPlayerPriors(
             ModelSpec(
                 name=f"{spec.name}__base",
