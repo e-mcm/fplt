@@ -203,9 +203,16 @@ def build_challenger_pr_bundle(
     screen: pl.DataFrame | None = None,
     horizon: int = DEFAULT_CHALLENGER_HORIZON,
     verdict: str = "keep",
+    selected_arm: str | None = None,
 ) -> ChallengerPrBundle:
-    """Build title/body/head YAML for approving ``manifest`` as challenger."""
-    preferred = preferred_arm_from_screen(screen) if screen is not None else None
+    """Build title/body/head YAML for approving ``manifest`` as challenger.
+
+    ``selected_arm`` is the verdict's winner. ``screen`` only stands in for
+    verdicts without one: it flags every arm that reached stage 2.
+    """
+    preferred = selected_arm
+    if preferred is None and screen is not None:
+        preferred = preferred_arm_from_screen(screen)
     arm = winning_treatment_arm(manifest, preferred_arm=preferred)
     head = apply_challenger_to_production(
         production_yaml, spec_label=arm.spec_label, horizon=horizon

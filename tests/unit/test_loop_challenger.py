@@ -253,6 +253,26 @@ def test_bundle_uses_screen_selected_arm() -> None:
     assert bundle.spec_label == "dc_blend_v1"
 
 
+def test_bundle_prefers_the_verdict_arm_over_the_screen() -> None:
+    """The screen flags every stage-2 arm; only the verdict names the winner."""
+    base = _manifest()
+    dose = base.arms[1].model_copy(
+        update={"arm": "dose", "role": "dose", "spec_label": "dc_dose_v1"}
+    )
+    manifest = base.model_copy(update={"arms": [*base.arms, dose]})
+    screen = pl.DataFrame(
+        {
+            "arm": ["control", "blend", "dose"],
+            "stage2_selected": [False, True, True],
+        }
+    )
+    bundle = build_challenger_pr_bundle(
+        manifest, _REPO_PROD, screen=screen, selected_arm="dose"
+    )
+    assert bundle.spec_label == "dc_dose_v1"
+    assert "spec: dc_dose_v1" in bundle.production_yaml
+
+
 def test_build_challenger_line_yaml_validation() -> None:
     line = build_challenger_line_yaml("  spec_x ", horizon=5)
     assert line == (
