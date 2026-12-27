@@ -8,6 +8,7 @@ Standalone capture / bootstrap helpers. Prefer **`make …`** or **`uv run fplt 
 | `fetch_understat.py` | Understat match + league teamsData | `make fetch-understat SEASON=…` |
 | `fetch_api_football.py` | API-Sports `/injuries` | `make fetch-api-football SEASON=…` |
 | `fetch_football_data.py` | football-data.co.uk E0 CSV | `make fetch-football-data SEASON=…` |
+| `fetch_the_odds_api.py` | The Odds API EPL pre-match odds (needs `THE_ODDS_API_KEY`) | `THE_ODDS_API_KEY=… uv run python scripts/fetch_the_odds_api.py --out data/raw` |
 | `fetch_overall_rank.py` | Overall-league points-at-rank | `make fetch-overall-rank` |
 | `bootstrap_vaastav.py` | Capture vaastav → `raw/vaastav/captured_at=…` | `make bootstrap-vaastav` |
 | `eval_board.py` | Multi-model ledger helper | `make eval-board SEASON=…` |

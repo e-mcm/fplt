@@ -1,0 +1,191 @@
+name: the_odds_api
+
+on:
+  schedule:
+    # Every 15 min; the script captures only when due: every 6 h plus the
+    # ops-tick deadline checkpoints (T-24h / T-6h / T-90m), ~270 of the free
+    # plan's 500 credits a month. A late or dropped run is caught up next time.
+    - cron: "5,20,35,50 * * * *"
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: Force a failure to test the ntfy alert (ops-03 / A7)
+        type: boolean
+        default: false
+
+# Queue overlapping cron + dispatch; never cancel mid-publish (#305).
+concurrency:
+  group: the_odds_api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: r2
+    outputs:
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+      source_ok: ${{ steps.capture.outputs.source_ok }}
+      credentials_alert: ${{ steps.capture.outputs.credentials_alert }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check required secrets are non-empty
+        uses: ./.github/actions/check-nonempty-env
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        with:
+          names: R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+      - name: Simulate failure
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure }}
+        run: |
+          echo "simulate_failure requested"
+          exit 1
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Install httpx
+        run: pip install httpx
+
+      - uses: ./.github/actions/install-rclone
+
+      - name: Pull capture status
+        uses: ./.github/actions/capture-status
+        with:
+          mode: pull
+          source: the_odds_api
+          status_dir: ${{ runner.temp }}/status
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+
+      # The capture runs in an empty dir, so tell the throttle what R2 holds.
+      # A failed listing leaves no file: the script then captures as if due.
+      - name: List existing odds captures
+        env:
+          RCLONE_CONFIG_FPLT_TYPE: s3
+          RCLONE_CONFIG_FPLT_PROVIDER: Cloudflare
+          RCLONE_CONFIG_FPLT_NO_CHECK_BUCKET: "true"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          RCLONE_CONFIG_FPLT_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_FPLT_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+        run: |
+          set -uo pipefail
+          export RCLONE_CONFIG_FPLT_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          known="$RUNNER_TEMP/known_the_odds_api.txt"
+          if ! rclone lsf -R --files-only --include "odds.json.gz" \
+            "fplt:${DATA_BUCKET}/raw/the_odds_api/" > "$known"; then
+            echo "::warning::could not list existing odds captures; capturing as if due"
+            rm -f "$known"
+          fi
+
+      - name: Capture The Odds API EPL odds
+        id: capture
+        env:
+          THE_ODDS_API_KEY: ${{ secrets.THE_ODDS_API_KEY }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          if [ -n "${THE_ODDS_API_KEY:-}" ]; then
+            echo "::add-mask::${THE_ODDS_API_KEY}"
+          fi
+          # Cron runs only when due; a manual dispatch always captures.
+          EXTRA=()
+          if [ -n "${SCHEDULE:-}" ]; then
+            EXTRA=(--only-if-due)
+          fi
+          # No key: the script records status skipped_no_credentials, exits 0,
+          # sets source_ok=false (no heartbeat) and credentials_alert=true on
+          # the first skipped run only (one ntfy below, not one per run).
+          python scripts/fetch_the_odds_api.py \
+            --out "$RUNNER_TEMP/raw" \
+            --known "$RUNNER_TEMP/known_the_odds_api.txt" \
+            --status-dir "$RUNNER_TEMP/status" "${EXTRA[@]}"
+
+      - name: Upload to R2
+        id: upload
+        if: always()
+        uses: ./.github/actions/push-raw
+        with:
+          src: ${{ runner.temp }}/raw
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+
+      # Only after a successful upload so a timed-out R2 push cannot skip work (#353).
+      - name: Push capture status
+        if: steps.upload.outputs.uploaded == 'true'
+        uses: ./.github/actions/capture-status
+        with:
+          mode: push
+          source: the_odds_api
+          status_dir: ${{ runner.temp }}/status
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          DATA_BUCKET: ${{ vars.DATA_BUCKET }}
+
+  alerts:
+    needs: capture
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Heartbeat
+        if: >-
+          needs.capture.result == 'success'
+          && needs.capture.outputs.uploaded == 'true'
+          && needs.capture.outputs.source_ok == 'true'
+        uses: ./.github/actions/heartbeat
+        with:
+          ping_url: ${{ secrets.HC_PING_URL_THE_ODDS_API }}
+
+      - name: Notify missing API key (once)
+        if: needs.capture.outputs.credentials_alert == 'true'
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_URL:-}" ]; then
+            echo "soft skip: NTFY_URL unset"
+            exit 0
+          fi
+          body="the_odds_api capture is skipped: no API key (set repo secret THE_ODDS_API_KEY).
+          Upcoming-GW match odds come from football-data fixtures.csv only until then.
+
+          Runbook: docs/ops-runbook.md#capture-skipped-no-credentials"
+          # Never echo NTFY_URL; report only the HTTP status.
+          code="$(
+            curl -sS -o /dev/null -w "%{http_code}" -m 10 \
+              -H "Title: fplt the_odds_api skipped (no credentials)" \
+              -H "Tags: warning" \
+              -d "${body}" \
+              -- "$NTFY_URL" 2>/dev/null || echo "000"
+          )"
+          echo "ntfy credentials alert (http ${code})"
+
+      - name: Notify failure
+        if: needs.capture.result == 'failure' || needs.capture.result == 'cancelled'
+        uses: ./.github/actions/notify-failure
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          result: ${{ needs.capture.result }}
