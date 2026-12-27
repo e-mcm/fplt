@@ -1212,9 +1212,9 @@ def _line_comparison(
             if part.is_empty():
                 continue
             # A refit stores a new model_id on later plan rows. The season is
-            # one series, labelled with the model that decided this GW (the
-            # same rule as ``_pointer_frame``). Two models on that GW itself
-            # still raises.
+            # one series, labelled with the model of the line's latest decision
+            # (for a GW it decided, the same rule as ``_pointer_frame``). Two
+            # models on that GW itself still raises.
             labelled = _label_line_series(part, through_gw)
             frames.append(
                 score_line_weeks(
@@ -1229,17 +1229,23 @@ def _line_comparison(
 
 
 def _label_line_series(decisions: pl.DataFrame, through_gw: int) -> pl.DataFrame:
-    """Relabel ``decisions`` with the single model that decided ``through_gw``.
+    """Relabel ``decisions`` with the single model of the line's latest decision.
+
+    That is ``through_gw``, or the last GW before it that the line decided: a
+    candidate has no row for a GW whose slate failed or never ran.
 
     Raises:
-        ValueError: That GW (or the whole frame, when it has no row there)
-            contains more than one ``model_id``.
+        ValueError: No row at or before ``through_gw``, or the latest decided
+            GW contains more than one ``model_id``.
     """
-    week = decisions.filter(pl.col("gw") == through_gw)
-    source = week if not week.is_empty() else decisions
-    models = source["model_id"].unique().to_list()
+    played = decisions.filter(pl.col("gw") <= through_gw)
+    week = played.filter(pl.col("gw") == pl.col("gw").max())
+    models = sorted(str(m) for m in week["model_id"].unique().to_list())
     if len(models) != 1:
-        raise ValueError("multiple models present; pass model_id=")
+        raise ValueError(
+            f"line decisions through gw={through_gw} need one model_id on the "
+            f"latest decided GW, got {models}"
+        )
     return decisions.with_columns(pl.lit(str(models[0])).alias("model_id"))
 
 
