@@ -25,7 +25,7 @@ YAML that drives models, scoring, chips, evals, and live ops. **No hyperparamete
 | `evals/*.yaml` | Promote-eval / bakeoff specs | `fplt promote-eval` / `fplt bakeoff` |
 | `evals/results/<id>/…/audit.json` | Committed promote-eval audits for written calls on the register | `fplt.backtest.results_registry` |
 | `squad_state.yaml` | Local squad / banking / bench knobs | Optimiser / `fplt plan` |
-| `understat/`, `api_football/`, `football_data/` | External id / name maps | See each subdir README |
+| `understat/`, `api_football/`, `football_data/`, `the_odds_api/` | External id / name maps | See each subdir README (`the_odds_api/`: header of `team_names.yaml`) |
 
 ## Invariants
 

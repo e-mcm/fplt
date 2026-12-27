@@ -62,7 +62,9 @@ logger = logging.getLogger(__name__)
 # 14: FPL API ``player_fixture_stats`` in a double gameweek carry each
 #    fixture's own stats (from ``explain``), not the whole-gameweek total on
 #    every fixture row.
-STAGING_VERSION = 14
+# 15: curate stages The Odds API captures (``raw/the_odds_api``) into
+#    ``match_odds`` as ``prematch_captured`` rows with ``source=the_odds_api``.
+STAGING_VERSION = 15
 
 _CAPTURED_AT_RE = re.compile(
     r"captured_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z)"
