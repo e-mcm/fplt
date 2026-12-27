@@ -767,6 +767,14 @@ entries:
   spec: xg_blend_lgbm_ab
   status: proposed
   base: dc_layered_lgbm_minutes_v4_tw2
+- id: match_other_lgbm_ab
+  hypothesis: Other points (bonus, saves, cards, defcon) that depend on the simulated team goals, clean
+    sheet and player goal improve haul log-loss on the LightGBM-minutes model.
+  gap_ids:
+  - other.predictable_misses.other
+  spec: match_other_lgbm_ab
+  status: proposed
+  base: dc_layered_lgbm_minutes_v4_tw2
 - id: crowd_transfers_ab
   hypothesis: Does adding crowd_transfers@1 (ownership share and net transfers into the gameweek, from
     player_transfers) to production's LightGBM minutes heads improve player-fixture RMSE without

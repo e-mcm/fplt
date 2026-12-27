@@ -1,0 +1,102 @@
+# GW13 brief gap other.predictable_misses.other (#710). Replaces the proposal
+# 2026-27-gw13-other-match-conditioned, which the coverage preflight refuses:
+# production trains on four seasons, so its 2023-24 window needs 2020-21 player
+# stats that are not staged.
+name: match_other_lgbm_ab
+kind: component
+question: >
+  With LightGBM minutes, do other points (bonus, saves, cards, defcon) that
+  depend on the simulated team goals, clean sheet and player goal improve haul
+  log-loss over production's, which depend on minutes only?
+description: "other: other_player → other_match_conditioned on LightGBM minutes. Opt-in."
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: other
+  tables: [fixtures, player_fixture_stats, players]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.other.kind: other_player → other_match_conditioned"
+  notes: >
+    Control dc_layered_lgbm_minutes_v4_tw2: production
+    dc_layered_lgbm_minutes_v4 with two training seasons instead of four, which
+    is what lets 2023-24 and 2024-25 pass the declared-source floors
+    (eval-protocol 2.9).
+    Treatment keeps production's other params and adds the match offsets of
+    other_match_conditioned_v2, with club_as_of_match on so that a mid-season
+    mover's earlier matches use the club he was at (#900). No PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v4_tw2
+treatment:
+  base: dc_layered_lgbm_minutes_v4_tw2
+  patch:
+    components:
+      other:
+        name: other_match_conditioned_club_v1
+        kind: other_match_conditioned
+        # A new kind replaces the slot, so production's params are repeated here.
+        params:
+          window: 10
+          shrinkage: 5
+          bps_bonus_weight: 0.5
+          defcon_mode: rate
+          defcon_minutes_source: empirical
+          match_shrinkage: 20
+          club_as_of_match: true
+        data_sources:
+          fixtures:
+            columns: [finished, gw, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+            train_coverage: 0.95
+          player_fixture_stats:
+            columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+            train_coverage: 0.95
+          players: {columns: [position, team_key], train_coverage: 0.95, predict_coverage: 0.95}
+
+window:
+  seasons: ["2023-24", "2024-25"]
+  from_gw: 1
+  to_gw: 17
+  seasons_back: 2
+  modes: [walk_forward]
+  note: >
+    Development = 2023-24 + 2024-25 GW1-17 (34 GWs; GW18 of both seasons is
+    below the match_odds predict floor). Confirmation = 2025-26 GW1-32
+    (confirm_window; GW33 and GW37 are below the same floor). Disjoint.
+    Sealed = 2026-27.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 1
+  to_gw: 32
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: []
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+# Pre-registered gate (eval-protocol 2.7), written before any run of this arm.
+# DISCLOSURE: on the older dc_layered_v4 the same offsets, without the club fix,
+# improved haul log-loss over 2024-25 (0.160 -> 0.134) and worsened squared
+# error (4.500 -> 4.510), so the 2024-25 half of the development window is not
+# independent; the 2025-26 holdout was inconclusive. 2023-24 has not been read.
+# No guardrails: a guardrail needs a paired power estimate, which needs a
+# registered treatment with its own backtest. A keep here is a candidate only;
+# the written call still needs player RMSE and the slot metrics (2.2).
+gate:
+  metric: log_haul
+
+report:
+  title: "Match-conditioned other points on LightGBM minutes (2023-24, 2024-25; confirm 2025-26)"
