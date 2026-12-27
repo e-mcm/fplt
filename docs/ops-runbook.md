@@ -102,9 +102,9 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 | | |
 |---|---|
-| **Means** | A capture job ran without its API key (today: `api_football` without `API_FOOTBALL_KEY` / `APISPORTS_KEY` / `FPLT_API_FOOTBALL_KEY`). It writes `status/api_football_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt api_football skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. `player_injuries`, `competition_fixtures` and API-Football lineups stay empty, so curated builds lack those production inputs. |
+| **Means** | A capture job ran without its API key (`api_football` without `API_FOOTBALL_KEY` / `APISPORTS_KEY` / `FPLT_API_FOOTBALL_KEY`, or `the_odds_api` without `THE_ODDS_API_KEY`). It writes `status/api_football_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt api_football skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. `player_injuries`, `competition_fixtures` and API-Football lineups stay empty, so curated builds lack those production inputs. |
 | **Urgency** | **Warning.** Production lines run degraded (no injury feed) until the key is set. |
-| **Fix** | Add the repo secret `API_FOOTBALL_KEY` (Settings → Secrets and variables → Actions), then `gh workflow run api_football.yml`. A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
+| **Fix** | Add the repo secret `API_FOOTBALL_KEY` (or `THE_ODDS_API_KEY`: free key from the-odds-api.com) under Settings → Secrets and variables → Actions, then `gh workflow run api_football.yml` (or `the_odds_api.yml`). A `the_odds_api` run that fails with `refused: HTTP 401` means a bad key; `HTTP 429` / `OUT_OF_USAGE_CREDITS` means the month's 500 credits are used (they reset monthly). A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
 
 Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
 
@@ -690,6 +690,7 @@ publish — #461).
 | `HC_PING_URL_UNDERSTAT` | ping URL for `understat` |
 | `HC_PING_URL_API_FOOTBALL` | ping URL for `api_football` |
 | `HC_PING_URL_FOOTBALL_DATA` | ping URL for `football_data` |
+| `HC_PING_URL_THE_ODDS_API` | ping URL for `the_odds_api` |
 | `HC_PING_URL_TOUCHLINE` | ping URL for `touchline` (predicted-XI raw capture) |
 | `HC_PING_URL_OPS_TICK` | ping URL for `ops-tick` |
 | `HC_PING_URL_OPS_CATCHUP` | ping URL for `ops-catchup` |
@@ -707,6 +708,7 @@ publish — #461).
 | `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
 | `fplt-touchline` | `touchline.yml` | 3 h | 3 h | `40 */3 * * *` |
 | `fplt-football-data` | `football_data.yml` | 15 min | 45 min | `12,27,42,57 * * * *` (fixtures.csv when due) + `0 6 1 * *` (E0) |
+| `fplt-the-odds-api` | `the_odds_api.yml` | 15 min | 45 min | `5,20,35,50 * * * *` (captures when due: 6 h + deadline checkpoints) |
 | `fplt-ops-tick` | `ops-tick.yml` | 15 min | 45 min | `7,22,37,52 * * * *` |
 | `fplt-secret-rotation` | `secret-rotation-reminder.yml` | 2 days | 1 day | `0 9 * * *` |
 | `fplt-auth-check` | `auth-check.yml` | 1 day | 12 h | `17 8 * * *` |
@@ -812,6 +814,7 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 | `API_FOOTBALL_KEY` | secret | `api_football.yml` (aliases below also accepted) | On API-Sports plan change / yearly review |
 | `APISPORTS_KEY` | secret | Alias for API-Football key | Same |
 | `FPLT_API_FOOTBALL_KEY` | secret | Alias matching local Settings name | Same |
+| `THE_ODDS_API_KEY` | secret | `the_odds_api.yml` (free plan, 500 credits/month) | On plan change / yearly review |
 | `FPLT_ENTRY_ID` | secret | `ops-tick` / `ops-catchup` live squad | When entry changes |
 | `FPLT_FPL_API_TOKEN` | secret | Live my-team JWT (~8 h expiry) | Continuous (ops-01 / `fplt auth`); not on the yearly calendar |
 | `FPLT_NTFY_URL` | secret | Recommendation push from ops tick | Yearly / if leaked |

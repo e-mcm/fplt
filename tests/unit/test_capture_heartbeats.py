@@ -6,6 +6,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
 import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -18,6 +19,7 @@ _SCHEDULED = (
     "understat.yml",
     "api_football.yml",
     "football_data.yml",
+    "the_odds_api.yml",
     "vaastav.yml",
     "touchline.yml",
     "ops-tick.yml",
@@ -34,6 +36,7 @@ _MAIN_JOB = {
     "understat.yml": "capture",
     "api_football.yml": "capture",
     "football_data.yml": "capture",
+    "the_odds_api.yml": "capture",
     "vaastav.yml": "capture",
     "touchline.yml": "capture",
     "ops-tick.yml": "tick",
@@ -50,6 +53,7 @@ _PING_SECRETS = {
     "understat.yml": "HC_PING_URL_UNDERSTAT",
     "api_football.yml": "HC_PING_URL_API_FOOTBALL",
     "football_data.yml": "HC_PING_URL_FOOTBALL_DATA",
+    "the_odds_api.yml": "HC_PING_URL_THE_ODDS_API",
     "vaastav.yml": "HC_PING_URL_VAASTAV",
     "touchline.yml": "HC_PING_URL_TOUCHLINE",
     "ops-tick.yml": "HC_PING_URL_OPS_TICK",
@@ -68,6 +72,7 @@ _PUSH_RAW_CAPTURE = frozenset(
         "understat.yml",
         "api_football.yml",
         "football_data.yml",
+        "the_odds_api.yml",
         "vaastav.yml",
         "touchline.yml",
     }
@@ -394,6 +399,7 @@ def test_r2_secret_jobs_use_environment_r2() -> None:
         "understat.yml",
         "api_football.yml",
         "football_data.yml",
+        "the_odds_api.yml",
         "touchline.yml",
         "ops-tick.yml",
         "ops-catchup.yml",
@@ -500,6 +506,7 @@ _CAPTURE_CONCURRENCY = (
     "understat.yml",
     "api_football.yml",
     "football_data.yml",
+    "the_odds_api.yml",
     "vaastav.yml",
     "auth-check.yml",
     "secret-rotation-reminder.yml",
@@ -553,16 +560,15 @@ def test_every_scheduled_workflow_file_is_covered() -> None:
     )
 
 
-def test_api_football_missing_key_is_not_a_healthy_soft_skip() -> None:
+@pytest.mark.parametrize("name", ["api_football.yml", "the_odds_api.yml"])
+def test_missing_key_is_not_a_healthy_soft_skip(name: str) -> None:
     """Regression: no API key used to set source_ok=true and ping the heartbeat.
 
     The script now records ``skipped_no_credentials`` (job green, no heartbeat)
     and the alerts job sends one ntfy when ``credentials_alert`` is true.
     """
-    doc = _load("api_football.yml")
-    capture = next(
-        s for s in _main_steps(doc, "api_football.yml") if s.get("id") == "capture"
-    )
+    doc = _load(name)
+    capture = next(s for s in _main_steps(doc, name) if s.get("id") == "capture")
     assert 'echo "source_ok=true"' not in capture["run"]
     assert "exit 0" not in capture["run"]
     assert doc["jobs"]["capture"]["outputs"]["credentials_alert"] == (
