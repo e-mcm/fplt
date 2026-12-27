@@ -809,6 +809,59 @@ def test_line_comparison_relabels_a_refit_to_one_series() -> None:
     assert set(cand_rows["model_id"].to_list()) == {"new"}
 
 
+def _refit_comparison(cand_models: dict[int, list[str]]) -> pl.DataFrame:
+    """Compare a primary through GW3 with a candidate's ``{gw: model_ids}``."""
+    primary = pl.concat([_decisions_for(gw=gw) for gw in (1, 2, 3)])
+    cand = pl.concat(
+        [
+            _decisions_for(gw=gw).with_columns(pl.lit(model).alias("model_id"))
+            for gw, models in cand_models.items()
+            for model in models
+        ]
+    )
+    out = post_gw_mod._line_comparison(
+        primary_line="primary",
+        primary_decisions=primary,
+        primary_model_id=str(primary["model_id"][0]),
+        line_decisions={"cand": cand},
+        through_gw=3,
+        n_fixtures_by_gw=None,
+    )
+    assert out.filter(pl.col("line") == "primary")["gw"].n_unique() == 3
+    return out.filter((pl.col("line") == "cand") & ~pl.col("chip_adjusted")).sort("gw")
+
+
+@pytest.mark.parametrize(
+    ("cand_models", "label"),
+    [
+        # GW15 2026-27: refit between GW1 and GW2, then no slate for GW3.
+        ({1: ["old"], 2: ["new"]}, "new"),
+        ({1: ["old"], 2: ["mid"], 3: ["new"]}, "new"),
+        ({1: ["old"], 3: ["new"]}, "new"),
+        ({2: ["old"], 3: ["old"]}, "old"),
+        # Rows after the scored GW never pick the label.
+        ({1: ["old"], 2: ["new"], 4: ["later"]}, "new"),
+    ],
+    ids=["refit-then-missed", "two-refits", "missed-then-refit", "none", "later-gw"],
+)
+def test_line_comparison_scores_any_refit_and_missed_gw_pattern(
+    cand_models: dict[int, list[str]], label: str
+) -> None:
+    """Regression (meaning): GW15 post_gw died on ``multiple models present``.
+
+    A candidate that decided nothing for the scored GW was labelled from its
+    whole history, which holds two models after a refit.
+    """
+    rows = _refit_comparison(cand_models)
+    assert rows["gw"].to_list() == [gw for gw in sorted(cand_models) if gw <= 3]
+    assert set(rows["model_id"].to_list()) == {label}
+
+
+def test_line_comparison_rejects_two_models_on_the_latest_decided_gw() -> None:
+    with pytest.raises(ValueError, match=r"gw=3 need one model_id.*\['a', 'b'\]"):
+        _refit_comparison({1: ["a"], 2: ["a", "b"]})
+
+
 def test_run_pending_swallows_value_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
