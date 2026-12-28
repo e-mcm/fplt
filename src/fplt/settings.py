@@ -118,6 +118,8 @@ class Settings(BaseSettings):
     # Experimental Touchline Wire predicted-XI fetch (off by default).
     touchline_lineups_enabled: bool = False
     touchline_lineups_min_interval_seconds: int = 300
+    # Experimental Prem Projections start-probability page capture (raw only).
+    premprojections_lineups_enabled: bool = False
     ntfy_url: SecretStr | None = None
     smtp_host: str | None = None
     smtp_port: int = 587

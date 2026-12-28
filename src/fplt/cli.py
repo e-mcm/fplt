@@ -1390,6 +1390,18 @@ def main(argv: list[str] | None = None) -> None:
         "--season",
         help="Season label for a live fetch path (default: from clock)",
     )
+    capture_premprojections = sub.add_parser(
+        "capture-premprojections",
+        parents=[log_flags],
+        help=(
+            "Capture the Prem Projections start-probability page raw-only "
+            "(requires FPLT_PREMPROJECTIONS_LINEUPS_ENABLED=1)"
+        ),
+    )
+    capture_premprojections.add_argument(
+        "--season",
+        help="Season label for the raw path (default: from clock)",
+    )
     ingest_review = sub.add_parser(
         "ingest-review",
         parents=[log_flags],
@@ -2707,6 +2719,9 @@ def _dispatch(args: argparse.Namespace) -> None:
     if args.command == "ingest-lineups":
         _ingest_lineups(args)
         return
+    if args.command == "capture-premprojections":
+        _capture_premprojections(args)
+        return
     if args.command == "ingest-review":
         _ingest_review(args)
         return
@@ -3785,6 +3800,31 @@ def _ingest_lineups(args: argparse.Namespace) -> None:
         )
     count = ingest_predicted_lineups(store, raw_root)
     logger.info("staged predicted_lineups from %s raw file(s)", count)
+
+
+def _capture_premprojections(args: argparse.Namespace) -> None:
+    from datetime import UTC, datetime
+
+    from fplt.data.overall_rank import season_label
+    from fplt.data.premprojections import (
+        PremProjectionsDisabled,
+        PremProjectionsPageError,
+        capture_premprojections_lineups,
+    )
+    from fplt.settings import get_settings
+
+    settings = get_settings()
+    season = args.season or season_label(datetime.now(tz=UTC))
+    try:
+        path, written = capture_premprojections_lineups(
+            settings.data_dir / "raw",
+            season,
+            enabled=settings.premprojections_lineups_enabled,
+        )
+    except (PremProjectionsDisabled, PremProjectionsPageError) as exc:
+        logger.error("%s", exc)
+        raise SystemExit(2) from exc
+    logger.info("premprojections raw %s (%s)", path, "wrote" if written else "exists")
 
 
 def _ingest_review(args: argparse.Namespace) -> None:
