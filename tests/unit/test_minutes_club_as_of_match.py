@@ -203,9 +203,14 @@ def test_bench_budgets_ignore_a_team_key_already_on_the_rows(tmp_path: Path) -> 
 
 
 # The only specs that set the flag: new names minted by the owner-approved
-# flip (register mover_history_fix). Every released spec stays without it.
+# flip (register mover_history_fix), and the match-conditioned fork of v4 (keep:
+# match_other_centred_ab). Every earlier spec stays without it.
 _FIX_SPECS = frozenset(
-    {"dc_layered_lgbm_minutes_v4.yaml", "dc_layered_lgbm_crowd_v3.yaml"}
+    {
+        "dc_layered_lgbm_minutes_v4.yaml",
+        "dc_layered_lgbm_crowd_v3.yaml",
+        "dc_layered_lgbm_match_other_v1.yaml",
+    }
 )
 
 
@@ -213,7 +218,7 @@ def test_existing_minutes_specs_stay_byte_identical() -> None:
     """Released YAML does not mention the flag, and locked hashes do not move.
 
     ``club_as_of_match`` defaults false, so it stays out of ``spec_hash``
-    until a spec sets it. Only the two fix specs do (``_FIX_SPECS``); the
+    until a spec sets it. Only the ``_FIX_SPECS`` do; the
     released specs, ``dc_layered_v4_native`` included, do not.
     """
     root = Path(__file__).resolve().parents[2]
