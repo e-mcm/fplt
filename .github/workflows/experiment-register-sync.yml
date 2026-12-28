@@ -65,6 +65,10 @@ jobs:
           mkdir -p "$FPLT_DATA_DIR"
           uv run fplt loop ideas sync --pull
 
+      # docs/results.md is rendered from the register; a test fails when stale.
+      - name: Regenerate the results tables
+        run: uv run python scripts/render_results.py
+
       # The commit goes through the contents API on a new branch, so the
       # checkout never holds a write token (zizmor artipacked).
       - name: Open a register PR when it changed
@@ -72,6 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.sha }}
           REGISTER: configs/experiments/register.yaml
+          RESULTS_DOC: docs/results.md
         run: |
           set -euo pipefail
           if git diff --quiet -- "$REGISTER"; then
@@ -82,15 +87,20 @@ jobs:
           branch="bot/register-sync-${GITHUB_RUN_ID}"
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
             -f ref="refs/heads/${branch}" -f sha="$BASE_SHA" > /dev/null
-          old_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${REGISTER}?ref=${BASE_SHA}" --jq .sha)"
-          gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${REGISTER}" \
-            -f message="Sync idea register from experiment verdicts" \
-            -f content="$(base64 -w0 "$REGISTER")" \
-            -f sha="$old_sha" -f branch="$branch" > /dev/null
+          for file in "$REGISTER" "$RESULTS_DOC"; do
+            if git diff --quiet -- "$file"; then
+              continue
+            fi
+            old_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${file}?ref=${BASE_SHA}" --jq .sha)"
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${file}" \
+              -f message="Sync ${file} from experiment verdicts" \
+              -f content="$(base64 -w0 "$file")" \
+              -f sha="$old_sha" -f branch="$branch" > /dev/null
+          done
           if ! gh api "repos/${GITHUB_REPOSITORY}/pulls" \
             -f title="Sync idea register from experiment verdicts" \
             -f head="$branch" -f base=main \
-            -f body="Automated: \`fplt loop ideas sync --pull\` applied fplt-lab status/experiments/register_updates.jsonl (experiment-register-sync.yml). Review and merge. CI does not start on its own for a bot PR (GITHUB_TOKEN events trigger no pull_request run); the job dispatched ci.yml on this branch, whose checks show on the PR head. If they are missing, run ci.yml by hand on this branch or push a commit to it." \
+            -f body="Automated: \`fplt loop ideas sync --pull\` applied fplt-lab status/experiments/register_updates.jsonl (experiment-register-sync.yml) and docs/results.md was re-rendered from the register. Review and merge. CI does not start on its own for a bot PR (GITHUB_TOKEN events trigger no pull_request run); the job dispatched ci.yml on this branch, whose checks show on the PR head. If they are missing, run ci.yml by hand on this branch or push a commit to it." \
             --jq .html_url; then
             echo "::warning::could not open the PR (Actions may not create PRs here); branch ${branch} holds the change"
           fi
