@@ -116,7 +116,8 @@ def test_fit_passes_club_as_of_match_into_the_goal_deltas(tmp_path: Path) -> Non
 
 
 # The only specs that set the flag: new names minted by the owner-approved
-# flip (register mover_history_fix). Every released spec stays without it.
+# flip (register mover_history_fix), and the match-conditioned fork of v4 (keep:
+# match_other_centred_ab). Every earlier spec stays without it.
 # dc_layered_tabicl_minutes_v1 is production v4 with only the minutes heads
 # swapped, so it carries v4's base club_as_of_match flag.
 _FIX_SPECS = frozenset(
@@ -124,6 +125,7 @@ _FIX_SPECS = frozenset(
         "dc_layered_lgbm_minutes_v4.yaml",
         "dc_layered_lgbm_crowd_v3.yaml",
         "dc_layered_tabicl_minutes_v1.yaml",
+        "dc_layered_lgbm_match_other_v1.yaml",
     }
 )
 

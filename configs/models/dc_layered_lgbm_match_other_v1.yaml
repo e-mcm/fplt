@@ -1,0 +1,33 @@
+# Production dc_layered_lgbm_minutes_v4 with other points (bonus, saves, cards,
+# defcon) that depend on the simulated match: team goals, clean sheet and the
+# player's own goals. centre_offsets keeps each player's expected points as in
+# v4, so only the spread (xpts_sd, p_haul) changes.
+# Evidence: match_other_centred_ab keep (exp_20261227T235206Z_27d3d9), run on the
+# two-season dc_layered_lgbm_minutes_v4_tw2; this spec keeps v4's four seasons.
+# The change was designed after reading those windows, so it runs as the
+# prediction-only line match_other_h1 to collect independent 2026-27 gameweeks.
+name: dc_layered_lgbm_match_other_v1
+extends: dc_layered_lgbm_minutes_v4
+overrides:
+  components:
+    other:
+      name: other_match_conditioned_centred_v1
+      kind: other_match_conditioned
+      # A new kind replaces the slot, so v4's params are repeated here.
+      params:
+        window: 10
+        shrinkage: 5
+        bps_bonus_weight: 0.5
+        defcon_mode: rate
+        defcon_minutes_source: empirical
+        match_shrinkage: 20
+        club_as_of_match: true
+        centre_offsets: true
+      data_sources:
+        fixtures:
+          columns: [finished, gw, kickoff_time, team_a_key, team_a_score, team_h_key, team_h_score]
+          train_coverage: 0.95
+        player_fixture_stats:
+          columns: [assists, bonus, bps, clean_sheets, clearances_blocks_interceptions, defensive_contribution, goals_scored, gw, minutes, own_goals, penalties_missed, penalties_saved, recoveries, red_cards, saves, tackles, yellow_cards]
+          train_coverage: 0.95
+        players: {columns: [position, team_key], train_coverage: 0.95, predict_coverage: 0.95}

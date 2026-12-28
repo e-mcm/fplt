@@ -37,6 +37,7 @@ def test_committed_production_yaml_defaults() -> None:
         "ep_next_h1",
         "rolling_mean_h1",
         "lgbm_probs_h1",
+        "match_other_h1",
     ]
     primary = ops.primary_line()
     assert primary.role == "primary"
@@ -56,6 +57,7 @@ def test_committed_production_yaml_defaults() -> None:
         "ep_next_v1": 1,
         "rolling_mean_v1": 1,
         "lgbm_probs_v1": 1,
+        "dc_layered_lgbm_match_other_v1": 1,
     }
     n_candidates = sum(1 for entry in ops.lines if entry.role == "candidate")
     assert n_candidates <= MAX_CANDIDATE_LINES
