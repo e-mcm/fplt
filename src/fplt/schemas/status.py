@@ -18,14 +18,12 @@ STATUS_SCHEMA_VERSION = 1
 STATUS_SOURCES: tuple[str, ...] = (
     "fpl_api",
     "understat",
-    "api_football",
     "football_data",
 )
 
 HEARTBEAT_NAMES: tuple[str, ...] = (
     "snapshot",
     "understat",
-    "api_football",
     "football_data",
     "ops_tick",
 )

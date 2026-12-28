@@ -239,7 +239,6 @@ def test_capture_workflows_r2_only_no_branch_publish() -> None:
     for name in (
         "snapshot.yml",
         "understat.yml",
-        "api_football.yml",
         "football_data.yml",
         "vaastav.yml",
         "touchline.yml",
@@ -270,7 +269,6 @@ def test_capture_status_pushed_only_after_successful_upload() -> None:
     for name in (
         "vaastav.yml",
         "understat.yml",
-        "api_football.yml",
         "football_data.yml",
     ):
         doc = _load(name)
