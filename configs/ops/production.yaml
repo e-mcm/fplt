@@ -114,6 +114,10 @@ lines:
   - {line: ep_next_h1, spec: ep_next_v1, horizon: 1, role: shadow_predict}
   - {line: rolling_mean_h1, spec: rolling_mean_v1, horizon: 1, role: shadow_predict}
   - {line: lgbm_probs_h1, spec: lgbm_probs_v1, horizon: 1, role: shadow_predict}
+  # Production with match-conditioned other points that keep expected points
+  # unchanged (keep: match_other_centred_ab, exp_20261227T235206Z_27d3d9).
+  # Prediction-only: gathers p_haul on gameweeks played after it was designed.
+  - {line: match_other_h1, spec: dc_layered_lgbm_match_other_v1, horizon: 1, role: shadow_predict}
 
 pipeline:
   data:

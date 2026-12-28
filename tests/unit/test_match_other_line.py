@@ -1,7 +1,8 @@
-"""dc_layered_lgbm_match_other_v1: v4 plus the kept match-conditioned other."""
+"""The match_other_h1 line: production plus the kept match-conditioned other."""
 
 from __future__ import annotations
 
+from fplt.automation.production import load_production_ops
 from fplt.models.component_params import resolve_component_params
 from fplt.models.spec import load_model_specs
 from fplt.models.spec_patch import materialise_patch
@@ -48,3 +49,16 @@ def test_other_slot_keeps_v4_params_and_centres_the_offsets() -> None:
     assert {k: v for k, v in mine.items() if k not in extra} == (
         resolve_component_params(base.kind, base.params)
     )
+
+
+def test_line_is_prediction_only_and_leaves_the_decision_slate_alone() -> None:
+    ops = load_production_ops(environ={})
+    (line,) = [entry for entry in ops.lines if entry.spec == _SPEC]
+    assert (line.line, line.role, line.horizon) == (
+        "match_other_h1",
+        "shadow_predict",
+        1,
+    )
+    assert line not in ops.decision_lines()
+    assert _SPEC not in ops.predict_groups()
+    assert ops.shadow_predict_groups()[_SPEC] == 1
