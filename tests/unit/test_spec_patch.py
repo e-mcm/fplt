@@ -26,6 +26,7 @@ from fplt.models.spec_patch import (
     patched_spec_name,
     render_minted_spec,
 )
+from tests.spec_files import hand_written_specs_with
 
 _PATH = "components.involvement.params.penalty_bonus"
 
@@ -173,6 +174,24 @@ def test_mint_patched_arm_writes_spec_and_lock(tmp_path: Path) -> None:
     check_registry_lock(specs=specs, lock_path=lock)
     with pytest.raises(FileExistsError):
         mint_patched_arm(arm, "dc_layered_pen005_v1", models_dir=models)
+
+
+def test_minting_a_flagged_arm_trips_no_spec_file_guard(tmp_path: Path) -> None:
+    """Regression (workflow): CI failed on every challenger that kept a flag.
+
+    The ``club_as_of_match`` guards listed the files allowed to set it, so a
+    minted winner that inherits the flag failed them on its own branch.
+    """
+    flag = "club_as_of_match"
+    models = _copy_models(tmp_path / "models")
+    before = hand_written_specs_with(flag, models)
+    assert "dc_layered_lgbm_minutes_v4.yaml" in before
+    arm = SpecPatch(
+        base="dc_layered_v4", patch={f"components.minutes.params.{flag}": True}
+    )
+    minted = mint_patched_arm(arm, "dc_layered_v4_k0", models_dir=models)
+    assert flag in minted.spec_path.read_text(encoding="utf-8")
+    assert hand_written_specs_with(flag, models) == before
 
 
 def test_mint_patched_arm_refuses_existing_file(tmp_path: Path) -> None:

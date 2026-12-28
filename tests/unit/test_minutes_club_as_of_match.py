@@ -28,6 +28,7 @@ from tests.builders import (
     build_squad_league,
     squad_player_key,
 )
+from tests.spec_files import hand_written_specs_with
 
 _OLD_CLUB, _NEW_CLUB = 3, 7
 # Cameos in GW1, GW3 and GW6, so a later move changes a team bench budget.
@@ -222,14 +223,10 @@ def test_existing_minutes_specs_stay_byte_identical() -> None:
     released specs, ``dc_layered_v4_native`` included, do not.
     """
     root = Path(__file__).resolve().parents[2]
-    watched = [
-        root / "configs/ops/production.yaml",
-        *sorted((root / "configs/models").glob("*.yaml")),
-    ]
-    for path in watched:
-        if path.name in _FIX_SPECS:
-            continue
-        assert b"club_as_of_match" not in path.read_bytes(), path.name
+    production = root / "configs/ops/production.yaml"
+    assert b"club_as_of_match" not in production.read_bytes()
+    setting = hand_written_specs_with("club_as_of_match", root / "configs/models")
+    assert setting <= _FIX_SPECS
     for kind in ("empirical_minutes_v2", "empirical_minutes_v3", "bench_minutes"):
         assert resolve_component_params(kind, {})["club_as_of_match"] is False
     specs = load_model_specs()
