@@ -436,19 +436,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # Allow-list, not a deny-list: a job that never gets a runner ends
+      # `abandoned`, which is neither `failure` nor `cancelled`.
       - name: Require all needed jobs green or skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "changes=${{ needs.changes.result }}"
-          echo "lint=${{ needs.lint.result }}"
-          echo "production-governance=${{ needs.production-governance.result }}"
-          echo "version-guard=${{ needs.version-guard.result }}"
-          echo "mc-build-linux=${{ needs.mc-build-linux.result }}"
-          echo "mc-build-macos=${{ needs.mc-build-macos.result }}"
-          echo "sanitizers=${{ needs.sanitizers.result }}"
-          echo "test-linux=${{ needs.test-linux.result }}"
-          echo "test-macos=${{ needs.test-macos.result }}"
-          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
-            echo "gate failed"
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<< "$NEEDS"
+          if ! jq -e 'length > 0 and all(.[]; .result == "success" or .result == "skipped")' \
+            <<< "$NEEDS" > /dev/null; then
+            echo "::error::gate failed: a needed job ended neither success nor skipped"
             exit 1
           fi
           echo "gate ok"

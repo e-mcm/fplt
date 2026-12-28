@@ -26,6 +26,7 @@ from tests.builders import (
     build_squad_league,
     squad_player_key,
 )
+from tests.spec_files import hand_written_specs_with
 
 _OLD_CLUB, _NEW_CLUB = 3, 7
 _MOVER = squad_player_key(_OLD_CLUB, 13)
@@ -130,14 +131,10 @@ _FIX_SPECS = frozenset(
 def test_existing_match_specs_stay_byte_identical() -> None:
     """Released YAML does not mention the flag, and locked hashes do not move."""
     root = Path(__file__).resolve().parents[2]
-    watched = [
-        root / "configs/ops/production.yaml",
-        *sorted((root / "configs/models").glob("*.yaml")),
-    ]
-    for path in watched:
-        if path.name in _FIX_SPECS:
-            continue
-        assert b"club_as_of_match" not in path.read_bytes(), path.name
+    production = root / "configs/ops/production.yaml"
+    assert b"club_as_of_match" not in production.read_bytes()
+    setting = hand_written_specs_with("club_as_of_match", root / "configs/models")
+    assert setting <= _FIX_SPECS
     resolved = resolve_component_params("other_match_conditioned", {})
     assert resolved["club_as_of_match"] is False
     specs = load_model_specs()

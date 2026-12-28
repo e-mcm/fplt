@@ -50,6 +50,9 @@ jobs:
       - name: Install Python deps (locked fplt-mc wheel, never built)
         run: uv sync --frozen
 
+      - name: Install rclone (pinned static binary, cached)
+        uses: ./.github/actions/install-rclone
+
       - name: Apply lab register updates to the register
         env:
           FPLT_DATA_DIR: ${{ github.workspace }}/data

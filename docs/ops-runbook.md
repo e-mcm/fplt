@@ -53,7 +53,7 @@ Write-once marker: `alarms/missing_official_slate.json` under the GW prefix.
 |---|---|
 | **Means** | A scheduled or dispatched GitHub Actions job **failed or was cancelled** (runner OOM / shutdown, job timeout, manual cancel). The alert carries the workflow, job, result, and run URL — no log excerpts (public repo). |
 | **Urgency** | **Urgent** if the failing / cancelled job is `ops-tick` / `ops-catchup` inside T−6h. Otherwise **high** until the next successful capture / tick. |
-| **Fix** | Open the run URL in the alert, fix the cause, then `gh run rerun <run-id> --failed` (or re-dispatch the workflow). Cancelled runs with no failure step still need a fresh dispatch. |
+| **Fix** | Open the run URL in the alert, fix the cause, then `gh run rerun <run-id> --failed` (or re-dispatch the workflow). Cancelled runs with no failure step still need a fresh dispatch. If the CI `gate` log shows `mc-build-macos=abandoned` or `test-macos=abandoned`, GitHub had no macOS runner free: nothing is broken here, re-run the failed jobs or wait for the next nightly. |
 
 Composite action: `.github/actions/notify-failure`.
 
