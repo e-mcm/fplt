@@ -73,12 +73,15 @@ fails when this page is stale.
 | `2026-27-gw13-other-bps-bonus` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml` | — | — | — |
 | `2026-27-gw13-other-match-conditioned` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml` | — | — | — |
 | `2026-27-gw13-other-window` | **proposed** | `configs/experiments/proposals/2026-27-gw13-other-window.yaml` | — | — | — |
-| `hard_starters_lgbm_ab` | **proposed** | `hard_starters_lgbm_ab` | — | — | — |
-| `penalty_bonus_lgbm_ab` | **proposed** | `penalty_bonus_lgbm_ab` | — | — | — |
-| `xg_blend_lgbm_ab` | **proposed** | `xg_blend_lgbm_ab` | — | — | — |
-| `match_other_centred_ab` | **proposed** | `match_other_centred_ab` | — | — | — |
-| `match_other_lgbm_ab` | **proposed** | `match_other_lgbm_ab` | — | — | — |
+| `hard_starters_lgbm_ab` | **inconclusive** | `hard_starters_lgbm_ab` | exp_20261227T195631Z_a686d3 | 2026-12-27 | — |
+| `penalty_bonus_lgbm_ab` | **keep** | `penalty_bonus_lgbm_ab` | exp_20261227T201726Z_fecfa4 | 2026-12-27 | — |
+| `xg_blend_lgbm_ab` | **revert** | `xg_blend_lgbm_ab` | exp_20261227T204121Z_38724b | 2026-12-27 | — |
+| `match_other_centred_ab` | **keep** | `match_other_centred_ab` | exp_20261227T235206Z_27d3d9 | 2026-12-28 | — |
+| `match_other_lgbm_ab` | **keep** | `match_other_lgbm_ab` | exp_20261227T225300Z_0564b1 | 2026-12-27 | — |
 | `crowd_transfers_ab` | **keep** | `crowd_transfers_ab` | exp_20261205T090306Z_49c344 | — | — |
 | `minutes_gate_relative_ab` | **keep** | `minutes_gate_relative_ab` | — | — | — |
+| `new_player_prior_ab` | **revert** | `new_player_prior_ab` | exp_20261214T132655Z_06d82a | 2026-12-14 | — |
+| `new_player_prior_log_goal_ab` | **revert** | `new_player_prior_log_goal_ab` | exp_20261214T142754Z_7940b7 | 2026-12-14 | — |
+| `tabicl_direct_ab` | **revert** | `tabicl_direct_ab` | exp_20261228T054533Z_429b1b | 2026-12-28 | — |
 
 <!-- END GENERATED -->
