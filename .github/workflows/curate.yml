@@ -122,7 +122,7 @@ jobs:
           ping_url: ${{ secrets.HC_PING_URL_CURATE }}
 
       - name: Notify failure
-        if: needs.curate.result == 'failure' || needs.curate.result == 'cancelled'
+        if: needs.curate.result != 'success' && needs.curate.result != 'skipped'
         uses: ./.github/actions/notify-failure
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}

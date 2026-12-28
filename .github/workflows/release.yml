@@ -192,7 +192,7 @@ jobs:
           persist-credentials: false
 
       - name: Notify failure
-        if: needs.release.result == 'failure' || needs.release.result == 'cancelled'
+        if: needs.release.result != 'success' && needs.release.result != 'skipped'
         uses: ./.github/actions/notify-failure
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}

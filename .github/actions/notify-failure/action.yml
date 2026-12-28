@@ -1,12 +1,12 @@
 name: notify-failure
-description: POST a short ntfy alert on job failure or cancel (no log excerpts)
+description: POST a short ntfy alert when a job did not succeed (no log excerpts)
 inputs:
   ntfy_url:
     description: ntfy topic URL (store as a repo secret; never log it)
     required: false
     default: ""
   result:
-    description: Upstream job result (failure or cancelled; empty means failure)
+    description: Upstream job result (failure, cancelled, abandoned, ...; empty means failure)
     required: false
     default: ""
 runs:
@@ -31,10 +31,13 @@ runs:
           title="fplt ${WORKFLOW} cancelled"
           # Cancelled often means runner OOM / shutdown / job timeout (#373).
           detail="cancelled: runner shutdown or timeout"
-        else
+        elif [ "$result" = "failure" ]; then
           title="fplt ${WORKFLOW} failed"
           detail="failed"
-          result="failure"
+        else
+          # `abandoned`: GitHub never gave the job a runner.
+          title="fplt ${WORKFLOW} ${result}"
+          detail="${result}: the job may never have got a runner"
         fi
         # Runbook: docs/ops-runbook.md#ops-03-workflow-failure
         body="job=${JOB} result=${result}

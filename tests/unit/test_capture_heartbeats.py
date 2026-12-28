@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import textwrap
 from pathlib import Path
@@ -327,6 +328,55 @@ def test_notify_failure_action_mentions_cancelled() -> None:
     assert "fplt ${WORKFLOW} failed" in text
 
 
+@pytest.mark.parametrize(
+    ("result", "title", "detail"),
+    [
+        ("failure", "fplt snapshot failed", "failed"),
+        ("", "fplt snapshot failed", "failed"),
+        (
+            "cancelled",
+            "fplt snapshot cancelled",
+            "cancelled: runner shutdown or timeout",
+        ),
+        (
+            "abandoned",
+            "fplt snapshot abandoned",
+            "abandoned: the job may never have got a runner",
+        ),
+    ],
+)
+def test_notify_failure_names_the_result(
+    tmp_path: Path, result: str, title: str, detail: str
+) -> None:
+    """The alert says what happened; ``curl`` is a local stub (no network)."""
+    log = tmp_path / "curl.log"
+    stub = tmp_path / "curl"
+    stub.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$CURL_LOG"\nprintf 200\n', encoding="utf-8"
+    )
+    stub.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", _action_run_script("notify-failure")],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "CURL_LOG": str(log),
+            "NTFY_URL": "https://ntfy.invalid/topic",
+            "WORKFLOW": "snapshot",
+            "JOB": "alerts",
+            "RESULT": result,
+            "RUN_URL": "https://example.test/run/1",
+        },
+    )
+    sent = log.read_text(encoding="utf-8").splitlines()
+    assert f"Title: {title}" in sent
+    assert f"job=alerts result={result or 'failure'}" in sent
+    assert detail in sent
+    assert "alert sent" in done.stdout
+
+
 def test_scheduled_workflows_have_simulate_failure_input() -> None:
     """workflow_dispatch exposes simulate_failure for the forced-alert smoke test."""
     for name in _SCHEDULED:
@@ -421,15 +471,17 @@ def test_scheduled_workflows_notify_on_failure() -> None:
         assert len(alerts) == 1, name
         step = alerts[0]
         main = _MAIN_JOB[name]
-        cond = step.get("if")
-        assert f"needs.{main}.result == 'failure'" in cond, name
-        assert f"needs.{main}.result == 'cancelled'" in cond, name
         assert step["with"]["ntfy_url"] == "${{ secrets.NTFY_URL }}"
         assert step["with"]["result"] == f"${{{{ needs.{main}.result }}}}"
 
 
-def test_alerts_jobs_notify_on_cancelled() -> None:
-    """Every alerts job notify step covers cancelled as well as failure (#373)."""
+def test_alerts_jobs_notify_unless_success_or_skipped() -> None:
+    """Regression (workflow): an ``abandoned`` job sent no alert.
+
+    The conditions listed ``failure`` and ``cancelled`` (#373), so a job GitHub
+    never gave a runner matched neither. They name the good results instead.
+    """
+    checked = 0
     for path in sorted(_WORKFLOWS.glob("*.yml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         jobs = doc.get("jobs") or {}
@@ -440,10 +492,13 @@ def test_alerts_jobs_notify_on_cancelled() -> None:
             s for s in steps if s.get("uses") == "./.github/actions/notify-failure"
         ]
         assert len(notifies) == 1, path.name
-        cond = str(notifies[0].get("if", ""))
-        assert "cancelled" in cond, path.name
-        assert "failure" in cond, path.name
-        assert "result" in notifies[0].get("with", {}), path.name
+        result = f"needs.{jobs['alerts']['needs']}.result"
+        assert notifies[0]["if"] == (
+            f"{result} != 'success' && {result} != 'skipped'"
+        ), path.name
+        assert notifies[0]["with"]["result"] == f"${{{{ {result} }}}}", path.name
+        checked += 1
+    assert checked >= len(_SCHEDULED)
 
 
 def test_simulate_failure_step_runs_only_on_dispatch() -> None:
