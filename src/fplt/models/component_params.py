@@ -455,6 +455,37 @@ class LGBMMinutesParams(BaseModel):
     apply_availability_gate: bool = False
 
 
+class TabICLParams(BaseModel):
+    """Params for the TabICL runner (``tabicl_direct``, ``tabicl_minutes``).
+
+    TabICL is an in-context tabular foundation model: the training rows are
+    its context, so there are no hyperparameters to fit. ``max_context_rows``
+    keeps the most recent rows by kickoff (CPU cost grows with the context).
+    ``n_estimators`` is TabICL's own ensemble of feature / class shuffles.
+    ``checkpoint`` names the pre-trained weights file. ``command`` replaces
+    the runner command (tests use a stub runner).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    checkpoint: str = Field(min_length=1)
+    max_context_rows: int = Field(default=20_000, ge=1)
+    n_estimators: int = Field(default=4, ge=1)
+    timeout_seconds: int = Field(default=1800, ge=1)
+    command: list[str] | None = None
+
+
+class TabICLMinutesParams(TabICLParams):
+    """Params for ``tabicl_minutes``: TabICL in ``lgbm_minutes``'s head slot.
+
+    ``min_history`` and ``apply_availability_gate`` mean what they mean for
+    ``LGBMMinutesParams``.
+    """
+
+    min_history: int = Field(default=1, ge=0)
+    apply_availability_gate: bool = False
+
+
 class OtherPlayerParams(BaseModel):
     """Params for ``other_player``."""
 

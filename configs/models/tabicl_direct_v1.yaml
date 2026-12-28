@@ -1,0 +1,37 @@
+# TabICL v2 (soda-inria/tabicl, BSD-3-Clause, open weights), a pre-trained
+# tabular foundation model, as a points model in its own right: lgbm_direct_v2's
+# training rows and features (context@2 for the club as of each past match),
+# the LightGBM regressor replaced by TabICL in-context regression on the latest
+# 20k appearances. xpts is TabICL's predictive mean, xpts_sd its sd. Runs in
+# the isolated external/tabicl runner (torch stays out of the main lock).
+# Eval-only (configs/evals/tabicl_direct_ab.yaml).
+name: tabicl_direct_v1
+kind: tabicl_direct
+params:
+  checkpoint: tabicl-regressor-v2-20260212.ckpt
+  max_context_rows: 20000
+  n_estimators: 4
+  timeout_seconds: 1800
+features:
+  - context@2
+  - rolling_form@2
+  - opponent_strength@1
+refit: every_gw
+seed: 0
+data_sources:
+  fixtures:
+    columns: [gw, kickoff_time, source, team_a_key, team_a_score, team_h_key, team_h_score]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  player_fixture_stats:
+    columns: [assists, bonus, clean_sheets, goals_conceded, goals_scored, gw, minutes, saves, source, total_points]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  player_status:
+    columns: [price, source]
+    train_coverage: 0.95
+    predict_coverage: 0.95
+  players:
+    columns: [position, source, team_key]
+    train_coverage: 0.95
+    predict_coverage: 0.95

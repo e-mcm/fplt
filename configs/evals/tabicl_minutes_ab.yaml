@@ -1,0 +1,78 @@
+# TabICL v2, a pre-trained tabular foundation model, in the production minutes
+# slot: the LightGBM played / 60+ heads replaced by one TabICL classifier over
+# 0 / 1-59 / 60+ minutes, on the same training rows, features and base PMF.
+# Same confirm protocol as lgbm_minutes_ab.
+name: tabicl_minutes_ab
+kind: component
+question: >
+  Does replacing production's LightGBM P(played) / P(>=60) heads with TabICL
+  in-context classification improve player-fixture RMSE on 2025-26 without
+  worsening played / 60+ log-loss or 60+ Brier?
+description: "Minutes heads: lgbm_minutes -> tabicl_minutes (TabICL v2 classifier). Opt-in."
+
+change:
+  lever: component_swap
+  orientation: opt_in
+  slot: minutes
+  control_kind: lgbm_minutes
+  treatment_kind: tabicl_minutes
+  tables: [player_fixture_stats, players, fixtures, player_status]
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "components.minutes.kind: lgbm_minutes → tabicl_minutes (base: the same empirical_minutes_v2)"
+  notes: >
+    Control dc_layered_lgbm_minutes_v4 (production). Treatment
+    dc_layered_tabicl_minutes_v1: tabicl_minutes keeps the latest 20k
+    training_frame rows (context@2 / rolling_form@2 / opponent_strength@1)
+    as TabICL's context and classifies each player-fixture into 0 / 1-59 /
+    60+ minutes; P(played) = 1 - P(0), P(60+) is the top bin, so P(60+) never
+    exceeds P(played). The base PMF shape, hard zeros, debutant fallback and
+    availability gate are production's. No dose was tuned. No PRODUCTION flip.
+
+control: dc_layered_lgbm_minutes_v4
+treatment: dc_layered_tabicl_minutes_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Same protocol as lgbm_minutes_ab. Development = 2025-26 GW1-19.
+    Confirmation = 2025-26 GW20-38. Sealed = 2026-27 finished GWs.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 38
+
+suites:
+  prediction: true
+  components: true
+  decisions: false
+  steps: 1
+
+gates:
+  min_coverage: null
+  keep_if:
+    prediction_any: [rmse]
+    components_any: [brier_played, brier_60]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+gate:
+  metric: rmse
+  guardrails:
+    - metric: log_played
+      max_worsening: 0.001
+    - metric: log_60
+      max_worsening: 0.001
+    - metric: brier_60
+      max_worsening: 0.001
+
+report:
+  title: "TabICL played / 60+ classifier in the minutes slot (2025-26)"
