@@ -28,6 +28,8 @@ from tests.builders import add_declared_sources, build_league
 from tests.contracts.fit_cache import readonly_fit_world
 
 _ECHO = Path(__file__).parents[1] / "fixtures" / "openfpl_echo.py"
+_TABICL_STUB = Path(__file__).parents[1] / "fixtures" / "tabicl_stub.py"
+_TABICL_KINDS = frozenset({"tabicl_direct", "tabicl_minutes"})
 _AS_OF = GWKey("2024-25", 1)
 _HORIZON = [GWKey("2024-25", 1), GWKey("2024-25", 2)]
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
@@ -49,6 +51,11 @@ def _with_contract_params(spec: ModelSpec) -> ModelSpec:
         # large for this suite. The echo runner still exercises schema,
         # horizon, and leakage.
         params["command"] = [sys.executable, str(_ECHO), "length"]
+        update["params"] = params
+    if spec.kind in _TABICL_KINDS:
+        # The real runner needs torch and the pre-trained checkpoint. The stub
+        # answers from the context alone, so leakage and schema still bite.
+        params["command"] = [sys.executable, str(_TABICL_STUB)]
         update["params"] = params
     n_sims = params.get("n_sims")
     if isinstance(n_sims, int) and n_sims > _CONTRACT_N_SIMS:

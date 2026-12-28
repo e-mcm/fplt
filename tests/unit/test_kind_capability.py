@@ -93,6 +93,9 @@ _OLD_KIND_INPUT_TABLES: dict[str, frozenset[str]] = {
     "bench_minutes": _MINUTES_V2,
     "isotonic_minutes": frozenset({"gameweeks", "player_fixture_stats"}),
     "lgbm_minutes": _BASE4,
+    # Post-F2 kind, listed with what it declares so its layered spec compares.
+    "tabicl_minutes": _BASE4,
+    "tabicl_direct": _BASE4,
     "involvement_xg": _XG,
     "involvement_xg_gamma": _XG,
     "involvement_xg_v2": _XG,

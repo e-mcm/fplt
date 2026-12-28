@@ -48,6 +48,9 @@ from tests.builders import (
     with_shuffled_rows,
     write_staged_unvalidated,
 )
+from tests.contracts.test_predictors import (
+    _with_contract_params,  # pyright: ignore[reportPrivateUsage]
+)
 
 _PRODUCTION = "dc_layered_v4"
 _KEYS = ["target_season", "target_gw", "player_key", "fixture_id"]
@@ -86,7 +89,8 @@ def _component_specs(slot: str) -> list[ModelSpec]:
         if spec.components and slot in spec.components:
             component = spec.components[slot]
             found.setdefault(component.kind, component)
-    return [found[kind] for kind in sorted(found)]
+    # Contract overrides swap runners that need external weights for stubs.
+    return [_with_contract_params(found[kind]) for kind in sorted(found)]
 
 
 @pytest.fixture(scope="module")

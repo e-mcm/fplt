@@ -204,8 +204,14 @@ def test_bench_budgets_ignore_a_team_key_already_on_the_rows(tmp_path: Path) -> 
 
 # The only specs that set the flag: new names minted by the owner-approved
 # flip (register mover_history_fix). Every released spec stays without it.
+# dc_layered_tabicl_minutes_v1 is production v4 with only the minutes heads
+# swapped, so it carries v4's base club_as_of_match flag.
 _FIX_SPECS = frozenset(
-    {"dc_layered_lgbm_minutes_v4.yaml", "dc_layered_lgbm_crowd_v3.yaml"}
+    {
+        "dc_layered_lgbm_minutes_v4.yaml",
+        "dc_layered_lgbm_crowd_v3.yaml",
+        "dc_layered_tabicl_minutes_v1.yaml",
+    }
 )
 
 

@@ -8,6 +8,7 @@ from fplt.models.components.minutes.empirical_v2 import (
 )
 from fplt.models.components.minutes.isotonic import IsotonicMinutes
 from fplt.models.components.minutes.lgbm import LGBMMinutes
+from fplt.models.components.minutes.tabicl import TabICLMinutes
 
 __all__ = [
     "BenchMinutes",
@@ -16,4 +17,5 @@ __all__ = [
     "EmpiricalMinutesV3",
     "IsotonicMinutes",
     "LGBMMinutes",
+    "TabICLMinutes",
 ]

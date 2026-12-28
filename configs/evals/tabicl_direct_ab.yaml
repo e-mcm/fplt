@@ -1,0 +1,66 @@
+# TabICL v2, a pre-trained tabular foundation model, as a points model in its
+# own right: lgbm_direct's training rows and feature set with the LightGBM
+# regressor replaced by TabICL in-context regression.
+name: tabicl_direct_ab
+kind: model
+question: >
+  Does TabICL in-context regression on lgbm_direct's features beat the
+  LightGBM direct model on player-fixture RMSE over 2025-26 GW1-19?
+description: "lgbm_direct_v2 vs tabicl_direct_v1 (model_fork). Opt-in."
+
+change:
+  lever: model_fork
+  orientation: opt_in
+  slot: null
+  control_kind: lgbm_direct
+  treatment_kind: tabicl_direct
+  tables: []
+  features: []
+  allow_multi_lever: false
+  diff:
+    - "kind: lgbm_direct → tabicl_direct; features context@1 → context@2"
+  notes: >
+    Control lgbm_direct_v2. Treatment tabicl_direct_v1 keeps the latest 20k
+    training_frame appearances as TabICL's context; xpts is the predictive
+    mean, xpts_sd its sd. The treatment reads the club as of each past match
+    (context@2), as production's minutes heads do. Production
+    dc_layered_lgbm_minutes_v4 is the reference to beat, not the control,
+    because the arms differ in more than one lever. No PRODUCTION flip.
+
+control: lgbm_direct_v2
+treatment: tabicl_direct_v1
+
+window:
+  seasons: ["2025-26"]
+  from_gw: 1
+  to_gw: 19
+  seasons_back: 4
+  modes: [walk_forward]
+  note: >
+    Same windows as tabicl_minutes_ab. Development = 2025-26 GW1-19.
+    Confirmation = 2025-26 GW20-38. Sealed = 2026-27 finished GWs.
+
+protocol: confirm
+confirm_window:
+  season: "2025-26"
+  from_gw: 20
+  to_gw: 38
+
+suites:
+  prediction: true
+  components: false
+  decisions: false
+  steps: 1
+
+gates:
+  keep_if:
+    prediction_any: [rmse]
+  drop_if:
+    coverage_below_min: true
+    mean_ppg_gate_fail: true
+
+gate:
+  metric: rmse
+
+report:
+  title: "TabICL direct points model vs LightGBM direct (2025-26)"
