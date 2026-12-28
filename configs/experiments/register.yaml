@@ -711,82 +711,84 @@ entries:
       treatment_spec_sha256: 2e67cb3466c2557e636d86b7f8aad284c0ef6193a890d1244819b5030872d5ba
       note: Disjoint holdout season; RMSE gate +0.0446, HAC CI [0.0307, 0.0586]; guardrails pass.
     notes: 'Owner-approved production flip 2026-12-05: configs/ops/production.yaml models and lines move
-      from dc_layered_defcon_minutes_v1 to dc_layered_lgbm_minutes_v2, which is the tested
-      dc_layered_lgbm_minutes_v1 plus apply_availability_gate (heads multiplied by the base FPL
-      availability gate). Past seasons carry no flags and the gate is exactly 1.0 on every row there
-      (checked 2022-23 to 2025-26; test_gate_is_identity_without_flags), so this keep carries over to v2.
-      Revert only by an explicit flip PR.
+      from dc_layered_defcon_minutes_v1 to dc_layered_lgbm_minutes_v2, which is the tested dc_layered_lgbm_minutes_v1
+      plus apply_availability_gate (heads multiplied by the base FPL availability gate). Past seasons
+      carry no flags and the gate is exactly 1.0 on every row there (checked 2022-23 to 2025-26; test_gate_is_identity_without_flags),
+      so this keep carries over to v2. Revert only by an explicit flip PR.
 
       '
-
 - id: 2026-27-gw13-other-bps-bonus
   hypothesis: Raising other_player bps_bonus_weight above production's 0.5 reduces haul log-loss on predictable
     other-reason misses without hurting season points.
   gap_ids:
   - other.predictable_misses.other
   spec: configs/experiments/proposals/2026-27-gw13-other-bps-bonus.yaml
-  status: proposed
-  base: production
 - id: 2026-27-gw13-other-match-conditioned
   hypothesis: Swapping production other to other_match_conditioned_v2 (goals/CS/scored deltas) improves
     haul log-loss on predictable other-reason misses without hurting season points.
   gap_ids:
   - other.predictable_misses.other
   spec: configs/experiments/proposals/2026-27-gw13-other-match-conditioned.yaml
-  status: proposed
-  base: production
 - id: 2026-27-gw13-other-window
   hypothesis: An other_player history window other than production's 10 improves haul log-loss on predictable
     other-reason misses without hurting season points.
   gap_ids:
   - other.predictable_misses.other
   spec: configs/experiments/proposals/2026-27-gw13-other-window.yaml
-  status: proposed
-  base: production
 - id: hard_starters_lgbm_ab
   hypothesis: With LightGBM minutes, dropping the step that forces 11 players per team to 60+ minutes,
     or aiming it at 10, improves player-fixture RMSE. About 10.3 players per team really reach 60.
   gap_ids:
   - minutes.component_share.FWD.mid
   spec: hard_starters_lgbm_ab
-  status: proposed
+  status: inconclusive
   base: dc_layered_lgbm_minutes_v4_tw2
+  experiment_id: exp_20261227T195631Z_a686d3
+  decided_at: '2026-12-27T20:15:52.479004Z'
 - id: penalty_bonus_lgbm_ab
   hypothesis: FPL goals and xG already include penalties, so a penalty-taker bonus of 0 or 0.1 instead
     of 0.3 improves goal log-loss on the LightGBM-minutes model.
   gap_ids:
   - involvement.component_share.MID.premium
   spec: penalty_bonus_lgbm_ab
-  status: proposed
+  status: keep
   base: dc_layered_lgbm_minutes_v4_tw2
+  experiment_id: exp_20261227T201726Z_fecfa4
+  decided_at: '2026-12-27T20:39:29.296763Z'
 - id: xg_blend_lgbm_ab
-  hypothesis: Forwards get about twice the FPL assists their xA implies, so more weight on FPL goals
-    and assists (xg_blend 0.5 or 0.3 instead of 0.7) improves assist log-loss.
+  hypothesis: Forwards get about twice the FPL assists their xA implies, so more weight on FPL goals and
+    assists (xg_blend 0.5 or 0.3 instead of 0.7) improves assist log-loss.
   gap_ids:
   - involvement.component_share.FWD.mid
   spec: xg_blend_lgbm_ab
-  status: proposed
+  status: revert
   base: dc_layered_lgbm_minutes_v4_tw2
+  experiment_id: exp_20261227T204121Z_38724b
+  decided_at: '2026-12-27T20:47:07.808849Z'
 - id: match_other_centred_ab
-  hypothesis: Match-conditioned other points that keep each player's expected points unchanged
-    (centre_offsets) still improve haul log-loss on the LightGBM-minutes model.
+  hypothesis: Match-conditioned other points that keep each player's expected points unchanged (centre_offsets)
+    still improve haul log-loss on the LightGBM-minutes model.
   gap_ids:
   - other.predictable_misses.other
   spec: match_other_centred_ab
-  status: proposed
+  status: keep
   base: dc_layered_lgbm_minutes_v4_tw2
+  experiment_id: exp_20261227T235206Z_27d3d9
+  decided_at: '2026-12-28T00:09:37.111977Z'
 - id: match_other_lgbm_ab
   hypothesis: Other points (bonus, saves, cards, defcon) that depend on the simulated team goals, clean
     sheet and player goal improve haul log-loss on the LightGBM-minutes model.
   gap_ids:
   - other.predictable_misses.other
   spec: match_other_lgbm_ab
-  status: proposed
+  status: keep
   base: dc_layered_lgbm_minutes_v4_tw2
+  experiment_id: exp_20261227T225300Z_0564b1
+  decided_at: '2026-12-27T23:04:50.239854Z'
 - id: crowd_transfers_ab
   hypothesis: Does adding crowd_transfers@1 (ownership share and net transfers into the gameweek, from
-    player_transfers) to production's LightGBM minutes heads improve player-fixture RMSE without
-    worsening played / 60+ log-loss or 60+ Brier?
+    player_transfers) to production's LightGBM minutes heads improve player-fixture RMSE without worsening
+    played / 60+ log-loss or 60+ Brier?
   spec: crowd_transfers_ab
   status: keep
   base: dc_layered_lgbm_minutes_v2
@@ -823,9 +825,9 @@ entries:
 
       '
 - id: minutes_gate_relative_ab
-  hypothesis: Does making production's calibrated FPL play gate relative to the unflagged play rate
-    (and ignoring stale this-round chance 0 on available players) improve player-fixture RMSE without
-    worsening played / 60+ log-loss or 60+ Brier?
+  hypothesis: Does making production's calibrated FPL play gate relative to the unflagged play rate (and
+    ignoring stale this-round chance 0 on available players) improve player-fixture RMSE without worsening
+    played / 60+ log-loss or 60+ Brier?
   spec: minutes_gate_relative_ab
   status: keep
   base: dc_layered_lgbm_minutes_v2
@@ -837,8 +839,8 @@ entries:
     provisional: true
     provisional_reason: Owner-approved bug-fix flip. The A/B is inert on every allowed window (flagless
       vaastav seasons give a 1.0 gate in both arms; 2026-27, the only season with fpl_api flags, is the
-      sealed holdout), so the evidence is a replay of 2026-27 GW11-13, not a runner verdict. Revisit
-      once live post_gw forecast scores accumulate.
+      sealed holdout), so the evidence is a replay of 2026-27 GW11-13, not a runner verdict. Revisit once
+      live post_gw forecast scores accumulate.
     eval_spec: minutes_gate_relative_ab
     control: dc_layered_lgbm_minutes_v2
     treatment: dc_layered_lgbm_minutes_v3
@@ -854,28 +856,26 @@ entries:
         1.9328 -> 1.8843. Chance-100 rows (219): sum p_played 127.2 -> 153.3 (158 played). GW11 / GW12
         (only the stale fix acts): Brier played 0.1015 -> 0.0958, 0.0925 -> 0.0913.'
     notes: 'Bug: fit_chance_calibration set the bucket-100 play gate to the raw squad play rate (~0.70)
-      and the gate multiplies a P(played) that already reflects selection history, so rotation was
-      counted twice (first calibrated at GW13 2026-27, when fpl_api snapshots began to cover the fit).
-      Fixed behind play_gate_mode: relative / drop_stale_this_round (#719); production flipped to
-      dc_layered_lgbm_minutes_v3 and the challenger to dc_layered_lgbm_crowd_v2 (crowd v1 + the same
-      fix; crowd lever keep: crowd_transfers_ab).
+      and the gate multiplies a P(played) that already reflects selection history, so rotation was counted
+      twice (first calibrated at GW13 2026-27, when fpl_api snapshots began to cover the fit). Fixed behind
+      play_gate_mode: relative / drop_stale_this_round (#719); production flipped to dc_layered_lgbm_minutes_v3
+      and the challenger to dc_layered_lgbm_crowd_v2 (crowd v1 + the same fix; crowd lever keep: crowd_transfers_ab).
 
       '
 - id: chip_valued_live_ab
   status: keep
-  base: production
   written:
     date: '2026-12-13'
     task: live-chip-valued
     path: decision_policy
     verdict: keep
     provisional: true
-    provisional_reason: Owner-approved fix, not a runner verdict. The live planner gave an unused
-      chip no value at the end of its 3-week horizon; the owner judged that a defect and approved
-      `policy.chips.arm` valued on 2026-12-13. The experiment runner could not score a chip-only
-      proposal on that date (stage 1 compares identical forecasts), so the evidence is four chip-board
-      season replays. Four paired seasons cannot separate arms a few tens of points apart. Revisit with
-      a decision-only experiment and with live post_gw results.
+    provisional_reason: Owner-approved fix, not a runner verdict. The live planner gave an unused chip
+      no value at the end of its 3-week horizon; the owner judged that a defect and approved `policy.chips.arm`
+      valued on 2026-12-13. The experiment runner could not score a chip-only proposal on that date (stage
+      1 compares identical forecasts), so the evidence is four chip-board season replays. Four paired
+      seasons cannot separate arms a few tens of points apart. Revisit with a decision-only experiment
+      and with live post_gw results.
     control: optimised
     treatment: valued (hold_gate chip_hold_gate_squad.yaml)
     windows:
@@ -886,18 +886,17 @@ entries:
       note: 'Chip boards on main after #868 (fplt decisions --chip-board, dc_layered_v4_native forecasts,
         horizon 3, 2025-26 chip rules, Wildcards pinned, squad-centred gate fitted on the other season).
         Season points, optimised -> valued. 2024-25, Wildcards GW8/28: 2314 -> 2331; GW12/32: 2273 ->
-        2285. 2025-26, GW8/28: 2088 -> 2118; GW12/32: 1931 -> 2046 (optimised scored below chips-off
-        1941 there). Every chip was played in every run. With the fitted (not squad-centred) gate: 2314,
-        2273, 2058, 2064 (0, 0, -30, +133 against optimised). Chips off: 2181, 2181, 1941, 1941.'
-    notes: 'Not tested: the live model''s forecasts (boards use dc_layered_v4_native), the live gate
-      file itself (fitted on both seasons; the boards cross-fit), unpinned Wildcards. Known limit: the
-      Free Hit value comes from a gain that ignores budget and the club cap, so it is too high. GW15
-      2026-27 replay (T-6h): optimised plans the Free Hit for GW17, valued holds it.
+        2285. 2025-26, GW8/28: 2088 -> 2118; GW12/32: 1931 -> 2046 (optimised scored below chips-off 1941
+        there). Every chip was played in every run. With the fitted (not squad-centred) gate: 2314, 2273,
+        2058, 2064 (0, 0, -30, +133 against optimised). Chips off: 2181, 2181, 1941, 1941.'
+    notes: 'Not tested: the live model''s forecasts (boards use dc_layered_v4_native), the live gate file
+      itself (fitted on both seasons; the boards cross-fit), unpinned Wildcards. Known limit: the Free
+      Hit value comes from a gain that ignores budget and the club cap, so it is too high. GW15 2026-27
+      replay (T-6h): optimised plans the Free Hit for GW17, valued holds it.
 
       '
 - id: mover_history_fix
-  hypothesis: A past match must be read from the club the player was at then, not the club he is
-    at now.
+  hypothesis: A past match must be read from the club the player was at then, not the club he is at now.
   status: keep
   base: dc_layered_lgbm_minutes_v3
   written:
@@ -906,26 +905,48 @@ entries:
     path: modelspec
     verdict: keep
     provisional: true
-    provisional_reason: 'Owner-approved bug-fix flip. No A/B was run: the owner judged on 2026-12-14
-      that a correctness fix of this size needs no experiment. The evidence is the regression tests
-      in #892 (context@2, with_club_at_fixture) and #899 (club_as_of_match on empirical_minutes_v2),
-      which fail on the old rows, not a runner verdict. The effect on forecast error is unmeasured.
-      Revisit on live post_gw forecast scores.'
+    provisional_reason: 'Owner-approved bug-fix flip. No A/B was run: the owner judged on 2026-12-14 that
+      a correctness fix of this size needs no experiment. The evidence is the regression tests in #892
+      (context@2, with_club_at_fixture) and #899 (club_as_of_match on empirical_minutes_v2), which fail
+      on the old rows, not a runner verdict. The effect on forecast error is unmeasured. Revisit on live
+      post_gw forecast scores.'
     control: dc_layered_lgbm_minutes_v3
     treatment: dc_layered_lgbm_minutes_v4
     windows:
     - role: regression_tests
       seasons:
       - 2026-27
-      note: 'No evaluation window. Regression tests: tests/unit/test_club_spells.py (#892) and
-        tests/unit/test_minutes_club_as_of_match.py (#899); spec pins in
-        tests/unit/test_mover_history_specs.py.'
-    notes: 'Bug (kind meaning): history code joined the latest players row onto past appearances, so
-      a mid-season mover''s pre-move matches carried the new club''s home / away side, opponent strength,
+      note: 'No evaluation window. Regression tests: tests/unit/test_club_spells.py (#892) and tests/unit/test_minutes_club_as_of_match.py
+        (#899); spec pins in tests/unit/test_mover_history_specs.py.'
+    notes: 'Bug (kind meaning): history code joined the latest players row onto past appearances, so a
+      mid-season mover''s pre-move matches carried the new club''s home / away side, opponent strength,
       rest days, games in the last 7 days and double-gameweek flag (one players row per club spell since
-      #880). Fixed behind context@2 (#892) and club_as_of_match (#899); production flipped to
-      dc_layered_lgbm_minutes_v4 and the challenger to dc_layered_lgbm_crowd_v3 (crowd v2 + the same
-      fix; crowd lever keep: crowd_transfers_ab). Not on the production path and not flipped:
-      bench_minutes (#899) and other_match_conditioned (#900).
+      #880). Fixed behind context@2 (#892) and club_as_of_match (#899); production flipped to dc_layered_lgbm_minutes_v4
+      and the challenger to dc_layered_lgbm_crowd_v3 (crowd v2 + the same fix; crowd lever keep: crowd_transfers_ab).
+      Not on the production path and not flipped: bench_minutes (#899) and other_match_conditioned (#900).
 
       '
+- id: new_player_prior_ab
+  hypothesis: Does giving a no-history player his position's goal / assist rate instead of 0 improve player-fixture
+    RMSE over production on 2025-26?
+  spec: new_player_prior_ab
+  status: revert
+  base: dc_layered_lgbm_minutes_v3
+  experiment_id: exp_20261214T132655Z_06d82a
+  decided_at: '2026-12-14T13:39:26.013564Z'
+- id: new_player_prior_log_goal_ab
+  hypothesis: Does giving a no-history player his position's goal / assist rate instead of 0 improve the
+    goal log-loss over production on 2025-26, without making player-fixture RMSE worse?
+  spec: new_player_prior_log_goal_ab
+  status: revert
+  base: dc_layered_lgbm_minutes_v3
+  experiment_id: exp_20261214T142754Z_7940b7
+  decided_at: '2026-12-14T14:35:05.227776Z'
+- id: tabicl_direct_ab
+  hypothesis: Does TabICL in-context regression on lgbm_direct's features beat the LightGBM direct model
+    on player-fixture RMSE over 2025-26 GW1-19?
+  spec: tabicl_direct_ab
+  status: revert
+  base: lgbm_direct_v2
+  experiment_id: exp_20261228T054533Z_429b1b
+  decided_at: '2026-12-28T07:52:47.472580Z'
