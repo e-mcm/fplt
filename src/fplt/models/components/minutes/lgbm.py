@@ -89,9 +89,7 @@ class LGBMMinutes:
 
     def __init__(self, spec: ModelSpec) -> None:
         self.spec = spec
-        params = parse_component_params(LGBMMinutesParams, spec.params)
-        self._min_history = params.min_history
-        self._apply_gate = params.apply_availability_gate
+        self._min_history, self._apply_gate = self._parse_params(spec)
         if _BASE_SLOT not in spec.components:
             raise ValueError("lgbm_minutes needs components.base")
         if not spec.features:
@@ -127,19 +125,40 @@ class LGBMMinutes:
         if self._crowd and not train.is_empty():
             train = attach_crowd(train, crowd_shares(view))
         if train.height >= 2:
-            matrix = train.select(self._columns).to_numpy().astype(np.float64)
-            minutes = train["minutes"].to_numpy().astype(np.float64)
-            weights = calendar_sample_weights(
-                train["kickoff_time"].to_numpy(),
-                view.cutoff,
-                self.spec.train_window.time_decay,
-            )
-            labels = {"p_played": minutes > 0.0, "p_60": minutes >= 60.0}
-            for name, label in labels.items():
-                self._heads[name] = _fit_binary_head(
-                    matrix, label.astype(np.float64), weights, self.spec, self._columns
-                )
+            self._fit_heads(view, train)
         self._fitted = True
+
+    def _parse_params(self, spec: ModelSpec) -> tuple[int, bool]:
+        """Validate ``spec.params``; return ``(min_history, apply_gate)``."""
+        params = parse_component_params(LGBMMinutesParams, spec.params)
+        return params.min_history, params.apply_availability_gate
+
+    def _fit_heads(self, view: PITView, train: pl.DataFrame) -> None:
+        """Fit the played and 60+ heads on ``train`` (``training_frame`` rows)."""
+        matrix = train.select(self._columns).to_numpy().astype(np.float64)
+        minutes = train["minutes"].to_numpy().astype(np.float64)
+        weights = calendar_sample_weights(
+            train["kickoff_time"].to_numpy(),
+            view.cutoff,
+            self.spec.train_window.time_decay,
+        )
+        labels = {"p_played": minutes > 0.0, "p_60": minutes >= 60.0}
+        for name, label in labels.items():
+            self._heads[name] = _fit_binary_head(
+                matrix, label.astype(np.float64), weights, self.spec, self._columns
+            )
+
+    def _has_heads(self) -> bool:
+        """Whether ``fit`` trained heads (else ``predict`` returns the base)."""
+        return bool(self._heads)
+
+    def _head_scores(self, view: PITView, values: np.ndarray) -> dict[str, np.ndarray]:
+        """Score P(played) and P(≥60) for each row of one gameweek's matrix."""
+        del view
+        return {
+            name: _predict_binary(*self._heads[name], values, values.shape[0])
+            for name in _PROBS
+        }
 
     def predict(self, view: PITView, player_fixtures: pl.DataFrame) -> MinutesDist:
         """Base minutes PMF rescaled to the heads' P(played) and P(≥60).
@@ -157,7 +176,7 @@ class LGBMMinutes:
         if not self._fitted:
             raise RuntimeError("fit the minutes model before predicting")
         dist: MinutesDist = self._base.predict(view, player_fixtures)
-        if not self._heads or dist.pmf.shape[0] == 0:
+        if not self._has_heads() or dist.pmf.shape[0] == 0:
             return dist
         base_played, base_long = played_and_long(dist)
         scored = self._probabilities(view, dist.keys).with_columns(
@@ -231,15 +250,11 @@ class LGBMMinutes:
             .to_numpy()
             .astype(np.float64)
         )
+        heads = self._head_scores(view, values)
         scored = matrix.select(
             pl.col("player_key").cast(pl.Int64),
             pl.col("fixture_id").cast(pl.Int64),
-            *(
-                pl.Series(
-                    name, _predict_binary(*self._heads[name], values, matrix.height)
-                )
-                for name in _PROBS
-            ),
+            *(pl.Series(name, heads[name]) for name in _PROBS),
         )
         if self._min_history == 0:
             return scored
