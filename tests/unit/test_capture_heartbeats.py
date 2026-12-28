@@ -17,7 +17,6 @@ _ACTIONS = _REPO / ".github" / "actions"
 _SCHEDULED = (
     "snapshot.yml",
     "understat.yml",
-    "api_football.yml",
     "football_data.yml",
     "the_odds_api.yml",
     "vaastav.yml",
@@ -34,7 +33,6 @@ _SCHEDULED = (
 _MAIN_JOB = {
     "snapshot.yml": "capture",
     "understat.yml": "capture",
-    "api_football.yml": "capture",
     "football_data.yml": "capture",
     "the_odds_api.yml": "capture",
     "vaastav.yml": "capture",
@@ -51,7 +49,6 @@ _MAIN_JOB = {
 _PING_SECRETS = {
     "snapshot.yml": "HC_PING_URL_SNAPSHOT",
     "understat.yml": "HC_PING_URL_UNDERSTAT",
-    "api_football.yml": "HC_PING_URL_API_FOOTBALL",
     "football_data.yml": "HC_PING_URL_FOOTBALL_DATA",
     "the_odds_api.yml": "HC_PING_URL_THE_ODDS_API",
     "vaastav.yml": "HC_PING_URL_VAASTAV",
@@ -70,7 +67,6 @@ _PUSH_RAW_CAPTURE = frozenset(
     {
         "snapshot.yml",
         "understat.yml",
-        "api_football.yml",
         "football_data.yml",
         "the_odds_api.yml",
         "vaastav.yml",
@@ -397,7 +393,6 @@ def test_r2_secret_jobs_use_environment_r2() -> None:
     for name in (
         "snapshot.yml",
         "understat.yml",
-        "api_football.yml",
         "football_data.yml",
         "the_odds_api.yml",
         "touchline.yml",
@@ -484,7 +479,6 @@ def test_ops_runbook_documents_checks_and_runbook_choice() -> None:
     for name in (
         "fplt-snapshot",
         "fplt-understat",
-        "fplt-api-football",
         "fplt-football-data",
         "fplt-ops-tick",
         "fplt-ops-catchup",
@@ -504,7 +498,6 @@ def test_ops_runbook_documents_checks_and_runbook_choice() -> None:
 _CAPTURE_CONCURRENCY = (
     "snapshot.yml",
     "understat.yml",
-    "api_football.yml",
     "football_data.yml",
     "the_odds_api.yml",
     "vaastav.yml",
@@ -560,7 +553,7 @@ def test_every_scheduled_workflow_file_is_covered() -> None:
     )
 
 
-@pytest.mark.parametrize("name", ["api_football.yml", "the_odds_api.yml"])
+@pytest.mark.parametrize("name", ["the_odds_api.yml"])
 def test_missing_key_is_not_a_healthy_soft_skip(name: str) -> None:
     """Regression: no API key used to set source_ok=true and ping the heartbeat.
 

@@ -75,14 +75,6 @@ def _seed_captures(raw: Path) -> None:
         / "captured_at=2024-08-18T09-00-00Z"
         / "teams.json.gz"
     )
-    _write_gz(
-        raw
-        / "api_football"
-        / "season=2024-25"
-        / "injuries"
-        / "captured_at=2024-08-17T08-00-00Z"
-        / "injuries.json.gz"
-    )
     e0 = raw / "football_data" / "season=2024-25" / "captured_at=2024-08-01" / "E0.csv"
     e0.parent.mkdir(parents=True, exist_ok=True)
     e0.write_text("Div,Date\nE0,01/08/2024\n", encoding="utf-8")
@@ -193,7 +185,6 @@ def test_build_status_reads_captures_plans_quarantine_token(
     by_source = {item.source: item for item in doc.last_captures}
     assert by_source["fpl_api"].captured_at == datetime(2024, 8, 19, 10, tzinfo=UTC)
     assert by_source["understat"].captured_at == datetime(2024, 8, 18, 9, tzinfo=UTC)
-    assert by_source["api_football"].captured_at == datetime(2024, 8, 17, 8, tzinfo=UTC)
     assert by_source["football_data"].captured_at == datetime(2024, 8, 1, tzinfo=UTC)
     assert doc.last_plans[0].season == "2024-25"
     assert doc.last_plans[0].gw == 1

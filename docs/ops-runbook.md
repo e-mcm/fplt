@@ -92,7 +92,7 @@ Do not add a keepalive workflow; heartbeats are the dead-man's switch.
 |---|---|
 | **Means** | A capture job reached the upstream but got an error / maintenance / empty-error page (Understat maintenance HTML, API-Football HTTP failure, football-data unreachable, vaastav git clone/pull failure). The run emits a GitHub `::warning::`, writes `status/<source>_unavailable.json` (consecutive counter on the rewritable `status/` prefix), and **does not** ping the heartbeat. After K consecutive unavailable runs (`configs/ops/capture_health.yaml`, default 3) the job exits non-zero and `notify-failure` fires. |
 | **Urgency** | **Warning** while consecutive &lt; K (heartbeat miss is the dead-man's switch). **High** once ntfy fires (outage outlasted the threshold). |
-| **Fix** | Open the workflow run annotation / logs. Confirm the upstream in a browser (Understat league page, API-Football status, football-data.co.uk, vaastav GitHub). Wait for the source to recover, or re-run once it is up: `gh workflow run understat.yml` (or `api_football` / `football_data` / `vaastav`). A successful capture resets the counter and resumes heartbeats. |
+| **Fix** | Open the workflow run annotation / logs. Confirm the upstream in a browser (Understat league page, football-data.co.uk, vaastav GitHub). Wait for the source to recover, or re-run once it is up: `gh workflow run understat.yml` (or `football_data` / `vaastav`). A successful capture resets the counter and resumes heartbeats. |
 
 Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.json` (same pattern for other sources).
 
@@ -102,19 +102,13 @@ Inspect the counter: `rclone cat fplt:fplt-data/status/understat_unavailable.jso
 
 | | |
 |---|---|
-| **Means** | A capture job ran without its API key (`api_football` without `API_FOOTBALL_KEY` / `APISPORTS_KEY` / `FPLT_API_FOOTBALL_KEY`, or `the_odds_api` without `THE_ODDS_API_KEY`). It writes `status/api_football_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt api_football skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. `player_injuries`, `competition_fixtures` and API-Football lineups stay empty, so curated builds lack those production inputs. |
-| **Urgency** | **Warning.** Production lines run degraded (no injury feed) until the key is set. |
-| **Fix** | Add the repo secret `API_FOOTBALL_KEY` (or `THE_ODDS_API_KEY`: free key from the-odds-api.com) under Settings → Secrets and variables → Actions, then `gh workflow run api_football.yml` (or `the_odds_api.yml`). A `the_odds_api` run that fails with `refused: HTTP 401` means a bad key; `HTTP 429` / `OUT_OF_USAGE_CREDITS` means the month's 500 credits are used (they reset monthly). A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
+| **Means** | A capture job ran without its API key (`the_odds_api` without `THE_ODDS_API_KEY`). It writes `status/the_odds_api_unavailable.json` with `status: skipped_no_credentials` and `skipped_since`, prints a `::warning::`, exits 0 (green job), and **does not** ping the heartbeat. The first skipped run sends one ntfy (`fplt the_odds_api skipped (no credentials)`); later skipped runs do not, and the healthchecks.io check goes down once. Upcoming-GW `match_odds` rows from The Odds API stay absent. |
+| **Urgency** | **Warning.** `match_odds` falls back to football-data `fixtures.csv` lines until the key is set. |
+| **Fix** | Add the repo secret `THE_ODDS_API_KEY` (free key from the-odds-api.com) under Settings → Secrets and variables → Actions, then `gh workflow run the_odds_api.yml`. A `the_odds_api` run that fails with `refused: HTTP 401` means a bad key; `HTTP 429` / `OUT_OF_USAGE_CREDITS` means the month's 500 credits are used (they reset monthly). A successful capture sets `status: ok`, resumes heartbeats and re-arms the alert. |
 
-Inspect: `rclone cat fplt:fplt-data/status/api_football_unavailable.json`.
+Inspect: `rclone cat fplt:fplt-data/status/the_odds_api_unavailable.json`.
 
-### API-Football refused the request (errors body)
-
-| | |
-|---|---|
-| **Means** | API-Football answered HTTP 200 with a non-empty `errors` field and no rows: the key's plan does not cover the season (a free key only reaches 2022–2024), the daily quota is used up, or the key is invalid. The run logs `::error::season=<s> api_football refused: …` with the API's message, writes no raw file, marks `status/api_football_unavailable.json` unavailable, and **fails** (ntfy via `notify-failure`). Before this check the body was saved as a capture and the status said `ok`. |
-| **Urgency** | **High** while it lasts: production runs without the injury feed. |
-| **Fix** | Read the message in the run log. Plan: upgrade the API-Sports plan (same key keeps working). Quota: wait for the daily reset. Key: replace the `API_FOOTBALL_KEY` secret. Then `gh workflow run api_football.yml`. |
+API-Football (`api_football.yml`) was removed on 2026-12-28: the free key returned only `errors.plan` for 2026-27 and failed every 6 h, and The Odds API now supplies odds. `player_injuries` and `competition_fixtures` have no live capture.
 
 ### vaastav stale
 
@@ -196,7 +190,7 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 |---|---|
 | **Means** | The weekly `curate-full.yml` rebuild produced different table shas from the build `status/curated/latest.json` names (ntfy `fplt curate parity`, one line per differing table). Separately, after a `STAGING_VERSION` bump the first incremental `curate.yml` run logs `staging_version=N, code has M; full restage` and copies all of `raw/` (as long as a weekly full run); the weekly run skips parity once for the same reason. |
 | **Urgency** | **Warning.** The pointer is unchanged on a parity failure; live ops keep reading the last good build. |
-| **Fix** | Read the differing tables in the alert. A side capture (understat / api_football / football_data) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
+| **Fix** | Read the differing tables in the alert. A side capture (understat / football_data / the_odds_api) uploaded in the minutes before the full run can differ once; re-run `gh workflow run curate-full.yml`. A repeat means incremental and full staging disagree: compare `uv run fplt data curate --full` locally against the pointer build. |
 
 ### Curate side ingest degraded
 
@@ -212,7 +206,7 @@ Since `STAGING_VERSION` 3 (D2) staging drops `player_fixture_stats` copies whose
 |---|---|
 | **Means** | The curated build lacks (or has fewer than `min_rows` of) a table a production decision line reads: a decision spec's declared `data_sources`, or the planner / outcomes tables. The T-90m slate gate will then fail on it ([T-90m declared input missing](#t-90m-declared-input-missing)). One ntfy per new missing set (`fplt production inputs missing`); `status/curated/input_coverage.json` holds the per-table rows. |
 | **Urgency** | **High** (urgent before a deadline). The build and pointer were published, then the curate job failed (`on_missing: fail`, on since the F6 gate, step 30). |
-| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its `fixtures.csv` capture, every 3 h plus T-24h / T-6h / T-90m; E0 has played matches only; see [Fixtures capture stale](#fixtures-capture-stale)); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures`, API-Football lineups ← `api_football.yml` ([Capture skipped (no credentials)](#capture-skipped-no-credentials)); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
+| **Fix** | `rclone cat fplt:fplt-data/status/curated/input_coverage.json`, then fix the source per table: `match_odds` ← `football_data.yml` (upcoming-GW odds come from its `fixtures.csv` capture, every 3 h plus T-24h / T-6h / T-90m; E0 has played matches only; see [Fixtures capture stale](#fixtures-capture-stale)); `understat_*` ← `understat.yml` ([Source unavailable](#source-unavailable)); `player_injuries`, `competition_fixtures` have no live capture since API-Football was removed (2026-12-28); `predicted_lineups` ← lineup feeds. Thresholds: `configs/ops/input_coverage.yaml`. |
 
 Each non-official predict / plan run (ad hoc, replay) that read a build lacking its spec's inputs carries the manifest tag `missing_inputs` (comma-separated tables) and logs a WARNING: `jq .tags.missing_inputs runs/run=<id>/manifest.json`. Official runs never carry it: the slate gate fails instead.
 
@@ -653,8 +647,8 @@ gh workflow run ops-catchup.yml -f force_live=true -f no_notify=true
 
 ## Heartbeats and failure alerts (ops-03)
 
-Every scheduled workflow (`snapshot`, `understat`, `api_football`,
-`football_data`, `ops-tick`, `secret-rotation-reminder`,
+Every scheduled workflow (`snapshot`, `understat`,
+`football_data`, `the_odds_api`, `ops-tick`, `secret-rotation-reminder`,
 `auth-check`, nightly `ci.yml`) plus dispatch-only `ops-catchup` pings a
 dead-man's switch on success and POSTs a short ntfy alert on failure.
 Capture / ops schedules declare `concurrency` with `cancel-in-progress: false`
@@ -688,7 +682,6 @@ publish — #461).
 | `NTFY_URL` | ntfy topic URL for failure alerts (same topic healthchecks.io should use) |
 | `HC_PING_URL_SNAPSHOT` | healthchecks.io ping URL for `snapshot` |
 | `HC_PING_URL_UNDERSTAT` | ping URL for `understat` |
-| `HC_PING_URL_API_FOOTBALL` | ping URL for `api_football` |
 | `HC_PING_URL_FOOTBALL_DATA` | ping URL for `football_data` |
 | `HC_PING_URL_THE_ODDS_API` | ping URL for `the_odds_api` |
 | `HC_PING_URL_TOUCHLINE` | ping URL for `touchline` (predicted-XI raw capture) |
@@ -705,7 +698,6 @@ publish — #461).
 |---|---|---|---|---|
 | `fplt-snapshot` | `snapshot.yml` | 15 min | 45 min | `*/15 * * * *` |
 | `fplt-understat` | `understat.yml` | 3 days | 1 day | `30 22 * * 0,1,6` |
-| `fplt-api-football` | `api_football.yml` | 6 h | 3 h | `15 */6 * * *` |
 | `fplt-touchline` | `touchline.yml` | 3 h | 3 h | `40 */3 * * *` |
 | `fplt-football-data` | `football_data.yml` | 15 min | 45 min | `12,27,42,57 * * * *` (fixtures.csv when due) + `0 6 1 * *` (E0) |
 | `fplt-the-odds-api` | `the_odds_api.yml` | 15 min | 45 min | `5,20,35,50 * * * *` (captures when due: 6 h + deadline checkpoints) |
@@ -811,9 +803,6 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 | `R2_ACCOUNT_ID` | secret | Capture + ops (Cloudflare account id) | Yearly with R2 tokens |
 | `R2_ACCESS_KEY_ID` | secret | Same; `fplt-gha-writer` Access Key ID | Yearly |
 | `R2_SECRET_ACCESS_KEY` | secret | Same; `fplt-gha-writer` secret | Yearly |
-| `API_FOOTBALL_KEY` | secret | `api_football.yml` (aliases below also accepted) | On API-Sports plan change / yearly review |
-| `APISPORTS_KEY` | secret | Alias for API-Football key | Same |
-| `FPLT_API_FOOTBALL_KEY` | secret | Alias matching local Settings name | Same |
 | `THE_ODDS_API_KEY` | secret | `the_odds_api.yml` (free plan, 500 credits/month) | On plan change / yearly review |
 | `FPLT_ENTRY_ID` | secret | `ops-tick` / `ops-catchup` live squad | When entry changes |
 | `FPLT_FPL_API_TOKEN` | secret | Live my-team JWT (~8 h expiry) | Continuous (ops-01 / `fplt auth`); not on the yearly calendar |
@@ -821,7 +810,6 @@ dates live in `configs/ops/secret_rotation.yaml`; the
 | `NTFY_URL` | secret | Failure alerts from capture + ops `alerts` jobs | Yearly / if leaked |
 | `HC_PING_URL_SNAPSHOT` | secret | healthchecks.io ping for `snapshot` | Yearly / if leaked |
 | `HC_PING_URL_UNDERSTAT` | secret | Ping for `understat` | Yearly / if leaked |
-| `HC_PING_URL_API_FOOTBALL` | secret | Ping for `api_football` | Yearly / if leaked |
 | `HC_PING_URL_FOOTBALL_DATA` | secret | Ping for `football_data` | Yearly / if leaked |
 | `HC_PING_URL_OPS_TICK` | secret | Ping for `ops-tick` | Yearly / if leaked |
 | `HC_PING_URL_OPS_CATCHUP` | secret | Ping for `ops-catchup` | Yearly / if leaked |

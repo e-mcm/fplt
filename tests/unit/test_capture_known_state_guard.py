@@ -25,7 +25,6 @@ _KNOWN = re.compile(r"--known[\w-]*")
 # Capture scripts that still dedupe against an empty runner dir. THIS MUST ONLY
 # SHRINK: give the script a --known* input from R2 and drop its entry.
 _NO_KNOWN_STATE_YET = {
-    "fetch_api_football": "min-interval throttle reads earlier captures on disk",
     "fetch_understat": "match_id write-once check reads the disk",
 }
 

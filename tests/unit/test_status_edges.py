@@ -258,7 +258,8 @@ def test_latest_capture_edges(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
     assert "no understat" in (_latest_capture(raw, "understat")[2] or "")
-    assert "no api_football" in (_latest_capture(raw, "api_football")[2] or "")
+    # api_football capture was removed (2026-12-28): no longer a status source.
+    assert "unknown source" in (_latest_capture(raw, "api_football")[2] or "")
     assert "no football_data" in (_latest_capture(raw, "football_data")[2] or "")
     assert "unknown source" in (_latest_capture(raw, "weird")[2] or "")
 

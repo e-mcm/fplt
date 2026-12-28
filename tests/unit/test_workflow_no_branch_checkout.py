@@ -16,7 +16,6 @@ _WORKFLOWS = _REPO / ".github" / "workflows"
 _CAPTURE = (
     "snapshot.yml",
     "understat.yml",
-    "api_football.yml",
     "football_data.yml",
     "vaastav.yml",
 )

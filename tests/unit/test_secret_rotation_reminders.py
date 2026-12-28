@@ -28,7 +28,7 @@ def test_committed_rotation_config_loads() -> None:
     assert cfg["warn_days"] == 7
     ids = {r["id"] for r in cfg["rotations"]}
     assert "r2-tokens" in ids
-    assert "api-football-key" in ids
+    assert "api-football-key" not in ids  # feed removed (The Odds API covers odds)
 
 
 def test_due_reminders_window_edges() -> None:

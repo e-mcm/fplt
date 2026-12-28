@@ -20,7 +20,6 @@ import polars as pl
 
 from fplt.auth import status as auth_status
 from fplt.automation.production import load_production_ops
-from fplt.data.api_football import iter_raw_injuries
 from fplt.data.football_data import iter_raw_e0
 from fplt.data.quarantine import load_quarantine
 from fplt.data.raw import iter_snapshots
@@ -57,7 +56,6 @@ _CAPTURE_STAMP_RE = re.compile(
 _SOURCE_TO_HEARTBEAT = {
     "fpl_api": "snapshot",
     "understat": "understat",
-    "api_football": "api_football",
     "football_data": "football_data",
 }
 
@@ -399,17 +397,6 @@ def _latest_capture(
         if not candidates:
             return None, None, "no understat captured_at snapshots"
         stamp, path = max(candidates, key=lambda item: item[0])
-        return stamp, path.relative_to(raw_root).as_posix(), None
-    if source == "api_football":
-        rows = iter_raw_injuries(raw_root)
-        stamped: list[tuple[datetime, Path]] = []
-        for path, _season in rows:
-            stamp = _stamp_from_path(path)
-            if stamp is not None:
-                stamped.append((stamp, path))
-        if not stamped:
-            return None, None, "no api_football injury captures"
-        stamp, path = max(stamped, key=lambda item: item[0])
         return stamp, path.relative_to(raw_root).as_posix(), None
     if source == "football_data":
         rows = iter_raw_e0(raw_root)
