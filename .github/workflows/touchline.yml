@@ -69,6 +69,17 @@ jobs:
           uv run fplt ingest-lineups --fetch
           echo "source_ok=true" >> "$GITHUB_OUTPUT"
 
+      # Raw only: write-once raw/premprojections/season=…/captured_at=…/
+      # lineups.html.gz (start probabilities from Prem Projections' model).
+      # Captured to audit against official starts; nothing parses it yet.
+      - name: Capture Prem Projections start probabilities
+        env:
+          FPLT_DATA_DIR: ${{ runner.temp }}/data
+          FPLT_PREMPROJECTIONS_LINEUPS_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          uv run fplt capture-premprojections
+
       - name: Upload to R2
         id: upload
         if: always()

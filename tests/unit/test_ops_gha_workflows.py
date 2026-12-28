@@ -337,6 +337,18 @@ def test_touchline_capture_enables_the_flag_and_pushes_raw_only() -> None:
     assert upload["if"] == "always()"
 
 
+def test_touchline_workflow_also_captures_premprojections_raw() -> None:
+    """The Prem Projections page is captured raw-only, before the R2 upload."""
+    steps = _load("touchline.yml")["jobs"]["capture"]["steps"]
+    names = [s.get("name") for s in steps]
+    wanted = "Capture Prem Projections start probabilities"
+    capture = next(s for s in steps if s.get("name") == wanted)
+    assert capture["env"]["FPLT_PREMPROJECTIONS_LINEUPS_ENABLED"] == "1"
+    assert capture["env"]["FPLT_DATA_DIR"] == "${{ runner.temp }}/data"
+    assert "fplt capture-premprojections" in capture["run"]
+    assert names.index(capture["name"]) < names.index("Upload to R2")
+
+
 def _release_ci_step_script() -> str:
     steps = _load("release.yml")["jobs"]["release"]["steps"]
     step = next(s for s in steps if s.get("name") == "Require CI green on candidate")
