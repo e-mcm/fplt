@@ -207,6 +207,83 @@ def test_owned_set_applies_pending_transfers(tmp_path: Path) -> None:
     assert public.team.bank == int(picks["entry_history"]["bank"]) + 60 - 55
 
 
+def _free_hit_transport(
+    *, entry: dict, history: dict, by_event: dict[int, dict]
+) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/history/"):
+            return httpx.Response(200, json=history)
+        if path.endswith("/transfers/"):
+            return httpx.Response(200, json=[])
+        if "/event/" in path and path.endswith("/picks/"):
+            event = int(path.rstrip("/").split("/")[-2])
+            return httpx.Response(200, json=by_event[event])
+        return httpx.Response(200, json=entry)
+
+    return httpx.MockTransport(handler)
+
+
+def _free_hit_world(free_hit_gw: int) -> tuple[dict, dict, dict[int, dict]]:
+    entry = _load("entry.json")
+    picks = _load("entry_picks.json")
+    history = _load("entry_history_agree.json")
+    assert isinstance(entry, dict)
+    assert isinstance(picks, dict)
+    assert isinstance(history, dict)
+    entry = {**entry, "id": 42, "started_event": 1}
+    history = {**history, "chips": [{"name": "freehit", "event": free_hit_gw}]}
+    free_hit = {
+        **picks,
+        "active_chip": "freehit",
+        "entry_history": {**picks["entry_history"], "bank": 3},
+        "picks": [
+            {**row, "element": 5000 + index} for index, row in enumerate(picks["picks"])
+        ],
+    }
+    before = {**picks, "entry_history": {**picks["entry_history"], "bank": 17}}
+    return entry, history, {free_hit_gw: free_hit, free_hit_gw - 1: before}
+
+
+def test_public_squad_after_free_hit_reverts_to_previous_picks(
+    tmp_path: Path,
+) -> None:
+    """Regression (bug:meaning): live GW18 2026-27, Free Hit played in GW17.
+
+    The squad entering GW18 was read from the GW17 (Free Hit) picks, so the
+    plan transferred out players the manager no longer owned.
+    """
+    entry, history, by_event = _free_hit_world(9)
+    elements = [int(row["element"]) for row in by_event[8]["picks"]]
+    view = _view(tmp_path, element_ids=elements)
+    http = httpx.Client(
+        transport=_free_hit_transport(entry=entry, history=history, by_event=by_event),
+        base_url=_API,
+    )
+    try:
+        public = public_squad_state(42, view, client=http)  # type: ignore[arg-type]
+    finally:
+        http.close()
+    assert sorted(pick.element for pick in public.team.picks) == sorted(elements)
+    assert public.team.bank == 17
+    assert public.last_finished == 9
+
+
+def test_public_squad_free_hit_on_first_gameweek_raises(tmp_path: Path) -> None:
+    entry, history, by_event = _free_hit_world(9)
+    entry = {**entry, "started_event": 9}
+    view = _view(tmp_path, element_ids=[1])
+    http = httpx.Client(
+        transport=_free_hit_transport(entry=entry, history=history, by_event=by_event),
+        base_url=_API,
+    )
+    try:
+        with pytest.raises(FPLAPIError, match="no earlier gameweek"):
+            public_squad_state(42, view, client=http)  # type: ignore[arg-type]
+    finally:
+        http.close()
+
+
 def test_public_agrees_with_my_team_fixture(tmp_path: Path) -> None:
     entry = {**_load("entry.json"), "id": 42, "current_event": 10}  # type: ignore[misc]
     picks = _load("entry_picks.json")
