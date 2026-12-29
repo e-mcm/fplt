@@ -105,6 +105,8 @@ def public_squad_state(
             raise FPLAPIError(f"entry {entry_id} history has no current[] rows")
         last_finished = max(int(row["event"]) for row in current_rows)
         picks_payload = fpl.entry_picks(entry_id, last_finished)
+        if picks_payload.get("active_chip") == "freehit":
+            picks_payload = _pre_free_hit_picks(fpl, entry_id, last_finished, started)
         season = view.as_of.season
         rules = ChipRules.for_season(season)
         ft_cap = _ft_bank_cap()
@@ -167,6 +169,34 @@ def public_squad_state(
     finally:
         if owns_api:
             fpl.close()
+
+
+def _pre_free_hit_picks(
+    fpl: FPLClient, entry_id: int, free_hit_gw: int, started_event: int
+) -> dict[str, Any]:
+    """Return the picks the squad reverts to after a Free Hit in ``free_hit_gw``.
+
+    A Free Hit's picks (and its bank) last one gameweek; the next deadline
+    starts from the squad entering it, i.e. the previous gameweek's picks.
+    Reading the Free Hit picks planned the next week on a squad the manager
+    no longer owns (live GW18 2026-27, bug:meaning).
+
+    Raises:
+        FPLAPIError: The Free Hit week has no earlier gameweek for this entry.
+    """
+    previous = free_hit_gw - 1
+    if previous < started_event:
+        raise FPLAPIError(
+            f"entry {entry_id} played Free Hit in GW{free_hit_gw} with no earlier "
+            f"gameweek (started GW{started_event}) to revert to"
+        )
+    logger.info(
+        "public_squad_state entry_id=%s: GW%s was a Free Hit, using GW%s picks",
+        entry_id,
+        free_hit_gw,
+        previous,
+    )
+    return fpl.entry_picks(entry_id, previous)
 
 
 def replay_free_transfers(
