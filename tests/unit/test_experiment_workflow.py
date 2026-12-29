@@ -67,9 +67,10 @@ def test_inputs_pass_through_env_not_shell_interpolation() -> None:
 def test_alerts_job_notifies_on_failure_only() -> None:
     steps = _DOC["jobs"]["alerts"]["steps"]
     ifs = {s.get("name"): s.get("if") for s in steps}
-    assert "success" in ifs["Heartbeat"]
-    assert "failure" in ifs["Notify failure"]
-    assert "cancelled" in ifs["Notify failure"]
+    assert ifs["Heartbeat"] == "needs.run.result == 'success'"
+    assert ifs["Notify failure"] == (
+        "needs.run.result != 'success' && needs.run.result != 'skipped'"
+    )
 
 
 def test_run_job_plans_challenger_mint_after_publish() -> None:

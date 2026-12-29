@@ -179,7 +179,7 @@ jobs:
           ping_url: ${{ secrets.HC_PING_URL_OPS_CATCHUP }}
 
       - name: Notify failure
-        if: needs.catchup.result == 'failure' || needs.catchup.result == 'cancelled'
+        if: needs.catchup.result != 'success' && needs.catchup.result != 'skipped'
         uses: ./.github/actions/notify-failure
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}

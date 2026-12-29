@@ -112,7 +112,7 @@ jobs:
           ping_url: ${{ secrets.HC_PING_URL_TOUCHLINE }}
 
       - name: Notify failure
-        if: needs.capture.result == 'failure' || needs.capture.result == 'cancelled'
+        if: needs.capture.result != 'success' && needs.capture.result != 'skipped'
         uses: ./.github/actions/notify-failure
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}

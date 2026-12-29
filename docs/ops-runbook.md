@@ -51,7 +51,7 @@ Write-once marker: `alarms/missing_official_slate.json` under the GW prefix.
 
 | | |
 |---|---|
-| **Means** | A scheduled or dispatched GitHub Actions job **failed or was cancelled** (runner OOM / shutdown, job timeout, manual cancel). The alert carries the workflow, job, result, and run URL — no log excerpts (public repo). |
+| **Means** | A scheduled or dispatched GitHub Actions job **failed, was cancelled** (runner OOM / shutdown, job timeout, manual cancel) or was **abandoned** (GitHub never gave it a runner). The alert carries the workflow, job, result, and run URL — no log excerpts (public repo). |
 | **Urgency** | **Urgent** if the failing / cancelled job is `ops-tick` / `ops-catchup` inside T−6h. Otherwise **high** until the next successful capture / tick. |
 | **Fix** | Open the run URL in the alert, fix the cause, then `gh run rerun <run-id> --failed` (or re-dispatch the workflow). Cancelled runs with no failure step still need a fresh dispatch. If the CI `gate` log shows `mc-build-macos=abandoned` or `test-macos=abandoned`, GitHub had no macOS runner free: nothing is broken here, re-run the failed jobs or wait for the next nightly. |
 
@@ -668,7 +668,7 @@ named `r2` — every job that reads them must set `environment: r2` (lint:
 | Action | When | What |
 |---|---|---|
 | `.github/actions/heartbeat` | `alerts` job when the main job succeeded | `curl` the check's ping URL |
-| `.github/actions/notify-failure` | `alerts` job when the main job failed | ntfy POST with workflow, job, and run URL (no log excerpts) |
+| `.github/actions/notify-failure` | `alerts` job when the main job ended neither `success` nor `skipped` | ntfy POST with workflow, job, and run URL (no log excerpts) |
 | `.github/actions/push-raw` | capture jobs after raw write | pinned rclone copy+check to R2; soft-skips off main when secrets unset; fails on main; `uploaded=true` only after success |
 
 `alerts` is a separate job (`needs: <main>`, `if: always()`) with a fresh
