@@ -35,6 +35,7 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.realised import summarise_decisions
 from fplt.optimise.state import load_squad_state
+from fplt.optimise.wildcard_hold import load_wildcard_hold, wildcard_hold_config_path
 from fplt.schemas.experiment_results import PerUnitDiffSchema
 from fplt.schemas.l2 import SCHEMA_VERSION
 from fplt.types import GWKey
@@ -49,6 +50,7 @@ HONOURED_CHIP_PATHS = (
     "policy.chips.arm",
     "policy.chips.force_play",
     "policy.chips.hold_gate",
+    "policy.chips.wildcard_hold",
 )
 _HONOURED_PATHS = frozenset({"env.mc_backend", *HONOURED_CHIP_PATHS})
 
@@ -181,11 +183,16 @@ def _chip_kwargs(
     chips: PolicyChips | None,
     season: str,
     gameweeks: list[int],
+    horizon: int,
 ) -> dict[str, Any]:
     """``simulate_decisions`` chip arguments for ``chips`` (empty: chips off)."""
     if chips is None or chips.arm == "off":
         return {}
+    wildcard_hold = chips.wildcard_hold_for(horizon)
     return {
+        "wildcard_hold": None
+        if wildcard_hold is None
+        else load_wildcard_hold(wildcard_hold_config_path(wildcard_hold)),
         "chip_arm": chips.arm,
         "fixtures": store.read("fixtures").filter(pl.col("season") == season),
         "fixture_cutoffs": fixture_cutoffs_for(store, season, gameweeks),
@@ -377,7 +384,7 @@ def simulate_arm_gw_nets(
         season=season,
         gameweeks=gameweeks,
         horizon=horizon,
-        **_chip_kwargs(store, chips, season, gameweeks),
+        **_chip_kwargs(store, chips, season, gameweeks, horizon),
     )
     return gw_net_points(decisions)
 

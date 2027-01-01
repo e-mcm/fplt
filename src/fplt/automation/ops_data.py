@@ -305,12 +305,9 @@ def chip_policy_identity(chips: PolicyChips) -> dict[str, object]:
     }
     if chips.wildcard_hold is not None:
         # Only when set, so plan fingerprints without it are unchanged.
-        identity["wildcard_hold"] = {
-            str(horizon): hashlib.sha256(
-                wildcard_hold_config_path(name).read_bytes()
-            ).hexdigest()
-            for horizon, name in sorted(chips.wildcard_hold.items())
-        }
+        identity["wildcard_hold"] = hashlib.sha256(
+            wildcard_hold_config_path(chips.wildcard_hold).read_bytes()
+        ).hexdigest()
     return identity
 
 

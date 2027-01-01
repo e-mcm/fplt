@@ -26,7 +26,7 @@ from fplt.models.pipeline_spec import (
 )
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.models.spec_identity import resolved_spec_payload
-from fplt.optimise.chip_windows import HOLD_GATE_ARMS
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS, TERMINAL_VALUE_ARMS
 
 
 class PatchError(ValueError):
@@ -300,6 +300,7 @@ _MISSING = object()
 
 _CHIP_ARM_PATH = "policy.chips.arm"
 _HOLD_GATE_PATH = "policy.chips.hold_gate"
+_WILDCARD_HOLD_PATH = "policy.chips.wildcard_hold"
 
 
 def _with_implied_hold_gate(
@@ -322,6 +323,14 @@ def _with_implied_hold_gate(
         and base.policy.chips.hold_gate is not None
     ):
         out[_HOLD_GATE_PATH] = None
+    # Likewise a Wildcard hold file is only valid on a terminal-value arm.
+    if (
+        arm is not None
+        and arm not in TERMINAL_VALUE_ARMS
+        and _WILDCARD_HOLD_PATH not in out
+        and base.policy.chips.wildcard_hold is not None
+    ):
+        out[_WILDCARD_HOLD_PATH] = None
     return {key: out[key] for key in sorted(out)}
 
 

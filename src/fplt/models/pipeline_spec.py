@@ -33,6 +33,7 @@ from fplt.optimise.decisions import (
 )
 from fplt.optimise.highs_options import DEFAULT_HIGHS_OPTIONS
 from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
+from fplt.optimise.wildcard_hold import load_wildcard_hold, wildcard_hold_config_path
 
 CaptureCheckpoint = Literal["T-90m"]
 PlannerObjective = Literal["mean", "mean_minus_sd"]
@@ -101,12 +102,12 @@ class PolicyChips(BaseModel):
     left out of ``pipeline_hash`` when unset, so pipelines written before
     the field existed keep their hash.
 
-    ``wildcard_hold`` maps a plan horizon to a Wildcard hold calibration
-    file under ``configs/optimise/`` (``fplt.optimise.wildcard_hold``) for
-    ``valued`` / ``forecast_valued``. Each calibration prices gains over its
-    own horizon, so a line whose horizon is not listed plans without a
-    Wildcard value, as before. ``None`` (default) is left out of
-    ``pipeline_hash`` too.
+    ``wildcard_hold`` names a Wildcard hold calibration file under
+    ``configs/optimise/`` (``fplt.optimise.wildcard_hold``) for ``valued`` /
+    ``forecast_valued``. The file records the plan horizon its gains were
+    measured over; only lines of that horizon get the value
+    (``wildcard_hold_for``), so the longer paper lines plan as before.
+    ``None`` (default) is left out of ``pipeline_hash`` too.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -115,28 +116,7 @@ class PolicyChips(BaseModel):
     arm: ChipArmName = DEFAULT_LIVE_CHIP_ARM
     force_play: bool = True
     hold_gate: str | None = None
-    wildcard_hold: dict[int, str] | None = None
-
-    @model_validator(mode="after")
-    def _wildcard_hold_files(self) -> Self:
-        if self.wildcard_hold is None:
-            return self
-        if self.arm not in TERMINAL_VALUE_ARMS:
-            raise ValueError(
-                "policy.chips.wildcard_hold needs arm 'valued' or "
-                f"'forecast_valued' (got arm {self.arm!r})"
-            )
-        for horizon, name in self.wildcard_hold.items():
-            if horizon < 1 or "/" in name or "\\" in name or not name.endswith(".yaml"):
-                raise ValueError(
-                    "policy.chips.wildcard_hold maps a horizon >= 1 to a .yaml "
-                    f"file name under configs/optimise/ (got {horizon}: {name!r})"
-                )
-        return self
-
-    def wildcard_hold_for(self, horizon: int) -> str | None:
-        """Return the Wildcard hold file name for a ``horizon``-step plan."""
-        return None if self.wildcard_hold is None else self.wildcard_hold.get(horizon)
+    wildcard_hold: str | None = None
 
     @model_validator(mode="after")
     def _hold_gate_is_a_gated_file_name(self) -> Self:
@@ -156,6 +136,39 @@ class PolicyChips(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _wildcard_hold_file(self) -> Self:
+        if self.wildcard_hold is None:
+            return self
+        if self.arm not in TERMINAL_VALUE_ARMS:
+            raise ValueError(
+                "policy.chips.wildcard_hold needs arm 'valued' or "
+                f"'forecast_valued' (got arm {self.arm!r})"
+            )
+        name = self.wildcard_hold
+        if "/" in name or "\\" in name or not name.endswith(".yaml"):
+            raise ValueError(
+                "policy.chips.wildcard_hold must be a .yaml file name under "
+                f"configs/optimise/ (got {name!r})"
+            )
+        return self
+
+    def wildcard_hold_for(self, horizon: int) -> str | None:
+        """Return the Wildcard hold file when it was fitted for ``horizon``.
+
+        Raises:
+            FileNotFoundError: The named file is missing.
+        """
+        if self.wildcard_hold is None:
+            return None
+        hold = load_wildcard_hold(wildcard_hold_config_path(self.wildcard_hold))
+        return self.wildcard_hold if hold.horizon == horizon else None
+
+
+# Live Wildcard hold value (2027-01-01, provisional keep
+# ``wildcard_hold_live``): fitted at H3, so the H3 line prices an unused Wildcard.
+DEFAULT_LIVE_WILDCARD_HOLD = "wildcard_hold_h3.yaml"
+
 
 def live_policy_chips() -> PolicyChips:
     """Return the live chip policy: the live arm with its hold-gate file."""
@@ -164,6 +177,11 @@ def live_policy_chips() -> PolicyChips:
         hold_gate=(
             DEFAULT_LIVE_CHIP_HOLD_GATE
             if DEFAULT_LIVE_CHIP_ARM in HOLD_GATE_ARMS
+            else None
+        ),
+        wildcard_hold=(
+            DEFAULT_LIVE_WILDCARD_HOLD
+            if DEFAULT_LIVE_CHIP_ARM in TERMINAL_VALUE_ARMS
             else None
         ),
     )
