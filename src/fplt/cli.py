@@ -437,6 +437,15 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     plan.add_argument(
+        "--wildcard-hold",
+        type=Path,
+        help=(
+            "Opt-in Wildcard hold calibration YAML (fplt calibrate-wildcard-hold) "
+            "for --chip-arm valued / forecast_valued: an unused Wildcard is worth "
+            "its calibrated hold value at the horizon end"
+        ),
+    )
+    plan.add_argument(
         "--horizon-decay",
         choices=["geometric", "skill"],
         default="geometric",
@@ -4306,6 +4315,7 @@ def _plan(args: argparse.Namespace) -> None:
                 str(args.horizon_decay), int(args.horizon)
             ),
             wildcard_value=bool(args.wildcard_value),
+            wildcard_hold_path=args.wildcard_hold,
         )
     except (
         FileExistsError,

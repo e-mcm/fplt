@@ -29,6 +29,7 @@ from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.spec import ModelSpec, load_model_specs
 from fplt.optimise.chip_gate import chip_hold_gate_config_path
 from fplt.optimise.chip_windows import HOLD_GATE_ARMS
+from fplt.optimise.wildcard_hold import wildcard_hold_config_path
 from fplt.schemas.manifests import BuildManifest, CuratedLatestPointer, RunKind
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import (
@@ -297,7 +298,20 @@ def chip_policy_identity(chips: PolicyChips) -> dict[str, object]:
     if chips.arm in HOLD_GATE_ARMS:
         gate_path = chip_hold_gate_config_path(chips.hold_gate)
         gate_sha = hashlib.sha256(gate_path.read_bytes()).hexdigest()
-    return {"arm": chips.arm, "force_play": chips.force_play, "hold_gate": gate_sha}
+    identity: dict[str, object] = {
+        "arm": chips.arm,
+        "force_play": chips.force_play,
+        "hold_gate": gate_sha,
+    }
+    if chips.wildcard_hold is not None:
+        # Only when set, so plan fingerprints without it are unchanged.
+        identity["wildcard_hold"] = {
+            str(horizon): hashlib.sha256(
+                wildcard_hold_config_path(name).read_bytes()
+            ).hexdigest()
+            for horizon, name in sorted(chips.wildcard_hold.items())
+        }
+    return identity
 
 
 def plan_identity(

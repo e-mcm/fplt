@@ -25,7 +25,7 @@ from fplt.models.spec_identity import (
     without_data_sources,
 )
 from fplt.optimise.candidate_prune import DEFAULT_TARGET_POOL
-from fplt.optimise.chip_windows import HOLD_GATE_ARMS
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS, TERMINAL_VALUE_ARMS
 from fplt.optimise.decisions import (
     DEFAULT_LIVE_CHIP_ARM,
     DEFAULT_LIVE_CHIP_HOLD_GATE,
@@ -100,6 +100,13 @@ class PolicyChips(BaseModel):
     ``chip_hold_gate.yaml``). It is
     left out of ``pipeline_hash`` when unset, so pipelines written before
     the field existed keep their hash.
+
+    ``wildcard_hold`` maps a plan horizon to a Wildcard hold calibration
+    file under ``configs/optimise/`` (``fplt.optimise.wildcard_hold``) for
+    ``valued`` / ``forecast_valued``. Each calibration prices gains over its
+    own horizon, so a line whose horizon is not listed plans without a
+    Wildcard value, as before. ``None`` (default) is left out of
+    ``pipeline_hash`` too.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -108,6 +115,28 @@ class PolicyChips(BaseModel):
     arm: ChipArmName = DEFAULT_LIVE_CHIP_ARM
     force_play: bool = True
     hold_gate: str | None = None
+    wildcard_hold: dict[int, str] | None = None
+
+    @model_validator(mode="after")
+    def _wildcard_hold_files(self) -> Self:
+        if self.wildcard_hold is None:
+            return self
+        if self.arm not in TERMINAL_VALUE_ARMS:
+            raise ValueError(
+                "policy.chips.wildcard_hold needs arm 'valued' or "
+                f"'forecast_valued' (got arm {self.arm!r})"
+            )
+        for horizon, name in self.wildcard_hold.items():
+            if horizon < 1 or "/" in name or "\\" in name or not name.endswith(".yaml"):
+                raise ValueError(
+                    "policy.chips.wildcard_hold maps a horizon >= 1 to a .yaml "
+                    f"file name under configs/optimise/ (got {horizon}: {name!r})"
+                )
+        return self
+
+    def wildcard_hold_for(self, horizon: int) -> str | None:
+        """Return the Wildcard hold file name for a ``horizon``-step plan."""
+        return None if self.wildcard_hold is None else self.wildcard_hold.get(horizon)
 
     @model_validator(mode="after")
     def _hold_gate_is_a_gated_file_name(self) -> Self:
@@ -282,6 +311,8 @@ def resolved_pipeline_payload(
     # Unset since before the field existed: omit so those hashes are stable.
     if dump["policy"]["chips"]["hold_gate"] is None:
         del dump["policy"]["chips"]["hold_gate"]
+    if dump["policy"]["chips"]["wildcard_hold"] is None:
+        del dump["policy"]["chips"]["wildcard_hold"]
     dump["model"] = resolved_spec_payload(model)
     return dump
 
