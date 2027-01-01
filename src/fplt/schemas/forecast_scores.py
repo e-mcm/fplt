@@ -117,16 +117,23 @@ class ForecastScoreAggSchema(pa.DataFrameModel):
         unique = ["model_id", "season", "gw", "slice", "metric"]  # noqa: RUF012
 
 
-POINT_SCORE_METRICS: tuple[str, ...] = ("rmse", "mean_bias", "brier_played")
+POINT_SCORE_METRICS: tuple[str, ...] = (
+    "rmse",
+    "mean_bias",
+    "brier_played",
+    "brier_haul",
+    "log_haul",
+)
 
 
 class ForecastPointScoresSchema(pa.DataFrameModel):
     """Point-forecast score for one player-fixture of one line's model (#496).
 
     For lines with no ``points_pmf`` (``shadow_predict``, PMF-less baselines):
-    only the mean ``mu_hat`` (and optionally ``p_played``) is scored.
-    ``line`` is the anchor line of the predict run; ``p_played`` is null when
-    the model does not publish it.
+    only the mean ``mu_hat`` (and optionally ``p_played`` and ``p_haul``, the
+    chance of 10 or more points in this fixture) is scored. ``line`` is the
+    anchor line of the predict run; each probability is null when the model
+    does not publish it.
     """
 
     line: str
@@ -140,6 +147,7 @@ class ForecastPointScoresSchema(pa.DataFrameModel):
     sq_err: float = pa.Field(ge=0.0)
     p_played: float = probability_field(nullable=True)
     y_played: int = pa.Field(ge=0, le=1)
+    p_haul: float = probability_field(nullable=True)
     schema_version: int = pa.Field(ge=1)
 
     class Config(pa.DataFrameModel.Config):
@@ -178,6 +186,7 @@ FORECAST_POINT_SCORES_COLUMNS: dict[str, pl.DataType] = {
     "sq_err": pl.Float64(),
     "p_played": pl.Float64(),
     "y_played": pl.Int64(),
+    "p_haul": pl.Float64(),
     "schema_version": pl.Int64(),
 }
 

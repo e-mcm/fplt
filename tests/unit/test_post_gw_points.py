@@ -17,10 +17,12 @@ from fplt.automation.post_gw_points import (
     aggregate_point_scores,
     empty_point_agg,
     empty_point_scores,
+    haul_summary_lines,
     line_point_eval,
     point_targets,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
+from fplt.backtest.intervals import per_gw_losses
 from fplt.data.store import DataStore
 from fplt.models.pipeline_spec import live_pipeline_defaults
 from fplt.models.spec import load_model_specs
@@ -102,6 +104,8 @@ def _write_predict(
     )
     if kw.get("p_played"):
         frame = frame.with_columns(pl.Series("p_played", [0.9, 0.2]))
+    if kw.get("p_haul"):
+        frame = frame.with_columns(pl.Series("p_haul", kw["p_haul"]))
     frame.write_parquet(out / "player_fixture.parquet")
 
 
@@ -198,6 +202,181 @@ def test_scores_and_aggregation_values(tmp_path: Path) -> None:
     assert agg2.equals(agg)
 
 
+def _haul_scores(
+    line: str, gw: int, p_haul: list[float | None], y: list[int], model_id: str = "m"
+) -> pl.DataFrame:
+    """``ForecastPointScoresSchema`` rows for one line's GW; only hauls matter."""
+    n = len(y)
+    return ForecastPointScoresSchema.validate(
+        pl.DataFrame(
+            {
+                "line": [line] * n,
+                "model_id": [model_id] * n,
+                "season": [_SEASON] * n,
+                "gw": [gw] * n,
+                "player_key": list(range(1, n + 1)),
+                "fixture_id": [1] * n,
+                "y": y,
+                "mu_hat": [2.0] * n,
+                "sq_err": [0.0] * n,
+                "p_played": [None] * n,
+                "y_played": [1] * n,
+                "p_haul": p_haul,
+                "schema_version": [1] * n,
+            },
+            schema_overrides={"p_played": pl.Float64, "p_haul": pl.Float64},
+        )
+    )
+
+
+def _metrics(agg: pl.DataFrame, line: str, gw: int | None) -> dict[str, dict]:
+    """``metric -> row`` for one line, at one GW or season-to-date."""
+    week = pl.col("gw").is_null() if gw is None else pl.col("gw") == gw
+    part = agg.filter((pl.col("line") == line) & week)
+    return {r["metric"]: r for r in part.iter_rows(named=True)}
+
+
+def test_haul_scores_by_hand() -> None:
+    """10 points is a haul and 9 is not; rows with no ``p_haul`` are left out.
+
+    GW1: p .5 (y 10, haul), .1 (y 9, no haul), null (y 15).
+      Brier (.25 + .01) / 2 = .13; log loss (ln 2 - ln .9) / 2.
+    GW2: p .2 (y 12, haul): Brier .64; log loss ln 5.
+    Season to date pools the three scored rows.
+    """
+    scores = pl.concat(
+        [
+            _haul_scores("a", 1, [0.5, 0.1, None], [10, 9, 15]),
+            _haul_scores("a", 2, [0.2], [12]),
+        ]
+    )
+    agg = aggregate_point_scores(scores, season=_SEASON)
+    gw1, std = _metrics(agg, "a", 1), _metrics(agg, "a", None)
+    assert gw1["brier_haul"]["value"] == pytest.approx(0.13)
+    log_gw1 = np.log(2.0) - np.log(0.9)
+    assert gw1["log_haul"]["value"] == pytest.approx(log_gw1 / 2)
+    assert (gw1["brier_haul"]["n"], gw1["log_haul"]["n"], gw1["rmse"]["n"]) == (2, 2, 3)
+    assert std["brier_haul"]["value"] == pytest.approx((0.26 + 0.64) / 3)
+    assert std["log_haul"]["value"] == pytest.approx((log_gw1 + np.log(5.0)) / 3)
+    assert std["log_haul"]["n"] == 3
+
+
+@pytest.mark.parametrize("metric", ["brier_haul", "log_haul"])
+def test_haul_scores_match_the_experiment_gate(metric: str) -> None:
+    """The weekly score is the number the experiments are judged on.
+
+    Includes a haul given a 0% chance, where the two would differ if either
+    changed how it clips.
+    """
+    rng = np.random.default_rng(7)
+    p = [0.0, *rng.uniform(0.0, 0.4, 59)]
+    y = [13, *rng.integers(-2, 16, 59).tolist()]
+    agg = aggregate_point_scores(_haul_scores("a", 3, p, y), season=_SEASON)
+    ledger = pl.DataFrame(
+        {
+            "model_id": ["m"] * 60,
+            "horizon": [1] * 60,
+            "target_season": [_SEASON] * 60,
+            "target_gw": [3] * 60,
+            "xpts": [2.0] * 60,
+            "p_haul": p,
+            "actual_pts": y,
+        }
+    )
+    gate = per_gw_losses(ledger, model_id="m", metric=metric)  # type: ignore[arg-type]
+    got = _metrics(agg, "a", 3)[metric]["value"]
+    assert got == pytest.approx(gate["loss"].item())
+
+
+def test_haul_chance_is_read_from_the_predict_run(tmp_path: Path) -> None:
+    """A line with ``p_haul`` is scored; one without the column is not."""
+    _seed(tmp_path)
+    _write_predict(tmp_path, "S", "dc_layered_v3", 4.0, p_haul=[0.3, 0.1])
+    _write_predict(tmp_path, "B", "ep_next_v1", 5.0)
+    targets = [
+        PointTarget("shadow_dc", _SPECS["dc_layered_v3"].model_id, "S"),
+        PointTarget("base", _SPECS["ep_next_v1"].model_id, "B"),
+    ]
+    scores, agg = line_point_eval(tmp_path, _KEY, _ops(), _SPECS, targets=targets)
+    by_line = {k[0]: g for k, g in scores.sort("player_key").group_by("line")}
+    assert by_line["shadow_dc"]["p_haul"].to_list() == [0.3, 0.1]
+    assert by_line["base"]["p_haul"].to_list() == [None, None]
+    # Neither player reached 10: Brier (.09 + .01) / 2.
+    assert _metrics(agg, "shadow_dc", 1)["brier_haul"]["value"] == pytest.approx(0.05)
+    assert not {"brier_haul", "log_haul"} & set(_metrics(agg, "base", 1))
+
+
+def test_prior_run_without_p_haul_still_counts(tmp_path: Path) -> None:
+    """Runs saved before ``p_haul`` keep their RMSE but add no haul score."""
+    _seed(tmp_path)
+    key = GWKey(_SEASON, 2)
+    store = DataStore(tmp_path)
+    rows = [{"player_key": 1, "fixture_id": 1, "team_key": 1, "pts": 11, "minutes": 90}]
+    store.write(
+        "player_fixture_outcomes", _outcomes(rows).with_columns(pl.lit(2).alias("gw"))
+    )
+    model_id = _SPECS["dc_layered_v3"].model_id
+    old = _haul_scores("shadow_dc", 1, [None], [0], model_id).drop("p_haul")
+    write_test_post_gw_run(
+        tmp_path,
+        run_id="old",
+        season=_SEASON,
+        gw=1,
+        tables={pts.POINT_SCORES_FILE: old},
+    )
+    _write_predict(tmp_path, "S", "dc_layered_v3", 4.0, p_haul=[0.5, 0.1])
+    path = run_dir(tmp_path, "S") / "predictions" / "player_fixture.parquet"
+    pl.read_parquet(path).with_columns(pl.lit(2).alias("target_gw")).write_parquet(path)
+    _, agg = line_point_eval(
+        tmp_path,
+        key,
+        _ops(),
+        _SPECS,
+        targets=[PointTarget("shadow_dc", model_id, "S")],
+    )
+    std = _metrics(agg, "shadow_dc", None)
+    assert std["rmse"]["n"] == 2
+    assert std["log_haul"]["n"] == 1
+    assert std["log_haul"]["value"] == pytest.approx(np.log(2.0))
+    assert "log_haul" not in _metrics(agg, "shadow_dc", 1)
+
+
+def test_haul_summary_compares_with_production() -> None:
+    """Gains average the shared GWs: same model now, same number of players.
+
+    One player a week, always a haul, so a week's log loss is -ln p and its
+    Brier (1 - p)^2. ``new``: GW1 .2 vs .1 (better), GW2 .2 vs .3 (worse).
+    Mean log-loss gain (ln 2 - ln 1.5) / 2 = .1438; Brier gain
+    ((.81 - .64) + (.49 - .64)) / 2 = .01.
+    """
+    scores = pl.concat(
+        [
+            _haul_scores("prod", 1, [0.1], [10]),
+            _haul_scores("prod", 2, [0.3], [10]),
+            _haul_scores("new", 1, [0.2], [10], "n"),
+            _haul_scores("new", 2, [0.2], [10], "n"),
+            # GW1 was scored with an earlier model: only GW2 counts.
+            _haul_scores("swapped", 1, [0.9], [10], "before"),
+            _haul_scores("swapped", 2, [0.8], [10], "after"),
+            # Two players against production's one: nothing to compare.
+            _haul_scores("partial", 2, [0.5, 0.5], [10, 10]),
+            # Publishes no chance at all: not listed.
+            _haul_scores("silent", 2, [None], [10]),
+        ]
+    )
+    agg = aggregate_point_scores(scores, season=_SEASON)
+    assert haul_summary_lines(agg, primary="prod", gw=2) == [
+        "- **prod**: 1.2040 (production)",
+        "- **new**: 1.6094; gain over 2 GW: "
+        "log loss +0.1438, Brier +0.01000, better in 1 of 2",
+        "- **swapped**: 0.2231; gain over 1 GW: "
+        "log loss +0.9808, Brier +0.45000, better in 1 of 1",
+        "- **partial**: 0.6931 (no matching production score)",
+    ]
+    assert haul_summary_lines(agg, primary="prod", gw=3) == []
+    assert haul_summary_lines(empty_point_agg(), primary="prod", gw=2) == []
+
+
 def test_season_to_date_uses_prior_runs(tmp_path: Path) -> None:
     _seed(tmp_path)
     _write_predict(tmp_path, "S", "dc_layered_v3", 6.0)
@@ -282,9 +461,9 @@ def test_run_post_gw_writes_point_tables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(tmp_path)
-    _write_predict(tmp_path, "P", "rolling_mean_v1", 5.0)
+    _write_predict(tmp_path, "P", "rolling_mean_v1", 5.0, p_haul=[0.2, 0.2])
     _write_predict(tmp_path, "B", "ep_next_v1", 3.0)
-    _write_predict(tmp_path, "S", "dc_layered_v3", 4.0)
+    _write_predict(tmp_path, "S", "dc_layered_v3", 4.0, p_haul=[0.1, 0.1])
     _pointer(tmp_path, "primary", "P")
     _pointer(tmp_path, "base", "B")
     monkeypatch.setattr(
@@ -307,6 +486,12 @@ def test_run_post_gw_writes_point_tables(
     assert set(scores["line"]) == {"primary", "base", "shadow_dc"}
     agg = pl.read_parquet(out / pts.POINT_AGG_FILE)
     assert {"rmse", "mean_bias"} <= set(agg["metric"])
+    # No hauls: -ln .8 vs -ln .9, so the prediction-only line is better.
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    section = summary.split("## Big scores (chance of 10+ points)")[1]
+    assert "- **primary**: 0.2231 (production)" in section
+    assert "- **shadow_dc**: 0.1054; gain over 1 GW: log loss +0.1178" in section
+    assert "**base**" not in section
 
 
 def test_run_post_gw_without_any_predictions_writes_empty_tables(
@@ -328,3 +513,4 @@ def test_run_post_gw_without_any_predictions_writes_empty_tables(
     out = run_dir(tmp_path, res.run_id)
     assert pl.read_parquet(out / pts.POINT_SCORES_FILE).is_empty()
     assert pl.read_parquet(out / pts.POINT_AGG_FILE).is_empty()
+    assert "## Big scores" not in (out / "summary.md").read_text(encoding="utf-8")

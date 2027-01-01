@@ -3,10 +3,10 @@
 ``shadow_predict`` lines are predict-only: no plan, no ``points_pmf`` and no
 official pointer (#389). PMF-less baselines (e.g. ``ep_next``) are in the same
 position. Their mean forecasts are scored against realised points per
-player-fixture (RMSE, bias, Brier of ``p_played``) and stored with a ``line`` /
-``model_id`` key so every model can be compared on the same fixtures, the
-primary included. Proper scores (RPS / PIT) need a PMF and stay in
-``forecast_scores`` (``fplt.backtest.forecast_scores``).
+player-fixture (RMSE, bias, Brier of ``p_played``, Brier and log loss of
+``p_haul``) and stored with a ``line`` / ``model_id`` key so every model can be
+compared on the same fixtures, the primary included. Proper scores (RPS / PIT)
+need a PMF and stay in ``forecast_scores`` (``fplt.backtest.forecast_scores``).
 
 Predict runs are found via the official pointer (decision lines) or the run
 catalog (``shadow_predict``: official ``run_type=predict`` for the spec and
@@ -27,6 +27,7 @@ from polars.exceptions import PolarsError
 
 from fplt.automation.post_gw_lines import pointer_predict_id
 from fplt.automation.production import ProductionOps
+from fplt.backtest.other_points_measurement import brier_score, log_score
 from fplt.data.store import DataStore
 from fplt.models.spec import ModelSpec
 from fplt.schemas.forecast_scores import (
@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
 POINT_SCORES_FILE = "line_point_scores.parquet"
 POINT_AGG_FILE = "line_point_score_agg.parquet"
 _CHECKPOINT = "T-90m"
+# A haul is 10 or more points in one fixture, the event ``p_haul`` forecasts.
+_HAUL_POINTS = 10
 _DEGRADE = (OSError, KeyError, ValueError, TypeError, PolarsError, SchemaError)
 
 __all__ = [
@@ -56,6 +59,7 @@ __all__ = [
     "aggregate_point_scores",
     "empty_point_agg",
     "empty_point_scores",
+    "haul_summary_lines",
     "line_point_eval",
     "point_targets",
 ]
@@ -141,6 +145,15 @@ def point_targets(
     return out
 
 
+def _with_null_columns(frame: pl.DataFrame, names: Sequence[str]) -> pl.DataFrame:
+    """Add each probability column the frame lacks as a typed null."""
+    return frame.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias(name)
+        for name in names
+        if name not in frame.columns
+    )
+
+
 def _score_target(
     data_dir: Path, key: GWKey, target: PointTarget, outcomes: pl.DataFrame
 ) -> pl.DataFrame:
@@ -152,8 +165,7 @@ def _score_target(
     if "model_id" in pred.columns:
         pred = pred.filter(pl.col("model_id") == target.model_id)
     pred = pred.filter((pl.col(season) == key.season) & (pl.col(gw) == key.gw))
-    if "p_played" not in pred.columns:
-        pred = pred.with_columns(pl.lit(None, dtype=pl.Float64).alias("p_played"))
+    pred = _with_null_columns(pred, ("p_played", "p_haul"))
     pred = pred.unique(subset=["player_key", "fixture_id"], keep="last")
     joined = pred.join(
         outcomes.filter((pl.col("season") == key.season) & (pl.col("gw") == key.gw)),
@@ -175,6 +187,7 @@ def _score_target(
         ((pl.col("xpts") - pl.col("pts")) ** 2).alias("sq_err"),
         "p_played",
         (pl.col("minutes") > 0).cast(pl.Int64).alias("y_played"),
+        "p_haul",
         pl.lit(SCHEMA_VERSION).alias("schema_version"),
     )
     return require_dataframe(ForecastPointScoresSchema.validate(frame))
@@ -188,10 +201,11 @@ def aggregate_point_scores(scores: pl.DataFrame, *, season: str) -> pl.DataFrame
         season: Season to keep.
 
     Returns:
-        ``ForecastPointAggSchema``: ``rmse``, ``mean_bias`` (``mu_hat - y``)
-        and ``brier_played`` (rows with a ``p_played`` only). No confidence
-        intervals: paired intervals vs the primary need the per-GW series,
-        which is kept in ``scores``.
+        ``ForecastPointAggSchema``: ``rmse``, ``mean_bias`` (``mu_hat - y``),
+        ``brier_played`` (rows with a ``p_played`` only), and ``brier_haul`` /
+        ``log_haul`` (rows with a ``p_haul`` only; same definitions as the
+        experiment gate). No confidence intervals: paired intervals vs the
+        primary need the per-GW series, which is kept in ``scores``.
     """
     frame = scores.filter(pl.col("season") == season)
     if frame.is_empty():
@@ -235,6 +249,22 @@ def aggregate_point_scores(scores: pl.DataFrame, *, season: str) -> pl.DataFrame
                         "n": played.height,
                     }
                 )
+            hauls = group.filter(pl.col("p_haul").is_not_null())
+            if not hauls.is_empty():
+                p = hauls["p_haul"].to_numpy()
+                y = (hauls["y"] >= _HAUL_POINTS).to_numpy()
+                for metric, score in (
+                    ("brier_haul", brier_score),
+                    ("log_haul", log_score),
+                ):
+                    rows.append(
+                        {
+                            **base,
+                            "metric": metric,
+                            "value": score(p, y),
+                            "n": hauls.height,
+                        }
+                    )
     return require_dataframe(
         ForecastPointAggSchema.validate(
             pl.DataFrame(rows, schema=FORECAST_POINT_AGG_COLUMNS)
@@ -242,11 +272,67 @@ def aggregate_point_scores(scores: pl.DataFrame, *, season: str) -> pl.DataFrame
     )
 
 
+def haul_summary_lines(agg: pl.DataFrame, *, primary: str, gw: int) -> list[str]:
+    """Render each line's haul chances against the primary's for ``summary.md``.
+
+    A line is compared only on gameweeks scored with the model it runs now,
+    and only where it and the primary have a ``p_haul`` for the same number of
+    player-fixtures, so a changed model or a partial slate never counts.
+
+    Args:
+        agg: ``ForecastPointAggSchema`` rows (per GW and season-to-date).
+        primary: Name of the primary (production) line.
+        gw: Gameweek being summarised.
+
+    Returns:
+        One bullet per line with a ``p_haul`` this GW, in table order. Gains
+        are primary minus line, so positive means better than production.
+        Empty when no line has one.
+    """
+    weeks = agg.filter(pl.col("gw").is_not_null())
+    log = weeks.filter(pl.col("metric") == "log_haul").join(
+        weeks.filter(pl.col("metric") == "brier_haul").select(
+            "line", "gw", pl.col("value").alias("brier")
+        ),
+        on=["line", "gw"],
+        how="inner",
+        maintain_order="left",
+        validate="1:1",
+    )
+    base = log.filter(pl.col("line") == primary).select(
+        "gw",
+        "n",
+        pl.col("value").alias("base_log"),
+        pl.col("brier").alias("base_brier"),
+    )
+    out: list[str] = []
+    for now in log.filter(pl.col("gw") == gw).iter_rows(named=True):
+        text = f"- **{now['line']}**: {now['value']:.4f}"
+        if now["line"] == primary:
+            out.append(f"{text} (production)")
+            continue
+        both = log.filter(
+            (pl.col("line") == now["line"]) & (pl.col("model_id") == now["model_id"])
+        ).join(base, on=["gw", "n"], how="inner", validate="1:1")
+        if both.is_empty():
+            out.append(f"{text} (no matching production score)")
+            continue
+        gain = both["base_log"] - both["value"]
+        out.append(
+            f"{text}; gain over {both.height} GW: "
+            f"log loss {gain.to_numpy().mean():+.4f}, "
+            f"Brier {(both['base_brier'] - both['brier']).to_numpy().mean():+.5f}, "
+            f"better in {int((gain > 0).sum())} of {both.height}"
+        )
+    return out
+
+
 def _prior_point_scores(data_dir: Path, key: GWKey) -> pl.DataFrame:
     """Earlier post_gw point scores for the same season (season-to-date).
 
     Only the newest succeeded post_gw run per season / GW / model counts, so a
-    re-scored GW is read once.
+    re-scored GW is read once. Runs written before ``p_haul`` was stored get a
+    null one: they still count for the other metrics, not for the haul ones.
     """
     frames: list[tuple[str, pl.DataFrame]] = []
     for run_id in succeeded_post_gw_run_ids(data_dir):
@@ -258,7 +344,7 @@ def _prior_point_scores(data_dir: Path, key: GWKey) -> pl.DataFrame:
         except _DEGRADE:
             continue
         part = frame.filter((pl.col("season") == key.season) & (pl.col("gw") < key.gw))
-        frames.append((run_id, part))
+        frames.append((run_id, _with_null_columns(part, ("p_haul",))))
     prior = newest_run_rows(frames)
     return empty_point_scores() if prior.is_empty() else prior
 
@@ -308,5 +394,7 @@ def line_point_eval(
     if not parts:
         return empty_point_scores(), empty_point_agg()
     scores = pl.concat(parts)
-    combined = pl.concat([_prior_point_scores(data_dir, key), scores])
+    # Older runs carry ``p_haul`` last, so align the columns before stacking.
+    prior = _prior_point_scores(data_dir, key).select(scores.columns)
+    combined = pl.concat([prior, scores])
     return scores, aggregate_point_scores(combined, season=key.season)

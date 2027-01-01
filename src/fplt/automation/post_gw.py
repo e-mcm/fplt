@@ -54,6 +54,7 @@ from fplt.automation.post_gw_lines import (
 from fplt.automation.post_gw_points import (
     POINT_AGG_FILE,
     POINT_SCORES_FILE,
+    haul_summary_lines,
     line_point_eval,
 )
 from fplt.automation.production import ProductionOps, load_production_ops
@@ -172,7 +173,8 @@ _PURPOSE = "post_gw"
 # FPL context, named misses. 3: the manager's actual team as line ``actual``.
 # 4: predictable_at_T90 needs contradicting T-90m info; ``minutes_undercall``.
 # 5: ``weekly_decisions`` table; the brief drops strengths and lists planner losses.
-POST_GW_ANALYSIS_VERSION = 5
+# 6: ``p_haul`` in ``line_point_scores``, with ``brier_haul`` / ``log_haul``.
+POST_GW_ANALYSIS_VERSION = 6
 _OUTCOMES = frozenset({"player_fixture_outcomes", "fixture_outcomes"})
 _CP = "T-90m"
 # #496: forecast scores for candidate models with their own predict run
@@ -590,6 +592,7 @@ def run_post_gw(
         replay=replay_coverage(
             data_dir, season=key.season, before_gw=key.gw, model_id=forecast_model
         ),
+        haul_lines=haul_summary_lines(point_agg, primary=primary.line, gw=key.gw),
     )
     with RunWriter(
         data_dir,
@@ -1034,6 +1037,7 @@ def format_post_gw_summary(
     names: Mapping[int, str] | None = None,
     squad_roles: Mapping[int, str] | None = None,
     replay: ReplayCoverage | None = None,
+    haul_lines: Sequence[str] = (),
 ) -> str:
     """Render ``summary.md`` with season-to-date first, then this GW.
 
@@ -1049,6 +1053,7 @@ def format_post_gw_summary(
             line's squad, so misses on players we held stand out.
         replay: Earlier GWs in the forecast aggregate that come only from
             post-GW replay runs (#40); named under the forecast scores.
+        haul_lines: ``haul_summary_lines`` bullets; no section when empty.
     """
     if scorecard.is_empty():
         return "_No post_gw scorecard._\n"
@@ -1125,6 +1130,14 @@ def format_post_gw_summary(
         if note:
             lines.extend([note, ""])
         lines.extend(_forecast_summary_lines(agg))
+    if haul_lines:
+        lines.extend(["", "## Big scores (chance of 10+ points)", ""])
+        lines.append(
+            "_Log loss this GW, lower is better. A gain above 0 means better "
+            "than production. One big score given a 0% chance moves log loss a "
+            "lot, so check that the Brier gain agrees._"
+        )
+        lines.extend(["", *haul_lines])
     lines.append("")
     return "\n".join(lines)
 
