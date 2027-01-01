@@ -266,7 +266,9 @@ def test_ensure_fingerprint_slate_adhoc_no_pmf(
     assert predict_kwargs[0]["kind"] == "adhoc"
     assert predict_kwargs[0]["purpose"] == "fingerprint"
     assert predict_kwargs[0]["write_pmf"] is False
-    assert predict_kwargs[0]["horizon"] == 1  # primary, not candidate h=3
+    # Plans the primary only but predicts to the covered candidate h=3, so
+    # chip timing sees past the plan horizon.
+    assert predict_kwargs[0]["horizon"] == 3
     assert plan_kwargs[0]["kind"] == "adhoc"
     assert plan_kwargs[0]["purpose"] == "fingerprint"
     pred_dir = run_dir(tmp_path, "r_fp_pred")
@@ -462,3 +464,53 @@ def test_ops_tick_fingerprint_slate_kwarg(
     assert ensures[0].get("checkpoint") is None
     assert result.checkpoints_run == []
     get_settings.cache_clear()
+
+
+def test_fingerprint_predict_horizons_skip_uncovered_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only covered same-spec decision lines stretch the fingerprint predict.
+
+    Regression (bug:workflow): mid-week fingerprint runs predicted only the
+    primary's 3 weeks, so chip timing saw no week past GW21 and forced
+    Triple Captain there.
+    """
+    from fplt.automation import official_slate
+    from fplt.automation.slate_gate import GateResult, LineGateFailure
+    from fplt.data.coverage import MissingDataError
+
+    base = _ops_with_candidates()
+    primary, candidate = base.lines[0], base.lines[1]
+    other = OfficialLine(
+        line="other",
+        spec="other_spec",
+        horizon=9,
+        role="candidate",
+        squad_mode="virtual",
+    )
+    ops = base.model_copy(update={"lines": [primary, candidate, other]})
+    key = GWKey("2024-25", 2)
+    seen: list[tuple[str, ...]] = []
+    failing: set[str] = set()
+
+    def gate(_view: object, _ops: object, gkey: GWKey, *, lines: Any) -> GateResult:
+        seen.append(tuple(line.line for line in lines))
+        fails = tuple(
+            LineGateFailure(
+                line, MissingDataError("fixtures", "gw", "2024-25", 4, 0.0, 0.95)
+            )
+            for line in lines
+            if line.line in failing
+        )
+        return GateResult(gkey, tuple(lines), fails)
+
+    monkeypatch.setattr(official_slate, "gate_decision_lines", gate)
+    view: Any = object()
+    assert official_slate.fingerprint_predict_horizons(view, ops, key) == {
+        primary.spec: 3
+    }
+    assert seen == [("primary", "candidate")]  # other specs never stretch it
+    failing.add("candidate")
+    assert official_slate.fingerprint_predict_horizons(view, ops, key) == {
+        primary.spec: 1
+    }
