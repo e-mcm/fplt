@@ -1,0 +1,19 @@
+# Wildcard hold calibration (fplt.optimise.wildcard_hold), written by
+# fplt calibrate-wildcard-hold. quantiles: window -> Wildcard gains over
+# `horizon` plan steps at evenly spaced levels 0..1.
+margin: 1.0
+horizon: 3
+provenance:
+  placeholder: false
+  seasons: [2024-25, 2025-26]
+  model_id: 62c56f72c4e7eca4
+  chip_rules_season: 2025-26
+  created_at: '2027-01-01T10:29:28.551018Z'
+  note: ''
+quantiles:
+  first: [3.4608, 5.1194, 5.2837, 5.3551, 5.5946, 6.3347, 6.7485, 7.0273, 7.1917,
+    7.5856, 7.7746, 7.8594, 7.9646, 8.3965, 8.9692, 9.6555, 10.0219, 10.3904, 11.4338,
+    13.0265, 17.2134]
+  second: [1.4303, 4.8249, 4.916, 5.05, 5.2036, 5.2845, 5.4546, 5.7936, 6.0846, 6.4873,
+    6.916, 7.1978, 7.2933, 7.6184, 9.3647, 10.3108, 11.626, 11.7806, 13.0856, 14.1945,
+    17.6519]
