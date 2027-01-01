@@ -149,6 +149,13 @@ pipeline:
       arm: valued
       force_play: true
       hold_gate: chip_hold_gate_squad.yaml
+      # Wildcard value (2027-01-01): the 3-week line also prices an unused
+      # Wildcard at the horizon end (configs/optimise/wildcard_hold_h3.yaml,
+      # fplt.optimise.wildcard_hold), so it is no longer played on the first
+      # allowed week for any gain. The file is fitted at H3, so only H3 lines
+      # get it (H5-H9 plan as before). Owner-requested; provisional keep: wildcard_hold_live.
+      # Turn off by deleting this key in an explicit flip PR.
+      wildcard_hold: wildcard_hold_h3.yaml
     captain: max_xpts
     lineup_reopt: true
     price_forecast: mean_gw_delta

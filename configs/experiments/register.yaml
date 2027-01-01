@@ -895,6 +895,39 @@ entries:
       replay (T-6h): optimised plans the Free Hit for GW17, valued holds it.
 
       '
+- id: wildcard_hold_live
+  status: keep
+  written:
+    date: '2027-01-01'
+    task: wildcard-hold-value
+    path: decision_policy
+    verdict: keep
+    provisional: true
+    provisional_reason: Owner-requested fix, not a runner verdict, and the evidence is a wash. The live
+      `valued` arm gave an unused Wildcard no value at the end of its 3-week horizon, so with no doubles
+      or blanks it played the Wildcard on the first allowed week for any gain (GW19 2026-27 planned a
+      GW20 Wildcard of six moves). The owner called that a poor use of the chip and asked for a Wildcard
+      value on 2027-01-01; the switch was made for GW20. Two out-of-sample season replays are +56 and
+      -50 points, which cannot separate the arms. Revisit with a CRN sim-season board (paired SEs) and
+      live post_gw results.
+    control: valued (hold_gate chip_hold_gate_squad.yaml)
+    treatment: valued + wildcard_hold wildcard_hold_h3.yaml
+    windows:
+    - role: board_replay
+      seasons:
+      - 2024-25
+      - 2025-26
+      note: 'Scratch simulate_decisions replays on main after #943 (chips on, valued, squad-centred gate,
+        horizon 3, mean_gw_delta prices, dc_layered_v4_native forecasts, 2025-26 chip rules, one GW1
+        draft, Wildcards not pinned), the Wildcard hold fitted on the other season. Season points,
+        valued -> valued + hold: 2024-25 2217 -> 2273 (+56; Wildcards GW13/23 -> GW16/31); 2025-26 2185
+        -> 2135 (-50; GW3/25 -> GW3/35). 2024-25 ledger lacks realised points for 81 player-GWs, scored
+        alike in both arms.'
+    notes: 'Not tested: the live model''s forecasts, the live hold file itself (fitted on both seasons),
+      H5-H9 lines (they get no Wildcard value). The hold value treats weeks as independent draws and
+      has no landmark term.
+
+      '
 - id: mover_history_fix
   hypothesis: A past match must be read from the club the player was at then, not the club he is at now.
   status: keep

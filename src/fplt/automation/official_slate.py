@@ -58,7 +58,7 @@ from fplt.models.pipeline_spec import PolicyChips
 from fplt.models.predictions import require_scored_predictions
 from fplt.models.spec import load_model_specs
 from fplt.optimise.chip_gate import chip_hold_gate_config_path
-from fplt.optimise.chip_windows import HOLD_GATE_ARMS
+from fplt.optimise.chip_windows import HOLD_GATE_ARMS, TERMINAL_VALUE_ARMS
 from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.state import SquadState
 from fplt.optimise.wildcard_hold import wildcard_hold_config_path
@@ -729,7 +729,8 @@ def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
     """Return the slate's chip policy: the config's, or it with ``chip_arm``.
 
     An override to an arm without a hold gate (not in ``HOLD_GATE_ARMS``)
-    drops the config's hold-gate file.
+    drops the config's hold-gate file, and one without terminal values (not
+    in ``TERMINAL_VALUE_ARMS``) drops its Wildcard hold file.
 
     Raises:
         ValidationError: ``chip_arm`` is not a known arm.
@@ -738,8 +739,14 @@ def _resolved_chips(ops: ProductionOps, chip_arm: str | None) -> PolicyChips:
     if chip_arm is None or chip_arm == chips.arm:
         return chips
     hold_gate = chips.hold_gate if chip_arm in HOLD_GATE_ARMS else None
+    wildcard_hold = chips.wildcard_hold if chip_arm in TERMINAL_VALUE_ARMS else None
     return PolicyChips.model_validate(
-        {**chips.model_dump(), "arm": chip_arm, "hold_gate": hold_gate}
+        {
+            **chips.model_dump(),
+            "arm": chip_arm,
+            "hold_gate": hold_gate,
+            "wildcard_hold": wildcard_hold,
+        }
     )
 
 

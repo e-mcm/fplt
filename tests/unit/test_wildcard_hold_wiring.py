@@ -243,33 +243,67 @@ def test_policy_chips_wildcard_hold_validation_and_lookup() -> None:
     chips = PolicyChips(
         arm="valued",
         hold_gate="chip_hold_gate_squad.yaml",
-        wildcard_hold={3: "wildcard_hold_h3.yaml"},
+        wildcard_hold="wildcard_hold_h3.yaml",
     )
+    # The shipped file was fitted at H3: only H3 plans get it.
     assert chips.wildcard_hold_for(3) == "wildcard_hold_h3.yaml"
     assert chips.wildcard_hold_for(5) is None
     assert PolicyChips(arm="valued").wildcard_hold_for(3) is None
+    # Regression (bug:workflow): a dict-valued field made PolicyChips
+    # unhashable, which broke every decision experiment on the live base.
+    assert len({chips, chips.model_copy()}) == 1
     with pytest.raises(ValidationError, match="needs arm 'valued'"):
-        PolicyChips(arm="optimised", wildcard_hold={3: "wildcard_hold_h3.yaml"})
-    for bad in ({3: "dir/x.yaml"}, {3: "x.json"}, {0: "x.yaml"}):
+        PolicyChips(arm="optimised", wildcard_hold="wildcard_hold_h3.yaml")
+    for bad in ("dir/x.yaml", "x.json"):
         with pytest.raises(ValidationError, match="file name under"):
             PolicyChips(arm="valued", wildcard_hold=bad)
+    with pytest.raises(FileNotFoundError):
+        PolicyChips(arm="valued", wildcard_hold="missing.yaml").wildcard_hold_for(3)
 
 
-def test_unset_wildcard_hold_keeps_hashes_and_identity() -> None:
-    plain = PolicyChips(arm="valued", hold_gate="chip_hold_gate_squad.yaml")
-    held = plain.model_copy(update={"wildcard_hold": {3: "wildcard_hold_h3.yaml"}})
+def test_live_policy_carries_the_wildcard_hold_and_hashes_track_it() -> None:
+    from fplt.automation.production import load_production_pipeline
+    from fplt.models.pipeline_spec import live_policy_chips
+
+    live = live_policy_chips()
+    assert live.wildcard_hold == "wildcard_hold_h3.yaml"
+    assert load_production_pipeline().policy.chips == live
+    plain = live.model_copy(update={"wildcard_hold": None})
     assert "wildcard_hold" not in chip_policy_identity(plain)
-    identity = chip_policy_identity(held)
-    assert set(identity["wildcard_hold"]) == {"3"}  # type: ignore[arg-type]
+    assert len(str(chip_policy_identity(live)["wildcard_hold"])) == 64
     base = PipelineSpec(model="rolling_mean_v1")
-    same = base.model_copy(
-        update={"policy": base.policy.model_copy(update={"chips": base.policy.chips})}
+    without = base.model_copy(
+        update={"policy": base.policy.model_copy(update={"chips": plain})}
     )
-    assert pipeline_hash(base) == pipeline_hash(same)
-    changed = base.model_copy(
-        update={"policy": base.policy.model_copy(update={"chips": held})}
+    assert pipeline_hash(base) != pipeline_hash(without)
+
+
+def test_arm_patch_clears_the_wildcard_hold_and_experiments_pass_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fplt.automation.production import load_production_pipeline
+    from fplt.backtest.decision_series import (
+        _chip_kwargs,  # pyright: ignore[reportPrivateUsage]
     )
-    assert pipeline_hash(changed) != pipeline_hash(base)
+    from fplt.models.pipeline_patch import apply_patch
+
+    production = load_production_pipeline()
+    patched = apply_patch(production, {"policy.chips.arm": "optimised"})
+    assert patched.pipeline.policy.chips.wildcard_hold is None
+    assert patched.patch["policy.chips.wildcard_hold"] is None
+    monkeypatch.setattr(
+        "fplt.backtest.decision_series.fixture_cutoffs_for", lambda *_a: {}
+    )
+    store = _FakeStore()
+    kwargs = _chip_kwargs(store, production.policy.chips, _SEASON, [20], 3)  # type: ignore[arg-type]
+    assert isinstance(kwargs["wildcard_hold"], WildcardHold)
+    longer = _chip_kwargs(store, production.policy.chips, _SEASON, [20], 5)  # type: ignore[arg-type]
+    assert longer["wildcard_hold"] is None
+
+
+class _FakeStore:
+    def read(self, _table: str) -> pl.DataFrame:
+        return _fixtures()
 
 
 def test_slate_plan_passes_the_hold_for_the_line_horizon_only(
@@ -289,7 +323,7 @@ def test_slate_plan_passes_the_hold_for_the_line_horizon_only(
     chips = PolicyChips(
         arm="valued",
         hold_gate="chip_hold_gate_squad.yaml",
-        wildcard_hold={3: "wildcard_hold_h3.yaml"},
+        wildcard_hold="wildcard_hold_h3.yaml",
     )
     squad = SquadState(bank=1000, free_transfers=1, ft_bank_cap=5, owned=[])
     for horizon in (3, 5):
@@ -317,3 +351,17 @@ def test_slate_plan_passes_the_hold_for_the_line_horizon_only(
     assert isinstance(seen[3], Path)
     assert seen[3].name == "wildcard_hold_h3.yaml"
     assert seen[5] is None
+
+
+def test_slate_arm_override_keeps_the_hold_only_on_terminal_value_arms() -> None:
+    from fplt.automation.official_slate import (
+        _resolved_chips,  # pyright: ignore[reportPrivateUsage]
+    )
+    from fplt.automation.production import load_production_ops
+
+    ops = load_production_ops()
+    assert _resolved_chips(ops, "forecast_valued").wildcard_hold == (
+        "wildcard_hold_h3.yaml"
+    )
+    assert _resolved_chips(ops, "gated").wildcard_hold is None
+    assert _resolved_chips(ops, "off").wildcard_hold is None

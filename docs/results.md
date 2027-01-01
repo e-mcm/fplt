@@ -23,7 +23,7 @@ fails when this page is stale.
 
 ### Written calls
 
-23 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 12 keep, 1 tune.
+24 written call(s): 1 aborted, 2 blocked, 6 drop, 1 inconclusive, 13 keep, 1 tune.
 
 | Experiment | Date | Task | Verdict | EvalSpec / path | Control → treatment | Windows | Doc |
 |---|---|---|---|---|---|---|---|
@@ -49,6 +49,7 @@ fails when this page is stale.
 | `crowd_transfers_ab` | 2026-12-05 | crowd-challenger-line | **keep** | [`crowd_transfers_ab`](../configs/experiments/proposals/crowd_transfers_ab.yaml) | `dc_layered_lgbm_minutes_v2` → `dc_layered_lgbm_crowd_v1` | primary: 2022-23, 2023-24 GW1–38<br>confirm_retest: 2024-25 GW1–38 | — |
 | `minutes_gate_relative_ab` | 2026-12-06 | promote-minutes-v3 | **keep** (provisional) | [`minutes_gate_relative_ab`](../configs/experiments/proposals/minutes_gate_relative_ab.yaml) | `dc_layered_lgbm_minutes_v2` → `dc_layered_lgbm_minutes_v3` | live_replay: 2026-27 GW11–13 | — |
 | `chip_valued_live_ab` | 2026-12-13 | live-chip-valued | **keep** (provisional) | decision_policy | `optimised` → `valued (hold_gate chip_hold_gate_squad.yaml)` | board_replay: 2024-25, 2025-26 | — |
+| `wildcard_hold_live` | 2027-01-01 | wildcard-hold-value | **keep** (provisional) | decision_policy | `valued (hold_gate chip_hold_gate_squad.yaml)` → `valued + wildcard_hold wildcard_hold_h3.yaml` | board_replay: 2024-25, 2025-26 | — |
 | `mover_history_fix` | 2026-12-14 | mover-history-fix | **keep** (provisional) | modelspec | `dc_layered_lgbm_minutes_v3` → `dc_layered_lgbm_minutes_v4` | regression_tests: 2026-27 | — |
 
 ### Provisional calls
@@ -58,6 +59,7 @@ fails when this page is stale.
 - `dc_layered_v4_native_production`: Written keep overrides a failed strict L6 gate (FDB-292 FWD signed ΔxPts +7.8e-4, HAC CI [+8.9e-5, +1.47e-3]; unadjusted p=0.027 over five position tests). Production runs dc_layered_v4_native since FDB-293 with no surviving write-up; retained pending human re-approval — no silent un-flip (eval-protocol §2.4).
 - `minutes_gate_relative_ab`: Owner-approved bug-fix flip. The A/B is inert on every allowed window (flagless vaastav seasons give a 1.0 gate in both arms; 2026-27, the only season with fpl_api flags, is the sealed holdout), so the evidence is a replay of 2026-27 GW11-13, not a runner verdict. Revisit once live post_gw forecast scores accumulate.
 - `chip_valued_live_ab`: Owner-approved fix, not a runner verdict. The live planner gave an unused chip no value at the end of its 3-week horizon; the owner judged that a defect and approved `policy.chips.arm` valued on 2026-12-13. The experiment runner could not score a chip-only proposal on that date (stage 1 compares identical forecasts), so the evidence is four chip-board season replays. Four paired seasons cannot separate arms a few tens of points apart. Revisit with a decision-only experiment and with live post_gw results.
+- `wildcard_hold_live`: Owner-requested fix, not a runner verdict, and the evidence is a wash. The live `valued` arm gave an unused Wildcard no value at the end of its 3-week horizon, so with no doubles or blanks it played the Wildcard on the first allowed week for any gain (GW19 2026-27 planned a GW20 Wildcard of six moves). The owner called that a poor use of the chip and asked for a Wildcard value on 2027-01-01; the switch was made for GW20. Two out-of-sample season replays are +56 and -50 points, which cannot separate the arms. Revisit with a CRN sim-season board (paired SEs) and live post_gw results.
 - `mover_history_fix`: Owner-approved bug-fix flip. No A/B was run: the owner judged on 2026-12-14 that a correctness fix of this size needs no experiment. The evidence is the regression tests in #892 (context@2, with_club_at_fixture) and #899 (club_as_of_match on empirical_minutes_v2), which fail on the old rows, not a runner verdict. The effect on forecast error is unmeasured. Revisit on live post_gw forecast scores.
 
 ### Runner lifecycle (idea rows)
