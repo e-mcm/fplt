@@ -787,7 +787,8 @@ def _slate_plan(
             force_play=chips.force_play,
             wildcard_hold_path=(
                 None
-                if (name := chips.wildcard_hold_for(line.horizon)) is None
+                if chips.arm not in TERMINAL_VALUE_ARMS
+                or (name := chips.wildcard_hold_for(line.horizon)) is None
                 else wildcard_hold_config_path(name)
             ),
             run_kind=kind,

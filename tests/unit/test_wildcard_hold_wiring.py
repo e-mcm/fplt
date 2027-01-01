@@ -351,6 +351,30 @@ def test_slate_plan_passes_the_hold_for_the_line_horizon_only(
     assert isinstance(seen[3], Path)
     assert seen[3].name == "wildcard_hold_h3.yaml"
     assert seen[5] is None
+    # Regression (bug:workflow): a policy copied to ``arm="off"`` keeps its
+    # hold file; the slate must not pass it to an arm without terminal values.
+    off = chips.model_copy(update={"arm": "off", "hold_gate": None})
+    _slate_plan(
+        tmp_path,
+        OfficialLine(
+            line="v4_h3",
+            spec="rolling_mean_v1",
+            horizon=3,
+            role="primary",
+            squad_mode="real",
+        ),
+        key=GWKey(_SEASON, 20),
+        parent_run_id="p",
+        checkpoint="T-90m",
+        squad=squad,
+        chips=off,
+        build_id="b",
+        fp="f" * 64,
+        prod_tag=None,
+        kind="official",
+        purpose=None,
+    )
+    assert seen[3] is None
 
 
 def test_slate_arm_override_keeps_the_hold_only_on_terminal_value_arms() -> None:
