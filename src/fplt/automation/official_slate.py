@@ -61,6 +61,7 @@ from fplt.optimise.chip_gate import chip_hold_gate_config_path
 from fplt.optimise.chip_windows import HOLD_GATE_ARMS
 from fplt.optimise.decisions import resolve_squad_state, run_plan
 from fplt.optimise.state import SquadState
+from fplt.optimise.wildcard_hold import wildcard_hold_config_path
 from fplt.schemas.manifests import BuildManifest, RunKind, RunMode
 from fplt.settings import Settings, get_settings
 from fplt.store.builds import load_build_manifest
@@ -777,6 +778,11 @@ def _slate_plan(
                 else None
             ),
             force_play=chips.force_play,
+            wildcard_hold_path=(
+                None
+                if (name := chips.wildcard_hold_for(line.horizon)) is None
+                else wildcard_hold_config_path(name)
+            ),
             run_kind=kind,
             checkpoint=checkpoint,
             line=line.line,

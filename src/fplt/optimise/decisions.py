@@ -116,6 +116,11 @@ from fplt.optimise.state import (
     apply_entry_picks,
     load_squad_state,
 )
+from fplt.optimise.wildcard_hold import (
+    WildcardHold,
+    load_wildcard_hold,
+    wildcard_terminal_values,
+)
 from fplt.optimise.wildcard_pin import apply_wildcard_pin, validate_wildcard_pin
 from fplt.optimise.wildcard_value import (
     DEFAULT_WILDCARD_VALUE_HORIZON,
@@ -478,6 +483,7 @@ def simulate_decisions(
     draft_seed: int | None = None,
     draft_noise: float | None = None,
     squad_states_log: dict[int, SquadState] | None = None,
+    wildcard_hold: WildcardHold | None = None,
 ) -> pl.DataFrame:
     """Play ``gameweeks`` from ``state``, acting only on each plan's first step.
 
@@ -551,6 +557,10 @@ def simulate_decisions(
         squad_states_log: Optional mutable map filled with the squad entering
             each deadline (bank, selling prices at that deadline's prices),
             e.g. for the ``feasible`` Free Hit gain in chip calibration.
+        wildcard_hold: Optional Wildcard hold value (``TERMINAL_VALUE_ARMS``
+            only): adds ``wildcard_terminal_values`` to the MILP's chip
+            terminal values each deadline. ``None`` leaves the Wildcard
+            without one, as before.
 
     Returns:
         A frame matching ``DecisionSchema``.
@@ -561,7 +571,10 @@ def simulate_decisions(
             a ``HOLD_GATE_ARMS`` arm without ``chip_hold_gate`` (or with
             precomputed ``chip_windows``) or another arm with it,
             ``forecast`` with precomputed ``chip_windows``, or
-            ``pin_wildcard`` fails ``validate_wildcard_pin``.
+            ``pin_wildcard`` fails ``validate_wildcard_pin``, or
+            ``wildcard_hold`` is set for an arm outside ``TERMINAL_VALUE_ARMS``.
+        WildcardHoldError: ``wildcard_hold`` was calibrated for a shorter
+            horizon than ``horizon``.
         DraftNoiseError: ``draft_seed`` with bad noise or on a run that does
             not draft at GW1 from an empty squad.
         ChipTerminalValueError: ``valued`` / ``forecast_valued`` and a
@@ -589,6 +602,7 @@ def simulate_decisions(
             "chip_arm='forecast' schedules its windows each deadline; got "
             "precomputed chip_windows"
         )
+    _require_wildcard_hold_arm(wildcard_hold, chip_arm)
     method = _normalize_price_forecast_method(price_forecast_method)
     if method == "mean_gw_delta" and store is None:
         raise ValueError("mean_gw_delta price forecasts require a DataStore")
@@ -677,6 +691,13 @@ def simulate_decisions(
                         pool=pool,
                         state=current,
                         hold_gate=chip_hold_gate,
+                    )
+                    terminal = _with_wildcard_hold(
+                        terminal,
+                        wildcard_hold,
+                        rules=rules,
+                        inventory=current.chips,
+                        horizon=window,
                     )
         if pin is not None and active_windows is not None:
             active_windows = apply_wildcard_pin(
@@ -1022,6 +1043,7 @@ def run_plan(
     objective: PlannerObjectiveName = "mean",
     risk_lambda: float = 0.0,
     wildcard_value: bool = False,
+    wildcard_hold_path: Path | None = None,
     run_kind: str = "adhoc",
     checkpoint: str | None = None,
     line: str | None = None,
@@ -1132,11 +1154,17 @@ def run_plan(
             played this deadline (raised before solving).
         WildcardHorizonError: ``wildcard_value`` and the forecasts or
             ``step_weights`` do not cover the measurement horizon.
+        WildcardHoldError: ``wildcard_hold_path`` was calibrated for a
+            shorter horizon than ``horizon``.
     """
     if chip_arm not in _CHIP_ARMS:
         raise ValueError(
             f"unknown chip_arm {chip_arm!r} for run_plan: supports {list(_CHIP_ARMS)}"
         )
+    wildcard_hold = (
+        None if wildcard_hold_path is None else load_wildcard_hold(wildcard_hold_path)
+    )
+    _require_wildcard_hold_arm(wildcard_hold, chip_arm)
     if wildcard_value and chip_arm == "off":
         raise ValueError("wildcard_value needs chips on (chip_arm != 'off')")
     if chip_hold_gate_path is not None and chip_arm not in HOLD_GATE_ARMS:
@@ -1286,6 +1314,13 @@ def run_plan(
                         pool=candidates,
                         state=state,
                         hold_gate=hold_gate,
+                    )
+                    plan_terminal = _with_wildcard_hold(
+                        plan_terminal,
+                        wildcard_hold,
+                        rules=rules,
+                        inventory=state.chips,
+                        horizon=window,
                     )
                 plan_season = season
                 plan_gameweeks = window
@@ -2793,6 +2828,38 @@ def _free_hit_market_for(
         return None
     selling = {player.player_key: player.selling_price for player in state.owned}
     return free_hit_market(pool, selling=selling, bank=state.bank)
+
+
+def _require_wildcard_hold_arm(hold: WildcardHold | None, chip_arm: str) -> None:
+    """Refuse a Wildcard hold value on an arm that has no terminal values."""
+    if hold is not None and chip_arm not in TERMINAL_VALUE_ARMS:
+        raise ValueError(
+            f"wildcard_hold needs chip_arm in {list(TERMINAL_VALUE_ARMS)} "
+            f"(got chip_arm={chip_arm!r})"
+        )
+
+
+def _with_wildcard_hold(
+    terminal: dict[ChipGrant, float],
+    hold: WildcardHold | None,
+    *,
+    rules: ChipRules,
+    inventory: ChipInventory,
+    horizon: list[int],
+) -> dict[ChipGrant, float]:
+    """Add the Wildcard's terminal values to the gate's BB / TC / FH ones."""
+    if hold is None:
+        return terminal
+    values = wildcard_terminal_values(
+        hold, rules=rules, inventory=inventory, horizon=horizon
+    )
+    if values:
+        logger.info(
+            "wildcard hold gw=%s %s",
+            horizon[0],
+            " ".join(f"{g.window}={v:.2f}" for g, v in values.items()),
+        )
+    return {**terminal, **values}
 
 
 def _valued_terminal_values(
