@@ -47,7 +47,11 @@ from fplt.automation.ops_data import (
     tables_for_slate,
 )
 from fplt.automation.production import OfficialLine, ProductionOps
-from fplt.automation.slate_gate import SlateInputError, check_slate
+from fplt.automation.slate_gate import (
+    SlateInputError,
+    check_slate,
+    gate_decision_lines,
+)
 from fplt.backtest.predict_live import component_builder_for, fit_or_load_predictor
 from fplt.backtest.produce_ledger import n_sims_of
 from fplt.backtest.walk_forward import allowed_seasons, horizon_for, ledger_rows
@@ -146,7 +150,9 @@ def ensure_slate_runs(
     points PMF, longest predict horizon per spec.
 
     ``slate="fingerprint"`` (#374): primary line only, ``kind=adhoc``,
-    ``purpose=fingerprint``, no PMF, primary horizon; pushed to lab via
+    ``purpose=fingerprint``, no PMF, primary plan only, predicted at the
+    longest covered horizon of the primary spec's decision lines
+    (``fingerprint_predict_horizons``); pushed to lab via
     ``maybe_push_run``. Mid-week ticks call this so a light run exists before
     T−90m; checkpoints call ``run_official_checkpoint`` instead. The
     fingerprint slate is gated here (``background``): a primary that fails
@@ -221,6 +227,9 @@ def ensure_slate_runs(
         )
         if not gate.runnable():
             return resolved_build_id, ()
+        predict_horizons = fingerprint_predict_horizons(
+            PITData(DataStore(data_dir)).view(key), ops, key
+        )
 
     predict_ids: dict[str, str] = {}
     for spec_name, horizon in predict_horizons.items():
@@ -623,6 +632,37 @@ def resolve_build_id(data_dir: Path, build_id: str | None) -> str:
         "run_official_checkpoint requires build_id (#346); "
         "status/curated/latest.json is also missing"
     )
+
+
+def fingerprint_predict_horizons(
+    view: PITView, ops: ProductionOps, key: GWKey
+) -> dict[str, int]:
+    """Return the fingerprint slate's predict horizon for the primary spec.
+
+    The fingerprint slate plans the primary line only, but chip timing reads
+    every forecast week past the plan horizon, so it predicts as far as the
+    official slate would: the longest horizon of a decision line on the
+    primary's spec whose predict inputs cover it (the F4 check,
+    ``gate_decision_lines``). A line whose inputs fall short does not stretch
+    the predict, as on the official slate. A primary-horizon predict left
+    Triple Captain forced on the last forecast week (GW21, 2026-27).
+
+    Args:
+        view: Unscoped view at ``key``'s deadline.
+        ops: Production ops.
+        key: Deadline the slate predicts.
+
+    Returns:
+        ``{primary spec: horizon}``.
+    """
+    primary = ops.primary_line()
+    same_spec = tuple(
+        line for line in ops.decision_lines() if line.spec == primary.spec
+    )
+    reach = gate_decision_lines(view, ops, key, lines=same_spec)
+    failed = {item.line.line for item in reach.failures}
+    horizons = [line.horizon for line in same_spec if line.line not in failed]
+    return {primary.spec: max([primary.horizon, *horizons])}
 
 
 def _reuse_predict_id(spec_name: str, decisions: list[LineFpDecision]) -> str | None:
