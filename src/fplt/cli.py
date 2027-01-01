@@ -129,6 +129,8 @@ from fplt.optimise.plan import DEFAULT_PLAN_HORIZON
 from fplt.optimise.realised import DEFAULT_MAX_MEAN_PPG
 from fplt.optimise.regret_board import run_regret_board, write_regret_board
 from fplt.optimise.state import load_squad_state, rebuild_squad_state
+from fplt.optimise.wildcard_hold import WildcardHoldError
+from fplt.optimise.wildcard_hold_calibration import run_wildcard_hold_calibration
 from fplt.optimise.wildcard_value import DEFAULT_WILDCARD_VALUE_HORIZON
 from fplt.settings import SettingsConfigError, get_settings, secret_value
 from fplt.types import GWKey
@@ -1156,6 +1158,48 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     calibrate_gate.add_argument(
+        "--data-dir",
+        type=Path,
+        help="Override FPLT_DATA_DIR (default: settings.data_dir)",
+    )
+    calibrate_wc = sub.add_parser(
+        "calibrate-wildcard-hold",
+        parents=[log_flags],
+        help=(
+            "Fit the Wildcard hold value (gain quantiles per chip window) from "
+            "stored forecasts on a chips-off squad path; write YAML"
+        ),
+    )
+    calibrate_wc.add_argument(
+        "--model-id", required=True, help="Stored model id of the forecasts"
+    )
+    calibrate_wc.add_argument(
+        "--season",
+        action="append",
+        required=True,
+        help="Calibration season (repeat for several)",
+    )
+    calibrate_wc.add_argument(
+        "--chip-rules-season",
+        required=True,
+        help="configs/chips season whose windows the value uses (e.g. 2025-26)",
+    )
+    calibrate_wc.add_argument(
+        "--horizon",
+        type=int,
+        required=True,
+        help="Plan horizon to replay and measure the Wildcard gain over",
+    )
+    calibrate_wc.add_argument(
+        "--out", type=Path, required=True, help="Calibration YAML to write"
+    )
+    calibrate_wc.add_argument(
+        "--margin",
+        type=float,
+        default=1.0,
+        help="Hold-value multiplier written to the calibration (default: 1.0)",
+    )
+    calibrate_wc.add_argument(
         "--data-dir",
         type=Path,
         help="Override FPLT_DATA_DIR (default: settings.data_dir)",
@@ -2694,6 +2738,9 @@ def _dispatch(args: argparse.Namespace) -> None:
         return
     if args.command == "calibrate-chip-gate":
         _calibrate_chip_gate(args)
+        return
+    if args.command == "calibrate-wildcard-hold":
+        _calibrate_wildcard_hold(args)
         return
     if args.command == "dc-promoted-diagnostic":
         _dc_promoted_diagnostic(args)
@@ -4434,6 +4481,30 @@ def _calibrate_chip_gate(args: argparse.Namespace) -> None:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from exc
     print(result.report)
+    print(f"wrote {result.path}")
+
+
+def _calibrate_wildcard_hold(args: argparse.Namespace) -> None:
+    data_dir = args.data_dir if args.data_dir is not None else get_settings().data_dir
+    try:
+        result = run_wildcard_hold_calibration(
+            data_dir,
+            args.model_id,
+            list(args.season),
+            args.out,
+            chip_rules_season=args.chip_rules_season,
+            horizon=int(args.horizon),
+            margin=float(args.margin),
+        )
+    except (WildcardHoldError, FileNotFoundError) as exc:
+        logger.error("calibrate-wildcard-hold failed: %s", exc)
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    for window, knots in result.hold.quantiles.items():
+        print(
+            f"{window}: n={result.gains.filter(pl.col('window') == window).height} "
+            f"median={knots[len(knots) // 2]:.2f} max={knots[-1]:.2f}"
+        )
     print(f"wrote {result.path}")
 
 
